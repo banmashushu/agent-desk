@@ -1,0 +1,68 @@
+// Package store keeps agent-desk's own state on disk, under a private
+// directory: files are written whole and atomically, readable only by the
+// user, since they can hold what agents printed.
+package store
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const (
+	dirPerm  = 0o700
+	filePerm = 0o600
+)
+
+// WriteFileAtomic writes data to path: to a temporary file in the same
+// directory, synced, then renamed over path, so a crash leaves either the
+// old content or the new. Missing directories are made private.
+func WriteFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
+		return fmt.Errorf("store: make %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("store: temp file in %s: %w", dir, err)
+	}
+	name := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if err := tmp.Chmod(filePerm); err != nil {
+		return fmt.Errorf("store: chmod %s: %w", name, err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("store: write %s: %w", name, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("store: sync %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("store: close %s: %w", name, err)
+	}
+	if err := os.Rename(name, path); err != nil {
+		return fmt.Errorf("store: rename to %s: %w", path, err)
+	}
+	ok = true
+	return syncDir(dir)
+}
+
+// syncDir makes a rename in dir durable: without it a crash can undo the
+// rename even though the file's own content was synced.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("store: open %s: %w", dir, err)
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("store: sync %s: %w", dir, err)
+	}
+	return nil
+}

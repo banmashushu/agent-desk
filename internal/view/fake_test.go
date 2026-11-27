@@ -7,16 +7,52 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/quota"
 )
 
 // fakeCore is an app.Core that records what is sent and can be told to fail.
 type fakeCore struct {
-	mu       sync.Mutex
-	sessions []agent.Snapshot
-	sent     []sentMessage
-	err      error
-	next     int
-	subs     []func()
+	mu        sync.Mutex
+	sessions  []agent.Snapshot
+	quotas    []quota.Snapshot
+	sent      []sentMessage
+	redeemed  []string
+	refreshes int
+	err       error
+	next      int
+	subs      []func()
+}
+
+func (f *fakeCore) Quotas() []quota.Snapshot {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]quota.Snapshot(nil), f.quotas...)
+}
+
+func (f *fakeCore) RefreshQuotas() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshes++
+}
+
+func (f *fakeCore) RedeemResetCard(creditID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redeemed = append(f.redeemed, creditID)
+}
+
+// setQuotas swaps the quota, as the engine does, and notifies.
+func (f *fakeCore) setQuotas(q []quota.Snapshot) {
+	f.mu.Lock()
+	f.quotas = q
+	f.mu.Unlock()
+	f.changed()
+}
+
+func (f *fakeCore) redeemCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.redeemed...)
 }
 
 type sentMessage struct{ sessionID, text string }

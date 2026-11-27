@@ -25,5 +25,73 @@
   "panelChangesEmpty": "No changes yet.",
   "composerNoSession": "Pick a session first.",
   "composerSessionMissing": "This session no longer exists.",
-  "composerSendFailedDetail": "The agent did not take the message. Try again."
+  "composerSendFailedDetail": "The agent did not take the message. Try again.",
+  "quotaRefresh": "Refresh quota",
+  "quotaNotConfigured": "Not connected.",
+  "quotaLoading": "Reading…",
+  "quotaFailed": "Could not read the latest quota; showing the last known.",
+  "quotaPlan": "Plan: {plan}",
+  "quotaFiveHour": "5-hour",
+  "quotaWeekly": "Weekly",
+  "quotaOther": "Other",
+  "quotaUsed": "{percent}% used",
+  "@quotaUsed": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "quotaResetsIn": "resets in {duration}",
+  "quotaCards": "Reset cards",
+  "quotaNoCards": "No reset cards.",
+  "quotaCardExpiresIn": "expires in {duration}",
+  "quotaCardNoExpiry": "does not expire",
+  "quotaCardUse": "Use",
+  "quotaCardUsing": "Using…",
+  "quotaCardUnknown": "Outcome unknown",
+  "quotaCardRetry": "Retry",
+  "quotaClaudeHint": "Install CodexBar to see Claude's quota here.",
+  "confirmTitle": "Use this reset card?",
+  "confirmOk": "Use it",
+  "confirmCancel": "Cancel",
+  "confirmBody": "This cannot be undone. Codex's 5-hour and weekly quota go back to 100%, and the weekly period starts over from now: the reset that was coming on its own is dropped.",
+  "confirmRetryBody": "The last attempt's answer was lost. Retrying sends the same request key, so at most one card is used.",
+  "confirmCurrent": "Now: {usage}",
+  "resultReset": "Codex quota reset.",
+  "resultNothing": "Nothing needed a reset, so the card was not used.",
+  "resultNoCredit": "No reset card was available.",
+  "resultAlready": "That card was already used; the quota is reset.",
+  "resultFailed": "The outcome is unknown. You can retry; it reuses the same key.",
+  "durationDaysHours": "{days}d {hours}h",
+  "@durationDaysHours": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHoursMinutes": "{hours}h {minutes}m",
+  "@durationHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutes": "{minutes}m",
+  "@durationMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "quotaCardUnavailable": "Not usable now"
 }

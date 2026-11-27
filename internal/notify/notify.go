@@ -1,19 +1,20 @@
-package app
+// Package notify fans a "something changed" signal out to subscribers.
+package notify
 
 import "sync"
 
-// notifier calls subscribers when something changed. It is safe for
-// concurrent use; subscribers run on the goroutine that notifies, outside
-// the lock, and must not block.
-type notifier struct {
+// Notifier calls subscribers when something changed. The zero value is
+// ready to use and it is safe for concurrent use. Subscribers run on the
+// goroutine that notifies, outside the lock, and must not block.
+type Notifier struct {
 	mu   sync.Mutex
 	next int
 	subs map[int]func()
 }
 
-// subscribe adds fn and returns a function that removes it. Calling the
+// Subscribe adds fn and returns a function that removes it. Calling the
 // returned function more than once is harmless.
-func (n *notifier) subscribe(fn func()) (cancel func()) {
+func (n *Notifier) Subscribe(fn func()) (cancel func()) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.subs == nil {
@@ -32,8 +33,8 @@ func (n *notifier) subscribe(fn func()) (cancel func()) {
 	}
 }
 
-// notify calls every subscriber.
-func (n *notifier) notify() {
+// Notify calls every subscriber.
+func (n *Notifier) Notify() {
 	n.mu.Lock()
 	fns := make([]func(), 0, len(n.subs))
 	for _, fn := range n.subs {

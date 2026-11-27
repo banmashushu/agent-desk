@@ -6,11 +6,13 @@ package view
 import (
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/quota"
 	"agent-desk/locales"
 )
 
@@ -40,6 +42,19 @@ type Model struct {
 
 	sessionList ui.ListState
 	transcripts map[string]*ui.ListState
+
+	// quotas is each agent's quota, as the core last reported it.
+	quotas []quota.Snapshot
+	// quotasRead is set once the quota was read for the first time.
+	quotasRead bool
+	// lastResultSeq is the newest reset result already noted.
+	lastResultSeq int
+	// resultToast is a reset result to show on the next frame.
+	resultToast *quota.Result
+	// confirm is the reset credit waiting for the user's yes.
+	confirm confirmation
+	// now is the clock the panel counts down with.
+	now func() time.Time
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
@@ -54,6 +69,7 @@ func NewModel(core app.Core) *Model {
 		panelOpen:    true,
 		sessionList:  ui.ListState{KeepOffset: true},
 		transcripts:  map[string]*ui.ListState{},
+		now:          time.Now,
 	}
 	m.Refresh()
 	return m
@@ -95,6 +111,7 @@ func (m *Model) Select(id string) {
 // its session still exists and falls back to the first session otherwise;
 // the drafts and scroll states of sessions that are gone are dropped.
 func (m *Model) Refresh() {
+	m.refreshQuotas()
 	m.sessions = m.core.Sessions()
 	live := make(map[string]bool, len(m.sessions))
 	for _, s := range m.sessions {

@@ -9,7 +9,7 @@ import (
 )
 
 // sidePanel is the right panel: quota and reset cards, and the session's
-// changes. Both are placeholders until the engine reports them.
+// changes, a placeholder until sessions report them.
 func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 	layout.DraggablePanel(c, &m.panelWidth, &m.panelOpen, layout.DraggablePanelProps{
 		Placement: layout.Right,
@@ -19,7 +19,7 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Column(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
-			panelSection(c, tk, locales.PanelQuota(), locales.PanelQuotaPending())
+			m.quotaSection(c, tk)
 			panelSection(c, tk, locales.PanelChanges(), locales.PanelChangesEmpty())
 		})
 	})

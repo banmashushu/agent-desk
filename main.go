@@ -5,26 +5,32 @@ package main
 
 import (
 	"log"
-	"time"
+	"log/slog"
+	"os"
 
 	"github.com/egoist/mygo"
 
-	"agent-desk/internal/app"
 	"agent-desk/internal/view"
 	// The catalogs make the app's languages English and Simplified Chinese.
 	_ "agent-desk/locales"
 )
 
 func main() {
-	// Until the engine lands, the window shows demo sessions.
-	model := view.NewModel(app.NewDemo(time.Now))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	eng := newEngine(logger)
+	model := view.NewModel(eng.desk)
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(view.WindowOptions(model))
-		// Changes pushed by the core reach the window through Update, which
-		// runs on the main thread and never blocks the core's goroutine.
+		// Changes pushed by the engine reach the window through Update, which
+		// runs on the main thread and never blocks the engine's goroutines.
 		model.Follow(win.Update)
+		go eng.start()
 	})
+	mygo.App.OnQuit(eng.shutdown)
 	if err := mygo.App.Run(); err != nil {
+		eng.shutdown()
 		log.Fatal(err)
 	}
 }

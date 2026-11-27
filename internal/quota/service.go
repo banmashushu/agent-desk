@@ -1,0 +1,261 @@
+package quota
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/codex"
+	"agent-desk/internal/notify"
+	"agent-desk/internal/store"
+)
+
+var (
+	// ErrNoCodex is returned when Codex is not connected.
+	ErrNoCodex = errors.New("quota: Codex is not connected")
+	// ErrNoLedger is returned when there is no ledger to record a use in.
+	ErrNoLedger = errors.New("quota: no ledger to record the reset in")
+	// ErrRedeemInProgress is returned while a reset credit is being used.
+	ErrRedeemInProgress = errors.New("quota: a reset credit is already being used")
+	// ErrCardNotUsable is returned for a credit that is not listed as usable.
+	ErrCardNotUsable = errors.New("quota: this reset credit cannot be used now")
+)
+
+// CodexAccount is the part of the Codex client the service uses.
+type CodexAccount interface {
+	RateLimits(ctx context.Context) (codex.RateLimits, error)
+	ConsumeResetCredit(ctx context.Context, creditID, idempotencyKey string) (codex.Outcome, error)
+}
+
+// ClaudeSource reads Claude's quota.
+type ClaudeSource interface {
+	Fetch(ctx context.Context) (Snapshot, error)
+}
+
+// Ledger records uses of reset credits; see store.Ledger.
+type Ledger interface {
+	Begin(creditID string, newKey func() string) (store.Redemption, error)
+	Finish(creditID, outcome string) error
+	Get(creditID string) (store.Redemption, bool)
+	Pending() []store.Redemption
+}
+
+// Options configures a Service. Codex and Claude may be nil when that agent
+// is not set up; without a Ledger, reset credits cannot be used.
+type Options struct {
+	Codex  CodexAccount
+	Claude ClaudeSource
+	Ledger Ledger
+	Now    func() time.Time
+	NewKey func() string
+	Logger *slog.Logger
+}
+
+// Service holds both agents' quota. It is safe for concurrent use. Its lock
+// is never held across network calls or disk writes.
+type Service struct {
+	opts    Options
+	changes notify.Notifier
+
+	mu      sync.Mutex
+	codex   Snapshot
+	claude  Snapshot
+	limitID string
+	credits []codex.ResetCredit
+	// redeeming is the credit being used, or "" when none is.
+	redeeming string
+	// used are credits this run used up, hidden whatever later reads say.
+	used map[string]bool
+	// gen grows each time a use ends, so a read begun before it is dropped.
+	gen int
+	seq int
+}
+
+// NewService returns a service with nothing read yet.
+func NewService(opts Options) *Service {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.NewKey == nil {
+		opts.NewKey = randomKey
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	return &Service{
+		opts:   opts,
+		codex:  Snapshot{Provider: agent.Codex, Configured: opts.Codex != nil},
+		claude: Snapshot{Provider: agent.Claude, Configured: opts.Claude != nil},
+		used:   map[string]bool{},
+	}
+}
+
+// Snapshots returns Codex's quota, then Claude's.
+func (s *Service) Snapshots() []Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return []Snapshot{s.codex.clone(), s.claude.clone()}
+}
+
+// Subscribe calls fn after the quota changes.
+func (s *Service) Subscribe(fn func()) (cancel func()) { return s.changes.Subscribe(fn) }
+
+// Refresh reads both agents' quota, side by side, then notifies.
+func (s *Service) Refresh(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); s.refreshCodex(ctx) }()
+	go func() { defer wg.Done(); s.refreshClaude(ctx) }()
+	wg.Wait()
+	s.changes.Notify()
+}
+
+// ApplyCodexUpdate merges the sparse update Codex pushes after a turn:
+// windows it leaves out stay, and an update of another limit is ignored.
+func (s *Service) ApplyCodexUpdate(snap codex.Snapshot) {
+	s.mu.Lock()
+	if snap.LimitID != "" && s.limitID != "" && snap.LimitID != s.limitID {
+		s.mu.Unlock()
+		return
+	}
+	s.codex.Windows = mergeWindows(s.codex.Windows, codexWindows(snap))
+	if snap.PlanType != "" {
+		s.codex.Plan = snap.PlanType
+	}
+	s.codex.Available = true
+	s.codex.UpdatedAt = s.opts.Now()
+	s.mu.Unlock()
+	s.changes.Notify()
+}
+
+func (s *Service) refreshCodex(ctx context.Context) {
+	if s.opts.Codex == nil {
+		return
+	}
+	s.mu.Lock()
+	gen := s.gen
+	s.mu.Unlock()
+	rl, err := s.opts.Codex.RateLimits(ctx)
+	s.mu.Lock()
+	if err != nil {
+		s.opts.Logger.Warn("quota: reading Codex rate limits failed", "error", err)
+		s.codex.Failed = true
+		s.mu.Unlock()
+		return
+	}
+	if gen != s.gen {
+		// A use of a credit ended while this read was out: it may predate it.
+		s.mu.Unlock()
+		return
+	}
+	s.limitID = rl.Snapshot.LimitID
+	s.codex.Windows = codexWindows(rl.Snapshot)
+	s.codex.Plan = rl.Snapshot.PlanType
+	if rl.ResetCredits.Listed {
+		s.credits = rl.ResetCredits.Credits
+	}
+	var settled []string
+	if rl.ResetCredits.Complete() {
+		settled = s.vanishedPending()
+	}
+	s.codex.Cards = codexCards(s.credits, s.cardState)
+	s.codex.Available, s.codex.Failed = true, false
+	s.codex.UpdatedAt = s.opts.Now()
+	s.mu.Unlock()
+	s.settle(settled)
+}
+
+func (s *Service) refreshClaude(ctx context.Context) {
+	if s.opts.Claude == nil {
+		return
+	}
+	snap, err := s.opts.Claude.Fetch(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.opts.Logger.Warn("quota: reading Claude usage failed", "error", err)
+		s.claude.Failed = true
+		return
+	}
+	s.claude.Plan = snap.Plan
+	s.claude.Windows = snap.Windows
+	s.claude.Available, s.claude.Failed = true, false
+	s.claude.UpdatedAt = s.opts.Now()
+}
+
+// cardState decides whether a credit shows, and how. A use under way or a
+// lost answer outranks what the server says; a credit used up stays hidden.
+// Callers hold s.mu.
+func (s *Service) cardState(c codex.ResetCredit) (CardState, bool) {
+	if c.ID == s.redeeming {
+		return CardRedeeming, true
+	}
+	if s.used[c.ID] || c.Status == codex.CreditRedeemed {
+		return 0, false
+	}
+	if s.opts.Ledger != nil {
+		if r, ok := s.opts.Ledger.Get(c.ID); ok {
+			if r.State == store.StatePending {
+				return CardUnknown, true
+			}
+			if usedUp(codex.Outcome(r.Outcome)) {
+				return 0, false
+			}
+		}
+	}
+	switch c.Status {
+	case codex.CreditRedeeming:
+		return CardRedeeming, true
+	case codex.CreditAvailable:
+		return CardAvailable, true
+	default:
+		return CardUnavailable, true
+	}
+}
+
+// vanishedPending returns the pending uses whose credit a complete list no
+// longer offers: the server settled them. Callers hold s.mu.
+func (s *Service) vanishedPending() []string {
+	if s.opts.Ledger == nil {
+		return nil
+	}
+	offered := map[string]bool{}
+	for _, c := range s.credits {
+		if c.Status != codex.CreditRedeemed {
+			offered[c.ID] = true
+		}
+	}
+	var out []string
+	for _, r := range s.opts.Ledger.Pending() {
+		if !offered[r.CreditID] && r.CreditID != s.redeeming {
+			out = append(out, r.CreditID)
+		}
+	}
+	return out
+}
+
+// settle records the uses the server settled. It writes to disk, so it runs
+// without the lock.
+func (s *Service) settle(ids []string) {
+	for _, id := range ids {
+		if err := s.opts.Ledger.Finish(id, "settledByServer"); err != nil {
+			s.opts.Logger.Warn("quota: recording a settled reset failed", "error", err)
+		}
+	}
+}
+
+// usedUp reports whether an outcome means the credit is gone.
+func usedUp(o codex.Outcome) bool {
+	return o == codex.OutcomeReset || o == codex.OutcomeAlreadyRedeemed
+}
+
+func randomKey() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

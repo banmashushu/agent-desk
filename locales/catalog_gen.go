@@ -293,3 +293,349 @@ func ComposerSendFailedDetail() string { return In(i18n.Locale()).ComposerSendFa
 func (msgs Messages) ComposerSendFailedDetail() string {
 	return Catalog.Format(msgs.locale, "composerSendFailedDetail", nil)
 }
+
+// QuotaRefresh says "Refresh quota"
+// in the language the app shows.
+func QuotaRefresh() string { return In(i18n.Locale()).QuotaRefresh() }
+
+// QuotaRefresh says "Refresh quota"
+// in the language of msgs.
+func (msgs Messages) QuotaRefresh() string {
+	return Catalog.Format(msgs.locale, "quotaRefresh", nil)
+}
+
+// QuotaNotConfigured says "Not connected."
+// in the language the app shows.
+func QuotaNotConfigured() string { return In(i18n.Locale()).QuotaNotConfigured() }
+
+// QuotaNotConfigured says "Not connected."
+// in the language of msgs.
+func (msgs Messages) QuotaNotConfigured() string {
+	return Catalog.Format(msgs.locale, "quotaNotConfigured", nil)
+}
+
+// QuotaLoading says "Reading…"
+// in the language the app shows.
+func QuotaLoading() string { return In(i18n.Locale()).QuotaLoading() }
+
+// QuotaLoading says "Reading…"
+// in the language of msgs.
+func (msgs Messages) QuotaLoading() string {
+	return Catalog.Format(msgs.locale, "quotaLoading", nil)
+}
+
+// QuotaFailed says "Could not read the latest quota; showing the last known."
+// in the language the app shows.
+func QuotaFailed() string { return In(i18n.Locale()).QuotaFailed() }
+
+// QuotaFailed says "Could not read the latest quota; showing the last known."
+// in the language of msgs.
+func (msgs Messages) QuotaFailed() string {
+	return Catalog.Format(msgs.locale, "quotaFailed", nil)
+}
+
+// QuotaPlan says "Plan: {plan}"
+// in the language the app shows.
+func QuotaPlan(plan string) string { return In(i18n.Locale()).QuotaPlan(plan) }
+
+// QuotaPlan says "Plan: {plan}"
+// in the language of msgs.
+func (msgs Messages) QuotaPlan(plan string) string {
+	return Catalog.Format(msgs.locale, "quotaPlan", map[string]any{"plan": plan})
+}
+
+// QuotaFiveHour says "5-hour"
+// in the language the app shows.
+func QuotaFiveHour() string { return In(i18n.Locale()).QuotaFiveHour() }
+
+// QuotaFiveHour says "5-hour"
+// in the language of msgs.
+func (msgs Messages) QuotaFiveHour() string {
+	return Catalog.Format(msgs.locale, "quotaFiveHour", nil)
+}
+
+// QuotaWeekly says "Weekly"
+// in the language the app shows.
+func QuotaWeekly() string { return In(i18n.Locale()).QuotaWeekly() }
+
+// QuotaWeekly says "Weekly"
+// in the language of msgs.
+func (msgs Messages) QuotaWeekly() string {
+	return Catalog.Format(msgs.locale, "quotaWeekly", nil)
+}
+
+// QuotaOther says "Other"
+// in the language the app shows.
+func QuotaOther() string { return In(i18n.Locale()).QuotaOther() }
+
+// QuotaOther says "Other"
+// in the language of msgs.
+func (msgs Messages) QuotaOther() string {
+	return Catalog.Format(msgs.locale, "quotaOther", nil)
+}
+
+// QuotaUsed says "{percent}% used"
+// in the language the app shows.
+func QuotaUsed(percent int) string { return In(i18n.Locale()).QuotaUsed(percent) }
+
+// QuotaUsed says "{percent}% used"
+// in the language of msgs.
+func (msgs Messages) QuotaUsed(percent int) string {
+	return Catalog.Format(msgs.locale, "quotaUsed", map[string]any{"percent": percent})
+}
+
+// QuotaResetsIn says "resets in {duration}"
+// in the language the app shows.
+func QuotaResetsIn(duration string) string { return In(i18n.Locale()).QuotaResetsIn(duration) }
+
+// QuotaResetsIn says "resets in {duration}"
+// in the language of msgs.
+func (msgs Messages) QuotaResetsIn(duration string) string {
+	return Catalog.Format(msgs.locale, "quotaResetsIn", map[string]any{"duration": duration})
+}
+
+// QuotaCards says "Reset cards"
+// in the language the app shows.
+func QuotaCards() string { return In(i18n.Locale()).QuotaCards() }
+
+// QuotaCards says "Reset cards"
+// in the language of msgs.
+func (msgs Messages) QuotaCards() string {
+	return Catalog.Format(msgs.locale, "quotaCards", nil)
+}
+
+// QuotaNoCards says "No reset cards."
+// in the language the app shows.
+func QuotaNoCards() string { return In(i18n.Locale()).QuotaNoCards() }
+
+// QuotaNoCards says "No reset cards."
+// in the language of msgs.
+func (msgs Messages) QuotaNoCards() string {
+	return Catalog.Format(msgs.locale, "quotaNoCards", nil)
+}
+
+// QuotaCardExpiresIn says "expires in {duration}"
+// in the language the app shows.
+func QuotaCardExpiresIn(duration string) string {
+	return In(i18n.Locale()).QuotaCardExpiresIn(duration)
+}
+
+// QuotaCardExpiresIn says "expires in {duration}"
+// in the language of msgs.
+func (msgs Messages) QuotaCardExpiresIn(duration string) string {
+	return Catalog.Format(msgs.locale, "quotaCardExpiresIn", map[string]any{"duration": duration})
+}
+
+// QuotaCardNoExpiry says "does not expire"
+// in the language the app shows.
+func QuotaCardNoExpiry() string { return In(i18n.Locale()).QuotaCardNoExpiry() }
+
+// QuotaCardNoExpiry says "does not expire"
+// in the language of msgs.
+func (msgs Messages) QuotaCardNoExpiry() string {
+	return Catalog.Format(msgs.locale, "quotaCardNoExpiry", nil)
+}
+
+// QuotaCardUse says "Use"
+// in the language the app shows.
+func QuotaCardUse() string { return In(i18n.Locale()).QuotaCardUse() }
+
+// QuotaCardUse says "Use"
+// in the language of msgs.
+func (msgs Messages) QuotaCardUse() string {
+	return Catalog.Format(msgs.locale, "quotaCardUse", nil)
+}
+
+// QuotaCardUsing says "Using…"
+// in the language the app shows.
+func QuotaCardUsing() string { return In(i18n.Locale()).QuotaCardUsing() }
+
+// QuotaCardUsing says "Using…"
+// in the language of msgs.
+func (msgs Messages) QuotaCardUsing() string {
+	return Catalog.Format(msgs.locale, "quotaCardUsing", nil)
+}
+
+// QuotaCardUnknown says "Outcome unknown"
+// in the language the app shows.
+func QuotaCardUnknown() string { return In(i18n.Locale()).QuotaCardUnknown() }
+
+// QuotaCardUnknown says "Outcome unknown"
+// in the language of msgs.
+func (msgs Messages) QuotaCardUnknown() string {
+	return Catalog.Format(msgs.locale, "quotaCardUnknown", nil)
+}
+
+// QuotaCardRetry says "Retry"
+// in the language the app shows.
+func QuotaCardRetry() string { return In(i18n.Locale()).QuotaCardRetry() }
+
+// QuotaCardRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) QuotaCardRetry() string {
+	return Catalog.Format(msgs.locale, "quotaCardRetry", nil)
+}
+
+// QuotaClaudeHint says "Install CodexBar to see Claude's quota here."
+// in the language the app shows.
+func QuotaClaudeHint() string { return In(i18n.Locale()).QuotaClaudeHint() }
+
+// QuotaClaudeHint says "Install CodexBar to see Claude's quota here."
+// in the language of msgs.
+func (msgs Messages) QuotaClaudeHint() string {
+	return Catalog.Format(msgs.locale, "quotaClaudeHint", nil)
+}
+
+// ConfirmTitle says "Use this reset card?"
+// in the language the app shows.
+func ConfirmTitle() string { return In(i18n.Locale()).ConfirmTitle() }
+
+// ConfirmTitle says "Use this reset card?"
+// in the language of msgs.
+func (msgs Messages) ConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "confirmTitle", nil)
+}
+
+// ConfirmOk says "Use it"
+// in the language the app shows.
+func ConfirmOk() string { return In(i18n.Locale()).ConfirmOk() }
+
+// ConfirmOk says "Use it"
+// in the language of msgs.
+func (msgs Messages) ConfirmOk() string {
+	return Catalog.Format(msgs.locale, "confirmOk", nil)
+}
+
+// ConfirmCancel says "Cancel"
+// in the language the app shows.
+func ConfirmCancel() string { return In(i18n.Locale()).ConfirmCancel() }
+
+// ConfirmCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) ConfirmCancel() string {
+	return Catalog.Format(msgs.locale, "confirmCancel", nil)
+}
+
+// ConfirmBody says "This cannot be undone. Codex's 5-hour and weekly quota go back to 100%, and the weekly period starts over from now: t…"
+// in the language the app shows.
+func ConfirmBody() string { return In(i18n.Locale()).ConfirmBody() }
+
+// ConfirmBody says "This cannot be undone. Codex's 5-hour and weekly quota go back to 100%, and the weekly period starts over from now: t…"
+// in the language of msgs.
+func (msgs Messages) ConfirmBody() string {
+	return Catalog.Format(msgs.locale, "confirmBody", nil)
+}
+
+// ConfirmRetryBody says "The last attempt's answer was lost. Retrying sends the same request key, so at most one card is used."
+// in the language the app shows.
+func ConfirmRetryBody() string { return In(i18n.Locale()).ConfirmRetryBody() }
+
+// ConfirmRetryBody says "The last attempt's answer was lost. Retrying sends the same request key, so at most one card is used."
+// in the language of msgs.
+func (msgs Messages) ConfirmRetryBody() string {
+	return Catalog.Format(msgs.locale, "confirmRetryBody", nil)
+}
+
+// ConfirmCurrent says "Now: {usage}"
+// in the language the app shows.
+func ConfirmCurrent(usage string) string { return In(i18n.Locale()).ConfirmCurrent(usage) }
+
+// ConfirmCurrent says "Now: {usage}"
+// in the language of msgs.
+func (msgs Messages) ConfirmCurrent(usage string) string {
+	return Catalog.Format(msgs.locale, "confirmCurrent", map[string]any{"usage": usage})
+}
+
+// ResultReset says "Codex quota reset."
+// in the language the app shows.
+func ResultReset() string { return In(i18n.Locale()).ResultReset() }
+
+// ResultReset says "Codex quota reset."
+// in the language of msgs.
+func (msgs Messages) ResultReset() string {
+	return Catalog.Format(msgs.locale, "resultReset", nil)
+}
+
+// ResultNothing says "Nothing needed a reset, so the card was not used."
+// in the language the app shows.
+func ResultNothing() string { return In(i18n.Locale()).ResultNothing() }
+
+// ResultNothing says "Nothing needed a reset, so the card was not used."
+// in the language of msgs.
+func (msgs Messages) ResultNothing() string {
+	return Catalog.Format(msgs.locale, "resultNothing", nil)
+}
+
+// ResultNoCredit says "No reset card was available."
+// in the language the app shows.
+func ResultNoCredit() string { return In(i18n.Locale()).ResultNoCredit() }
+
+// ResultNoCredit says "No reset card was available."
+// in the language of msgs.
+func (msgs Messages) ResultNoCredit() string {
+	return Catalog.Format(msgs.locale, "resultNoCredit", nil)
+}
+
+// ResultAlready says "That card was already used; the quota is reset."
+// in the language the app shows.
+func ResultAlready() string { return In(i18n.Locale()).ResultAlready() }
+
+// ResultAlready says "That card was already used; the quota is reset."
+// in the language of msgs.
+func (msgs Messages) ResultAlready() string {
+	return Catalog.Format(msgs.locale, "resultAlready", nil)
+}
+
+// ResultFailed says "The outcome is unknown. You can retry; it reuses the same key."
+// in the language the app shows.
+func ResultFailed() string { return In(i18n.Locale()).ResultFailed() }
+
+// ResultFailed says "The outcome is unknown. You can retry; it reuses the same key."
+// in the language of msgs.
+func (msgs Messages) ResultFailed() string {
+	return Catalog.Format(msgs.locale, "resultFailed", nil)
+}
+
+// DurationDaysHours says "{days}d {hours}h"
+// in the language the app shows.
+func DurationDaysHours(days int, hours int) string {
+	return In(i18n.Locale()).DurationDaysHours(days, hours)
+}
+
+// DurationDaysHours says "{days}d {hours}h"
+// in the language of msgs.
+func (msgs Messages) DurationDaysHours(days int, hours int) string {
+	return Catalog.Format(msgs.locale, "durationDaysHours", map[string]any{"days": days, "hours": hours})
+}
+
+// DurationHoursMinutes says "{hours}h {minutes}m"
+// in the language the app shows.
+func DurationHoursMinutes(hours int, minutes int) string {
+	return In(i18n.Locale()).DurationHoursMinutes(hours, minutes)
+}
+
+// DurationHoursMinutes says "{hours}h {minutes}m"
+// in the language of msgs.
+func (msgs Messages) DurationHoursMinutes(hours int, minutes int) string {
+	return Catalog.Format(msgs.locale, "durationHoursMinutes", map[string]any{"hours": hours, "minutes": minutes})
+}
+
+// DurationMinutes says "{minutes}m"
+// in the language the app shows.
+func DurationMinutes(minutes int) string { return In(i18n.Locale()).DurationMinutes(minutes) }
+
+// DurationMinutes says "{minutes}m"
+// in the language of msgs.
+func (msgs Messages) DurationMinutes(minutes int) string {
+	return Catalog.Format(msgs.locale, "durationMinutes", map[string]any{"minutes": minutes})
+}
+
+// QuotaCardUnavailable says "Not usable now"
+// in the language the app shows.
+func QuotaCardUnavailable() string { return In(i18n.Locale()).QuotaCardUnavailable() }
+
+// QuotaCardUnavailable says "Not usable now"
+// in the language of msgs.
+func (msgs Messages) QuotaCardUnavailable() string {
+	return Catalog.Format(msgs.locale, "quotaCardUnavailable", nil)
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/notify"
 )
 
 // Demo is a Core with canned sessions and replies, for building the
@@ -18,7 +19,7 @@ type Demo struct {
 	now      func() time.Time
 	sessions []agent.Snapshot
 	next     int
-	changes  notifier
+	changes  notify.Notifier
 }
 
 // NewDemo returns a Demo whose clock is now.
@@ -69,13 +70,13 @@ func (d *Demo) Send(sessionID, text string) error {
 	if err := d.record(sessionID, text); err != nil {
 		return err
 	}
-	d.changes.notify()
+	d.changes.Notify()
 	return nil
 }
 
 // Subscribe calls fn after every successful Send.
 func (d *Demo) Subscribe(fn func()) (cancel func()) {
-	return d.changes.subscribe(fn)
+	return d.changes.Subscribe(fn)
 }
 
 func (d *Demo) record(sessionID, text string) error {

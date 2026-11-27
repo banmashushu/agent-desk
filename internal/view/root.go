@@ -39,6 +39,10 @@ func WindowOptions(m *Model) mygo.WindowOptions {
 func (m *Model) Root(c *ui.Context) {
 	theme.Apply(c)
 	tk := theme.TokensOf(c)
+	// Toasts noted outside the build are queued before the host is built, so
+	// it shows them in this very frame.
+	m.showPendingToast(c)
+	m.showResultToast(c)
 	page := ui.Column(c).Fill()
 	if !c.Vibrancy() {
 		page.Background(tk.BgLayout)
@@ -51,8 +55,8 @@ func (m *Model) Root(c *ui.Context) {
 			m.sidePanel(c, tk)
 		})
 		feedback.ToastHost(c, feedback.ToastHostProps{})
+		m.confirmDialog(c, tk)
 	})
-	m.showPendingToast(c)
 }
 
 func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
