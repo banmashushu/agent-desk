@@ -1,0 +1,74 @@
+package view
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/locales"
+)
+
+var sendGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path fill="currentColor" d="M.743 3.773c-.818-.555-.422-1.834.567-1.828l11.496.074a1 1 0 01.837 1.538l-6.189 9.689c-.532.833-1.822.47-1.842-.518L5.525 8.51a1 1 0 01.522-.9l1.263-.686a.808.808 0 00-.772-1.42l-1.263.686a1 1 0 01-1.039-.051L.743 3.773z"/></svg>`))
+
+// composer is the message box of session id: Enter sends, Shift+Enter
+// starts a new line. Each session has its own text and undo history.
+func (m *Model) composer(c *ui.Context, tk *theme.Tokens, id string) {
+	edge := tk.Fill
+	if tk.Dark {
+		edge = tk.FillSecondary
+	}
+	text := m.draft(id)
+	ui.Column(c.Key(sessionKey(id))).Radius(16).Border(1, edge).Background(tk.BgElevated).
+		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.04)).
+		Children(func() {
+			placeholder := locales.ComposerPlaceholder()
+			ui.Box(c).Margin(-1, -1, 0, -1).Children(func() {
+				field.TextArea(c, text, field.TextAreaProps{
+					Variant:     field.InputBorderless,
+					Placeholder: placeholder,
+					MinRows:     2,
+					MaxRows:     10,
+				}).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
+					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) })
+			})
+			ui.Row(c).Padding(4, 8, 8, 8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+				m.sendButton(c, tk, id)
+			})
+		})
+}
+
+// onComposerKey sends on a plain Enter. It runs outside the build, so it
+// reads the text from the key and leaves toasts to the next frame.
+func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
+	if k.Key != ui.KeyEnter || k.Mods != 0 {
+		return false
+	}
+	*m.draft(id) = k.Text()
+	if strings.TrimSpace(k.Text()) == "" {
+		return true
+	}
+	if err := m.sendFrom(id); err != nil {
+		m.sendFailure = sendFailureMessage(err)
+		return true
+	}
+	k.SetText("")
+	return true
+}
+
+func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
+	empty := strings.TrimSpace(*m.draft(id)) == ""
+	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(32, 32).Radius(16).Center().
+		Disabled(empty).Cursor(ui.CursorPointer)
+	b.Background(tk.Primary).TextColor(tk.BgLayout)
+	if empty {
+		b.Opacity(0.5).Cursor(ui.CursorNotAllowed)
+	}
+	b.Children(func() { ui.Icon(c, sendGlyph).FontSize(13) })
+	if b.Clicked() && !empty {
+		if err := m.sendFrom(id); err != nil {
+			m.sendFailure = sendFailureMessage(err)
+		}
+	}
+}

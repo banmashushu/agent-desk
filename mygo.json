@@ -1,0 +1,9 @@
+{
+  "name": "agent-desk",
+  "identifier": "io.agentdesk.desktop",
+  "version": "0.1.0",
+  "out": "build",
+  "i18n": { "dir": "locales", "source": "en" },
+  "ios": { "minimumSystemVersion": "17.0" },
+  "android": { "minSdk": 26 }
+}

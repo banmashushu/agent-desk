@@ -1,0 +1,97 @@
+package app
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+// Demo is a Core with canned sessions and replies, for building the
+// interface before the real engine exists and for tests.
+type Demo struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	sessions []agent.Snapshot
+	next     int
+	changes  notifier
+}
+
+// NewDemo returns a Demo whose clock is now.
+func NewDemo(now func() time.Time) *Demo {
+	at := now()
+	return &Demo{
+		now: now,
+		sessions: []agent.Snapshot{
+			{
+				ID: "demo-claude", Title: "重构登录流程", Provider: agent.Claude, Model: "opus",
+				Status: agent.StatusDone, UpdatedAt: at,
+				Items: []agent.Item{
+					{ID: "c1", Kind: agent.ItemUser, Text: "把登录流程里的 token 刷新逻辑抽成一个函数"},
+					{ID: "c2", Kind: agent.ItemTool, Title: "go test ./auth/...", Text: "ok  \tauth\t0.412s"},
+					{ID: "c3", Kind: agent.ItemAgent, Text: "已经抽成 `refreshToken(ctx)`，测试全部通过：\n\n```go\nfunc refreshToken(ctx context.Context) error {\n\treturn nil\n}\n```"},
+				},
+			},
+			{
+				ID: "demo-codex", Title: "修复订单导出 bug", Provider: agent.Codex, Model: "gpt-5.6",
+				Status: agent.StatusIdle, UpdatedAt: at.Add(-time.Hour),
+				Items: []agent.Item{
+					{ID: "x1", Kind: agent.ItemUser, Text: "订单导出的 CSV 少了最后一行，帮我查一下"},
+					{ID: "x2", Kind: agent.ItemAgent, Text: "原因是循环条件写成了 `i < len(rows)-1`，我改成 `i < len(rows)` 了。"},
+				},
+			},
+		},
+	}
+}
+
+// Sessions returns the sessions, newest activity first. The slice is a copy;
+// the snapshots in it never change.
+func (d *Demo) Sessions() []agent.Snapshot {
+	d.mu.Lock()
+	out := slices.Clone(d.sessions)
+	d.mu.Unlock()
+	slices.SortStableFunc(out, func(a, b agent.Snapshot) int {
+		return cmp.Compare(b.UpdatedAt.UnixNano(), a.UpdatedAt.UnixNano())
+	})
+	return out
+}
+
+// Send records the user's text and a canned reply, then notifies.
+func (d *Demo) Send(sessionID, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ErrEmptyMessage
+	}
+	if err := d.record(sessionID, text); err != nil {
+		return err
+	}
+	d.changes.notify()
+	return nil
+}
+
+// Subscribe calls fn after every successful Send.
+func (d *Demo) Subscribe(fn func()) (cancel func()) {
+	return d.changes.subscribe(fn)
+}
+
+func (d *Demo) record(sessionID, text string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	d.next++
+	user := agent.Item{ID: fmt.Sprintf("demo-%d-user", d.next), Kind: agent.ItemUser, Text: text}
+	reply := agent.Item{
+		ID:   fmt.Sprintf("demo-%d-reply", d.next),
+		Kind: agent.ItemAgent,
+		Text: fmt.Sprintf("（演示）收到：%s\n\n真正的 agent 接入后，这里会流式显示回复。", text),
+	}
+	d.sessions[i] = d.sessions[i].WithItem(user).WithItem(reply).WithStatus(agent.StatusDone, d.now())
+	return nil
+}

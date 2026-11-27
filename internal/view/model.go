@@ -1,0 +1,175 @@
+// Package view is agent-desk's interface, drawn with MyGo's native UI and
+// the Lobe MyGo kit. Model holds what the window shows and the interface's
+// own state; it is read and written only on the main thread.
+package view
+
+import (
+	"errors"
+	"log/slog"
+
+	"github.com/egoist/mygo/ui"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/locales"
+)
+
+// ErrNoSession is returned when there is no session to send to.
+var ErrNoSession = errors.New("no session selected")
+
+const (
+	defaultSidebarWidth = 260
+	defaultPanelWidth   = 320
+)
+
+// Model is the state of the main window.
+type Model struct {
+	core     app.Core
+	sessions []agent.Snapshot
+	selected string
+
+	// drafts are the composers' texts, one per session.
+	drafts map[string]*string
+	// sendFailure is shown as a toast on the next frame, then cleared.
+	sendFailure string
+
+	sidebarWidth float32
+	sidebarOpen  bool
+	panelWidth   float32
+	panelOpen    bool
+
+	sessionList ui.ListState
+	transcripts map[string]*ui.ListState
+}
+
+// NewModel returns the model of a window showing core's sessions, with the
+// first one selected.
+func NewModel(core app.Core) *Model {
+	m := &Model{
+		core:         core,
+		drafts:       map[string]*string{},
+		sidebarWidth: defaultSidebarWidth,
+		sidebarOpen:  true,
+		panelWidth:   defaultPanelWidth,
+		panelOpen:    true,
+		sessionList:  ui.ListState{KeepOffset: true},
+		transcripts:  map[string]*ui.ListState{},
+	}
+	m.Refresh()
+	return m
+}
+
+// Follow refreshes the model whenever the core's sessions change. post runs
+// a function on the main thread and draws a frame, as Window.Update does; it
+// is called on the core's goroutine. The returned function stops following.
+func (m *Model) Follow(post func(func())) (cancel func()) {
+	return m.core.Subscribe(func() { post(m.Refresh) })
+}
+
+// Sessions returns the sessions the window shows.
+func (m *Model) Sessions() []agent.Snapshot {
+	return m.sessions
+}
+
+// Selected returns the selected session.
+func (m *Model) Selected() (agent.Snapshot, bool) {
+	for _, s := range m.sessions {
+		if s.ID == m.selected {
+			return s, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
+// Select selects the session with the given ID, if there is one.
+func (m *Model) Select(id string) {
+	for _, s := range m.sessions {
+		if s.ID == id {
+			m.selected = id
+			return
+		}
+	}
+}
+
+// Refresh reads the sessions from the core again. The selection stays when
+// its session still exists and falls back to the first session otherwise;
+// the drafts and scroll states of sessions that are gone are dropped.
+func (m *Model) Refresh() {
+	m.sessions = m.core.Sessions()
+	live := make(map[string]bool, len(m.sessions))
+	for _, s := range m.sessions {
+		live[s.ID] = true
+	}
+	for id := range m.transcripts {
+		if !live[id] {
+			delete(m.transcripts, id)
+		}
+	}
+	for id := range m.drafts {
+		if !live[id] {
+			delete(m.drafts, id)
+		}
+	}
+	if live[m.selected] {
+		return
+	}
+	m.selected = ""
+	if len(m.sessions) > 0 {
+		m.selected = m.sessions[0].ID
+	}
+}
+
+// SendDraft sends the selected session's draft and clears it. On failure the
+// text stays, so nothing the user typed is lost.
+func (m *Model) SendDraft() error {
+	s, ok := m.Selected()
+	if !ok {
+		return ErrNoSession
+	}
+	return m.sendFrom(s.ID)
+}
+
+func (m *Model) sendFrom(id string) error {
+	text := m.draft(id)
+	if err := m.core.Send(id, *text); err != nil {
+		return err
+	}
+	*text = ""
+	m.Refresh()
+	return nil
+}
+
+// draft returns the composer text of a session.
+func (m *Model) draft(id string) *string {
+	if d, ok := m.drafts[id]; ok {
+		return d
+	}
+	d := new(string)
+	m.drafts[id] = d
+	return d
+}
+
+// transcript returns the scroll state of a session's transcript.
+func (m *Model) transcript(id string) *ui.ListState {
+	if st, ok := m.transcripts[id]; ok {
+		return st
+	}
+	st := &ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}
+	m.transcripts[id] = st
+	return st
+}
+
+// sendFailureMessage says why a message was not sent, in the user's
+// language. Details of unexpected errors go to the log, never to the screen:
+// they can carry paths or parts of an agent's output.
+func sendFailureMessage(err error) string {
+	switch {
+	case errors.Is(err, ErrNoSession):
+		return locales.ComposerNoSession()
+	case errors.Is(err, app.ErrUnknownSession):
+		return locales.ComposerSessionMissing()
+	default:
+		slog.Warn("send failed", "error", err)
+		return locales.ComposerSendFailedDetail()
+	}
+}

@@ -1,0 +1,107 @@
+package view
+
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/locales"
+)
+
+const (
+	titleBarHeight  = 38
+	titleBarPadding = 12
+	trafficLightEnd = 80
+)
+
+// WindowOptions returns the options of the main window showing m.
+func WindowOptions(m *Model) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title:                locales.AppName(),
+		Width:                1280,
+		Height:               820,
+		MinWidth:             960,
+		MinHeight:            600,
+		StateKey:             "main",
+		TitleBarStyle:        mygo.TitleBarHidden,
+		TrafficLightPosition: &mygo.Point{X: 12, Y: 12},
+		Vibrancy:             mygo.VibrancySidebar,
+		BackgroundColor:      "light-dark(#f8f8f8, #000000)",
+		Content:              ui.View(m.Root),
+	}
+}
+
+// Root builds the whole window: title bar, sessions, transcript and the side
+// panel.
+func (m *Model) Root(c *ui.Context) {
+	theme.Apply(c)
+	tk := theme.TokensOf(c)
+	page := ui.Column(c).Fill()
+	if !c.Vibrancy() {
+		page.Background(tk.BgLayout)
+	}
+	page.Children(func() {
+		m.titleBar(c, tk)
+		ui.Row(c).Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			m.sidebar(c, tk)
+			m.contentCard(c, tk)
+			m.sidePanel(c, tk)
+		})
+		feedback.ToastHost(c, feedback.ToastHostProps{})
+	})
+	m.showPendingToast(c)
+}
+
+func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
+	bar := c.TitleBar()
+	height := float32(titleBarHeight)
+	if bar.Height > 0 {
+		height = bar.Height
+	}
+	inset := float32(0)
+	if bar.Left > 0 {
+		inset = max(bar.Left+8, trafficLightEnd) - titleBarPadding
+	}
+	ui.Row(c).Height(height).Shrink(0).AlignItems(ui.Center).Gap(8).
+		Padding(0, bar.Right+titleBarPadding, 0, titleBarPadding+inset).DragWindow().Children(func() {
+		sidebarIcon := lucide.PanelLeftClose()
+		if !m.sidebarOpen {
+			sidebarIcon = lucide.PanelLeftOpen()
+		}
+		if action.ActionIcon(c, sidebarIcon, small(locales.TitleBarToggleSidebar())).Clicked() {
+			m.sidebarOpen = !m.sidebarOpen
+		}
+		title := locales.AppName()
+		if s, ok := m.Selected(); ok {
+			title = s.Title
+		}
+		ui.Text(c, title).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+		panelIcon := lucide.PanelRightClose()
+		if !m.panelOpen {
+			panelIcon = lucide.PanelRightOpen()
+		}
+		if action.ActionIcon(c, panelIcon, small(locales.TitleBarTogglePanel())).Clicked() {
+			m.panelOpen = !m.panelOpen
+		}
+	})
+}
+
+// showPendingToast shows a failure the composer recorded outside the build.
+func (m *Model) showPendingToast(c *ui.Context) {
+	if m.sendFailure == "" {
+		return
+	}
+	feedback.ShowToast(c, feedback.ToastProps{
+		Title:       locales.ComposerSendFailed(),
+		Description: m.sendFailure,
+		Type:        feedback.ToastError,
+	})
+	m.sendFailure = ""
+}
+
+func small(title string) action.ActionIconProps {
+	return action.ActionIconProps{Size: theme.Small, Title: title}
+}
