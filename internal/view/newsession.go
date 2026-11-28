@@ -30,7 +30,9 @@ type newSessionForm struct {
 	model string
 	// worktree starts the session in its own git worktree.
 	worktree bool
-	cwd      string
+	// restricted makes a Codex session ask before every change.
+	restricted bool
+	cwd        string
 	// picking is set while the system's folder picker is up, creating while
 	// a session in its own worktree is being made.
 	picking, creating bool
@@ -38,13 +40,22 @@ type newSessionForm struct {
 	problem string
 }
 
-// openNewSession opens the dialog on the folder used last.
+// openNewSession opens the dialog on the folder used last; while a session
+// is being made it only shows the dialog again.
 func (m *Model) openNewSession() {
+	if m.newSession.creating {
+		m.newSession.open = true
+		return
+	}
 	cwd := m.lastCwd
 	if cwd == "" {
 		cwd = m.home
 	}
 	m.newSession = newSessionForm{open: true, cwd: cwd}
+	if h := m.settings.hooks; h != nil {
+		defaults := h.Store.Get()
+		m.newSession.worktree, m.newSession.restricted = defaults.Worktree, defaults.AskEveryChange
+	}
 }
 
 // createSession creates the session the dialog describes and selects it.
@@ -87,7 +98,10 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 		m.newSession.problem = locales.NewSessionFolderInvalid()
 		return app.NewSessionRequest{}, false
 	}
-	return app.NewSessionRequest{Provider: p, Cwd: filepath.Clean(cwd), Model: m.newSession.model, Worktree: m.newSession.worktree}, true
+	return app.NewSessionRequest{
+		Provider: p, Cwd: filepath.Clean(cwd), Model: m.newSession.model, Worktree: m.newSession.worktree,
+		Restricted: m.newSession.restricted && p == agent.Codex,
+	}, true
 }
 
 // sessionCreated selects the new session and closes the dialog, or says in
@@ -100,6 +114,7 @@ func (m *Model) sessionCreated(cwd, id string, err error) {
 	}
 	m.lastCwd = cwd
 	m.newSession = newSessionForm{}
+	m.settingsOpen = false
 	m.Refresh()
 	m.Select(id)
 }
@@ -197,6 +212,9 @@ func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
 			formLabel(c, tk, locales.NewSessionFolder())
 			m.folderRow(c)
 			choice.Checkbox(c, &m.newSession.worktree, locales.NewSessionWorktree(), choice.CheckboxProps{})
+			if len(providers) > 0 && providers[min(max(m.newSession.provider, 0), len(providers)-1)] == agent.Codex {
+				choice.Checkbox(c, &m.newSession.restricted, locales.NewSessionAskEveryChange(), choice.CheckboxProps{})
+			}
 			if m.newSession.creating {
 				ui.Text(c, locales.NewSessionCreating()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 			}

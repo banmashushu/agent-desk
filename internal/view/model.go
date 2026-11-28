@@ -42,6 +42,9 @@ type Model struct {
 	panelOpen    bool
 	// inboxOpen shows every session's waiting actions.
 	inboxOpen bool
+	// settingsOpen shows the settings page in place of the session.
+	settingsOpen bool
+	settings     settingsState
 
 	sessionList ui.ListState
 	transcripts map[string]*ui.ListState

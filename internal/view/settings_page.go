@@ -1,0 +1,167 @@
+package view
+
+import (
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/locales"
+)
+
+const settingsWidth = 720
+
+// settingsPage shows the settings in place of the session.
+func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
+	m.settingsToasts(c)
+	// Escape closes what is on top: a dialog or the inbox closes itself.
+	if c.Shortcut(0, ui.KeyEscape) && !m.settings.confirmingClean && !m.newSession.open && !m.inboxOpen {
+		m.CloseSettings()
+	}
+	edge := tk.Border
+	if tk.Dark {
+		edge = tk.BorderSecondary
+	}
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, 0).
+		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip().
+		Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12, 16, 12, 12).Children(func() {
+				if action.ActionIcon(c, lucide.ArrowLeft(), small(locales.SettingsBack())).Clicked() {
+					m.CloseSettings()
+				}
+				ui.Text(c, locales.SettingsTitle()).FontSize(tk.FontSizeLG).FontWeight(600).TextColor(tk.Text)
+			})
+			ui.Scroll(c).Grow(1).Basis(0).Padding(8, 24, 32, 24).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
+					m.generalSettings(c, tk)
+					m.choiceSettings(c, tk)
+					m.toolSettings(c, tk)
+					m.worktreeSettings(c, tk)
+				})
+			})
+		})
+	m.cleanDialog(c)
+}
+
+func (m *Model) generalSettings(c *ui.Context, tk *theme.Tokens) {
+	settingsSection(c, tk, locales.SettingsGeneral(), func() {
+		settingRow(c, tk, locales.SettingsLanguage(), locales.SettingsLanguageDesc(), func() {
+			before := m.settings.language
+			ui.Box(c).Width(200).Children(func() {
+				field.Select(c, &m.settings.language, field.SelectProps{Options: languageOptions()}).Label(locales.SettingsLanguage())
+			})
+			m.chooseLanguage(before)
+		})
+	})
+}
+
+func languageOptions() []field.SelectOption {
+	options := []field.SelectOption{{Value: "", Label: locales.SettingsLanguageSystem()}}
+	for _, tag := range []string{"en", "zh-Hans"} {
+		options = append(options, field.SelectOption{Value: tag, Label: i18n.Autonym(tag)})
+	}
+	return options
+}
+
+// choiceSettings are the switches, each kept as soon as it flips.
+func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
+	cur := m.settings.hooks.Store.Get()
+	next := cur
+	settingsSection(c, tk, locales.SettingsNewSessions(), func() {
+		switchRow(c, tk, &next.Worktree, locales.SettingsWorktree(), locales.SettingsWorktreeDesc())
+		switchRow(c, tk, &next.AskEveryChange, locales.SettingsAskEveryChange(), locales.SettingsAskEveryChangeDesc())
+	})
+	settingsSection(c, tk, locales.SettingsNotifications(), func() {
+		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		switchRow(c, tk, &next.Notify.Approvals, locales.SettingsNotifyApprovals(), "")
+		switchRow(c, tk, &next.Notify.Finished, locales.SettingsNotifyFinished(), "")
+	})
+	if next != cur {
+		m.saveChoices(next)
+	}
+}
+
+func (m *Model) toolSettings(c *ui.Context, tk *theme.Tokens) {
+	h := m.settings.hooks
+	settingsSection(c, tk, locales.SettingsTools(), func() {
+		ui.Text(c, locales.SettingsToolsDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		m.toolRow(c, tk, "claude", "Claude", &m.settings.tools.Claude, h.InUse.Claude)
+		m.toolRow(c, tk, "codex", "Codex", &m.settings.tools.Codex, h.InUse.Codex)
+		m.toolRow(c, tk, "git", "Git", &m.settings.tools.Git, h.InUse.Git)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if action.Button(c, locales.SettingsToolSave(), action.ButtonProps{}).Clicked() {
+				m.saveTools()
+			}
+			if m.needsRestart() {
+				ui.Text(c, locales.SettingsRestartHint()).Grow(1).FontSize(tk.FontSizeSM).TextColor(tk.WarningText)
+				if action.Button(c, locales.SettingsRestart(), action.ButtonProps{Variant: action.Primary}).Clicked() && h.Relaunch != nil {
+					h.Relaunch()
+				}
+			}
+		})
+	})
+}
+
+func (m *Model) toolRow(c *ui.Context, tk *theme.Tokens, key, name string, path *string, inUse string) {
+	problem := m.settings.toolErr[key]
+	ui.Column(c).Gap(4).Children(func() {
+		formLabel(c, tk, name)
+		placeholder := inUse
+		if placeholder == "" {
+			placeholder = locales.SettingsToolNotFound()
+		}
+		field.Input(c, path, field.InputProps{Placeholder: placeholder, Invalid: problem != ""}).Label(name)
+		switch {
+		case problem != "":
+			ui.Text(c, problem).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+		case inUse != "":
+			ui.Text(c, locales.SettingsToolInUse(inUse)).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		}
+	})
+}
+
+// settingsToasts shows what a save or a cleaning left to say.
+func (m *Model) settingsToasts(c *ui.Context) {
+	if s := m.settings.failure; s != "" {
+		feedback.ShowToast(c, feedback.ToastProps{Title: s, Type: feedback.ToastError})
+		m.settings.failure = ""
+	}
+	if s := m.settings.cleanFailure; s != "" {
+		feedback.ShowToast(c, feedback.ToastProps{Title: s, Description: m.settings.cleaned, Type: feedback.ToastError})
+		m.settings.cleanFailure, m.settings.cleaned = "", ""
+	}
+	if s := m.settings.cleaned; s != "" {
+		feedback.ShowToast(c, feedback.ToastProps{Title: s, Type: feedback.ToastSuccess})
+		m.settings.cleaned = ""
+	}
+}
+
+func settingsSection(c *ui.Context, tk *theme.Tokens, title string, body func()) {
+	ui.Column(c).Gap(12).Padding(16).Radius(tk.BorderRadiusLG).Border(1, tk.BorderSecondary).Children(func() {
+		ui.Text(c, title).FontWeight(600).TextColor(tk.Text)
+		body()
+	})
+}
+
+// settingRow puts a setting's name and description beside its control.
+func settingRow(c *ui.Context, tk *theme.Tokens, label, desc string, control func()) {
+	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, label).TextColor(tk.Text)
+			if desc != "" {
+				ui.Text(c, desc).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			}
+		})
+		control()
+	})
+}
+
+func switchRow(c *ui.Context, tk *theme.Tokens, on *bool, label, desc string) {
+	settingRow(c, tk, label, desc, func() {
+		choice.Switch(c, on, choice.SwitchProps{}).Label(label)
+	})
+}

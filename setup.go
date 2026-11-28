@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
+	"agent-desk/internal/proc"
+	"agent-desk/internal/quota"
+	"agent-desk/internal/store"
+)
+
+// dataDir is ~/.agent-desk, where agent-desk keeps its state.
+func dataDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("no home directory: %w", err)
+	}
+	return filepath.Join(home, ".agent-desk"), nil
+}
+
+// openSettings opens the settings in dir. Unreadable settings are logged and
+// the defaults used, until the user saves new ones.
+func openSettings(dir string, logger *slog.Logger) *config.Store {
+	s, err := config.Open(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		logger.Warn("settings unreadable; using the defaults", "error", err)
+	}
+	return s
+}
+
+// findTool is the program to run for a tool: the path the settings chose,
+// while it is still a program, or else the one on the login shell's PATH.
+func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {
+	if chosen != "" {
+		err := config.CheckProgram(chosen)
+		if err == nil {
+			return chosen, nil
+		}
+		logger.Warn("the chosen program is unusable; looking on PATH", "tool", name, "path", chosen, "error", err)
+	}
+	return proc.LookPath(name, envValue(env, "PATH"))
+}
+
+// findWorktrees is how sessions get their own git worktrees, under
+// ~/.agent-desk/worktrees; nil without git or a home directory.
+func findWorktrees(gitPath string, env []string) *gitx.Worktrees {
+	dir, err := dataDir()
+	if err != nil || gitPath == "" {
+		return nil
+	}
+	return &gitx.Worktrees{Git: gitx.Git{Path: gitPath, Env: env}, Root: filepath.Join(dir, "worktrees")}
+}
+
+// openSessions opens the session store in ~/.agent-desk. When it cannot,
+// sessions live in a temporary directory for this run.
+func openSessions(logger *slog.Logger) (*store.Sessions, error) {
+	if dir, err := dataDir(); err == nil {
+		s, err := store.OpenSessions(dir)
+		if err == nil {
+			return s, nil
+		}
+		logger.Warn("session store unreadable; sessions will not be kept", "error", err)
+	}
+	dir, err := os.MkdirTemp("", "agent-desk-sessions-")
+	if err != nil {
+		return nil, fmt.Errorf("no directory to keep sessions in: %w", err)
+	}
+	return store.OpenSessions(dir)
+}
+
+// openLedger returns the reset-credit ledger, or a nil Ledger interface when
+// it cannot be read: a nil *store.Ledger in the interface would not be nil.
+func openLedger(logger *slog.Logger) quota.Ledger {
+	dir, err := dataDir()
+	if err != nil {
+		logger.Warn("no home directory; reset cards are off", "error", err)
+		return nil
+	}
+	ledger, err := store.OpenLedger(filepath.Join(dir, "reset-credits.json"), time.Now)
+	if err != nil {
+		logger.Warn("reset-credit ledger unreadable; reset cards are off", "error", err)
+		return nil
+	}
+	return ledger
+}
+
+// agentEnv is the environment for the agents' programs: the login shell's
+// PATH, which an app opened from the Finder lacks, and no API credentials.
+func agentEnv(logger *slog.Logger) []string {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/zsh"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shellTimeout)
+	defer cancel()
+	path, err := proc.LoginPath(ctx, shell)
+	if err != nil {
+		logger.Warn("login shell PATH unavailable; using a fallback", "error", err)
+		path = proc.FallbackPath(os.Getenv("PATH"))
+	}
+	return proc.WithPath(proc.CleanEnv(os.Environ()), path)
+}
+
+func envValue(env []string, name string) string {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == name {
+			return v
+		}
+	}
+	return ""
+}

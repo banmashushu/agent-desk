@@ -8,6 +8,7 @@ import (
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
+	"context"
 )
 
 var (
@@ -30,6 +31,8 @@ type NewSessionRequest struct {
 	// Worktree makes the session work in its own git worktree, cut from the
 	// commit Cwd's checkout is on.
 	Worktree bool
+	// Restricted makes the session ask before every change.
+	Restricted bool
 }
 
 // Core runs agent sessions and tracks quota for the interface.
@@ -55,6 +58,12 @@ type Core interface {
 	RefreshChanges(s agent.Snapshot)
 	// NewSession creates an idle session as req says and returns its ID.
 	NewSession(req NewSessionRequest) (string, error)
+	// Worktrees lists the sessions' git worktrees and who works in each.
+	// It runs git: callers on the main thread run it in the background.
+	Worktrees(ctx context.Context) ([]WorktreeInfo, error)
+	// RemoveUnusedWorktrees removes the worktrees no session works in and
+	// nothing would be lost from, and returns how many went.
+	RemoveUnusedWorktrees(ctx context.Context) (int, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// Interrupt stops a session's running turn.

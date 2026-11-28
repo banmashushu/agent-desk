@@ -136,6 +136,7 @@ func (d *Demo) Create(spec session.Spec) (string, error) {
 	id := fmt.Sprintf("demo-new-%d", d.next)
 	d.sessions = append(d.sessions, agent.Snapshot{
 		ID: id, Provider: p, Model: model, ModelChoice: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
+		Restricted: spec.Restricted, Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Title: spec.Title,
 	})
 	d.mu.Unlock()
 	d.changes.Notify()

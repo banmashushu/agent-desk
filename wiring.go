@@ -3,11 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,11 +14,10 @@ import (
 	"agent-desk/internal/changes"
 	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
+	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
-	"agent-desk/internal/proc"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/session"
-	"agent-desk/internal/store"
 )
 
 const (
@@ -116,6 +112,10 @@ type engine struct {
 	sessions  *session.Manager
 	agents    *orchestration
 	desk      *app.Desk
+	settings  *config.Store
+	// tools are the programs found at start, which the settings page shows.
+	tools     config.Tools
+	worktrees *gitx.Worktrees
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -126,31 +126,16 @@ type engine struct {
 }
 
 // newEngine sets up what the window needs without waiting on any agent:
-// the Codex app server starts later, in start.
-func newEngine(logger *slog.Logger) (*engine, error) {
+// the Codex app server starts later, in start. The settings choose the
+// programs it runs.
+func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &engine{logger: logger, env: agentEnv(logger), ctx: ctx, cancel: cancel}
+	e := &engine{logger: logger, env: agentEnv(logger), settings: settings, ctx: ctx, cancel: cancel}
 	opts := quota.Options{Logger: logger}
 	if l := openLedger(logger); l != nil {
 		opts.Ledger = l
 	}
-	drivers := map[agent.Provider]agent.Driver{}
-	if path, err := proc.LookPath("codex", envValue(e.env, "PATH")); err == nil {
-		e.codexPath, e.lazy = path, newLazyCodex()
-		opts.Codex = e.lazy
-		drivers[agent.Codex] = codex.NewDriver(e.lazy.Client)
-	} else {
-		logger.Warn("codex not found; Codex sessions and quota are off", "error", err)
-	}
-	if path, err := proc.LookPath("claude", envValue(e.env, "PATH")); err == nil {
-		drivers[agent.Claude] = &claude.Driver{
-			Path: path, Env: e.env, Logger: logger,
-			// Each session's usage events keep Claude's quota current.
-			OnRateLimits: func(rl claude.RateLimits) { e.quotas.ApplyClaudeUpdate(rl) },
-		}
-	} else {
-		logger.Warn("claude not found; Claude sessions are off", "error", err)
-	}
+	drivers := e.findAgents(settings.Get().Tools, &opts)
 	if cli, ok := quota.FindCodexBar(quota.DefaultCodexBarPath); ok {
 		opts.Claude = quota.CodexBar{Path: cli, Env: e.env}
 	}
@@ -167,13 +152,43 @@ func newEngine(logger *slog.Logger) (*engine, error) {
 		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted,
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas)
-	if worktrees := findWorktrees(e.env, logger); worktrees != nil {
-		e.agents.attach(e.sessions, logger, worktrees)
-		e.desk = e.desk.WithWorktrees(worktrees).WithChanges(changes.New(worktrees.Git, time.Now))
+	if git, err := findTool("git", settings.Get().Tools.Git, e.env, logger); err == nil {
+		e.tools.Git = git
+	} else {
+		logger.Warn("git not found; sessions cannot get their own worktrees", "error", err)
+	}
+	e.worktrees = findWorktrees(e.tools.Git, e.env)
+	if e.worktrees != nil {
+		e.agents.attach(e.sessions, logger, e.worktrees)
+		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(changes.New(e.worktrees.Git, time.Now))
 	} else {
 		e.agents.attach(e.sessions, logger, nil)
 	}
 	return e, nil
+}
+
+// findAgents makes a driver for each agent whose program is found, and
+// records the programs in use.
+func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.Provider]agent.Driver {
+	drivers := map[agent.Provider]agent.Driver{}
+	if path, err := findTool("codex", chosen.Codex, e.env, e.logger); err == nil {
+		e.codexPath, e.tools.Codex, e.lazy = path, path, newLazyCodex()
+		opts.Codex = e.lazy
+		drivers[agent.Codex] = codex.NewDriver(e.lazy.Client)
+	} else {
+		e.logger.Warn("codex not found; Codex sessions and quota are off", "error", err)
+	}
+	if path, err := findTool("claude", chosen.Claude, e.env, e.logger); err == nil {
+		e.tools.Claude = path
+		drivers[agent.Claude] = &claude.Driver{
+			Path: path, Env: e.env, Logger: e.logger,
+			// Each session's usage events keep Claude's quota current.
+			OnRateLimits: func(rl claude.RateLimits) { e.quotas.ApplyClaudeUpdate(rl) },
+		}
+	} else {
+		e.logger.Warn("claude not found; Claude sessions are off", "error", err)
+	}
+	return drivers
 }
 
 // start starts the Codex app server, then keeps the quota fresh. It runs on
@@ -263,78 +278,4 @@ func (e *engine) shutdown() {
 	if srv != nil {
 		srv.Stop()
 	}
-}
-
-// findWorktrees is how sessions get their own git worktrees, under
-// ~/.agent-desk/worktrees; nil without git or a home directory.
-func findWorktrees(env []string, logger *slog.Logger) *gitx.Worktrees {
-	path, err := proc.LookPath("git", envValue(env, "PATH"))
-	if err != nil {
-		logger.Warn("git not found; sessions cannot get their own worktrees", "error", err)
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	return &gitx.Worktrees{Git: gitx.Git{Path: path, Env: env}, Root: filepath.Join(home, ".agent-desk", "worktrees")}
-}
-
-// openSessions opens the session store in ~/.agent-desk. When it cannot,
-// sessions live in a temporary directory for this run.
-func openSessions(logger *slog.Logger) (*store.Sessions, error) {
-	if home, err := os.UserHomeDir(); err == nil {
-		s, err := store.OpenSessions(filepath.Join(home, ".agent-desk"))
-		if err == nil {
-			return s, nil
-		}
-		logger.Warn("session store unreadable; sessions will not be kept", "error", err)
-	}
-	dir, err := os.MkdirTemp("", "agent-desk-sessions-")
-	if err != nil {
-		return nil, fmt.Errorf("no directory to keep sessions in: %w", err)
-	}
-	return store.OpenSessions(dir)
-}
-
-// openLedger returns the reset-credit ledger, or a nil Ledger interface when
-// it cannot be read: a nil *store.Ledger in the interface would not be nil.
-func openLedger(logger *slog.Logger) quota.Ledger {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		logger.Warn("no home directory; reset cards are off", "error", err)
-		return nil
-	}
-	ledger, err := store.OpenLedger(filepath.Join(home, ".agent-desk", "reset-credits.json"), time.Now)
-	if err != nil {
-		logger.Warn("reset-credit ledger unreadable; reset cards are off", "error", err)
-		return nil
-	}
-	return ledger
-}
-
-// agentEnv is the environment for the agents' programs: the login shell's
-// PATH, which an app opened from the Finder lacks, and no API credentials.
-func agentEnv(logger *slog.Logger) []string {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/zsh"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), shellTimeout)
-	defer cancel()
-	path, err := proc.LoginPath(ctx, shell)
-	if err != nil {
-		logger.Warn("login shell PATH unavailable; using a fallback", "error", err)
-		path = proc.FallbackPath(os.Getenv("PATH"))
-	}
-	return proc.WithPath(proc.CleanEnv(os.Environ()), path)
-}
-
-func envValue(env []string, name string) string {
-	for _, kv := range env {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == name {
-			return v
-		}
-	}
-	return ""
 }

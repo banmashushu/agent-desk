@@ -1,0 +1,167 @@
+// Package config keeps the user's settings, in a private file written
+// whole and atomically.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"agent-desk/internal/store"
+)
+
+// Version is the settings file's format.
+const Version = 1
+
+// Settings are what the settings page changes.
+type Settings struct {
+	Version int `json:"version"`
+	// Tools are the programs agent-desk runs; an empty path finds the
+	// program on the login shell's PATH. They apply from the next start.
+	Tools Tools `json:"tools"`
+	// Worktree is the new-session dialog's default: a session in its own
+	// git worktree.
+	Worktree bool `json:"worktree"`
+	// AskEveryChange makes the Codex sessions the user starts ask before
+	// every change; Claude sessions always do.
+	AskEveryChange bool `json:"askEveryChange"`
+	// Notify chooses the system notifications shown while agent-desk is
+	// in the background.
+	Notify Notify `json:"notify"`
+}
+
+// Tools are the absolute paths of the programs agent-desk runs.
+type Tools struct {
+	Claude string `json:"claude"`
+	Codex  string `json:"codex"`
+	Git    string `json:"git"`
+}
+
+// Notify chooses what is worth a notification.
+type Notify struct {
+	// Approvals: an agent waits for the user's yes.
+	Approvals bool `json:"approvals"`
+	// Finished: a session the user started finished its turn.
+	Finished bool `json:"finished"`
+}
+
+// Defaults are the settings before the user changes any.
+func Defaults() Settings {
+	return Settings{Version: Version, Notify: Notify{Approvals: true, Finished: true}}
+}
+
+var (
+	ErrNotAbsolute = errors.New("not an absolute path")
+	ErrNotFound    = errors.New("no such file")
+	ErrNotProgram  = errors.New("not a program")
+)
+
+// ToolError says which tool's path is wrong.
+type ToolError struct {
+	Tool string // "claude", "codex" or "git"
+	Err  error
+}
+
+func (e *ToolError) Error() string { return fmt.Sprintf("config: %s: %v", e.Tool, e.Err) }
+func (e *ToolError) Unwrap() error { return e.Err }
+
+// CheckProgram checks that path is empty, or an executable file named by
+// its absolute path.
+func CheckProgram(path string) error {
+	if path == "" {
+		return nil
+	}
+	if !filepath.IsAbs(path) {
+		return ErrNotAbsolute
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return ErrNotProgram
+	}
+	return nil
+}
+
+// CheckChanged checks the paths that differ from before's: a saved path
+// that stopped working, as after an upgrade moved the program, does not
+// block saving other settings.
+func (t Tools) CheckChanged(before Tools) error {
+	tools := []struct{ name, path, was string }{
+		{"claude", t.Claude, before.Claude}, {"codex", t.Codex, before.Codex}, {"git", t.Git, before.Git},
+	}
+	for _, tool := range tools {
+		if tool.path == tool.was {
+			continue
+		}
+		if err := CheckProgram(tool.path); err != nil {
+			return &ToolError{Tool: tool.name, Err: err}
+		}
+	}
+	return nil
+}
+
+// Store holds the settings and the file they are kept in. It is safe for
+// concurrent use.
+type Store struct {
+	path string
+
+	mu  sync.Mutex
+	cur Settings
+}
+
+// Open reads the settings at path; a missing file gives the defaults. A
+// file it cannot read is an error, with a store holding the defaults, which
+// a save replaces.
+func Open(path string) (*Store, error) {
+	s := &Store{path: path, cur: Defaults()}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, fmt.Errorf("config: read %s: %w", path, err)
+	}
+	read := Defaults()
+	if err := json.Unmarshal(data, &read); err != nil {
+		return s, fmt.Errorf("config: %s is unreadable: %w", path, err)
+	}
+	read.Version = Version
+	s.cur = read
+	return s, nil
+}
+
+// Get returns the settings.
+func (s *Store) Get() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur
+}
+
+// Save checks the paths next changes and keeps it. Bad settings, or a
+// failed write, leave the settings as they were.
+func (s *Store) Save(next Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := next.Tools.CheckChanged(s.cur.Tools); err != nil {
+		return err
+	}
+	next.Version = Version
+	data, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return fmt.Errorf("config: encode: %w", err)
+	}
+	if err := store.WriteFileAtomic(s.path, data); err != nil {
+		return fmt.Errorf("config: save: %w", err)
+	}
+	s.cur = next
+	return nil
+}

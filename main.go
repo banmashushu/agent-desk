@@ -4,36 +4,87 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"log"
 	"log/slog"
 	"os"
 
 	"github.com/egoist/mygo"
 
-	"agent-desk/internal/view"
+	"agent-desk/internal/logx"
+	"agent-desk/internal/store"
 	// The catalogs make the app's languages English and Simplified Chinese.
-	_ "agent-desk/locales"
+	"agent-desk/locales"
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// A second start brings the running agent-desk to the front instead.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	logger, closeLog := newLogger()
+	defer closeLog()
 	slog.SetDefault(logger)
 
-	eng, err := newEngine(logger)
+	dir, err := dataDir()
 	if err != nil {
 		log.Fatal(err)
 	}
-	model := view.NewModel(eng.desk)
-	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(view.WindowOptions(model))
-		// Changes pushed by the engine reach the window through Update, which
-		// runs on the main thread and never blocks the engine's goroutines.
-		model.Follow(win.Update)
-		go eng.start()
-	})
-	mygo.App.OnQuit(eng.shutdown)
+	// Builds named apart, such as a development one, take their own
+	// single-instance lock: this one keeps them off the same state.
+	release, err := store.LockDir(dir)
+	if err != nil {
+		logger.Error("agent-desk cannot use its data folder", "error", err)
+		tellAndQuit(err)
+		return
+	}
+	defer release()
+
+	settings := openSettings(dir, logger)
+	eng, err := newEngine(logger, settings)
+	if err != nil {
+		log.Fatal(err)
+	}
+	newShell(eng, settings).install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()
 		log.Fatal(err)
+	}
+}
+
+// newLogger writes the log, credentials masked, to the app's log folder and
+// to stderr; AGENT_DESK_DEBUG=1 adds the debug lines.
+func newLogger() (*slog.Logger, func()) {
+	level := slog.LevelInfo
+	if os.Getenv("AGENT_DESK_DEBUG") == "1" {
+		level = slog.LevelDebug
+	}
+	var out io.Writer = os.Stderr
+	closeLog := func() {}
+	if dir, err := mygo.App.Path(mygo.PathLogs); err == nil {
+		if f, err := logx.OpenFile(dir, logx.DefaultMaxSize); err == nil {
+			out, closeLog = logx.Tee(f, os.Stderr), func() { f.Close() }
+		}
+	}
+	return slog.New(logx.NewHandler(out, level)), closeLog
+}
+
+// tellAndQuit says why agent-desk cannot run, then quits.
+func tellAndQuit(err error) {
+	title, detail := locales.DataFolderUnusable(), err.Error()
+	if errors.Is(err, store.ErrLocked) {
+		title, detail = locales.AlreadyRunning(), locales.AlreadyRunningDetail()
+	}
+	mygo.App.WhenReady(func() {
+		go func() {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+				Type: mygo.MessageWarning, Message: title, Detail: detail,
+			})
+			mygo.App.Quit()
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Print(err)
 	}
 }

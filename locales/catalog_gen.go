@@ -1229,3 +1229,639 @@ func NewSessionCreating() string { return In(i18n.Locale()).NewSessionCreating()
 func (msgs Messages) NewSessionCreating() string {
 	return Catalog.Format(msgs.locale, "newSessionCreating", nil)
 }
+
+// NotifyApproval says "{session} is waiting for your decision"
+// in the language the app shows.
+func NotifyApproval(session string) string { return In(i18n.Locale()).NotifyApproval(session) }
+
+// NotifyApproval says "{session} is waiting for your decision"
+// in the language of msgs.
+func (msgs Messages) NotifyApproval(session string) string {
+	return Catalog.Format(msgs.locale, "notifyApproval", map[string]any{"session": session})
+}
+
+// NotifyFinished says "{session} finished"
+// in the language the app shows.
+func NotifyFinished(session string) string { return In(i18n.Locale()).NotifyFinished(session) }
+
+// NotifyFinished says "{session} finished"
+// in the language of msgs.
+func (msgs Messages) NotifyFinished(session string) string {
+	return Catalog.Format(msgs.locale, "notifyFinished", map[string]any{"session": session})
+}
+
+// NotifyFailed says "{session} ran into an error"
+// in the language the app shows.
+func NotifyFailed(session string) string { return In(i18n.Locale()).NotifyFailed(session) }
+
+// NotifyFailed says "{session} ran into an error"
+// in the language of msgs.
+func (msgs Messages) NotifyFailed(session string) string {
+	return Catalog.Format(msgs.locale, "notifyFailed", map[string]any{"session": session})
+}
+
+// QuitTitle says "Quit agent-desk?"
+// in the language the app shows.
+func QuitTitle() string { return In(i18n.Locale()).QuitTitle() }
+
+// QuitTitle says "Quit agent-desk?"
+// in the language of msgs.
+func (msgs Messages) QuitTitle() string {
+	return Catalog.Format(msgs.locale, "quitTitle", nil)
+}
+
+// QuitDetail says "Sessions still working: {count}. Quitting stops them; you can continue them when you open agent-desk again."
+// in the language the app shows.
+func QuitDetail(count string) string { return In(i18n.Locale()).QuitDetail(count) }
+
+// QuitDetail says "Sessions still working: {count}. Quitting stops them; you can continue them when you open agent-desk again."
+// in the language of msgs.
+func (msgs Messages) QuitDetail(count string) string {
+	return Catalog.Format(msgs.locale, "quitDetail", map[string]any{"count": count})
+}
+
+// QuitConfirm says "Quit"
+// in the language the app shows.
+func QuitConfirm() string { return In(i18n.Locale()).QuitConfirm() }
+
+// QuitConfirm says "Quit"
+// in the language of msgs.
+func (msgs Messages) QuitConfirm() string {
+	return Catalog.Format(msgs.locale, "quitConfirm", nil)
+}
+
+// QuitCancel says "Cancel"
+// in the language the app shows.
+func QuitCancel() string { return In(i18n.Locale()).QuitCancel() }
+
+// QuitCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) QuitCancel() string {
+	return Catalog.Format(msgs.locale, "quitCancel", nil)
+}
+
+// AlreadyRunning says "agent-desk is already running"
+// in the language the app shows.
+func AlreadyRunning() string { return In(i18n.Locale()).AlreadyRunning() }
+
+// AlreadyRunning says "agent-desk is already running"
+// in the language of msgs.
+func (msgs Messages) AlreadyRunning() string {
+	return Catalog.Format(msgs.locale, "alreadyRunning", nil)
+}
+
+// AlreadyRunningDetail says "Another agent-desk uses the same data folder. Quit it, then open this one again."
+// in the language the app shows.
+func AlreadyRunningDetail() string { return In(i18n.Locale()).AlreadyRunningDetail() }
+
+// AlreadyRunningDetail says "Another agent-desk uses the same data folder. Quit it, then open this one again."
+// in the language of msgs.
+func (msgs Messages) AlreadyRunningDetail() string {
+	return Catalog.Format(msgs.locale, "alreadyRunningDetail", nil)
+}
+
+// MenuSettings says "Settings…"
+// in the language the app shows.
+func MenuSettings() string { return In(i18n.Locale()).MenuSettings() }
+
+// MenuSettings says "Settings…"
+// in the language of msgs.
+func (msgs Messages) MenuSettings() string {
+	return Catalog.Format(msgs.locale, "menuSettings", nil)
+}
+
+// MenuFile says "File"
+// in the language the app shows.
+func MenuFile() string { return In(i18n.Locale()).MenuFile() }
+
+// MenuFile says "File"
+// in the language of msgs.
+func (msgs Messages) MenuFile() string {
+	return Catalog.Format(msgs.locale, "menuFile", nil)
+}
+
+// MenuNewSession says "New Session"
+// in the language the app shows.
+func MenuNewSession() string { return In(i18n.Locale()).MenuNewSession() }
+
+// MenuNewSession says "New Session"
+// in the language of msgs.
+func (msgs Messages) MenuNewSession() string {
+	return Catalog.Format(msgs.locale, "menuNewSession", nil)
+}
+
+// MenuSession says "Session"
+// in the language the app shows.
+func MenuSession() string { return In(i18n.Locale()).MenuSession() }
+
+// MenuSession says "Session"
+// in the language of msgs.
+func (msgs Messages) MenuSession() string {
+	return Catalog.Format(msgs.locale, "menuSession", nil)
+}
+
+// MenuStop says "Stop"
+// in the language the app shows.
+func MenuStop() string { return In(i18n.Locale()).MenuStop() }
+
+// MenuStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) MenuStop() string {
+	return Catalog.Format(msgs.locale, "menuStop", nil)
+}
+
+// MenuNextSession says "Next Session"
+// in the language the app shows.
+func MenuNextSession() string { return In(i18n.Locale()).MenuNextSession() }
+
+// MenuNextSession says "Next Session"
+// in the language of msgs.
+func (msgs Messages) MenuNextSession() string {
+	return Catalog.Format(msgs.locale, "menuNextSession", nil)
+}
+
+// MenuPreviousSession says "Previous Session"
+// in the language the app shows.
+func MenuPreviousSession() string { return In(i18n.Locale()).MenuPreviousSession() }
+
+// MenuPreviousSession says "Previous Session"
+// in the language of msgs.
+func (msgs Messages) MenuPreviousSession() string {
+	return Catalog.Format(msgs.locale, "menuPreviousSession", nil)
+}
+
+// MenuInbox says "Approval Inbox"
+// in the language the app shows.
+func MenuInbox() string { return In(i18n.Locale()).MenuInbox() }
+
+// MenuInbox says "Approval Inbox"
+// in the language of msgs.
+func (msgs Messages) MenuInbox() string {
+	return Catalog.Format(msgs.locale, "menuInbox", nil)
+}
+
+// MenuView says "View"
+// in the language the app shows.
+func MenuView() string { return In(i18n.Locale()).MenuView() }
+
+// MenuView says "View"
+// in the language of msgs.
+func (msgs Messages) MenuView() string {
+	return Catalog.Format(msgs.locale, "menuView", nil)
+}
+
+// MenuToggleSidebar says "Show or Hide Sidebar"
+// in the language the app shows.
+func MenuToggleSidebar() string { return In(i18n.Locale()).MenuToggleSidebar() }
+
+// MenuToggleSidebar says "Show or Hide Sidebar"
+// in the language of msgs.
+func (msgs Messages) MenuToggleSidebar() string {
+	return Catalog.Format(msgs.locale, "menuToggleSidebar", nil)
+}
+
+// MenuTogglePanel says "Show or Hide Side Panel"
+// in the language the app shows.
+func MenuTogglePanel() string { return In(i18n.Locale()).MenuTogglePanel() }
+
+// MenuTogglePanel says "Show or Hide Side Panel"
+// in the language of msgs.
+func (msgs Messages) MenuTogglePanel() string {
+	return Catalog.Format(msgs.locale, "menuTogglePanel", nil)
+}
+
+// SettingsTitle says "Settings"
+// in the language the app shows.
+func SettingsTitle() string { return In(i18n.Locale()).SettingsTitle() }
+
+// SettingsTitle says "Settings"
+// in the language of msgs.
+func (msgs Messages) SettingsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTitle", nil)
+}
+
+// SettingsBack says "Back"
+// in the language the app shows.
+func SettingsBack() string { return In(i18n.Locale()).SettingsBack() }
+
+// SettingsBack says "Back"
+// in the language of msgs.
+func (msgs Messages) SettingsBack() string {
+	return Catalog.Format(msgs.locale, "settingsBack", nil)
+}
+
+// SettingsGeneral says "General"
+// in the language the app shows.
+func SettingsGeneral() string { return In(i18n.Locale()).SettingsGeneral() }
+
+// SettingsGeneral says "General"
+// in the language of msgs.
+func (msgs Messages) SettingsGeneral() string {
+	return Catalog.Format(msgs.locale, "settingsGeneral", nil)
+}
+
+// SettingsLanguage says "Language"
+// in the language the app shows.
+func SettingsLanguage() string { return In(i18n.Locale()).SettingsLanguage() }
+
+// SettingsLanguage says "Language"
+// in the language of msgs.
+func (msgs Messages) SettingsLanguage() string {
+	return Catalog.Format(msgs.locale, "settingsLanguage", nil)
+}
+
+// SettingsLanguageDesc says "The language agent-desk shows."
+// in the language the app shows.
+func SettingsLanguageDesc() string { return In(i18n.Locale()).SettingsLanguageDesc() }
+
+// SettingsLanguageDesc says "The language agent-desk shows."
+// in the language of msgs.
+func (msgs Messages) SettingsLanguageDesc() string {
+	return Catalog.Format(msgs.locale, "settingsLanguageDesc", nil)
+}
+
+// SettingsLanguageSystem says "Follow the system"
+// in the language the app shows.
+func SettingsLanguageSystem() string { return In(i18n.Locale()).SettingsLanguageSystem() }
+
+// SettingsLanguageSystem says "Follow the system"
+// in the language of msgs.
+func (msgs Messages) SettingsLanguageSystem() string {
+	return Catalog.Format(msgs.locale, "settingsLanguageSystem", nil)
+}
+
+// SettingsNewSessions says "New sessions"
+// in the language the app shows.
+func SettingsNewSessions() string { return In(i18n.Locale()).SettingsNewSessions() }
+
+// SettingsNewSessions says "New sessions"
+// in the language of msgs.
+func (msgs Messages) SettingsNewSessions() string {
+	return Catalog.Format(msgs.locale, "settingsNewSessions", nil)
+}
+
+// SettingsWorktree says "Work in their own git worktree"
+// in the language the app shows.
+func SettingsWorktree() string { return In(i18n.Locale()).SettingsWorktree() }
+
+// SettingsWorktree says "Work in their own git worktree"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktree() string {
+	return Catalog.Format(msgs.locale, "settingsWorktree", nil)
+}
+
+// SettingsWorktreeDesc says "The new-session dialog starts with this checked. The folder must be in a git repository with a commit."
+// in the language the app shows.
+func SettingsWorktreeDesc() string { return In(i18n.Locale()).SettingsWorktreeDesc() }
+
+// SettingsWorktreeDesc says "The new-session dialog starts with this checked. The folder must be in a git repository with a commit."
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeDesc", nil)
+}
+
+// SettingsAskEveryChange says "Codex asks before every change"
+// in the language the app shows.
+func SettingsAskEveryChange() string { return In(i18n.Locale()).SettingsAskEveryChange() }
+
+// SettingsAskEveryChange says "Codex asks before every change"
+// in the language of msgs.
+func (msgs Messages) SettingsAskEveryChange() string {
+	return Catalog.Format(msgs.locale, "settingsAskEveryChange", nil)
+}
+
+// SettingsAskEveryChangeDesc says "Otherwise Codex edits files in the session's folder freely and asks before anything else. Claude always asks."
+// in the language the app shows.
+func SettingsAskEveryChangeDesc() string { return In(i18n.Locale()).SettingsAskEveryChangeDesc() }
+
+// SettingsAskEveryChangeDesc says "Otherwise Codex edits files in the session's folder freely and asks before anything else. Claude always asks."
+// in the language of msgs.
+func (msgs Messages) SettingsAskEveryChangeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsAskEveryChangeDesc", nil)
+}
+
+// SettingsNotifications says "Notifications"
+// in the language the app shows.
+func SettingsNotifications() string { return In(i18n.Locale()).SettingsNotifications() }
+
+// SettingsNotifications says "Notifications"
+// in the language of msgs.
+func (msgs Messages) SettingsNotifications() string {
+	return Catalog.Format(msgs.locale, "settingsNotifications", nil)
+}
+
+// SettingsNotifyApprovals says "When an agent waits for your decision"
+// in the language the app shows.
+func SettingsNotifyApprovals() string { return In(i18n.Locale()).SettingsNotifyApprovals() }
+
+// SettingsNotifyApprovals says "When an agent waits for your decision"
+// in the language of msgs.
+func (msgs Messages) SettingsNotifyApprovals() string {
+	return Catalog.Format(msgs.locale, "settingsNotifyApprovals", nil)
+}
+
+// SettingsNotifyFinished says "When a session finishes"
+// in the language the app shows.
+func SettingsNotifyFinished() string { return In(i18n.Locale()).SettingsNotifyFinished() }
+
+// SettingsNotifyFinished says "When a session finishes"
+// in the language of msgs.
+func (msgs Messages) SettingsNotifyFinished() string {
+	return Catalog.Format(msgs.locale, "settingsNotifyFinished", nil)
+}
+
+// SettingsNotifyDesc says "Only while agent-desk is in the background."
+// in the language the app shows.
+func SettingsNotifyDesc() string { return In(i18n.Locale()).SettingsNotifyDesc() }
+
+// SettingsNotifyDesc says "Only while agent-desk is in the background."
+// in the language of msgs.
+func (msgs Messages) SettingsNotifyDesc() string {
+	return Catalog.Format(msgs.locale, "settingsNotifyDesc", nil)
+}
+
+// SettingsTools says "Programs"
+// in the language the app shows.
+func SettingsTools() string { return In(i18n.Locale()).SettingsTools() }
+
+// SettingsTools says "Programs"
+// in the language of msgs.
+func (msgs Messages) SettingsTools() string {
+	return Catalog.Format(msgs.locale, "settingsTools", nil)
+}
+
+// SettingsToolsDesc says "Leave a path empty to find the program on your login shell's PATH. Changes apply after agent-desk restarts."
+// in the language the app shows.
+func SettingsToolsDesc() string { return In(i18n.Locale()).SettingsToolsDesc() }
+
+// SettingsToolsDesc says "Leave a path empty to find the program on your login shell's PATH. Changes apply after agent-desk restarts."
+// in the language of msgs.
+func (msgs Messages) SettingsToolsDesc() string {
+	return Catalog.Format(msgs.locale, "settingsToolsDesc", nil)
+}
+
+// SettingsToolInUse says "In use: {path}"
+// in the language the app shows.
+func SettingsToolInUse(path string) string { return In(i18n.Locale()).SettingsToolInUse(path) }
+
+// SettingsToolInUse says "In use: {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsToolInUse(path string) string {
+	return Catalog.Format(msgs.locale, "settingsToolInUse", map[string]any{"path": path})
+}
+
+// SettingsToolNotFound says "Not found"
+// in the language the app shows.
+func SettingsToolNotFound() string { return In(i18n.Locale()).SettingsToolNotFound() }
+
+// SettingsToolNotFound says "Not found"
+// in the language of msgs.
+func (msgs Messages) SettingsToolNotFound() string {
+	return Catalog.Format(msgs.locale, "settingsToolNotFound", nil)
+}
+
+// SettingsToolNotAbsolute says "Use an absolute path."
+// in the language the app shows.
+func SettingsToolNotAbsolute() string { return In(i18n.Locale()).SettingsToolNotAbsolute() }
+
+// SettingsToolNotAbsolute says "Use an absolute path."
+// in the language of msgs.
+func (msgs Messages) SettingsToolNotAbsolute() string {
+	return Catalog.Format(msgs.locale, "settingsToolNotAbsolute", nil)
+}
+
+// SettingsToolMissing says "No file at this path."
+// in the language the app shows.
+func SettingsToolMissing() string { return In(i18n.Locale()).SettingsToolMissing() }
+
+// SettingsToolMissing says "No file at this path."
+// in the language of msgs.
+func (msgs Messages) SettingsToolMissing() string {
+	return Catalog.Format(msgs.locale, "settingsToolMissing", nil)
+}
+
+// SettingsToolNotProgram says "This is not a program."
+// in the language the app shows.
+func SettingsToolNotProgram() string { return In(i18n.Locale()).SettingsToolNotProgram() }
+
+// SettingsToolNotProgram says "This is not a program."
+// in the language of msgs.
+func (msgs Messages) SettingsToolNotProgram() string {
+	return Catalog.Format(msgs.locale, "settingsToolNotProgram", nil)
+}
+
+// SettingsToolSave says "Save"
+// in the language the app shows.
+func SettingsToolSave() string { return In(i18n.Locale()).SettingsToolSave() }
+
+// SettingsToolSave says "Save"
+// in the language of msgs.
+func (msgs Messages) SettingsToolSave() string {
+	return Catalog.Format(msgs.locale, "settingsToolSave", nil)
+}
+
+// SettingsRestart says "Restart now"
+// in the language the app shows.
+func SettingsRestart() string { return In(i18n.Locale()).SettingsRestart() }
+
+// SettingsRestart says "Restart now"
+// in the language of msgs.
+func (msgs Messages) SettingsRestart() string {
+	return Catalog.Format(msgs.locale, "settingsRestart", nil)
+}
+
+// SettingsRestartHint says "Restart agent-desk to use the programs you chose."
+// in the language the app shows.
+func SettingsRestartHint() string { return In(i18n.Locale()).SettingsRestartHint() }
+
+// SettingsRestartHint says "Restart agent-desk to use the programs you chose."
+// in the language of msgs.
+func (msgs Messages) SettingsRestartHint() string {
+	return Catalog.Format(msgs.locale, "settingsRestartHint", nil)
+}
+
+// SettingsSaveFailed says "Settings were not saved"
+// in the language the app shows.
+func SettingsSaveFailed() string { return In(i18n.Locale()).SettingsSaveFailed() }
+
+// SettingsSaveFailed says "Settings were not saved"
+// in the language of msgs.
+func (msgs Messages) SettingsSaveFailed() string {
+	return Catalog.Format(msgs.locale, "settingsSaveFailed", nil)
+}
+
+// SettingsWorktrees says "Worktrees"
+// in the language the app shows.
+func SettingsWorktrees() string { return In(i18n.Locale()).SettingsWorktrees() }
+
+// SettingsWorktrees says "Worktrees"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktrees() string {
+	return Catalog.Format(msgs.locale, "settingsWorktrees", nil)
+}
+
+// SettingsWorktreesDesc says "Sessions' own git worktrees, under ~/.agent-desk/worktrees. Removing one deletes its folder, files git ignores (such …"
+// in the language the app shows.
+func SettingsWorktreesDesc() string { return In(i18n.Locale()).SettingsWorktreesDesc() }
+
+// SettingsWorktreesDesc says "Sessions' own git worktrees, under ~/.agent-desk/worktrees. Removing one deletes its folder, files git ignores (such …"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesDesc() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesDesc", nil)
+}
+
+// SettingsWorktreesEmpty says "No worktrees."
+// in the language the app shows.
+func SettingsWorktreesEmpty() string { return In(i18n.Locale()).SettingsWorktreesEmpty() }
+
+// SettingsWorktreesEmpty says "No worktrees."
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesEmpty() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesEmpty", nil)
+}
+
+// SettingsWorktreesLoading says "Reading…"
+// in the language the app shows.
+func SettingsWorktreesLoading() string { return In(i18n.Locale()).SettingsWorktreesLoading() }
+
+// SettingsWorktreesLoading says "Reading…"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesLoading() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesLoading", nil)
+}
+
+// SettingsWorktreeInUse says "Used by “{title}”"
+// in the language the app shows.
+func SettingsWorktreeInUse(title string) string {
+	return In(i18n.Locale()).SettingsWorktreeInUse(title)
+}
+
+// SettingsWorktreeInUse says "Used by “{title}”"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeInUse(title string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeInUse", map[string]any{"title": title})
+}
+
+// SettingsWorktreeDirty says "Has uncommitted changes"
+// in the language the app shows.
+func SettingsWorktreeDirty() string { return In(i18n.Locale()).SettingsWorktreeDirty() }
+
+// SettingsWorktreeDirty says "Has uncommitted changes"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeDirty() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeDirty", nil)
+}
+
+// SettingsWorktreeUnused says "No session uses it"
+// in the language the app shows.
+func SettingsWorktreeUnused() string { return In(i18n.Locale()).SettingsWorktreeUnused() }
+
+// SettingsWorktreeUnused says "No session uses it"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeUnused() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeUnused", nil)
+}
+
+// SettingsWorktreesClean says "Remove unused ({count})"
+// in the language the app shows.
+func SettingsWorktreesClean(count string) string {
+	return In(i18n.Locale()).SettingsWorktreesClean(count)
+}
+
+// SettingsWorktreesClean says "Remove unused ({count})"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesClean(count string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesClean", map[string]any{"count": count})
+}
+
+// SettingsWorktreesCleaned says "Removed {count} worktrees."
+// in the language the app shows.
+func SettingsWorktreesCleaned(count string) string {
+	return In(i18n.Locale()).SettingsWorktreesCleaned(count)
+}
+
+// SettingsWorktreesCleaned says "Removed {count} worktrees."
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesCleaned(count string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesCleaned", map[string]any{"count": count})
+}
+
+// SettingsWorktreesCleanFailed says "Some worktrees could not be removed"
+// in the language the app shows.
+func SettingsWorktreesCleanFailed() string { return In(i18n.Locale()).SettingsWorktreesCleanFailed() }
+
+// SettingsWorktreesCleanFailed says "Some worktrees could not be removed"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesCleanFailed() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesCleanFailed", nil)
+}
+
+// SettingsWorktreesReadFailed says "The worktrees could not be read"
+// in the language the app shows.
+func SettingsWorktreesReadFailed() string { return In(i18n.Locale()).SettingsWorktreesReadFailed() }
+
+// SettingsWorktreesReadFailed says "The worktrees could not be read"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesReadFailed() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesReadFailed", nil)
+}
+
+// SettingsWorktreesRefresh says "Refresh"
+// in the language the app shows.
+func SettingsWorktreesRefresh() string { return In(i18n.Locale()).SettingsWorktreesRefresh() }
+
+// SettingsWorktreesRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesRefresh() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesRefresh", nil)
+}
+
+// NewSessionAskEveryChange says "Ask before every change"
+// in the language the app shows.
+func NewSessionAskEveryChange() string { return In(i18n.Locale()).NewSessionAskEveryChange() }
+
+// NewSessionAskEveryChange says "Ask before every change"
+// in the language of msgs.
+func (msgs Messages) NewSessionAskEveryChange() string {
+	return Catalog.Format(msgs.locale, "newSessionAskEveryChange", nil)
+}
+
+// SettingsWorktreesConfirm says "Remove"
+// in the language the app shows.
+func SettingsWorktreesConfirm() string { return In(i18n.Locale()).SettingsWorktreesConfirm() }
+
+// SettingsWorktreesConfirm says "Remove"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesConfirm() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesConfirm", nil)
+}
+
+// RestartTitle says "Restart agent-desk?"
+// in the language the app shows.
+func RestartTitle() string { return In(i18n.Locale()).RestartTitle() }
+
+// RestartTitle says "Restart agent-desk?"
+// in the language of msgs.
+func (msgs Messages) RestartTitle() string {
+	return Catalog.Format(msgs.locale, "restartTitle", nil)
+}
+
+// DataFolderUnusable says "agent-desk cannot use its data folder"
+// in the language the app shows.
+func DataFolderUnusable() string { return In(i18n.Locale()).DataFolderUnusable() }
+
+// DataFolderUnusable says "agent-desk cannot use its data folder"
+// in the language of msgs.
+func (msgs Messages) DataFolderUnusable() string {
+	return Catalog.Format(msgs.locale, "dataFolderUnusable", nil)
+}
+
+// SettingsWorktreeDetached says "Has commits on no branch"
+// in the language the app shows.
+func SettingsWorktreeDetached() string { return In(i18n.Locale()).SettingsWorktreeDetached() }
+
+// SettingsWorktreeDetached says "Has commits on no branch"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeDetached() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeDetached", nil)
+}

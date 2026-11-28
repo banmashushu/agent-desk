@@ -1,0 +1,116 @@
+package view
+
+import (
+	"github.com/egoist/mygo"
+
+	"agent-desk/locales"
+)
+
+// The window's commands, which the menu bar and its shortcuts run. Each
+// runs on the main thread.
+
+// NewSession opens the new-session dialog.
+func (m *Model) NewSession() { m.openNewSession() }
+
+// StopSelected stops the selected session's running turn, while it shows.
+func (m *Model) StopSelected() {
+	s, ok := m.Selected()
+	if !ok || !s.Status.Busy() || m.settingsOpen {
+		return
+	}
+	if err := m.core.Interrupt(s.ID); err != nil {
+		m.sendFailure = err.Error()
+	}
+}
+
+// SelectAdjacent selects the session delta rows away in the sidebar, the
+// first or last one when none is selected.
+func (m *Model) SelectAdjacent(delta int) {
+	rows := treeRows(m.sessions)
+	if len(rows) == 0 {
+		return
+	}
+	at := -1
+	for i, r := range rows {
+		if r.ID == m.selected {
+			at = i
+		}
+	}
+	next := at + delta
+	if at < 0 && delta < 0 {
+		next = len(rows) - 1
+	}
+	m.settingsOpen = false
+	m.Select(rows[min(max(next, 0), len(rows)-1)].ID)
+}
+
+// OpenSession selects a session and shows it, as a notification's click
+// does.
+func (m *Model) OpenSession(id string) {
+	m.Refresh()
+	m.settingsOpen, m.inboxOpen = false, false
+	m.Select(id)
+}
+
+// ToggleInbox shows or hides the actions waiting in every session.
+func (m *Model) ToggleInbox() { m.inboxOpen = !m.inboxOpen }
+
+// ToggleSidebar shows or hides the sessions.
+func (m *Model) ToggleSidebar() { m.sidebarOpen = !m.sidebarOpen }
+
+// TogglePanel shows or hides the quota and changes.
+func (m *Model) TogglePanel() { m.panelOpen = !m.panelOpen }
+
+// MenuHooks connect the menu bar to the window.
+type MenuHooks struct {
+	// Do runs fn on the main thread with the window showing, then draws a
+	// frame.
+	Do func(fn func())
+	// Dev adds the inspector, for development builds.
+	Dev bool
+}
+
+// Menu is the menu bar, in the language shown now.
+func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
+	run := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) { h.Do(fn) }
+	}
+	view := []*mygo.MenuItem{
+		{Label: locales.MenuToggleSidebar(), Accelerator: "CmdOrCtrl+B", Click: run(m.ToggleSidebar)},
+		{Label: locales.MenuTogglePanel(), Accelerator: "Alt+CmdOrCtrl+B", Click: run(m.TogglePanel)},
+		mygo.Separator(),
+		{Role: mygo.RoleToggleFullScreen},
+	}
+	if h.Dev {
+		view = append(view, &mygo.MenuItem{Role: mygo.RoleToggleDevTools})
+	}
+	return []*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout},
+			mygo.Separator(),
+			{Label: locales.MenuSettings(), Accelerator: "CmdOrCtrl+,", Click: run(m.OpenSettings)},
+			mygo.Separator(),
+			{Role: mygo.RoleServices},
+			mygo.Separator(),
+			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
+		{Label: locales.MenuFile(), Submenu: []*mygo.MenuItem{
+			{Label: locales.MenuNewSession(), Accelerator: "CmdOrCtrl+N", Click: run(m.NewSession)},
+			mygo.Separator(),
+			{Role: mygo.RoleClose},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Label: locales.MenuSession(), Submenu: []*mygo.MenuItem{
+			{Label: locales.MenuStop(), Accelerator: "CmdOrCtrl+.", Click: run(m.StopSelected)},
+			mygo.Separator(),
+			{Label: locales.MenuPreviousSession(), Accelerator: "Alt+CmdOrCtrl+Up", Click: run(func() { m.SelectAdjacent(-1) })},
+			{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
+			mygo.Separator(),
+			{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
+		}},
+		{Label: locales.MenuView(), Submenu: view},
+		{Role: mygo.RoleWindowMenu},
+	}
+}

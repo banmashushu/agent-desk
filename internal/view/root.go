@@ -51,6 +51,10 @@ func (m *Model) Root(c *ui.Context) {
 		m.titleBar(c, tk)
 		ui.Row(c).Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			m.sidebar(c, tk)
+			if m.settingsOpen && m.settings.hooks != nil {
+				m.settingsPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.sidePanel(c, tk)
 		})
@@ -84,8 +88,18 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 		if s, ok := m.Selected(); ok {
 			title = sessionTitle(s)
 		}
+		if m.settingsOpen {
+			title = locales.SettingsTitle()
+		}
 		ui.Text(c, title).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
 		m.inboxButton(c)
+		if m.settings.hooks != nil && action.ActionIcon(c, lucide.Settings(), small(locales.SettingsTitle())).Clicked() {
+			if m.settingsOpen {
+				m.CloseSettings()
+			} else {
+				m.OpenSettings()
+			}
+		}
 		panelIcon := lucide.PanelRightClose()
 		if !m.panelOpen {
 			panelIcon = lucide.PanelRightOpen()

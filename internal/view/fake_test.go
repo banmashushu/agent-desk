@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -30,6 +31,34 @@ type fakeCore struct {
 	changes          map[string]changes.Result
 	refreshedChanges []string
 	ctl              controls
+	// requests are the new sessions asked for; worktrees what Worktrees
+	// lists, cleaned how often unused ones were removed.
+	requests  []app.NewSessionRequest
+	worktrees []app.WorktreeInfo
+	cleaned   int
+	wtErr     error
+}
+
+func (f *fakeCore) Worktrees(context.Context) ([]app.WorktreeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]app.WorktreeInfo(nil), f.worktrees...), f.wtErr
+}
+
+func (f *fakeCore) RemoveUnusedWorktrees(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	kept := f.worktrees[:0:0]
+	for _, w := range f.worktrees {
+		if w.Unused() {
+			n++
+			continue
+		}
+		kept = append(kept, w)
+	}
+	f.worktrees, f.cleaned = kept, f.cleaned+1
+	return n, f.wtErr
 }
 
 func (f *fakeCore) Quotas() []quota.Snapshot {
@@ -213,6 +242,7 @@ func (f *fakeCore) Providers() []agent.Provider {
 func (f *fakeCore) NewSession(req app.NewSessionRequest) (string, error) {
 	p, cwd, model := req.Provider, req.Cwd, req.Model
 	f.mu.Lock()
+	f.requests = append(f.requests, req)
 	if f.ctl.failWith != nil {
 		err := f.ctl.failWith
 		f.mu.Unlock()

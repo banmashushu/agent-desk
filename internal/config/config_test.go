@@ -1,0 +1,158 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func program(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAMissingFileGivesTheDefaults(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Get()
+	if got != Defaults() || !got.Notify.Approvals || !got.Notify.Finished || got.Version != Version {
+		t.Fatalf("defaults = %+v", got)
+	}
+}
+
+func TestSavedSettingsAreReadBackPrivately(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "conf", "settings.json")
+	s, _ := Open(path)
+	next := s.Get()
+	next.Tools.Claude = program(t, dir, "claude")
+	next.Worktree, next.AskEveryChange = true, true
+	next.Notify.Finished = false
+	if err := s.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	if s.Get() != next {
+		t.Fatalf("Get after Save = %+v", s.Get())
+	}
+	again, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Get() != next {
+		t.Fatalf("read back = %+v, want %+v", again.Get(), next)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o", info.Mode().Perm())
+	}
+}
+
+func TestFieldsMissingFromTheFileKeepTheirDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"version":1,"worktree":true}`), 0o600)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get(); !got.Worktree || !got.Notify.Approvals || !got.Notify.Finished {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAnUnreadableFileIsAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{not json`), 0o600)
+	s, err := Open(path)
+	if err == nil {
+		t.Fatal("corrupt settings opened")
+	}
+	if s == nil || s.Get() != Defaults() {
+		t.Fatal("a corrupt file still gives a store with the defaults")
+	}
+}
+
+func TestBadToolPathsAreNotSaved(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := Open(filepath.Join(dir, "settings.json"))
+	plain := filepath.Join(dir, "plain")
+	os.WriteFile(plain, nil, 0o644)
+	cases := []struct {
+		tools Tools
+		field string
+		want  error
+	}{
+		{Tools{Claude: "claude"}, "claude", ErrNotAbsolute},
+		{Tools{Codex: filepath.Join(dir, "missing")}, "codex", ErrNotFound},
+		{Tools{Git: dir}, "git", ErrNotProgram},
+		{Tools{Git: plain}, "git", ErrNotProgram},
+	}
+	for _, tc := range cases {
+		next := s.Get()
+		next.Tools = tc.tools
+		err := s.Save(next)
+		var bad *ToolError
+		if !errors.As(err, &bad) || bad.Tool != tc.field || !errors.Is(err, tc.want) {
+			t.Errorf("Save(%+v) = %v", tc.tools, err)
+		}
+		if s.Get() != Defaults() {
+			t.Fatalf("a bad path was kept: %+v", s.Get())
+		}
+	}
+}
+
+func TestCheckProgramTrimsNothingAndAcceptsEmpty(t *testing.T) {
+	if err := CheckProgram(""); err != nil {
+		t.Fatalf("empty = %v", err)
+	}
+	if err := CheckProgram(program(t, t.TempDir(), "git")); err != nil {
+		t.Fatalf("a program = %v", err)
+	}
+	if err := CheckProgram(" /bin/sh"); !errors.Is(err, ErrNotAbsolute) {
+		t.Fatalf("leading space = %v", err)
+	}
+}
+
+func TestSaveFailsWhenTheFolderCannotBeMade(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	os.WriteFile(file, nil, 0o600)
+	s, _ := Open(filepath.Join(file, "settings.json"))
+	next := s.Get()
+	next.Worktree = true
+	if err := s.Save(next); err == nil {
+		t.Fatal("saved under a file")
+	}
+	if s.Get().Worktree {
+		t.Fatal("a failed save changed the settings")
+	}
+}
+
+func TestAPathThatStoppedWorkingDoesNotBlockOtherSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	s, _ := Open(path)
+	prog := program(t, dir, "codex")
+	next := s.Get()
+	next.Tools.Codex = prog
+	if err := s.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(prog) // an upgrade moved it
+	reopened, _ := Open(path)
+	next = reopened.Get()
+	next.Worktree = true
+	if err := reopened.Save(next); err != nil {
+		t.Fatalf("a switch could not be saved: %v", err)
+	}
+	next.Tools.Codex = filepath.Join(dir, "elsewhere")
+	if err := reopened.Save(next); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a new bad path = %v", err)
+	}
+}

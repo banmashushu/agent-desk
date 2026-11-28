@@ -109,3 +109,25 @@ func writePNG(t *testing.T, path string, tt *ui.Tester) {
 		t.Fatal(err)
 	}
 }
+
+// TestSnapshotSettings renders the settings page, light and dark.
+func TestSnapshotSettings(t *testing.T) {
+	dir := os.Getenv("SNAPSHOT_DIR")
+	if dir == "" {
+		t.Skip("SNAPSHOT_DIR not set")
+	}
+	for _, dark := range []bool{false, true} {
+		r := newSettingsRig(t)
+		r.core.worktrees = []app.WorktreeInfo{wtInfo("/wt/agent-desk-1a2b3c4d", false, "Claude task"), wtInfo("/wt/agent-desk-5e6f7a8b", true, ""), wtInfo("/wt/agent-desk-9c0d1e2f", false, "")}
+		tt := ui.NewTester(r.m.Root, 1280, 820)
+		tt.SetDark(dark)
+		r.m.OpenSettings()
+		tt.Frame()
+		tt.Advance(time.Second)
+		name := "settings-light.png"
+		if dark {
+			name = "settings-dark.png"
+		}
+		writePNG(t, filepath.Join(dir, name), tt)
+	}
+}

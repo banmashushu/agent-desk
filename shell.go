@@ -1,0 +1,151 @@
+package main
+
+import (
+	"errors"
+	"log/slog"
+	"strconv"
+
+	"github.com/egoist/mygo"
+
+	"agent-desk/internal/config"
+	"agent-desk/internal/view"
+	"agent-desk/locales"
+)
+
+// shell is agent-desk's place in the system: its window, menu bar, Dock
+// badge, notifications and quitting. Its fields are used on the main
+// thread only.
+type shell struct {
+	eng      *engine
+	model    *view.Model
+	alerter  *alerter
+	guard    *quitGuard
+	win      *mygo.Window
+	unfollow func()
+}
+
+func newShell(eng *engine, settings *config.Store) *shell {
+	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
+	s.guard = &quitGuard{
+		busy:     func() int { return busySessions(eng.desk.Sessions()) },
+		ask:      askToQuit,
+		quit:     mygo.App.Quit,
+		relaunch: func() { mygo.App.Relaunch() },
+	}
+	s.model.UseSettings(view.Settings{
+		Store:    settings,
+		InUse:    eng.tools,
+		Relaunch: s.guard.restart,
+		Locale:   mygo.App.ChosenLocale,
+		SetLocale: func(tag string) {
+			mygo.App.SetLocale(tag)
+			mygo.App.SetMenu(s.menu())
+		},
+	})
+	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
+	s.alerter.active = mygo.App.IsActive
+	s.alerter.badge = mygo.App.SetBadgeCount
+	s.alerter.show = showNotice
+	return s
+}
+
+// install sets the shell up before the app runs.
+func (s *shell) install() {
+	mygo.App.SetMenu(s.menu())
+	mygo.App.WhenReady(func() {
+		s.openWindow()
+		go s.eng.start()
+		go s.alerter.run(s.eng.ctx)
+		s.eng.desk.Subscribe(s.alerter.poke)
+	})
+	// The agents keep working with the window closed; the Dock icon opens
+	// it again.
+	mygo.App.OnWindowAllClosed(func() {})
+	mygo.App.OnActivate(func(visible bool) {
+		if !visible {
+			s.openWindow()
+		}
+	})
+	// A click on a notice can launch agent-desk: the window waits for the
+	// app to be ready.
+	mygo.App.OnSecondInstance(func([]string, string) { mygo.App.WhenReady(func() { s.do(func() {}) }) })
+	mygo.App.OnNotificationClick(func(id string) {
+		mygo.App.WhenReady(func() { s.do(func() { s.model.OpenSession(noticeSession(id)) }) })
+	})
+	// What the user sees in the window does not wait in Notification Center.
+	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { s.guard.before(e, e.SessionEnding) })
+	mygo.App.OnQuitCanceled(s.guard.canceled)
+	mygo.App.OnQuit(s.eng.shutdown)
+}
+
+func (s *shell) menu() *mygo.Menu {
+	return mygo.NewMenu(s.model.Menu(view.MenuHooks{Do: s.do, Dev: mygo.IsDev()}))
+}
+
+// do runs fn with the window open and in front, then draws it.
+func (s *shell) do(fn func()) {
+	s.openWindow()
+	s.win.Update(fn)
+	mygo.App.Focus()
+}
+
+// openWindow opens the main window, or brings it to the front.
+func (s *shell) openWindow() {
+	if s.win != nil {
+		s.win.Restore()
+		s.win.Focus()
+		return
+	}
+	win := mygo.NewWindow(view.WindowOptions(s.model))
+	s.win = win
+	// Changes pushed by the engine reach the window through Update, which
+	// runs on the main thread and never blocks the engine's goroutines.
+	s.unfollow = s.model.Follow(win.Update)
+	// What changed while no window followed shows at once.
+	s.model.Refresh()
+	win.OnClosed(func() {
+		if s.win == win {
+			s.unfollow()
+			s.win = nil
+		}
+	})
+}
+
+// showNotice shows a notification without waiting for the system, which
+// asks the user the first time.
+func showNotice(n notice) {
+	if !mygo.NotificationsSupported() {
+		return
+	}
+	go func() {
+		err := mygo.NewNotification(mygo.NotificationOptions{
+			ID: n.ID, Title: n.Title, Body: n.Body, Group: noticeSession(n.ID),
+		}).Show()
+		if err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
+			slog.Warn("a notification was not shown", "error", err)
+		}
+	}()
+}
+
+// askToQuit asks whether to quit, or restart, with sessions at work, and
+// waits.
+func askToQuit(busy int, restart bool) bool {
+	title, confirm := locales.QuitTitle(), locales.QuitConfirm()
+	if restart {
+		title, confirm = locales.RestartTitle(), locales.SettingsRestart()
+	}
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type:          mygo.MessageWarning,
+		Message:       title,
+		Detail:        locales.QuitDetail(strconv.Itoa(busy)),
+		Buttons:       []string{confirm, locales.QuitCancel()},
+		DefaultButton: 1,
+		CancelButton:  1,
+	})
+	if err != nil {
+		slog.Warn("the quit question failed; quitting", "error", err)
+		return true
+	}
+	return res.Button == 0
+}

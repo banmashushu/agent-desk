@@ -13,6 +13,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/codex"
+	"agent-desk/internal/config"
 	"agent-desk/internal/orchestrator"
 	"agent-desk/internal/quota"
 )
@@ -76,7 +77,7 @@ func TestEngineWithoutCodexStartsAndStops(t *testing.T) {
 	t.Setenv("SHELL", shell)
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
 
-	e, err := newEngine(quiet)
+	e, err := newEngine(quiet, testSettings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestEngineOffersClaudeWhenItIsInstalled(t *testing.T) {
 	}
 	t.Setenv("SHELL", shell)
 
-	e, err := newEngine(quiet)
+	e, err := newEngine(quiet, testSettings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestEngineWiresOrchestration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", shell)
-	e, err := newEngine(quiet)
+	e, err := newEngine(quiet, testSettings(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,4 +195,61 @@ func TestEngineWiresOrchestration(t *testing.T) {
 		t.Fatal("the orchestrator should refuse an unknown caller")
 	}
 	e.shutdown()
+}
+
+// testSettings are default settings kept in the test's own folder.
+func testSettings(t *testing.T) *config.Store {
+	t.Helper()
+	s, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestEngineRunsTheProgramsTheSettingsChose(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	shell := filepath.Join(home, "fake-shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPATH="+home+"\nexport PATH\neval \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	elsewhere := filepath.Join(t.TempDir(), "my-claude")
+	if err := os.WriteFile(elsewhere, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := testSettings(t)
+	next := settings.Get()
+	next.Tools.Claude = elsewhere
+	if err := settings.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	e, err := newEngine(quiet, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.shutdown()
+	if e.tools.Claude != elsewhere || e.tools.Codex != "" {
+		t.Fatalf("tools in use = %+v", e.tools)
+	}
+	if got := e.desk.Providers(); len(got) != 1 || got[0] != agent.Claude {
+		t.Fatalf("providers = %v", got)
+	}
+}
+
+func TestFindToolFallsBackToPATH(t *testing.T) {
+	bin := t.TempDir()
+	onPath := filepath.Join(bin, "git")
+	if err := os.WriteFile(onPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	got, err := findTool("git", filepath.Join(bin, "gone"), env, quiet)
+	if err != nil || got != onPath {
+		t.Fatalf("a chosen path that went away = %q, %v", got, err)
+	}
+	if _, err := findTool("nothing", "", env, quiet); err == nil {
+		t.Fatal("found a program that is nowhere")
+	}
 }

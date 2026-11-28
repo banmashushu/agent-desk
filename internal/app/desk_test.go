@@ -160,8 +160,21 @@ func TestDeskPassesSessionControlsThrough(t *testing.T) {
 }
 
 type fakeWorktrees struct {
-	err     error
-	removed *[]string
+	err       error
+	removed   *[]string
+	entries   []gitx.Entry
+	listErr   error
+	discarded *[]string
+}
+
+func (f fakeWorktrees) List(context.Context) ([]gitx.Entry, error) { return f.entries, f.listErr }
+
+func (f fakeWorktrees) Discard(_ context.Context, wt gitx.Worktree) (bool, error) {
+	if wt.Path == "/wt/stuck" {
+		return false, errors.New("git refused")
+	}
+	*f.discarded = append(*f.discarded, wt.Path)
+	return false, nil
 }
 
 func (f fakeWorktrees) Create(_ context.Context, dir, _ string) (gitx.Worktree, error) {

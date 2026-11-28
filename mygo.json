@@ -3,7 +3,21 @@
   "identifier": "io.agentdesk.desktop",
   "version": "0.1.0",
   "out": "build",
-  "i18n": { "dir": "locales", "source": "en" },
-  "ios": { "minimumSystemVersion": "17.0" },
-  "android": { "minSdk": 26 }
+  "i18n": {
+    "dir": "locales",
+    "source": "en"
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0"
+  },
+  "android": {
+    "minSdk": 26
+  },
+  "copyright": "Personal use only",
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.developer-tools"
+    }
+  }
 }

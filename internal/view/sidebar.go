@@ -67,5 +67,6 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	})
 	if row.Clicked() {
 		m.Select(s.ID)
+		m.settingsOpen = false
 	}
 }

@@ -1,0 +1,187 @@
+package view
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"agent-desk/internal/app"
+	"agent-desk/internal/config"
+	"agent-desk/locales"
+)
+
+// worktreesTimeout bounds reading or cleaning the worktrees.
+const worktreesTimeout = 2 * time.Minute
+
+// Preferences keep the user's settings; see config.Store.
+type Preferences interface {
+	Get() config.Settings
+	Save(config.Settings) error
+}
+
+// Settings is what the settings page needs from the app.
+type Settings struct {
+	Store Preferences
+	// InUse are the programs found when agent-desk started.
+	InUse config.Tools
+	// Relaunch restarts agent-desk.
+	Relaunch func()
+	// Locale is the language chosen, "" while agent-desk follows the
+	// system's; SetLocale chooses one.
+	Locale    func() string
+	SetLocale func(string)
+}
+
+// settingsState is the settings page's own state.
+type settingsState struct {
+	hooks *Settings
+	// launched are the programs the settings named at start.
+	launched config.Tools
+	language string
+	// tools are the paths being edited, toolErr why one was refused.
+	tools   config.Tools
+	toolErr map[string]string
+	// failure is a save that failed, shown as a toast on the next frame.
+	failure string
+
+	worktrees                 []app.WorktreeInfo
+	loading, readFailed       bool
+	cleaning, confirmingClean bool
+	// cleaned is a cleaning's outcome, shown as a toast on the next frame.
+	cleaned, cleanFailure string
+}
+
+// UseSettings gives the window a settings page.
+func (m *Model) UseSettings(s Settings) {
+	m.settings = settingsState{hooks: &s, launched: s.Store.Get().Tools}
+}
+
+// OpenSettings shows the settings page, read afresh.
+func (m *Model) OpenSettings() {
+	h := m.settings.hooks
+	if h == nil {
+		return
+	}
+	m.settings.language = h.Locale()
+	m.settings.tools = h.Store.Get().Tools
+	m.settings.toolErr = nil
+	m.settingsOpen, m.inboxOpen = true, false
+	m.loadWorktrees()
+}
+
+// CloseSettings goes back to the session.
+func (m *Model) CloseSettings() { m.settingsOpen = false }
+
+// saveChoices keeps the page's switches as they are now; the programs'
+// paths are saved with their own button.
+func (m *Model) saveChoices(next config.Settings) {
+	store := m.settings.hooks.Store
+	next.Tools = store.Get().Tools
+	if err := store.Save(next); err != nil {
+		slog.Warn("saving the settings failed", "error", err)
+		m.settings.failure = locales.SettingsSaveFailed()
+	}
+}
+
+// saveTools checks and keeps the programs' paths.
+func (m *Model) saveTools() {
+	store := m.settings.hooks.Store
+	next := store.Get()
+	next.Tools = m.settings.tools
+	m.settings.toolErr = nil
+	err := store.Save(next)
+	var bad *config.ToolError
+	switch {
+	case err == nil:
+	case errors.As(err, &bad):
+		m.settings.toolErr = map[string]string{bad.Tool: toolProblem(bad.Err)}
+	default:
+		slog.Warn("saving the settings failed", "error", err)
+		m.settings.failure = locales.SettingsSaveFailed()
+	}
+}
+
+// needsRestart reports whether the saved programs differ from those
+// agent-desk started with.
+func (m *Model) needsRestart() bool {
+	h := m.settings.hooks
+	return h != nil && h.Store.Get().Tools != m.settings.launched
+}
+
+func toolProblem(err error) string {
+	switch {
+	case errors.Is(err, config.ErrNotAbsolute):
+		return locales.SettingsToolNotAbsolute()
+	case errors.Is(err, config.ErrNotFound):
+		return locales.SettingsToolMissing()
+	default:
+		return locales.SettingsToolNotProgram()
+	}
+}
+
+// chooseLanguage switches the language when the page's choice changed.
+func (m *Model) chooseLanguage(before string) {
+	if m.settings.language != before {
+		m.settings.hooks.SetLocale(m.settings.language)
+	}
+}
+
+// loadWorktrees reads the worktrees off the main thread.
+func (m *Model) loadWorktrees() {
+	if m.settings.loading || m.post == nil {
+		return
+	}
+	m.settings.loading = true
+	core, post := m.core, m.post
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), worktreesTimeout)
+		defer cancel()
+		list, err := core.Worktrees(ctx)
+		post(func() {
+			m.settings.loading = false
+			m.settings.readFailed = err != nil
+			if err != nil {
+				slog.Warn("reading the worktrees failed", "error", err)
+				return
+			}
+			m.settings.worktrees = list
+		})
+	})
+}
+
+// cleanWorktrees removes the unused worktrees off the main thread, then
+// reads them again.
+func (m *Model) cleanWorktrees() {
+	if m.settings.cleaning || m.post == nil {
+		return
+	}
+	m.settings.cleaning = true
+	core, post := m.core, m.post
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), worktreesTimeout)
+		defer cancel()
+		n, err := core.RemoveUnusedWorktrees(ctx)
+		post(func() {
+			m.settings.cleaning = false
+			m.settings.cleaned = locales.SettingsWorktreesCleaned(strconv.Itoa(n))
+			if err != nil {
+				slog.Warn("cleaning the worktrees failed", "error", err)
+				m.settings.cleanFailure = locales.SettingsWorktreesCleanFailed()
+			}
+			m.loadWorktrees()
+		})
+	})
+}
+
+// unusedWorktrees counts the worktrees cleaning would remove.
+func (m *Model) unusedWorktrees() int {
+	n := 0
+	for _, w := range m.settings.worktrees {
+		if w.Unused() {
+			n++
+		}
+	}
+	return n
+}

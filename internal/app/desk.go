@@ -44,6 +44,8 @@ type QuotaSource interface {
 type Worktrees interface {
 	Create(ctx context.Context, dir, title string) (gitx.Worktree, error)
 	Remove(ctx context.Context, wt gitx.Worktree) error
+	List(ctx context.Context) ([]gitx.Entry, error)
+	Discard(ctx context.Context, wt gitx.Worktree) (kept bool, err error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -111,7 +113,7 @@ func (d *Desk) WithWorktrees(w Worktrees) *Desk {
 // runs git, which may take a while: callers on the main thread run such a
 // request in the background.
 func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
-	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model}
+	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model, Restricted: req.Restricted}
 	if !req.Worktree {
 		return d.sessions.Create(spec)
 	}
