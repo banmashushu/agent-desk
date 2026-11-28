@@ -215,5 +215,20 @@
   "settingsWorktreesConfirm": "Remove",
   "restartTitle": "Restart agent-desk?",
   "dataFolderUnusable": "agent-desk cannot use its data folder",
-  "settingsWorktreeDetached": "Has commits on no branch"
+  "settingsWorktreeDetached": "Has commits on no branch",
+  "archiveSession": "Archive this session and the agents it started",
+  "menuArchive": "Archive Session",
+  "archived": "Archived “{title}”",
+  "archivedDetail": "Restore it in Settings.",
+  "archiveBusy": "Stop the session and its agents before archiving it.",
+  "archiveFailed": "The session was not archived",
+  "settingsArchived": "Archived sessions",
+  "settingsArchivedDesc": "Their transcripts are kept. Restoring one brings back the agents it started too, and makes cleaned worktrees again.",
+  "settingsArchivedEmpty": "No archived sessions.",
+  "settingsArchivedAgents": "Agents it started: {count}",
+  "settingsRestore": "Restore",
+  "settingsRestored": "Restored “{title}”",
+  "settingsRestoreFailed": "The session was not restored",
+  "settingsRestoreNoWorktree": "Restored, but a worktree could not be made again",
+  "settingsWorktreeArchived": "Of archived “{title}”"
 }

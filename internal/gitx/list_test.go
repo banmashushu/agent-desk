@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,11 +56,11 @@ func TestDiscardKeepsBranchesWithWorkOfTheirOwn(t *testing.T) {
 	gitIn(t, worked.Path, "add", "c.txt")
 	gitIn(t, worked.Path, "commit", "-q", "-m", "work")
 
-	kept, err := w.Discard(ctxT(t), idle)
+	kept, err := w.Discard(ctxT(t), idle, false)
 	if err != nil || kept {
 		t.Fatalf("idle: kept %v, %v", kept, err)
 	}
-	kept, err = w.Discard(ctxT(t), worked)
+	kept, err = w.Discard(ctxT(t), worked, false)
 	if err != nil || !kept {
 		t.Fatalf("worked: kept %v, %v", kept, err)
 	}
@@ -78,7 +79,7 @@ func TestDiscardRefusesWhatItMustNotTouch(t *testing.T) {
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
 	wt, _ := w.Create(ctxT(t), repo, "busy")
 	write(t, filepath.Join(wt.Path, "a.txt"), "changed\n")
-	if _, err := w.Discard(ctxT(t), wt); err == nil {
+	if _, err := w.Discard(ctxT(t), wt, false); err == nil {
 		t.Fatal("removed a worktree with changes")
 	}
 	if _, err := os.Stat(filepath.Join(wt.Path, "a.txt")); err != nil {
@@ -86,7 +87,7 @@ func TestDiscardRefusesWhatItMustNotTouch(t *testing.T) {
 	}
 	outside := wt
 	outside.Path = repo
-	if _, err := w.Discard(ctxT(t), outside); err == nil {
+	if _, err := w.Discard(ctxT(t), outside, false); err == nil {
 		t.Fatal("removed a checkout outside the worktree root")
 	}
 }
@@ -111,5 +112,34 @@ func TestCommitsOnNoBranchAreStray(t *testing.T) {
 	}
 	if e := got[0]; !e.Stray || e.Dirty || e.Branch != "" || e.Modified.IsZero() {
 		t.Fatalf("entry = %+v", e)
+	}
+}
+
+func TestAPushedBranchIsNotDeletedWithItsWorktree(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	gitIn(t, repo, "init", "-q", "--bare", remote)
+	gitIn(t, repo, "remote", "add", "origin", remote)
+	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
+	wt, _ := w.Create(ctxT(t), repo, "pushed")
+	write(t, filepath.Join(wt.Path, "c.txt"), "work\n")
+	gitIn(t, wt.Path, "add", "c.txt")
+	gitIn(t, wt.Path, "commit", "-q", "-m", "work")
+	gitIn(t, wt.Path, "push", "-q", "-u", "origin", wt.Branch)
+	kept, err := w.Discard(ctxT(t), wt, false)
+	if err != nil || !kept || !branchExists(t, g, repo, wt.Branch) {
+		t.Fatalf("kept %v, %v: a branch only its upstream has was deleted", kept, err)
+	}
+	if err := g.DeleteBranch(ctxT(t), repo, wt.Branch); !errors.Is(err, ErrUnmerged) {
+		t.Fatalf("DeleteBranch = %v", err)
+	}
+}
+
+func TestDiscardCanKeepAMergedBranch(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
+	wt, _ := w.Create(ctxT(t), repo, "idle")
+	if kept, err := w.Discard(ctxT(t), wt, true); err != nil || !kept || !branchExists(t, g, repo, wt.Branch) {
+		t.Fatalf("kept %v, %v", kept, err)
 	}
 }

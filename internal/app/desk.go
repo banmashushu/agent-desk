@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -29,6 +30,9 @@ type SessionSource interface {
 	Interrupt(sessionID string) error
 	Respond(sessionID, approvalID string, d agent.Decision) error
 	Subscribe(fn func()) (cancel func())
+	Archive(sessionID string) error
+	Unarchive(sessionID string) ([]agent.Snapshot, error)
+	Archived() []agent.Snapshot
 }
 
 // QuotaSource tracks quota; see quota.Service.
@@ -45,7 +49,8 @@ type Worktrees interface {
 	Create(ctx context.Context, dir, title string) (gitx.Worktree, error)
 	Remove(ctx context.Context, wt gitx.Worktree) error
 	List(ctx context.Context) ([]gitx.Entry, error)
-	Discard(ctx context.Context, wt gitx.Worktree) (kept bool, err error)
+	Discard(ctx context.Context, wt gitx.Worktree, keepBranch bool) (kept bool, err error)
+	Restore(ctx context.Context, wt gitx.Worktree) error
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -64,6 +69,10 @@ type Desk struct {
 	quotas    QuotaSource
 	worktrees Worktrees
 	changes   ChangeSource
+	// cleaning makes cleaning worktrees and bringing sessions back one at
+	// a time, so a cleaning never takes a worktree a session just got back.
+	// The copies With makes share it.
+	cleaning *sync.Mutex
 }
 
 // WithChanges returns d, reading sessions' changes from src.
@@ -88,7 +97,7 @@ func (d *Desk) RefreshChanges(s agent.Snapshot) {
 
 // NewDesk returns a Desk. quotas may be nil when no agent's quota can be read.
 func NewDesk(sessions SessionSource, quotas QuotaSource) *Desk {
-	return &Desk{sessions: sessions, quotas: quotas}
+	return &Desk{sessions: sessions, quotas: quotas, cleaning: &sync.Mutex{}}
 }
 
 func (d *Desk) Sessions() []agent.Snapshot { return d.sessions.Sessions() }
@@ -126,7 +135,7 @@ func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	spec.Cwd, spec.Worktree, spec.Branch, spec.Base = wt.Cwd, wt.Path, wt.Branch, wt.Base
+	spec.Cwd, spec.Worktree, spec.Branch, spec.Base, spec.Repo = wt.Cwd, wt.Path, wt.Branch, wt.Base, wt.Repo
 	id, err := d.sessions.Create(spec)
 	if err != nil {
 		if rmErr := d.worktrees.Remove(ctx, wt); rmErr != nil {

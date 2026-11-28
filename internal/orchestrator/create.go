@@ -74,7 +74,7 @@ func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (CreateRe
 	id, err := o.s.Create(session.Spec{
 		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title,
 		Restricted: asksForEverything(caller), Reporting: true,
-		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base,
+		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
 	})
 	if err != nil {
 		o.dropWorktree(wt)

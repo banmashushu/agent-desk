@@ -44,3 +44,15 @@ func (q *inbox) close() {
 	defer q.mu.Unlock()
 	q.closed = true
 }
+
+// holds reports whether a waiting message satisfies ok.
+func (q *inbox) holds(ok func(any) bool) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, msg := range q.msgs {
+		if ok(msg) {
+			return true
+		}
+	}
+	return false
+}

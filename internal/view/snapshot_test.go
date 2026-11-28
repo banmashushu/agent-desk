@@ -118,8 +118,15 @@ func TestSnapshotSettings(t *testing.T) {
 	}
 	for _, dark := range []bool{false, true} {
 		r := newSettingsRig(t)
-		r.core.worktrees = []app.WorktreeInfo{wtInfo("/wt/agent-desk-1a2b3c4d", false, "Claude task"), wtInfo("/wt/agent-desk-5e6f7a8b", true, ""), wtInfo("/wt/agent-desk-9c0d1e2f", false, "")}
-		tt := ui.NewTester(r.m.Root, 1280, 820)
+		archivedWT := wtInfo("/wt/agent-desk-3b4c5d6e", false, "Refactor the parser")
+		archivedWT.Archived = true
+		r.core.worktrees = []app.WorktreeInfo{wtInfo("/wt/agent-desk-1a2b3c4d", false, "Claude task"), wtInfo("/wt/agent-desk-5e6f7a8b", true, ""), archivedWT, wtInfo("/wt/agent-desk-9c0d1e2f", false, "")}
+		r.core.archived = []agent.Snapshot{
+			{ID: "a1", Title: "Refactor the parser", Provider: agent.Claude},
+			{ID: "a2", ParentID: "a1", Title: "Write parser tests", Provider: agent.Codex},
+			{ID: "a3", Title: "Fix login redirect", Provider: agent.Codex},
+		}
+		tt := ui.NewTester(r.m.Root, 1280, 1700)
 		tt.SetDark(dark)
 		r.m.OpenSettings()
 		tt.Frame()

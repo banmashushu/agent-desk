@@ -34,6 +34,8 @@ type (
 		decision   agent.Decision
 	}
 	cmdClose struct{}
+	// cmdArchive stops the session for good: it is being archived.
+	cmdArchive struct{}
 	// event is a driver's event, tagged with the connection it came from.
 	event struct {
 		gen int
@@ -84,6 +86,9 @@ type actor struct {
 	// revokeMCP ends the started agent's access to the MCP server.
 	revokeMCP func()
 	log       *store.Log
+	// archiving is set once the session is being archived: however the
+	// actor stops, it writes the session down as archived.
+	archiving atomic.Bool
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -146,7 +151,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.respond(m)
 	case startResult:
 		a.onStarted(ctx, m)
-	case cmdClose:
+	case cmdClose, cmdArchive:
 		a.shutdown()
 		return true
 	case event:
@@ -289,6 +294,10 @@ func (a *actor) shutdown() {
 		a.finishInflight()
 		a.setStatus(agent.StatusInterrupted)
 	}
+	if a.archiving.Load() {
+		// Put away, it owes no one a result.
+		a.meta.Archived, a.meta.Reporting = true, false
+	}
 	a.publish()
 	if a.log != nil {
 		if err := a.log.Close(); err != nil {
@@ -344,7 +353,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
 		Restricted: a.meta.Restricted, Reporting: a.meta.Reporting,
-		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base,
+		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

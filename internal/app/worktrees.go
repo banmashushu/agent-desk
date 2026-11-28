@@ -23,16 +23,19 @@ type WorktreeInfo struct {
 	SessionID string
 	// Session is the title of the session working in it.
 	Session string
+	// Archived is set when that session is archived: unarchiving it makes
+	// the worktree again, so removing it loses nothing.
+	Archived bool
 	// Fresh is set for a worktree made moments ago, which a session may be
 	// about to take.
 	Fresh bool
 }
 
-// Unused reports whether removing the worktree loses nothing: no session
-// works in it, nobody is about to, and it has no changes or commits of its
-// own on no branch.
+// Unused reports whether the worktree can go: no session works in it, or
+// only an archived one, which gets it back; nobody is about to; and it has
+// no changes, and no commits on no branch. Files git ignores go with it.
 func (w WorktreeInfo) Unused() bool {
-	return w.SessionID == "" && !w.Fresh && !w.Dirty && !w.Stray
+	return (w.SessionID == "" || w.Archived) && !w.Fresh && !w.Dirty && !w.Stray
 }
 
 func (d *Desk) Worktrees(ctx context.Context) ([]WorktreeInfo, error) {
@@ -43,12 +46,16 @@ func (d *Desk) Worktrees(ctx context.Context) ([]WorktreeInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessions := d.sessions.Sessions()
+	sessions, archived := d.sessions.Sessions(), d.sessions.Archived()
 	out := make([]WorktreeInfo, 0, len(entries))
 	for _, e := range entries {
 		info := WorktreeInfo{Entry: e, Fresh: time.Since(e.Modified) < freshWorktree}
 		if s, ok := workingIn(sessions, e.Path); ok {
 			info.SessionID, info.Session = s.ID, s.Title
+		} else if s, ok := workingIn(archived, e.Path); ok {
+			// Without its repository it could not be made again: it stays.
+			info.SessionID, info.Session = s.ID, s.Title
+			info.Archived = s.Repo != "" && filepath.Clean(s.Worktree) == filepath.Clean(e.Path)
 		}
 		out = append(out, info)
 	}
@@ -78,6 +85,8 @@ func inside(p, dir string) bool {
 // RemoveUnusedWorktrees lists the worktrees again, so what goes is what is
 // unused now, and removes those. A branch with commits of its own stays.
 func (d *Desk) RemoveUnusedWorktrees(ctx context.Context) (int, error) {
+	d.cleaning.Lock()
+	defer d.cleaning.Unlock()
 	list, err := d.Worktrees(ctx)
 	if err != nil {
 		return 0, err
@@ -88,7 +97,8 @@ func (d *Desk) RemoveUnusedWorktrees(ctx context.Context) (int, error) {
 		if !w.Unused() {
 			continue
 		}
-		if _, err := d.worktrees.Discard(ctx, w.Worktree); err != nil {
+		// An archived session's branch stays, to make its worktree again.
+		if _, err := d.worktrees.Discard(ctx, w.Worktree, w.Archived); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", w.Path, err))
 			continue
 		}

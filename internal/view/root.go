@@ -43,6 +43,7 @@ func (m *Model) Root(c *ui.Context) {
 	// it shows them in this very frame.
 	m.showPendingToast(c)
 	m.showResultToast(c)
+	m.showToasts(c)
 	page := ui.Column(c).Fill()
 	if !c.Vibrancy() {
 		page.Background(tk.BgLayout)

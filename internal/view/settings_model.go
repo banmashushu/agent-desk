@@ -51,6 +51,8 @@ type settingsState struct {
 	cleaning, confirmingClean bool
 	// cleaned is a cleaning's outcome, shown as a toast on the next frame.
 	cleaned, cleanFailure string
+	// restoring is the archived session being brought back.
+	restoring string
 }
 
 // UseSettings gives the window a settings page.

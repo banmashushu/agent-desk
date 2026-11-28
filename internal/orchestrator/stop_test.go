@@ -129,3 +129,25 @@ func TestAReportWaitsUntilTheSessionShowsItsNewTask(t *testing.T) {
 		t.Fatalf("second result = %+v", last)
 	}
 }
+
+func TestAnArchivedTreeIsForgotten(t *testing.T) {
+	o, f, tm := newOrch(t)
+	c, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "c"})
+	f.finish(o, c, "done", agent.StatusDone) // settling
+	o.Forget([]string{"root", c})
+	tm.fire()
+	if deliveredTo(f, "root") != 0 {
+		t.Fatal("a result of a forgotten tree was delivered")
+	}
+	if o.owes(c) {
+		t.Fatal("a forgotten child still owes a result")
+	}
+	tm.timeUp() // the old clock's timer
+	if notes := f.recorded(); len(notes) != 0 {
+		t.Fatalf("the forgotten tree's clock ran out: %+v", notes)
+	}
+	// Back again, the tree hands on work afresh.
+	if _, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "again"}); err != nil {
+		t.Fatalf("after coming back: %v", err)
+	}
+}

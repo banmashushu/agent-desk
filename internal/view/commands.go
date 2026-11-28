@@ -109,6 +109,8 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 			{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
 			mygo.Separator(),
 			{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
+			mygo.Separator(),
+			{Label: locales.MenuArchive(), Click: run(m.ArchiveSelected)},
 		}},
 		{Label: locales.MenuView(), Submenu: view},
 		{Role: mygo.RoleWindowMenu},

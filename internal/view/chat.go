@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -62,6 +63,12 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		}
 		ui.Spacer(c)
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
+		if m.standsAlone(s) {
+			archive := action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Disabled(treeBusy(m.sessions, s.ID))
+			if archive.Clicked() {
+				m.archive(s)
+			}
+		}
 	})
 }
 

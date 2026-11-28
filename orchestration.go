@@ -121,6 +121,13 @@ func (o *orchestration) userSent(sessionID string) {
 	}
 }
 
+// archived tells the orchestrator a tree was put away.
+func (o *orchestration) archived(sessionIDs []string) {
+	if orch := o.orch.Load(); orch != nil {
+		orch.Forget(sessionIDs)
+	}
+}
+
 func (o *orchestration) close(logger *slog.Logger) {
 	if o.srv == nil {
 		return

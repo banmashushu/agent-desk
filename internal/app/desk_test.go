@@ -165,16 +165,29 @@ type fakeWorktrees struct {
 	entries   []gitx.Entry
 	listErr   error
 	discarded *[]string
+	restored  *[]gitx.Worktree
+}
+
+func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
+	if wt.Repo == "" {
+		return errors.New("no repository")
+	}
+	*f.restored = append(*f.restored, wt)
+	return nil
 }
 
 func (f fakeWorktrees) List(context.Context) ([]gitx.Entry, error) { return f.entries, f.listErr }
 
-func (f fakeWorktrees) Discard(_ context.Context, wt gitx.Worktree) (bool, error) {
+func (f fakeWorktrees) Discard(_ context.Context, wt gitx.Worktree, keepBranch bool) (bool, error) {
 	if wt.Path == "/wt/stuck" {
 		return false, errors.New("git refused")
 	}
-	*f.discarded = append(*f.discarded, wt.Path)
-	return false, nil
+	note := wt.Path
+	if keepBranch {
+		note += " (branch kept)"
+	}
+	*f.discarded = append(*f.discarded, note)
+	return keepBranch, nil
 }
 
 func (f fakeWorktrees) Create(_ context.Context, dir, _ string) (gitx.Worktree, error) {

@@ -1865,3 +1865,157 @@ func SettingsWorktreeDetached() string { return In(i18n.Locale()).SettingsWorktr
 func (msgs Messages) SettingsWorktreeDetached() string {
 	return Catalog.Format(msgs.locale, "settingsWorktreeDetached", nil)
 }
+
+// ArchiveSession says "Archive this session and the agents it started"
+// in the language the app shows.
+func ArchiveSession() string { return In(i18n.Locale()).ArchiveSession() }
+
+// ArchiveSession says "Archive this session and the agents it started"
+// in the language of msgs.
+func (msgs Messages) ArchiveSession() string {
+	return Catalog.Format(msgs.locale, "archiveSession", nil)
+}
+
+// MenuArchive says "Archive Session"
+// in the language the app shows.
+func MenuArchive() string { return In(i18n.Locale()).MenuArchive() }
+
+// MenuArchive says "Archive Session"
+// in the language of msgs.
+func (msgs Messages) MenuArchive() string {
+	return Catalog.Format(msgs.locale, "menuArchive", nil)
+}
+
+// Archived says "Archived “{title}”"
+// in the language the app shows.
+func Archived(title string) string { return In(i18n.Locale()).Archived(title) }
+
+// Archived says "Archived “{title}”"
+// in the language of msgs.
+func (msgs Messages) Archived(title string) string {
+	return Catalog.Format(msgs.locale, "archived", map[string]any{"title": title})
+}
+
+// ArchivedDetail says "Restore it in Settings."
+// in the language the app shows.
+func ArchivedDetail() string { return In(i18n.Locale()).ArchivedDetail() }
+
+// ArchivedDetail says "Restore it in Settings."
+// in the language of msgs.
+func (msgs Messages) ArchivedDetail() string {
+	return Catalog.Format(msgs.locale, "archivedDetail", nil)
+}
+
+// ArchiveBusy says "Stop the session and its agents before archiving it."
+// in the language the app shows.
+func ArchiveBusy() string { return In(i18n.Locale()).ArchiveBusy() }
+
+// ArchiveBusy says "Stop the session and its agents before archiving it."
+// in the language of msgs.
+func (msgs Messages) ArchiveBusy() string {
+	return Catalog.Format(msgs.locale, "archiveBusy", nil)
+}
+
+// ArchiveFailed says "The session was not archived"
+// in the language the app shows.
+func ArchiveFailed() string { return In(i18n.Locale()).ArchiveFailed() }
+
+// ArchiveFailed says "The session was not archived"
+// in the language of msgs.
+func (msgs Messages) ArchiveFailed() string {
+	return Catalog.Format(msgs.locale, "archiveFailed", nil)
+}
+
+// SettingsArchived says "Archived sessions"
+// in the language the app shows.
+func SettingsArchived() string { return In(i18n.Locale()).SettingsArchived() }
+
+// SettingsArchived says "Archived sessions"
+// in the language of msgs.
+func (msgs Messages) SettingsArchived() string {
+	return Catalog.Format(msgs.locale, "settingsArchived", nil)
+}
+
+// SettingsArchivedDesc says "Their transcripts are kept. Restoring one brings back the agents it started too, and makes cleaned worktrees again."
+// in the language the app shows.
+func SettingsArchivedDesc() string { return In(i18n.Locale()).SettingsArchivedDesc() }
+
+// SettingsArchivedDesc says "Their transcripts are kept. Restoring one brings back the agents it started too, and makes cleaned worktrees again."
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedDesc() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedDesc", nil)
+}
+
+// SettingsArchivedEmpty says "No archived sessions."
+// in the language the app shows.
+func SettingsArchivedEmpty() string { return In(i18n.Locale()).SettingsArchivedEmpty() }
+
+// SettingsArchivedEmpty says "No archived sessions."
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedEmpty() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedEmpty", nil)
+}
+
+// SettingsArchivedAgents says "Agents it started: {count}"
+// in the language the app shows.
+func SettingsArchivedAgents(count string) string {
+	return In(i18n.Locale()).SettingsArchivedAgents(count)
+}
+
+// SettingsArchivedAgents says "Agents it started: {count}"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedAgents(count string) string {
+	return Catalog.Format(msgs.locale, "settingsArchivedAgents", map[string]any{"count": count})
+}
+
+// SettingsRestore says "Restore"
+// in the language the app shows.
+func SettingsRestore() string { return In(i18n.Locale()).SettingsRestore() }
+
+// SettingsRestore says "Restore"
+// in the language of msgs.
+func (msgs Messages) SettingsRestore() string {
+	return Catalog.Format(msgs.locale, "settingsRestore", nil)
+}
+
+// SettingsRestored says "Restored “{title}”"
+// in the language the app shows.
+func SettingsRestored(title string) string { return In(i18n.Locale()).SettingsRestored(title) }
+
+// SettingsRestored says "Restored “{title}”"
+// in the language of msgs.
+func (msgs Messages) SettingsRestored(title string) string {
+	return Catalog.Format(msgs.locale, "settingsRestored", map[string]any{"title": title})
+}
+
+// SettingsRestoreFailed says "The session was not restored"
+// in the language the app shows.
+func SettingsRestoreFailed() string { return In(i18n.Locale()).SettingsRestoreFailed() }
+
+// SettingsRestoreFailed says "The session was not restored"
+// in the language of msgs.
+func (msgs Messages) SettingsRestoreFailed() string {
+	return Catalog.Format(msgs.locale, "settingsRestoreFailed", nil)
+}
+
+// SettingsRestoreNoWorktree says "Restored, but a worktree could not be made again"
+// in the language the app shows.
+func SettingsRestoreNoWorktree() string { return In(i18n.Locale()).SettingsRestoreNoWorktree() }
+
+// SettingsRestoreNoWorktree says "Restored, but a worktree could not be made again"
+// in the language of msgs.
+func (msgs Messages) SettingsRestoreNoWorktree() string {
+	return Catalog.Format(msgs.locale, "settingsRestoreNoWorktree", nil)
+}
+
+// SettingsWorktreeArchived says "Of archived “{title}”"
+// in the language the app shows.
+func SettingsWorktreeArchived(title string) string {
+	return In(i18n.Locale()).SettingsWorktreeArchived(title)
+}
+
+// SettingsWorktreeArchived says "Of archived “{title}”"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeArchived(title string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeArchived", map[string]any{"title": title})
+}

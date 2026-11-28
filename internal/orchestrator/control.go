@@ -186,3 +186,28 @@ func (o *Orchestrator) interruptAll(ids []string) {
 		delete(o.stopping, id)
 	}
 }
+
+// Forget drops what the orchestrator kept of sessions that were put away
+// together, as when the user archives a tree: none of them owes or awaits
+// a result any more, and their tree's clock stops. Who the user stopped is
+// kept, so no agent starts those again once the tree comes back.
+func (o *Orchestrator) Forget(ids []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, id := range ids {
+		delete(o.awaiting, id)
+		delete(o.parentOf, id)
+		delete(o.settling, id)
+		delete(o.unseen, id)
+		delete(o.pending, id)
+		delete(o.delivered, id)
+		delete(o.tasks, id)
+		delete(o.waits, id)
+		delete(o.stopping, id)
+		delete(o.muted, id)
+		if b, ok := o.budgets[id]; ok {
+			// A new generation leaves the old clock's timer nothing to do.
+			o.budgets[id] = budget{gen: b.gen + 1}
+		}
+	}
+}

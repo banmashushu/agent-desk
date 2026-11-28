@@ -84,10 +84,10 @@ func (w Worktrees) inspect(ctx context.Context, path string) (Entry, error) {
 }
 
 // Discard removes a worktree under Root that has no changes. Its branch
-// goes too when the repository's checkout has its commits, and stays
-// otherwise; kept reports that it stayed. Git refuses to remove a worktree
-// with changes, and nothing here forces it.
-func (w Worktrees) Discard(ctx context.Context, wt Worktree) (kept bool, err error) {
+// goes too, unless keepBranch is set, when the repository's checkout has
+// its commits; otherwise it stays, and kept says so. Git refuses to remove
+// a worktree with changes, and nothing here forces it.
+func (w Worktrees) Discard(ctx context.Context, wt Worktree, keepBranch bool) (kept bool, err error) {
 	if wt.Repo == "" || !samePath(filepath.Dir(wt.Path), w.Root) {
 		return false, fmt.Errorf("gitx: %q is not a worktree agent-desk made", wt.Path)
 	}
@@ -96,6 +96,9 @@ func (w Worktrees) Discard(ctx context.Context, wt Worktree) (kept bool, err err
 	}
 	if wt.Branch == "" {
 		return false, nil
+	}
+	if keepBranch {
+		return true, nil
 	}
 	if err := w.Git.DeleteBranch(ctx, wt.Repo, wt.Branch); err != nil {
 		return true, nil // its commits are on no other branch: it stays

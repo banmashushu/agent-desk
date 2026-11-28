@@ -149,7 +149,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	e.sessions = session.NewManager(session.Options{
 		Store: sessions, Drivers: drivers, Logger: logger,
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
-		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted,
+		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived,
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas)
 	if git, err := findTool("git", settings.Get().Tools.Git, e.env, logger); err == nil {

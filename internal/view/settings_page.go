@@ -40,6 +40,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 					m.generalSettings(c, tk)
 					m.choiceSettings(c, tk)
 					m.toolSettings(c, tk)
+					m.archivedSettings(c, tk)
 					m.worktreeSettings(c, tk)
 				})
 			})

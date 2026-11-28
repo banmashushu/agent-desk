@@ -34,6 +34,7 @@ func TestToolsWaitForTheOrchestrator(t *testing.T) {
 	o.turnEnded(snapshotOf("s"))
 	o.interrupted("s")
 	o.userSent("s")
+	o.archived([]string{"s"})
 	if access, revoke := o.issue("s"); access != nil {
 		t.Fatal("no server, no access")
 	} else {

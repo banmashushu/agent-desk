@@ -181,5 +181,20 @@
   "settingsWorktreesConfirm": "清理",
   "restartTitle": "重启 agent-desk？",
   "dataFolderUnusable": "agent-desk 无法使用数据目录",
-  "settingsWorktreeDetached": "有不在任何分支上的提交"
+  "settingsWorktreeDetached": "有不在任何分支上的提交",
+  "archiveSession": "归档这个会话和它启动的 agent",
+  "menuArchive": "归档会话",
+  "archived": "已归档“{title}”",
+  "archivedDetail": "可以在设置里恢复。",
+  "archiveBusy": "先停止这个会话和它启动的 agent，再归档。",
+  "archiveFailed": "没能归档这个会话",
+  "settingsArchived": "已归档的会话",
+  "settingsArchivedDesc": "记录都还保留着。恢复时会连同它启动的 agent 一起恢复，被清理掉的工作树也会重新建好。",
+  "settingsArchivedEmpty": "没有已归档的会话。",
+  "settingsArchivedAgents": "含 {count} 个它启动的 agent",
+  "settingsRestore": "恢复",
+  "settingsRestored": "已恢复“{title}”",
+  "settingsRestoreFailed": "没能恢复这个会话",
+  "settingsRestoreNoWorktree": "已恢复，但有工作树没能重新建好",
+  "settingsWorktreeArchived": "属于已归档的“{title}”"
 }

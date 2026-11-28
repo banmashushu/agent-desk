@@ -43,6 +43,8 @@ type Options struct {
 	// They must not block.
 	OnSend      func(sessionID string)
 	OnInterrupt func(sessionID string)
+	// OnArchive sees the sessions put away together. It must not block.
+	OnArchive func(sessionIDs []string)
 }
 
 // Spec describes a new session.
@@ -60,8 +62,9 @@ type Spec struct {
 	// Reporting marks a child that owes its parent its result.
 	Reporting bool
 	// Worktree, Branch and Base name the session's own git worktree, when
-	// it works in one; Cwd is then inside Worktree.
-	Worktree, Branch, Base string
+	// it works in one; Cwd is then inside Worktree. Repo is the checkout it
+	// was cut from.
+	Worktree, Branch, Base, Repo string
 }
 
 // Manager runs every session. Its methods only queue work for a session's
@@ -74,7 +77,11 @@ type Manager struct {
 
 	mu     sync.Mutex
 	actors map[string]*actor
-	closed bool
+	// leaving are the actors of sessions being archived, until they stop.
+	leaving map[string]*actor
+	closed  bool
+	// archiving makes archiving and bringing back one at a time.
+	archiving sync.Mutex
 	// models are the providers' models, fetched in the background.
 	models     map[agent.Provider][]agent.Model
 	fetching   map[agent.Provider]bool
@@ -92,24 +99,33 @@ func NewManager(opts Options) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{},
+		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}, leaving: map[string]*actor{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
 	for _, saved := range opts.Store.List() {
-		items, skipped, err := opts.Store.Items(saved.ID)
-		if err != nil {
-			m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+		if saved.Archived {
+			continue
 		}
-		if skipped > 0 {
-			m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
-		}
-		meta := saved
-		if meta.Status.Busy() {
-			meta.Status = agent.StatusInterrupted
-		}
-		m.add(meta, saved, items)
+		m.load(saved)
 	}
 	return m
+}
+
+// load starts the actor of a stored session, with its transcript. Turns
+// that were running when the session was stored count as interrupted.
+func (m *Manager) load(saved store.SessionMeta) *actor {
+	items, skipped, err := m.opts.Store.Items(saved.ID)
+	if err != nil {
+		m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+	}
+	if skipped > 0 {
+		m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
+	}
+	meta := saved
+	if meta.Status.Busy() {
+		meta.Status = agent.StatusInterrupted
+	}
+	return m.add(meta, saved, items)
 }
 
 // Providers returns the agents with a driver, Codex first.
@@ -146,7 +162,7 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	meta := store.SessionMeta{
 		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
 		ParentID: spec.ParentID, Restricted: spec.Restricted, Reporting: spec.Reporting,
-		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base,
+		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo,
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, nil) == nil {
@@ -283,8 +299,12 @@ func (m *Manager) Close() {
 		return
 	}
 	m.closed = true
-	actors := make([]*actor, 0, len(m.actors))
+	actors := make([]*actor, 0, len(m.actors)+len(m.leaving))
 	for _, a := range m.actors {
+		actors = append(actors, a)
+	}
+	// Sessions being archived finish writing themselves down too.
+	for _, a := range m.leaving {
 		actors = append(actors, a)
 	}
 	m.mu.Unlock()
@@ -306,10 +326,15 @@ func (m *Manager) Close() {
 	}
 }
 
+// queue hands msg to a session's actor. It holds the manager's lock while
+// it does, so archiving, which takes the lock too, sees every message
+// queued before it, and none comes after.
 func (m *Manager) queue(sessionID string, msg any) error {
-	a, err := m.actor(sessionID)
-	if err != nil {
-		return err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actors[sessionID]
+	if !ok {
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
 	}
 	if !a.inbox.push(msg) {
 		return agent.ErrClosed

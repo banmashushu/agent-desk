@@ -8,7 +8,9 @@ import (
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/session"
 	"context"
+	"errors"
 )
 
 var (
@@ -20,6 +22,11 @@ var (
 	// and ErrNoCommits for one asked for in a repository with no commit.
 	ErrNotRepo   = gitx.ErrNotRepo
 	ErrNoCommits = gitx.ErrNoCommits
+	// ErrBusy is returned when archiving a session at work, or one under it.
+	ErrBusy = session.ErrBusy
+	// ErrWorktreeNotRestored is returned when archived sessions came back
+	// but one's cleaned worktree could not be made again.
+	ErrWorktreeNotRestored = errors.New("app: a worktree could not be made again")
 )
 
 // NewSessionRequest describes a session the user starts.
@@ -64,6 +71,17 @@ type Core interface {
 	// RemoveUnusedWorktrees removes the worktrees no session works in and
 	// nothing would be lost from, and returns how many went.
 	RemoveUnusedWorktrees(ctx context.Context) (int, error)
+	// Archive puts away a session the user started, with the sessions
+	// under it; ErrBusy while one is at work.
+	Archive(sessionID string) error
+	// Unarchive brings back an archived session the user started, with
+	// the sessions under it, and makes their cleaned worktrees again; it
+	// runs git, so callers on the main thread run it in the background.
+	// ErrWorktreeNotRestored says the sessions are back but a worktree is
+	// not.
+	Unarchive(sessionID string) error
+	// ArchivedSessions returns the archived sessions, without transcripts.
+	ArchivedSessions() []agent.Snapshot
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// Interrupt stops a session's running turn.

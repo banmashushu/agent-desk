@@ -27,6 +27,10 @@ var (
 	ErrNotRepo = errors.New("gitx: not a git repository")
 	// ErrNoCommits is returned for a repository with no commit yet.
 	ErrNoCommits = errors.New("gitx: the repository has no commits yet")
+	// ErrUnmerged is returned for a branch whose commits the checkout lacks.
+	ErrUnmerged = errors.New("gitx: the branch has commits the checkout lacks")
+	// ErrBranchGone is returned when a worktree's branch is no longer there.
+	ErrBranchGone = errors.New("gitx: the worktree's branch is gone")
 )
 
 // maxOutput bounds what agent-desk reads of a git command's output.
@@ -183,13 +187,22 @@ func (g Git) RemoveWorktree(ctx context.Context, repoDir, path string) error {
 	return err
 }
 
-// DeleteBranch deletes a branch whose commits HEAD has; git refuses any
-// other, and nothing here forces it.
+// DeleteBranch deletes a branch whose commits the repository's checkout
+// has. git's own check would also let go of a branch its upstream has,
+// such as one an agent pushed, whose commits the checkout lacks: those
+// stay, with ErrUnmerged. Nothing here forces a deletion.
 func (g Git) DeleteBranch(ctx context.Context, repoDir, branch string) error {
 	if !branchRE.MatchString(branch) || strings.Contains(branch, "..") {
 		return fmt.Errorf("gitx: %q is not a branch name agent-desk makes", branch)
 	}
-	_, err := g.run(ctx, repoDir, "branch", "-d", "--", branch)
+	_, err := g.run(ctx, repoDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD")
+	if quietNo(err) {
+		return ErrUnmerged
+	}
+	if err != nil {
+		return err
+	}
+	_, err = g.run(ctx, repoDir, "branch", "-d", "--", branch)
 	return err
 }
 

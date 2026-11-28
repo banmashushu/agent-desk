@@ -133,7 +133,9 @@ type Snapshot struct {
 	// Worktree is the session's own git worktree, if it has one, on Branch;
 	// Base is the commit its changes are measured against, "" for HEAD.
 	Worktree, Branch, Base string
-	UpdatedAt              time.Time
+	// Repo is the checkout the worktree was cut from.
+	Repo      string
+	UpdatedAt time.Time
 }
 
 // WithItem returns s with it appended to its items.

@@ -19,6 +19,7 @@ type Demo struct {
 	mu       sync.Mutex
 	now      func() time.Time
 	sessions []agent.Snapshot
+	archived []agent.Snapshot
 	next     int
 	changes  notify.Notifier
 }
@@ -137,6 +138,7 @@ func (d *Demo) Create(spec session.Spec) (string, error) {
 	d.sessions = append(d.sessions, agent.Snapshot{
 		ID: id, Provider: p, Model: model, ModelChoice: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
 		Restricted: spec.Restricted, Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Title: spec.Title,
+		ParentID: spec.ParentID, Repo: spec.Repo, Reporting: spec.Reporting,
 	})
 	d.mu.Unlock()
 	d.changes.Notify()
@@ -161,4 +163,53 @@ func (d *Demo) known(sessionID string) error {
 		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
 	}
 	return nil
+}
+
+// Archive moves an idle session the user started, with those under it, to
+// the archived ones.
+func (d *Demo) Archive(sessionID string) error {
+	d.mu.Lock()
+	tree := archivedTree(d.sessions, sessionID)
+	switch {
+	case len(tree) == 0:
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	case tree[0].ParentID != "":
+		d.mu.Unlock()
+		return session.ErrNotRoot
+	case slices.ContainsFunc(tree, func(s agent.Snapshot) bool { return s.Status.Busy() }):
+		d.mu.Unlock()
+		return session.ErrBusy
+	}
+	d.sessions = slices.DeleteFunc(slices.Clone(d.sessions), func(s agent.Snapshot) bool { return inTree(tree, s.ID) })
+	d.archived = append(slices.Clone(d.archived), tree...)
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
+// Unarchive moves an archived tree back.
+func (d *Demo) Unarchive(sessionID string) ([]agent.Snapshot, error) {
+	d.mu.Lock()
+	tree := archivedTree(d.archived, sessionID)
+	if len(tree) == 0 || tree[0].ParentID != "" {
+		d.mu.Unlock()
+		return nil, session.ErrNotArchived
+	}
+	d.archived = slices.DeleteFunc(slices.Clone(d.archived), func(s agent.Snapshot) bool { return inTree(tree, s.ID) })
+	d.sessions = append(slices.Clone(d.sessions), tree...)
+	d.mu.Unlock()
+	d.changes.Notify()
+	return tree, nil
+}
+
+// Archived returns the archived sessions.
+func (d *Demo) Archived() []agent.Snapshot {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.archived)
+}
+
+func inTree(tree []agent.Snapshot, id string) bool {
+	return slices.ContainsFunc(tree, func(s agent.Snapshot) bool { return s.ID == id })
 }

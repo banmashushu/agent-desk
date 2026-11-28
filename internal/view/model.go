@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -35,6 +36,8 @@ type Model struct {
 	drafts map[string]*string
 	// sendFailure is shown as a toast on the next frame, then cleared.
 	sendFailure string
+	// toasts are shown on the next frame, then cleared.
+	toasts []feedback.ToastProps
 
 	sidebarWidth float32
 	sidebarOpen  bool

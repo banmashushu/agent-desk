@@ -1,0 +1,150 @@
+package view
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/locales"
+)
+
+func TestTheHeaderArchivesAUserSession(t *testing.T) {
+	core := newFakeCore()
+	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid", Status: agent.StatusDone}))
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if err := tt.Click(locales.ArchiveSession()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if inSnapshotList(core.Sessions(), "s-claude") || inSnapshotList(core.Sessions(), "kid") || len(core.ArchivedSessions()) != 2 {
+		t.Fatalf("sessions %+v archived %+v", core.Sessions(), core.ArchivedSessions())
+	}
+	if !tt.HasText(locales.Archived("Claude task")) || m.selected == "s-claude" {
+		t.Fatalf("selected %q, texts %q", m.selected, tt.Texts())
+	}
+}
+
+func TestOnlyAnIdleUserSessionIsArchived(t *testing.T) {
+	core := newFakeCore()
+	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid"}))
+	m := NewModel(core)
+	m.Select("kid")
+	tt := newTester(t, m)
+	if _, ok := tt.Find(locales.ArchiveSession()); ok {
+		t.Fatal("an agent's session offers archiving on its own")
+	}
+	m.ArchiveSelected()
+	m.Select("s-codex") // at work
+	m.ArchiveSelected()
+	tt.Frame()
+	if len(core.ArchivedSessions()) != 0 || !tt.HasText(locales.ArchiveBusy()) {
+		t.Fatalf("archived %+v, texts %q", core.ArchivedSessions(), tt.Texts())
+	}
+	m.Select("s-claude")
+	core.failControls(errors.New("disk full"))
+	m.ArchiveSelected()
+	tt.Frame()
+	if !tt.HasText(locales.ArchiveFailed()) {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+	if menuItem(m.Menu(MenuHooks{Do: func(fn func()) { fn() }}), locales.MenuArchive()) == nil {
+		t.Fatal("the Session menu has no Archive")
+	}
+}
+
+func TestArchivedSessionsAreRestoredFromTheSettings(t *testing.T) {
+	r := newSettingsRig(t)
+	r.core.archived = []agent.Snapshot{
+		{ID: "old", Title: "Old task", Provider: agent.Codex},
+		{ID: "old-kid", ParentID: "old", Title: "Old kid", Provider: agent.Claude},
+	}
+	tt := openSettingsPage(t, r)
+	for _, want := range []string{locales.SettingsArchived(), "Old task", "Codex · " + locales.SettingsArchivedAgents("1")} {
+		if !tt.HasText(want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if tt.HasText("Old kid") {
+		t.Error("an agent's session is listed on its own")
+	}
+	if err := tt.Click(locales.SettingsRestore()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !inSnapshotList(r.core.Sessions(), "old") || !inSnapshotList(r.core.Sessions(), "old-kid") {
+		t.Fatal("the tree did not come back")
+	}
+	if !tt.HasText(locales.SettingsRestored("Old task")) || !tt.HasText(locales.SettingsArchivedEmpty()) {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
+func TestRestoreProblemsAreSaid(t *testing.T) {
+	cases := map[error]string{
+		fmt.Errorf("%w: git", app.ErrWorktreeNotRestored): locales.SettingsRestoreNoWorktree(),
+		errors.New("disk full"):                           locales.SettingsRestoreFailed(),
+	}
+	for err, want := range cases {
+		r := newSettingsRig(t)
+		r.core.archived = []agent.Snapshot{{ID: "old", Title: "Old task", Provider: agent.Codex}}
+		r.core.unarchiveErr = err
+		r.m.restore(r.core.archived[0])
+		tt := ui.NewTester(r.m.Root, 1280, 820)
+		tt.Advance(time.Second)
+		if !tt.HasText(want) {
+			t.Errorf("%v: texts %q", err, tt.Texts())
+		}
+	}
+}
+
+func TestAnArchivedSessionsWorktreeSaysWhose(t *testing.T) {
+	r := newSettingsRig(t)
+	w := wtInfo("/wt/old", false, "Old task")
+	w.Archived = true
+	r.core.worktrees = []app.WorktreeInfo{w}
+	tt := openSettingsPage(t, r)
+	if !tt.HasText(locales.SettingsWorktreeArchived("Old task")) || !tt.HasText(locales.SettingsWorktreesClean("1")) {
+		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
+func TestArchivingRunsOffTheMainThread(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	var jobs, posted []func()
+	m.background = func(f func()) { jobs = append(jobs, f) }
+	m.post = func(f func()) { posted = append(posted, f) }
+	m.ArchiveSelected()
+	if len(jobs) != 1 || len(core.ArchivedSessions()) != 0 {
+		t.Fatal("archiving ran on the main thread")
+	}
+	jobs[0]()
+	if len(posted) != 1 {
+		t.Fatal("the outcome does not come back to the main thread")
+	}
+	posted[0]()
+	if len(core.ArchivedSessions()) != 1 || len(m.toasts) != 1 {
+		t.Fatalf("archived %+v, toasts %+v", core.ArchivedSessions(), m.toasts)
+	}
+}
+
+func TestAnOrphanIsArchivedAndRestoredOnItsOwn(t *testing.T) {
+	r := newSettingsRig(t)
+	r.core.replace(append(r.core.Sessions(), agent.Snapshot{ID: "orphan", ParentID: "gone", Title: "Orphan"}))
+	r.m.Refresh()
+	r.m.Select("orphan")
+	r.m.ArchiveSelected()
+	if !inSnapshotList(r.core.ArchivedSessions(), "orphan") {
+		t.Fatal("a session whose parent is gone could not be archived")
+	}
+	tt := openSettingsPage(t, r)
+	if !tt.HasText("Orphan") {
+		t.Fatalf("the orphan is not listed to restore: %q", tt.Texts())
+	}
+}

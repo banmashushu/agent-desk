@@ -43,11 +43,14 @@ type SessionMeta struct {
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
 	// Worktree, Branch and Base are the session's own git worktree, its
-	// branch, and the commit it was cut from.
-	Worktree, Branch, Base string
-	Status                 agent.Status
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// branch, and the commit it was cut from; Repo is the checkout it was
+	// cut from, to make it again.
+	Worktree, Branch, Base, Repo string
+	// Archived sessions are put away: kept, but not run or listed.
+	Archived  bool
+	Status    agent.Status
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Sessions keeps the session index and each session's log under one
@@ -55,8 +58,11 @@ type SessionMeta struct {
 type Sessions struct {
 	dir string
 
-	mu    sync.Mutex
-	metas map[string]SessionMeta
+	// writing makes writes one at a time; mu guards metas, the index as
+	// last written.
+	writing sync.Mutex
+	mu      sync.Mutex
+	metas   map[string]SessionMeta
 }
 
 // OpenSessions reads the index in dir. A missing index is an empty one; an
@@ -103,21 +109,34 @@ func (s *Sessions) List() []SessionMeta {
 }
 
 // Put adds or replaces a session in the index and writes the index.
-func (s *Sessions) Put(m SessionMeta) error {
-	if !validID.MatchString(m.ID) {
-		return fmt.Errorf("store: bad session ID %q", m.ID)
+func (s *Sessions) Put(m SessionMeta) error { return s.PutAll([]SessionMeta{m}) }
+
+// PutAll adds or replaces sessions in the index and writes the index once:
+// all of them are kept, or none. Readers wait only for the index in memory,
+// never for the disk.
+func (s *Sessions) PutAll(ms []SessionMeta) error {
+	for _, m := range ms {
+		if !validID.MatchString(m.ID) {
+			return fmt.Errorf("store: bad session ID %q", m.ID)
+		}
 	}
+	s.writing.Lock()
+	defer s.writing.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := make(map[string]SessionMeta, len(s.metas)+1)
+	next := make(map[string]SessionMeta, len(s.metas)+len(ms))
 	for id, old := range s.metas {
 		next[id] = old
 	}
-	next[m.ID] = m
+	s.mu.Unlock()
+	for _, m := range ms {
+		next[m.ID] = m
+	}
 	if err := writeIndex(s.indexPath(), next); err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.metas = next
+	s.mu.Unlock()
 	return nil
 }
 
@@ -150,6 +169,8 @@ type indexMeta struct {
 	Worktree   string    `json:"worktree,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
 	Base       string    `json:"base,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	Archived   bool      `json:"archived,omitempty"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -180,7 +201,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
 			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Status:    parseStatus(m.Status),
+			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
@@ -194,7 +215,7 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
 			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Status:    statusName(m.Status),
+			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}

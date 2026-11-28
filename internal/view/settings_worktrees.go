@@ -53,17 +53,19 @@ func worktreeRow(c *ui.Context, tk *theme.Tokens, w app.WorktreeInfo) {
 				ui.Text(c, w.Branch).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 			}
 		})
+		title := w.Session
+		if title == "" {
+			title = locales.SessionUntitled()
+		}
 		switch {
-		case w.SessionID != "":
-			title := w.Session
-			if title == "" {
-				title = locales.SessionUntitled()
-			}
+		case w.SessionID != "" && !w.Archived:
 			display.Tag(c, locales.SettingsWorktreeInUse(title), display.TagProps{Color: display.TagBlue})
 		case w.Dirty:
 			display.Tag(c, locales.SettingsWorktreeDirty(), display.TagProps{Color: display.TagOrange})
 		case w.Stray:
 			display.Tag(c, locales.SettingsWorktreeDetached(), display.TagProps{Color: display.TagOrange})
+		case w.Archived:
+			display.Tag(c, locales.SettingsWorktreeArchived(title), display.TagProps{})
 		default:
 			display.Tag(c, locales.SettingsWorktreeUnused(), display.TagProps{})
 		}
