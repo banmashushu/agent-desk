@@ -82,6 +82,13 @@ const (
 	// NoteNotSent means the user stopped the session before the messages
 	// above reached the agent.
 	NoteNotSent NoteCode = "notSent"
+	// NoteModelFailed means the agent would not switch to the chosen model.
+	NoteModelFailed NoteCode = "modelFailed"
+	// NoteTask is a task another agent gave this session, in Text.
+	NoteTask NoteCode = "task"
+	// NoteChildResult is what a child session reported back: Title names
+	// the child, Text holds its result.
+	NoteChildResult NoteCode = "childResult"
 )
 
 // Snapshot is a session as of one moment.
@@ -104,7 +111,19 @@ type Snapshot struct {
 	// Approvals are the actions waiting for the user's decision.
 	Approvals []Approval
 	// Cwd is the session's working directory.
-	Cwd       string
+	Cwd string
+	// ParentID is the session that created this one to work on a task, or
+	// "" for a session the user started.
+	ParentID string
+	// ModelChoice is the model the user chose, "" for the agent's default;
+	// Model is what the agent says it runs. Effort is the chosen reasoning
+	// effort, "" for the default.
+	ModelChoice string
+	Effort      string
+	// Restricted sessions ask before every change.
+	Restricted bool
+	// Reporting is set while a child still owes its parent its result.
+	Reporting bool
 	UpdatedAt time.Time
 }
 

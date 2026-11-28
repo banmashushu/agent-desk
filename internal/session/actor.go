@@ -20,7 +20,13 @@ const (
 )
 
 type (
-	cmdSend      struct{ text string }
+	cmdSend     struct{ text string }
+	cmdSetModel struct{ model, effort string }
+	cmdReported struct{}
+	cmdDeliver  struct {
+		notes []agent.Item
+		text  string
+	}
 	cmdInterrupt struct{}
 	cmdRespond   struct {
 		approvalID string
@@ -67,7 +73,12 @@ type actor struct {
 	// is starting. queued holds the messages that wait for it.
 	cancelStart context.CancelFunc
 	queued      []string
-	log         *store.Log
+	// startedModel is the model and effort the agent was started or last
+	// switched with.
+	startedModel modelChoice
+	// revokeMCP ends the started agent's access to the MCP server.
+	revokeMCP func()
+	log       *store.Log
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -114,6 +125,14 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case cmdSend:
 		a.send(ctx, m.text)
+	case cmdDeliver:
+		a.post(ctx, m.notes, m.text)
+	case cmdSetModel:
+		a.setModel(ctx, m.model, m.effort)
+	case cmdReported:
+		a.meta.Reporting = false
+	case modelResult:
+		a.onModelResult(m)
 	case cmdInterrupt:
 		a.interrupt(ctx)
 	case cmdRespond:
@@ -132,11 +151,24 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 }
 
 func (a *actor) send(ctx context.Context, text string) {
+	a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: text}}, text)
+}
+
+// post records items in the transcript, then hands text to the agent, if
+// there is any text.
+func (a *actor) post(ctx context.Context, items []agent.Item, text string) {
 	running := a.sess != nil && a.meta.Status.Busy()
 	if a.meta.Title == "" {
-		a.meta.Title = titleFrom(text)
+		a.meta.Title = titleFrom(firstText(items, text))
 	}
-	a.appendItem(agent.Item{ID: "u-" + newID(), Kind: agent.ItemUser, Text: text})
+	for _, it := range items {
+		it.ID = itemPrefix(it.Kind) + newID()
+		a.appendItem(it)
+	}
+	if text == "" {
+		a.syncLog()
+		return
+	}
 	if len(a.approvals) > 0 {
 		a.beforeWaiting = agent.StatusWorking
 		a.setStatus(agent.StatusWaiting)
@@ -173,65 +205,6 @@ func (a *actor) deliver(ctx context.Context, text string, running bool) bool {
 	return false
 }
 
-// beginStart starts or resumes the agent's session in the background, so
-// the session can still be stopped while it starts.
-func (a *actor) beginStart(ctx context.Context) {
-	a.gen++
-	gen := a.gen
-	opts := agent.StartOptions{
-		Cwd: a.meta.Cwd, Model: a.meta.Model,
-		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
-	}
-	provider, providerID := a.meta.Provider, a.meta.ProviderID
-	drv := a.m.opts.Drivers[provider]
-	sctx, cancel := context.WithTimeout(ctx, startTimeout)
-	a.cancelStart = cancel
-	go func() {
-		var (
-			s   agent.Session
-			err error
-		)
-		switch {
-		case drv == nil:
-			err = errors.New("session: no driver for " + string(provider))
-		case providerID != "":
-			s, err = drv.Resume(sctx, providerID, opts)
-		default:
-			s, err = drv.Start(sctx, opts)
-		}
-		if !a.inbox.push(startResult{gen: gen, sess: s, err: err}) && s != nil {
-			_ = s.Close() // the session closed while its agent started
-		}
-	}()
-}
-
-// onStarted takes the started session and hands it the waiting messages.
-func (a *actor) onStarted(ctx context.Context, r startResult) {
-	if r.gen != a.gen {
-		// Stopped while starting: nothing may run in that session.
-		if r.sess != nil {
-			_ = r.sess.Close()
-		}
-		return
-	}
-	a.cancelStart()
-	a.cancelStart = nil
-	texts := a.queued
-	a.queued = nil
-	if r.err != nil {
-		a.fail(ctx, "start", r.err)
-		return
-	}
-	a.sess = r.sess
-	running := false
-	for _, text := range texts {
-		if a.sess == nil {
-			return
-		}
-		running = a.deliver(ctx, text, running) || running
-	}
-}
-
 func (a *actor) interrupt(ctx context.Context) {
 	if a.cancelStart != nil {
 		if len(a.queued) > 0 {
@@ -241,6 +214,7 @@ func (a *actor) interrupt(ctx context.Context) {
 		a.finishInflight()
 		a.approvals = nil
 		a.setStatus(agent.StatusInterrupted)
+		a.turnOver()
 		return
 	}
 	if a.sess == nil {
@@ -251,17 +225,6 @@ func (a *actor) interrupt(ctx context.Context) {
 	if err := a.sess.Interrupt(sctx); err != nil {
 		a.m.opts.Logger.Warn("session: interrupt failed", "session", a.id, "error", err)
 	}
-}
-
-// stopStart abandons a starting session and the messages waiting for it.
-func (a *actor) stopStart() {
-	if a.cancelStart == nil {
-		return
-	}
-	a.cancelStart()
-	a.cancelStart = nil
-	a.queued = nil
-	a.gen++
 }
 
 func (a *actor) respond(c cmdRespond) {
@@ -292,6 +255,14 @@ func (a *actor) fail(ctx context.Context, what string, err error) {
 	a.noteSendFailed(ctx, what, err)
 	a.setStatus(agent.StatusFailed)
 	a.syncLog()
+	a.turnOver()
+}
+
+// turnOver tells whoever watches turns that this session's turn is over.
+func (a *actor) turnOver() {
+	if a.m.opts.OnTurnEnded != nil {
+		a.m.opts.OnTurnEnded(a.snapshot())
+	}
 }
 
 func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
@@ -341,6 +312,7 @@ func (a *actor) dropSession() {
 	}
 	a.sess = nil
 	a.gen++
+	a.releaseMCP()
 }
 
 // publish writes changed metadata, then shows the session as it is now.
@@ -362,7 +334,9 @@ func (a *actor) snapshot() agent.Snapshot {
 	s := agent.Snapshot{
 		ID: a.meta.ID, Title: a.meta.Title, Provider: a.meta.Provider, Model: a.meta.Model,
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
-		Cwd: a.meta.Cwd, UpdatedAt: a.meta.UpdatedAt,
+		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
+		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
+		Restricted: a.meta.Restricted, Reporting: a.meta.Reporting,
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

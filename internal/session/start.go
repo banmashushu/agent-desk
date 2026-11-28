@@ -1,0 +1,104 @@
+package session
+
+import (
+	"context"
+	"errors"
+
+	"agent-desk/internal/agent"
+)
+
+// beginStart starts or resumes the agent's session in the background, so
+// the session can still be stopped while it starts.
+func (a *actor) beginStart(ctx context.Context) {
+	a.gen++
+	gen := a.gen
+	opts := agent.StartOptions{
+		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Restricted: a.meta.Restricted,
+		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
+	}
+	provider, providerID := a.meta.Provider, a.meta.ProviderID
+	opts.MCP = a.issueMCP()
+	a.startedModel = a.choice()
+	drv := a.m.opts.Drivers[provider]
+	sctx, cancel := context.WithTimeout(ctx, startTimeout)
+	a.cancelStart = cancel
+	go func() {
+		var (
+			s   agent.Session
+			err error
+		)
+		switch {
+		case drv == nil:
+			err = errors.New("session: no driver for " + string(provider))
+		case providerID != "":
+			s, err = drv.Resume(sctx, providerID, opts)
+		default:
+			s, err = drv.Start(sctx, opts)
+		}
+		if !a.inbox.push(startResult{gen: gen, sess: s, err: err}) && s != nil {
+			_ = s.Close() // the session closed while its agent started
+		}
+	}()
+}
+
+// onStarted takes the started session and hands it the waiting messages.
+func (a *actor) onStarted(ctx context.Context, r startResult) {
+	if r.gen != a.gen {
+		// Stopped while starting: nothing may run in that session.
+		if r.sess != nil {
+			_ = r.sess.Close()
+		}
+		return
+	}
+	a.cancelStart()
+	a.cancelStart = nil
+	texts := a.queued
+	a.queued = nil
+	if r.err != nil {
+		a.releaseMCP()
+		a.fail(ctx, "start", r.err)
+		return
+	}
+	a.sess = r.sess
+	if a.startedModel != a.choice() {
+		a.switchModel(ctx, a.startedModel) // chosen while the agent started
+	}
+	running := false
+	for _, text := range texts {
+		if a.sess == nil {
+			return
+		}
+		running = a.deliver(ctx, text, running) || running
+	}
+}
+
+// stopStart abandons a starting session and the messages waiting for it.
+func (a *actor) stopStart() {
+	if a.cancelStart == nil {
+		return
+	}
+	a.cancelStart()
+	a.cancelStart = nil
+	a.queued = nil
+	a.gen++
+	a.releaseMCP()
+}
+
+// issueMCP gives the agent being started its own access to the MCP server.
+func (a *actor) issueMCP() *agent.MCPServer {
+	a.releaseMCP()
+	if a.m.opts.MCP == nil {
+		return nil
+	}
+	srv, revoke := a.m.opts.MCP(a.id)
+	a.revokeMCP = revoke
+	return srv
+}
+
+// releaseMCP ends the access of an agent that went away.
+func (a *actor) releaseMCP() {
+	if a.revokeMCP != nil {
+		a.revokeMCP()
+		a.revokeMCP = nil
+	}
+}

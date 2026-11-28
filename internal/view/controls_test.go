@@ -95,7 +95,7 @@ func TestNewSessionDialogCreatesASession(t *testing.T) {
 	}
 	tt.Frame()
 	got := core.control().created
-	if len(got) != 1 || got[0] != (created{agent.Codex, dir}) {
+	if len(got) != 1 || got[0] != (created{agent.Codex, dir, ""}) {
 		t.Fatalf("created = %+v", got)
 	}
 	if s, _ := m.Selected(); s.ID != "new-1" {

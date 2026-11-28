@@ -48,6 +48,9 @@ func (a *actor) apply(e agent.Event) {
 		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithoutApproval(e.ID).Approvals
 		if len(a.approvals) == 0 && a.meta.Status == agent.StatusWaiting {
 			a.setStatus(a.beforeWaiting)
+			if !a.beforeWaiting.Busy() {
+				a.turnOver() // a wait between turns is over, as a turn is
+			}
 		}
 	case agent.TurnEnded:
 		a.endTurn(e)
@@ -107,6 +110,23 @@ func (a *actor) endTurn(e agent.TurnEnded) {
 	}
 	a.setStatus(status)
 	a.syncLog()
+	a.turnOver()
+}
+
+// itemPrefix starts the ID of an item agent-desk records.
+func itemPrefix(k agent.ItemKind) string {
+	if k == agent.ItemUser {
+		return "u-"
+	}
+	return "n-"
+}
+
+// firstText is what names a session: its first item's text, or the text.
+func firstText(items []agent.Item, text string) string {
+	if len(items) > 0 && items[0].Text != "" {
+		return items[0].Text
+	}
+	return text
 }
 
 // noteAgentError notes an error the agent gave up on, once per turn: it
@@ -139,6 +159,9 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		a.finishInflight()
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteDisconnected})
 		a.setStatus(agent.StatusInterrupted)
+		a.syncLog()
+		a.turnOver()
+		return
 	}
 	a.syncLog()
 }

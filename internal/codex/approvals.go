@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 
@@ -35,6 +36,48 @@ type approvalParams struct {
 	AdditionalPermissions json.RawMessage `json:"additionalPermissions"`
 	GrantRoot             *string         `json:"grantRoot"`
 	Permissions           json.RawMessage `json:"permissions"`
+	// An MCP server's elicitation: Codex asks this way before an MCP tool
+	// runs.
+	ServerName      string          `json:"serverName"`
+	Mode            string          `json:"mode"`
+	RequestedSchema json.RawMessage `json:"requestedSchema"`
+	Meta            struct {
+		ApprovalKind string          `json:"codex_approval_kind"`
+		ToolName     string          `json:"tool_name"`
+		ToolParams   json.RawMessage `json:"tool_params"`
+	} `json:"_meta"`
+}
+
+// maxToolParams bounds the arguments an MCP tool approval shows whole.
+const maxToolParams = 16 << 10
+
+// isToolCall reports whether an elicitation only asks whether an MCP tool
+// may run: a form with nothing to fill in. Other elicitations want input
+// agent-desk does not collect.
+func (p approvalParams) isToolCall() bool {
+	if p.Mode != "form" || p.Meta.ApprovalKind != "mcp_tool_call" {
+		return false
+	}
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	return len(p.RequestedSchema) == 0 || (json.Unmarshal(p.RequestedSchema, &schema) == nil && len(schema.Properties) == 0)
+}
+
+// toolCall describes an MCP tool call: its tool and its exact arguments.
+// Arguments that are not a readable object, or too long to show, make the
+// request one that can only be refused.
+func (p approvalParams) toolCall() (title, detail string, ok bool) {
+	title = p.ServerName + "." + p.Meta.ToolName
+	var args map[string]json.RawMessage
+	if json.Unmarshal(p.Meta.ToolParams, &args) != nil || args == nil {
+		return title, "", false
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, p.Meta.ToolParams) != nil || b.Len() > maxToolParams {
+		return title, "", false
+	}
+	return title, b.String(), true
 }
 
 // Codex's names for the decisions.
@@ -93,6 +136,9 @@ func newApproval(kind agent.ApprovalKind, p approvalParams, id string, started *
 	case agent.ApprovalPermissions:
 		a.Access, readable = parseAccess(p.Permissions)
 		a.Options = []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny}
+	case agent.ApprovalTool:
+		a.Title, a.Detail, readable = p.toolCall()
+		a.Options = []agent.Decision{agent.Allow, agent.Deny, agent.DenyAndStop}
 	}
 	if !readable {
 		a.Access = nil
@@ -155,6 +201,15 @@ func approvalAnswer(kind agent.ApprovalKind, p approvalParams, d agent.Decision)
 	switch kind {
 	case agent.ApprovalCommand:
 		return map[string]string{"decision": commandDecision(d, p.offered())}
+	case agent.ApprovalTool:
+		switch d {
+		case agent.Allow, agent.AllowForSession:
+			return map[string]any{"action": "accept", "content": map[string]any{}}
+		case agent.Deny:
+			return map[string]any{"action": "decline"}
+		default:
+			return map[string]any{"action": "cancel"}
+		}
 	case agent.ApprovalPermissions:
 		if d != agent.Allow && d != agent.AllowForSession {
 			return map[string]any{"permissions": struct{}{}, "scope": "turn"}

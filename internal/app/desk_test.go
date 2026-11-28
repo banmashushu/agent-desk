@@ -130,7 +130,7 @@ func TestDeskPassesSessionControlsThrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := byID(d.Sessions(), id); got.ID != id || got.Model != "opus" {
+	if got := byID(d.Sessions(), id); got.ID != id || got.Model != "opus" || got.ModelChoice != "opus" {
 		t.Fatalf("session = %+v", got)
 	}
 	if err := d.Interrupt(id); err != nil {
@@ -138,6 +138,18 @@ func TestDeskPassesSessionControlsThrough(t *testing.T) {
 	}
 	if got := d.Providers(); len(got) != 2 || got[0] != agent.Codex {
 		t.Fatalf("providers = %v", got)
+	}
+	if got := d.Models(agent.Codex); len(got) != 1 || len(got[0].Efforts) != 2 {
+		t.Fatalf("models = %+v", got)
+	}
+	if err := d.SetModel(id, "demo-smart", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := byID(d.Sessions(), id); got.ModelChoice != "demo-smart" {
+		t.Fatalf("session = %+v", got)
+	}
+	if err := d.SetModel("missing", "x", ""); err == nil {
+		t.Fatal("an unknown session is refused")
 	}
 	if err := d.Respond(id, "x", agent.Deny); err == nil {
 		t.Fatal("the demo has no approvals")

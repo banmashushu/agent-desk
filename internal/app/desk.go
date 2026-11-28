@@ -18,6 +18,8 @@ const (
 type SessionSource interface {
 	Sessions() []agent.Snapshot
 	Providers() []agent.Provider
+	Models(p agent.Provider) []agent.Model
+	SetModel(sessionID, model, effort string) error
 	NewSession(p agent.Provider, cwd, model string) (string, error)
 	Send(sessionID, text string) error
 	Interrupt(sessionID string) error
@@ -47,6 +49,12 @@ func NewDesk(sessions SessionSource, quotas QuotaSource) *Desk {
 func (d *Desk) Sessions() []agent.Snapshot { return d.sessions.Sessions() }
 
 func (d *Desk) Providers() []agent.Provider { return d.sessions.Providers() }
+
+func (d *Desk) Models(p agent.Provider) []agent.Model { return d.sessions.Models(p) }
+
+func (d *Desk) SetModel(sessionID, model, effort string) error {
+	return d.sessions.SetModel(sessionID, model, effort)
+}
 
 func (d *Desk) NewSession(p agent.Provider, cwd, model string) (string, error) {
 	return d.sessions.NewSession(p, cwd, model)

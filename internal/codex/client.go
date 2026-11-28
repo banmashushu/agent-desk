@@ -153,6 +153,9 @@ func (c *Client) rateLimitsUpdated(params json.RawMessage) {
 // onRequest hands approval requests to their session, which waits for the
 // user. Anything else the server asks is refused.
 func (c *Client) onRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	if method == elicitationMethod {
+		return c.onElicitation(ctx, params)
+	}
 	kind, ok := approvalKinds[method]
 	if !ok {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not supported: " + method}
@@ -218,4 +221,25 @@ func (c *Client) logger() *slog.Logger {
 		return c.opts.Logger
 	}
 	return slog.Default()
+}
+
+// elicitationMethod is how Codex asks before an MCP tool runs.
+const elicitationMethod = "mcpServer/elicitation/request"
+
+// declined answers an elicitation agent-desk does not take up.
+var declined = map[string]any{"action": "decline"}
+
+// onElicitation shows an MCP tool call to the user, who decides; any other
+// elicitation, as one asking for input or a sign-in, is declined.
+func (c *Client) onElicitation(ctx context.Context, params json.RawMessage) (any, error) {
+	var p approvalParams
+	if err := json.Unmarshal(params, &p); err != nil || !p.isToolCall() {
+		return declined, nil
+	}
+	t := c.thread(p.ThreadID)
+	if t == nil {
+		return declined, nil
+	}
+	requestID, _ := jsonrpc.RequestID(ctx)
+	return t.awaitApproval(ctx, agent.ApprovalTool, p, requestID)
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
-	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
 
@@ -29,19 +28,21 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 				}
 			})
 			// Rows read this build's sessions, never a later Refresh's.
-			sessions := m.sessions
-			m.sessionList.Key = func(i int) any { return sessionKey(sessions[i].ID) }
-			ui.List(c, &m.sessionList, len(sessions), func(i int) {
-				m.sessionRow(c, tk, sessions[i])
+			rows := treeRows(m.sessions)
+			m.sessionList.Key = func(i int) any { return sessionKey(rows[i].ID) }
+			ui.List(c, &m.sessionList, len(rows), func(i int) {
+				m.sessionRow(c, tk, rows[i])
 			}).Grow(1).Basis(0).PaddingX(4).Gap(2)
 		})
 	})
 }
 
-func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
+	s := r.Snapshot
 	active := s.ID == m.selected
 	title := sessionTitle(s)
-	row := ui.ButtonBase(c).Label(title).Row().Height(48).PaddingX(6).Gap(8).AlignItems(ui.Center).
+	// A child sits under its parent, indented a step for each level.
+	row := ui.ButtonBase(c).Label(title).Row().Height(48).Padding(0, 6, 0, 6+float32(r.depth)*16).Gap(8).AlignItems(ui.Center).
 		Justify(ui.Start).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
 	if active {
 		row.Background(tk.FillSecondary)

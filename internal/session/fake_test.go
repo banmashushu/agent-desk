@@ -20,6 +20,7 @@ type fakeDriver struct {
 	resumes  []string
 	sessions []*fakeSession
 	startErr error
+	listed   int
 	started  chan *fakeSession
 	// gate, when set, holds starts until it is closed or their context ends.
 	gate chan struct{}
@@ -69,6 +70,14 @@ func (d *fakeDriver) open(ctx context.Context, opts agent.StartOptions, resumeID
 	return s, nil
 }
 
+// Models makes the fake driver list models, counting the requests.
+func (d *fakeDriver) Models(context.Context) ([]agent.Model, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.listed++
+	return []agent.Model{{ID: "fast", Name: "Fast", Efforts: []string{"low", "high"}}}, nil
+}
+
 func (d *fakeDriver) counts() (starts, resumes int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -86,6 +95,19 @@ type fakeSession struct {
 	closed     bool
 	sendErr    error
 	respondErr error
+	models     []string // model:effort, as set
+	// rejected is a model the fake agent refuses.
+	rejected string
+}
+
+func (s *fakeSession) SetModel(_ context.Context, model, effort string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.models = append(s.models, model+":"+effort)
+	if model != "" && model == s.rejected {
+		return errBoom
+	}
+	return nil
 }
 
 func (s *fakeSession) Send(_ context.Context, text string) error {
@@ -153,11 +175,18 @@ type harness struct {
 	m      *Manager
 	clock  time.Time
 	mu     sync.Mutex
+	// extra adds to the manager's options.
+	extra func(*Options)
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: t.TempDir(), driver: newFakeDriver(), clock: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)}
+	return newHarnessWith(t, nil)
+}
+
+func newHarnessWith(t *testing.T, extra func(*Options)) *harness {
+	t.Helper()
+	h := &harness{t: t, dir: t.TempDir(), driver: newFakeDriver(), clock: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC), extra: extra}
 	h.open()
 	return h
 }
@@ -169,12 +198,16 @@ func (h *harness) open() {
 		h.t.Fatal(err)
 	}
 	h.store = st
-	h.m = NewManager(Options{
+	opts := Options{
 		Store:   st,
 		Drivers: map[agent.Provider]agent.Driver{agent.Codex: h.driver},
 		Now:     h.now,
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	if h.extra != nil {
+		h.extra(&opts)
+	}
+	h.m = NewManager(opts)
 	h.t.Cleanup(h.m.Close)
 }
 

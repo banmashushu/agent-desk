@@ -3,12 +3,17 @@ package claude
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -47,6 +52,10 @@ type Driver struct {
 
 	// spawn starts a process; tests replace it.
 	spawn func(proc.Spec) (process, error)
+
+	mu sync.Mutex
+	// models are those Claude Code offered last, kept for the pickers.
+	models []agent.Model
 }
 
 // process is a running Claude Code.
@@ -57,7 +66,10 @@ type process struct {
 	stderr func() string
 }
 
-var _ agent.Driver = (*Driver)(nil)
+var (
+	_ agent.Driver      = (*Driver)(nil)
+	_ agent.ModelLister = (*Driver)(nil)
+)
 
 // Start begins a new session.
 func (d *Driver) Start(ctx context.Context, opts agent.StartOptions) (agent.Session, error) {
@@ -85,13 +97,29 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 		}
 		args = append(args, "--model", opts.Model)
 	}
+	cleanup := func() {}
+	if opts.MCP != nil {
+		path, remove, err := writeMCPConfig(opts.MCP)
+		if err != nil {
+			return nil, err
+		}
+		args, cleanup = append(args, "--mcp-config", path), remove
+	}
 	spawn := d.spawn
 	if spawn == nil {
 		spawn = d.spawnProcess
 	}
 	p, err := spawn(proc.Spec{Path: d.Path, Args: args, Dir: opts.Cwd, Env: d.Env})
 	if err != nil {
+		cleanup()
 		return nil, fmt.Errorf("claude: start: %w", err)
+	}
+	stop := p.stop
+	p.stop = func() {
+		if stop != nil {
+			stop()
+		}
+		cleanup()
 	}
 	s := newSession(p.stdio, sessionOptions{
 		ID: id, Cwd: opts.Cwd, OnEvent: opts.OnEvent, OnRateLimits: d.OnRateLimits,
@@ -103,6 +131,10 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	if err := s.markReady(); err != nil {
 		return nil, startFailed(ctx, s, p, err)
 	}
+	d.remember(s.listedModels())
+	// Claude Code has read its MCP config: the token need not wait on disk,
+	// where other agents' commands could read it.
+	cleanup()
 	s.mu.Lock()
 	s.emitLocked(agent.SessionStarted{ProviderID: id})
 	s.mu.Unlock()
@@ -166,4 +198,70 @@ func tail(s string, n int) string {
 		return s
 	}
 	return s[len(s)-n:]
+}
+
+// writeMCPConfig puts agent-desk's MCP server, with the session's token, in
+// a file only the user can read: on the command line the token would show
+// to every process. remove deletes it.
+func writeMCPConfig(m *agent.MCPServer) (path string, remove func(), err error) {
+	dir, err := os.MkdirTemp("", "agent-desk-mcp-")
+	if err != nil {
+		return "", nil, fmt.Errorf("claude: mcp config: %w", err)
+	}
+	remove = func() { _ = os.RemoveAll(dir) }
+	cfg := map[string]any{"mcpServers": map[string]any{
+		m.Name: map[string]any{"type": "http", "url": m.URL, "headers": map[string]string{"Authorization": "Bearer " + m.Token}},
+	}}
+	data, err := json.Marshal(cfg)
+	if err == nil {
+		err = os.Chmod(dir, 0o700)
+	}
+	if err == nil {
+		path = filepath.Join(dir, "mcp.json")
+		err = os.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		remove()
+		return "", nil, fmt.Errorf("claude: mcp config: %w", err)
+	}
+	return path, remove, nil
+}
+
+// Models lists the models Claude Code offers. A started session's list is
+// kept; without one, a Claude Code started just to ask gives it.
+func (d *Driver) Models(ctx context.Context) ([]agent.Model, error) {
+	d.mu.Lock()
+	kept := slices.Clone(d.models)
+	d.mu.Unlock()
+	if len(kept) > 0 {
+		return kept, nil
+	}
+	spawn := d.spawn
+	if spawn == nil {
+		spawn = d.spawnProcess
+	}
+	// Only to ask: in a neutral folder, and without the user's MCP servers,
+	// which would start for a session nobody uses.
+	args := append(slices.Clone(baseArgs), "--strict-mcp-config")
+	p, err := spawn(proc.Spec{Path: d.Path, Args: args, Dir: os.TempDir(), Env: d.Env})
+	if err != nil {
+		return nil, fmt.Errorf("claude: list models: %w", err)
+	}
+	s := newSession(p.stdio, sessionOptions{Stop: p.stop, Logger: d.logger(), Starting: true})
+	if err := s.initialize(ctx); err != nil {
+		return nil, startFailed(ctx, s, p, err)
+	}
+	models := s.listedModels()
+	_ = s.Close()
+	d.remember(models)
+	return models, nil
+}
+
+func (d *Driver) remember(models []agent.Model) {
+	if len(models) == 0 {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.models = slices.Clone(models)
 }

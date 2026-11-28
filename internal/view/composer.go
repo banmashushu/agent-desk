@@ -41,7 +41,9 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				}).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) })
 			})
-			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				m.modelPickers(c, s)
+				ui.Spacer(c)
 				if s.Status.Busy() {
 					m.stopButton(c, tk, id)
 				}

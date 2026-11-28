@@ -92,6 +92,48 @@ type StartOptions struct {
 	Model string
 	// OnEvent receives the session's events in order. It must not block.
 	OnEvent func(Event)
+	// MCP is agent-desk's own MCP server for this session, if any.
+	MCP *MCPServer
+	// Effort is the reasoning effort, for agents that have one; their
+	// default when empty.
+	Effort string
+	// Restricted makes an agent that would change files on its own ask
+	// before every change, as a session started by a stricter one must.
+	Restricted bool
+}
+
+// Model is a model an agent can run.
+type Model struct {
+	// ID is what the agent is asked for.
+	ID string
+	// Name is how the user sees it.
+	Name string
+	// Efforts are the reasoning efforts it takes, for agents that have them.
+	Efforts       []string
+	DefaultEffort string
+}
+
+// ModelLister is a Driver that can list the models it runs.
+type ModelLister interface {
+	Models(ctx context.Context) ([]Model, error)
+}
+
+// ModelSwitcher is a Session that can change its model, from the next turn
+// on. An empty model means the agent's default; effort is ignored by agents
+// without one.
+type ModelSwitcher interface {
+	SetModel(ctx context.Context, model, effort string) error
+}
+
+// MCPServer is how one session reaches agent-desk's MCP server, which lets
+// its agent hand work to other agents.
+type MCPServer struct {
+	// Name is the server's name as the agent sees it.
+	Name string
+	URL  string
+	// Token is the session's own bearer token. It is a secret: it goes to
+	// the agent's process only, never onto a command line or into a log.
+	Token string
 }
 
 // Session is one conversation with an agent.

@@ -268,3 +268,43 @@ func TestApprovalsOfAnEndedTurnAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestTheMCPServerGoesIntoTheThreadConfig(t *testing.T) {
+	c, s := newClientPair(t, Options{})
+	mcp := &agent.MCPServer{Name: "agent_desk", URL: "http://127.0.0.1:5/mcp", Token: "secret-token"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := driverFor(c).Start(testCtx(t), agent.StartOptions{Cwd: "/repo", MCP: mcp})
+		done <- err
+	}()
+	req := s.expect("thread/start")
+	cfg := req["params"].(map[string]any)["config"].(map[string]any)["mcp_servers"].(map[string]any)["agent_desk"].(map[string]any)
+	if cfg["url"] != mcp.URL || cfg["http_headers"].(map[string]any)["Authorization"] != "Bearer secret-token" {
+		t.Fatalf("mcp config = %v", cfg)
+	}
+	s.reply(req, `{"thread":{"id":"th-9"}}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestARestrictedThreadAsksBeforeEveryChange(t *testing.T) {
+	c, s := newClientPair(t, Options{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := driverFor(c).Start(testCtx(t), agent.StartOptions{Cwd: "/repo", Restricted: true})
+		done <- err
+	}()
+	req := s.expect("thread/start")
+	p := req["params"].(map[string]any)
+	if p["approvalPolicy"] != "untrusted" || p["sandbox"] != "read-only" || p["approvalsReviewer"] != "user" {
+		t.Fatalf("restricted thread/start = %v", p)
+	}
+	s.reply(req, `{"thread":{"id":"th-r"}}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if params := threadParams(agent.StartOptions{}); params["approvalPolicy"] != "on-request" || params["sandbox"] != "workspace-write" {
+		t.Fatalf("an ordinary thread = %v", params)
+	}
+}

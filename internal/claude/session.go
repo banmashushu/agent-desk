@@ -53,6 +53,7 @@ type session struct {
 	interrupting bool
 	queue        []string
 	model        string
+	models       []agent.Model     // offered at start
 	streamMsg    string            // the message stream events belong to
 	blocks       map[string]int    // content blocks seen, by message
 	tools        map[string]string // titles of running tools, by tool_use ID
@@ -65,7 +66,10 @@ type waiting struct {
 	approval  agent.Approval
 }
 
-var _ agent.Session = (*session)(nil)
+var (
+	_ agent.Session       = (*session)(nil)
+	_ agent.ModelSwitcher = (*session)(nil)
+)
 
 func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 	if o.OnEvent == nil {
@@ -84,8 +88,59 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 
 // initialize opens the control protocol, as Claude Code expects first.
 func (s *session) initialize(ctx context.Context) error {
-	if err := s.conn.Control(ctx, map[string]any{"subtype": "initialize", "hooks": nil}, nil); err != nil {
+	var res struct {
+		Models []struct {
+			Value       string `json:"value"`
+			DisplayName string `json:"displayName"`
+		} `json:"models"`
+	}
+	if err := s.conn.Control(ctx, map[string]any{"subtype": "initialize", "hooks": nil}, &res); err != nil {
 		return fmt.Errorf("claude: initialize: %w", err)
+	}
+	var models []agent.Model
+	for _, m := range res.Models {
+		// The default has its own place in agent-desk's pickers.
+		if m.Value != "" && m.Value != "default" {
+			models = append(models, agent.Model{ID: m.Value, Name: firstNonEmpty(m.DisplayName, m.Value)})
+		}
+	}
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+	return nil
+}
+
+// listedModels are the models Claude Code offered when it started.
+func (s *session) listedModels() []agent.Model {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.models)
+}
+
+// SetModel switches the model from the next turn on; an empty model is
+// Claude Code's default. Claude Code has no reasoning effort to set here.
+func (s *session) SetModel(ctx context.Context, model, _ string) error {
+	if model != "" && !modelRE.MatchString(model) {
+		return fmt.Errorf("claude: %q is not a model name", model)
+	}
+	name := model
+	if name == "" {
+		name = "default"
+	}
+	var res struct {
+		Model string `json:"model"`
+	}
+	if err := s.conn.Control(ctx, map[string]any{"subtype": "set_model", "model": name}, &res); err != nil {
+		if errors.Is(err, ErrClosed) {
+			return fmt.Errorf("claude: set model: %w", agent.ErrClosed)
+		}
+		return fmt.Errorf("claude: set model: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if res.Model != "" && res.Model != s.model {
+		s.model = res.Model
+		s.emitLocked(agent.SessionStarted{ProviderID: s.opts.ID, Model: res.Model})
 	}
 	return nil
 }

@@ -31,9 +31,20 @@ type SessionMeta struct {
 	// ProviderID is the agent's own ID for the session, to resume it with.
 	ProviderID string
 	Cwd        string
-	Status     agent.Status
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// ParentID is the session that created this one, if an agent did.
+	ParentID string
+	// ModelChoice is the model the user chose, "" for the agent's default;
+	// Model is what the agent reported it runs.
+	ModelChoice string
+	// Effort is the reasoning effort chosen, "" for the default.
+	Effort string
+	// Restricted sessions ask before every change.
+	Restricted bool
+	// Reporting is set while a child still owes its parent its result.
+	Reporting bool
+	Status    agent.Status
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Sessions keeps the session index and each session's log under one
@@ -128,6 +139,11 @@ type indexMeta struct {
 	Model      string    `json:"model,omitempty"`
 	ProviderID string    `json:"providerId,omitempty"`
 	Cwd        string    `json:"cwd"`
+	ParentID   string    `json:"parentId,omitempty"`
+	Choice     string    `json:"modelChoice,omitempty"`
+	Effort     string    `json:"effort,omitempty"`
+	Restricted bool      `json:"restricted,omitempty"`
+	Reporting  bool      `json:"reporting,omitempty"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -156,7 +172,8 @@ func readIndex(path string) ([]SessionMeta, error) {
 	for _, m := range f.Sessions {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, Cwd: m.Cwd, Status: parseStatus(m.Status),
+			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
+			Restricted: m.Restricted, Reporting: m.Reporting, Status: parseStatus(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
@@ -168,7 +185,8 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 	for _, m := range metas {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, Cwd: m.Cwd, Status: statusName(m.Status),
+			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
+			Restricted: m.Restricted, Reporting: m.Reporting, Status: statusName(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}

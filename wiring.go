@@ -112,6 +112,7 @@ type engine struct {
 	lazy      *lazyCodex
 	quotas    *quota.Service
 	sessions  *session.Manager
+	agents    *orchestration
 	desk      *app.Desk
 
 	ctx    context.Context
@@ -157,7 +158,13 @@ func newEngine(logger *slog.Logger) (*engine, error) {
 		cancel()
 		return nil, err
 	}
-	e.sessions = session.NewManager(session.Options{Store: sessions, Drivers: drivers, Logger: logger})
+	e.agents = startOrchestration(logger)
+	e.sessions = session.NewManager(session.Options{
+		Store: sessions, Drivers: drivers, Logger: logger,
+		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
+		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted,
+	})
+	e.agents.attach(e.sessions, logger)
 	e.desk = app.NewDesk(e.sessions, e.quotas)
 	return e, nil
 }
@@ -240,6 +247,7 @@ func (e *engine) watchCodex(srv *codex.Server) {
 // server.
 func (e *engine) shutdown() {
 	e.sessions.Close()
+	e.agents.close(e.logger)
 	e.cancel()
 	e.mu.Lock()
 	srv := e.server

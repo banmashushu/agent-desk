@@ -25,6 +25,12 @@ type Core interface {
 	Sessions() []agent.Snapshot
 	// Providers returns the agents new sessions can run, Codex first.
 	Providers() []agent.Provider
+	// Models returns an agent's models as far as they are known; reading
+	// them goes on in the background, and Subscribe hears when they arrive.
+	Models(p agent.Provider) []agent.Model
+	// SetModel chooses a session's model and reasoning effort, "" for the
+	// agent's defaults.
+	SetModel(sessionID, model, effort string) error
 	// NewSession creates an idle session of an agent working in cwd and
 	// returns its ID. An empty model means the agent's default.
 	NewSession(p agent.Provider, cwd, model string) (string, error)

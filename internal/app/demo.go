@@ -100,6 +100,30 @@ func (d *Demo) record(sessionID, text string) error {
 // Providers returns both agents.
 func (d *Demo) Providers() []agent.Provider { return []agent.Provider{agent.Codex, agent.Claude} }
 
+// Models returns a few made-up models.
+func (d *Demo) Models(p agent.Provider) []agent.Model {
+	if p == agent.Codex {
+		return []agent.Model{{ID: "demo-fast", Name: "Demo Fast", Efforts: []string{"low", "high"}, DefaultEffort: "low"}}
+	}
+	return []agent.Model{{ID: "demo-smart", Name: "Demo Smart"}}
+}
+
+// SetModel keeps the choice on the session.
+func (d *Demo) SetModel(sessionID, model, effort string) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	s := d.sessions[i]
+	s.ModelChoice, s.Effort = model, effort
+	d.sessions[i] = s
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
 // NewSession adds an idle session.
 func (d *Demo) NewSession(p agent.Provider, cwd, model string) (string, error) {
 	if !p.Valid() {
@@ -109,7 +133,7 @@ func (d *Demo) NewSession(p agent.Provider, cwd, model string) (string, error) {
 	d.next++
 	id := fmt.Sprintf("demo-new-%d", d.next)
 	d.sessions = append(d.sessions, agent.Snapshot{
-		ID: id, Provider: p, Model: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
+		ID: id, Provider: p, Model: model, ModelChoice: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
 	})
 	d.mu.Unlock()
 	d.changes.Notify()

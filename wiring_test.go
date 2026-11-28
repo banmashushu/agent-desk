@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/codex"
+	"agent-desk/internal/orchestrator"
 	"agent-desk/internal/quota"
 )
 
@@ -169,4 +171,27 @@ func TestEngineOffersClaudeWhenItIsInstalled(t *testing.T) {
 	if got := e.desk.Providers(); len(got) != 1 || got[0] != agent.Claude {
 		t.Fatalf("providers = %v", got)
 	}
+}
+
+func TestEngineWiresOrchestration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	shell := filepath.Join(home, "fake-shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPATH="+home+"\nexport PATH\neval \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	e, err := newEngine(quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, revoke := e.agents.issue("some-session")
+	if access == nil || !strings.HasPrefix(access.URL, "http://127.0.0.1:") {
+		t.Fatalf("access = %+v", access)
+	}
+	revoke()
+	if _, err := e.agents.CreateAgent("nobody", orchestrator.CreateRequest{Agent: "codex", Prompt: "x"}); err == nil {
+		t.Fatal("the orchestrator should refuse an unknown caller")
+	}
+	e.shutdown()
 }

@@ -126,5 +126,14 @@
   "accessWrite": "Write {path}",
   "accessDeny": "No access to {path}",
   "approvalUnreadable": "This request asks for access agent-desk cannot show, so it can only be denied.",
-  "noteNotSent": "Stopped before the message above reached the agent."
+  "noteNotSent": "Stopped before the message above reached the agent.",
+  "noteTask": "Task",
+  "noteChildResult": "Agent result",
+  "sessionChild": "Sub-agent",
+  "modelLabel": "Model",
+  "modelDefault": "Default model",
+  "effortLabel": "Reasoning effort",
+  "effortDefault": "Default effort",
+  "noteModelFailed": "Couldn't switch to the chosen model. Try another one.",
+  "sessionRestricted": "Asks before changes"
 }

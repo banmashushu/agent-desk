@@ -23,7 +23,9 @@ type newSessionForm struct {
 	open bool
 	// provider indexes the core's providers.
 	provider int
-	cwd      string
+	// model is the model chosen for the agent, "" for its default.
+	model string
+	cwd   string
 	// picking is set while the system's folder picker is up.
 	picking bool
 	// problem says why the session was not created.
@@ -48,13 +50,14 @@ func (m *Model) createSession() bool {
 		return false
 	}
 	p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+	m.fitModelChoice()
 	cwd := strings.TrimSpace(m.newSession.cwd)
 	if !isDir(cwd) {
 		m.newSession.problem = locales.NewSessionFolderInvalid()
 		return false
 	}
 	cwd = filepath.Clean(cwd)
-	id, err := m.core.NewSession(p, cwd, "")
+	id, err := m.core.NewSession(p, cwd, m.newSession.model)
 	if err != nil {
 		slog.Warn("creating a session failed", "error", err)
 		m.newSession.problem = locales.NewSessionFailed()
@@ -65,6 +68,19 @@ func (m *Model) createSession() bool {
 	m.Refresh()
 	m.Select(id)
 	return true
+}
+
+// fitModelChoice drops a chosen model the chosen agent does not run, as
+// after switching agents.
+func (m *Model) fitModelChoice() {
+	providers := m.core.Providers()
+	if m.newSession.model == "" || len(providers) == 0 {
+		return
+	}
+	p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+	if !hasModel(m.core.Models(p), m.newSession.model) {
+		m.newSession.model = ""
+	}
 }
 
 func isDir(path string) bool {
@@ -123,6 +139,14 @@ func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
 			if len(providers) > 1 {
 				formLabel(c, tk, locales.NewSessionAgent())
 				action.Segmented(c, &m.newSession.provider, providerNames(providers), action.SegmentedProps{})
+			}
+			if len(providers) > 0 {
+				m.fitModelChoice()
+				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+				formLabel(c, tk, locales.ModelLabel())
+				field.Select(c, &m.newSession.model, field.SelectProps{
+					Options: modelOptions(m.core.Models(p), m.newSession.model),
+				}).Label(locales.ModelLabel())
 			}
 			formLabel(c, tk, locales.NewSessionFolder())
 			m.folderRow(c)

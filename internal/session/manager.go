@@ -31,6 +31,34 @@ type Options struct {
 	Drivers map[agent.Provider]agent.Driver
 	Now     func() time.Time
 	Logger  *slog.Logger
+	// MCP gives a session, each time its agent starts, its own way to
+	// agent-desk's MCP server, and a function that ends it. It may return
+	// nil.
+	MCP func(sessionID string) (*agent.MCPServer, func())
+	// OnTurnEnded sees a session after each of its turns, however the turn
+	// ended: done, failed, stopped or cut off. It runs on the session's
+	// goroutine and must not block.
+	OnTurnEnded func(agent.Snapshot)
+	// OnSend and OnInterrupt see the user write to, or stop, a session.
+	// They must not block.
+	OnSend      func(sessionID string)
+	OnInterrupt func(sessionID string)
+}
+
+// Spec describes a new session.
+type Spec struct {
+	Provider agent.Provider
+	Cwd      string
+	// Model is the agent's default when empty.
+	Model string
+	// ParentID is the session that asked for this one, if an agent did.
+	ParentID string
+	// Title names the session; its first message does when empty.
+	Title string
+	// Restricted makes the session ask before every change.
+	Restricted bool
+	// Reporting marks a child that owes its parent its result.
+	Reporting bool
 }
 
 // Manager runs every session. Its methods only queue work for a session's
@@ -44,6 +72,10 @@ type Manager struct {
 	mu     sync.Mutex
 	actors map[string]*actor
 	closed bool
+	// models are the providers' models, fetched in the background.
+	models     map[agent.Provider][]agent.Model
+	fetching   map[agent.Provider]bool
+	modelTried map[agent.Provider]time.Time
 }
 
 // NewManager loads the stored sessions. Turns that were running when
@@ -56,7 +88,10 @@ func NewManager(opts Options) *Manager {
 		opts.Logger = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}}
+	m := &Manager{
+		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{},
+		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
+	}
 	for _, saved := range opts.Store.List() {
 		items, skipped, err := opts.Store.Items(saved.ID)
 		if err != nil {
@@ -88,15 +123,26 @@ func (m *Manager) Providers() []agent.Provider {
 // NewSession creates an idle session of the given agent in cwd. An empty
 // model means the agent's default.
 func (m *Manager) NewSession(p agent.Provider, cwd, model string) (string, error) {
-	if _, ok := m.opts.Drivers[p]; !ok {
-		return "", fmt.Errorf("session: no driver for %q", p)
+	return m.Create(Spec{Provider: p, Cwd: cwd, Model: model})
+}
+
+// Create creates an idle session as spec says.
+func (m *Manager) Create(spec Spec) (string, error) {
+	if _, ok := m.opts.Drivers[spec.Provider]; !ok {
+		return "", fmt.Errorf("session: no driver for %q", spec.Provider)
 	}
-	if !filepath.IsAbs(cwd) {
-		return "", fmt.Errorf("session: working directory %q is not absolute", cwd)
+	if !filepath.IsAbs(spec.Cwd) {
+		return "", fmt.Errorf("session: working directory %q is not absolute", spec.Cwd)
+	}
+	if spec.ParentID != "" {
+		if _, err := m.actor(spec.ParentID); err != nil {
+			return "", err
+		}
 	}
 	now := m.opts.Now()
 	meta := store.SessionMeta{
-		ID: newID(), Provider: p, Model: model, Cwd: filepath.Clean(cwd),
+		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
+		ParentID: spec.ParentID, Restricted: spec.Restricted, Reporting: spec.Reporting,
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, nil) == nil {
@@ -144,12 +190,50 @@ func (m *Manager) Send(sessionID, text string) error {
 	if text == "" {
 		return agent.ErrEmptyMessage
 	}
-	return m.queue(sessionID, cmdSend{text: text})
+	if err := m.queue(sessionID, cmdSend{text: text}); err != nil {
+		return err
+	}
+	if m.opts.OnSend != nil {
+		m.opts.OnSend(sessionID)
+	}
+	return nil
 }
 
-// Interrupt stops a session's running turn.
+// Deliver hands text to a session's agent as a message agent-desk sends,
+// such as a task or a child's result. notes show it in the transcript, in
+// place of a message from the user.
+func (m *Manager) Deliver(sessionID string, notes []agent.Item, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return agent.ErrEmptyMessage
+	}
+	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes), text: text})
+}
+
+// Interrupt stops a session's running turn. Those who watch hear of the
+// stop before it is queued, so nothing they deliver meanwhile wakes the
+// session again.
 func (m *Manager) Interrupt(sessionID string) error {
+	if _, err := m.actor(sessionID); err != nil {
+		return err
+	}
+	m.stopping(sessionID)
 	return m.queue(sessionID, cmdInterrupt{})
+}
+
+func (m *Manager) stopping(sessionID string) {
+	if m.opts.OnInterrupt != nil {
+		m.opts.OnInterrupt(sessionID)
+	}
+}
+
+// Reported notes that a child's result reached its parent.
+func (m *Manager) Reported(sessionID string) error {
+	return m.queue(sessionID, cmdReported{})
+}
+
+// Record adds notes to a session's transcript without waking its agent.
+func (m *Manager) Record(sessionID string, notes []agent.Item) error {
+	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes)})
 }
 
 // Respond answers one of a session's waiting approvals.
@@ -168,6 +252,9 @@ func (m *Manager) Respond(sessionID, approvalID string, d agent.Decision) error 
 	}
 	if !snap.Approvals[i].Offers(d) {
 		return fmt.Errorf("session: approval %s does not offer %q", approvalID, d)
+	}
+	if d == agent.DenyAndStop {
+		m.stopping(sessionID) // the user stops the turn too
 	}
 	return m.queue(sessionID, cmdRespond{approvalID: approvalID, decision: d})
 }

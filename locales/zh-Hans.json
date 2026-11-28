@@ -92,5 +92,14 @@
   "accessWrite": "写入 {path}",
   "accessDeny": "禁止访问 {path}",
   "approvalUnreadable": "这个请求里有 agent-desk 看不懂的权限，所以只能拒绝。",
-  "noteNotSent": "已停止，上面的消息没有发给 agent。"
+  "noteNotSent": "已停止，上面的消息没有发给 agent。",
+  "noteTask": "任务",
+  "noteChildResult": "子任务结果",
+  "sessionChild": "子任务",
+  "modelLabel": "模型",
+  "modelDefault": "默认模型",
+  "effortLabel": "推理强度",
+  "effortDefault": "默认推理强度",
+  "noteModelFailed": "没能切换到选定的模型，请换一个再试。",
+  "sessionRestricted": "改动需批准"
 }

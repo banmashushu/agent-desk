@@ -63,7 +63,9 @@ func TestSnapshot(t *testing.T) {
 			Access:  []agent.Access{{Kind: agent.AccessNetwork}, {Kind: agent.AccessWrite, Path: "~/go/pkg/mod"}},
 			Options: []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny},
 		})
+	sessions[1].ModelChoice = "gpt-sol"
 	waiting.replace(sessions)
+	waiting.models = modelCore().models
 	m = NewModel(waiting)
 	m.Select("s-codex")
 	tt = ui.NewTester(m.Root, 1280, 820)

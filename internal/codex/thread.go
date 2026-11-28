@@ -19,6 +19,10 @@ const (
 	approvalPolicy    = "on-request"
 	sandboxMode       = "workspace-write"
 	approvalsReviewer = "user"
+	// A restricted thread asks before every change and every command that
+	// is not plainly safe: as strict as a session that asks for everything.
+	restrictedPolicy  = "untrusted"
+	restrictedSandbox = "read-only"
 )
 
 var errNoServer = errors.New("codex: the app server is not running")
@@ -30,9 +34,18 @@ type ClientFunc func(ctx context.Context) (*Client, error)
 // Driver runs Codex sessions as threads of one app server.
 type Driver struct {
 	client ClientFunc
+
+	mu sync.Mutex
+	// efforts are the models' default efforts, by model, and listedDefault
+	// the model Codex marks as its default, as last listed.
+	efforts       map[string]string
+	listedDefault string
 }
 
-var _ agent.Driver = (*Driver)(nil)
+var (
+	_ agent.Driver      = (*Driver)(nil)
+	_ agent.ModelLister = (*Driver)(nil)
+)
 
 // NewDriver returns a driver that reaches the app server through client.
 func NewDriver(client ClientFunc) *Driver {
@@ -60,11 +73,20 @@ func threadParams(opts agent.StartOptions) map[string]any {
 	params := map[string]any{
 		"approvalPolicy": approvalPolicy, "sandbox": sandboxMode, "approvalsReviewer": approvalsReviewer,
 	}
+	if opts.Restricted {
+		params["approvalPolicy"], params["sandbox"] = restrictedPolicy, restrictedSandbox
+	}
 	if opts.Cwd != "" {
 		params["cwd"] = opts.Cwd
 	}
 	if opts.Model != "" {
 		params["model"] = opts.Model
+	}
+	if m := opts.MCP; m != nil {
+		// The thread alone gets this server, with the session's own token.
+		params["config"] = map[string]any{"mcp_servers": map[string]any{
+			m.Name: map[string]any{"url": m.URL, "http_headers": map[string]string{"Authorization": "Bearer " + m.Token}},
+		}}
 	}
 	return params
 }
@@ -82,8 +104,9 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 			ID  string `json:"id"`
 			Cwd string `json:"cwd"`
 		} `json:"thread"`
-		Model string `json:"model"`
-		Cwd   string `json:"cwd"`
+		Model  string `json:"model"`
+		Effort string `json:"reasoningEffort"`
+		Cwd    string `json:"cwd"`
 	}
 	if err := c.call(ctx, method, params, &res); err != nil {
 		return nil, err
@@ -93,6 +116,14 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 	}
 	cwd := firstNonEmpty(res.Cwd, res.Thread.Cwd, opts.Cwd)
 	t := newThread(c, res.Thread.ID, cwd, opts.OnEvent)
+	// thread/start took the model; only the effort goes with each turn.
+	t.effort = opts.Effort
+	t.overridden = opts.Model != "" || opts.Effort != ""
+	if opts.Model == "" {
+		// Started on the default: the default is what it started with.
+		t.defModel, t.defEffort = res.Model, res.Effort
+	}
+	t.effortOf, t.defaults = d.defaultEffort, d.configuredDefault
 	if err := c.register(t); err != nil {
 		return nil, err
 	}
@@ -107,12 +138,21 @@ type thread struct {
 	cwd     string
 	onEvent func(agent.Event)
 
-	mu        sync.Mutex
-	closed    bool
-	turnID    string // the running turn, if any
-	endedTurn string // the last turn that ended
-	started   map[string]agent.Item
-	pending   map[string]*waiting
+	mu     sync.Mutex
+	closed bool
+	turnID string // the running turn, if any
+	model  string // asked for on each turn; the default when empty
+	effort string
+	// defModel and defEffort are what the thread started with; overridden
+	// is set once a turn asked for something else, which holds for the
+	// turns after it, so going back to the default must ask for it.
+	defModel, defEffort string
+	overridden          bool
+	effortOf            func(ctx context.Context, model string) string
+	defaults            func(ctx context.Context, cwd string) (model, effort string)
+	endedTurn           string // the last turn that ended
+	started             map[string]agent.Item
+	pending             map[string]*waiting
 	// settled are requests the server resolved before they were handled:
 	// requests run on their own goroutines, so one can lag behind the
 	// notifications that follow it.
@@ -128,7 +168,10 @@ type waiting struct {
 	answer    chan agent.Decision
 }
 
-var _ agent.Session = (*thread)(nil)
+var (
+	_ agent.Session       = (*thread)(nil)
+	_ agent.ModelSwitcher = (*thread)(nil)
+)
 
 func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
 	if onEvent == nil {
@@ -165,7 +208,7 @@ func (t *thread) Send(ctx context.Context, text string) error {
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	if err := t.client.call(ctx, "turn/start", map[string]any{"threadId": t.id, "input": input}, &res); err != nil {
+	if err := t.client.call(ctx, "turn/start", t.turnParams(input), &res); err != nil {
 		return err
 	}
 	t.mu.Lock()
@@ -174,6 +217,75 @@ func (t *thread) Send(ctx context.Context, text string) error {
 	}
 	t.mu.Unlock()
 	return nil
+}
+
+// turnParams starts a turn with the chosen model and effort, which hold for
+// the turns after it as well.
+func (t *thread) turnParams(input []map[string]any) map[string]any {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	params := map[string]any{"threadId": t.id, "input": input}
+	if t.model != "" {
+		params["model"] = t.model
+	}
+	if t.effort != "" {
+		params["effort"] = t.effort
+	}
+	return params
+}
+
+// SetModel chooses the model and effort of the next turn. Codex keeps a
+// turn's choice for the turns after it, so going back to "" asks for the
+// default explicitly: what the thread started on, or else what the user's
+// configuration says; and for the model's own default effort.
+func (t *thread) SetModel(ctx context.Context, model, effort string) error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return agent.ErrClosed
+	}
+	if model == "" && effort == "" && !t.overridden {
+		t.mu.Unlock()
+		return nil // nothing was changed: the defaults hold as they are
+	}
+	t.mu.Unlock()
+	m, e := t.resolve(ctx, model, effort)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return agent.ErrClosed
+	}
+	t.model, t.effort, t.overridden = m, e, true
+	if m != "" {
+		t.emitLocked(agent.SessionStarted{ProviderID: t.id, Model: m})
+	}
+	return nil
+}
+
+// resolve turns "" into the model and effort the default stands for.
+func (t *thread) resolve(ctx context.Context, model, effort string) (string, string) {
+	t.mu.Lock()
+	m, e := model, effort
+	defModel, defEffort, cwd := t.defModel, t.defEffort, t.cwd
+	effortOf, defaults := t.effortOf, t.defaults
+	t.mu.Unlock()
+	if m == "" {
+		m = defModel
+		if e == "" {
+			e = defEffort
+		}
+		if m == "" && defaults != nil {
+			cm, ce := defaults(ctx, cwd)
+			m = cm
+			if e == "" {
+				e = ce
+			}
+		}
+	}
+	if e == "" && effortOf != nil && m != "" {
+		e = effortOf(ctx, m)
+	}
+	return m, e
 }
 
 // Interrupt stops the running turn; it does nothing between turns.

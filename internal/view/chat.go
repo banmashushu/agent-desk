@@ -51,6 +51,12 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, sessionTitle(s)).FontWeight(600).TextColor(tk.Text).SingleLine()
 		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small})
+		if s.ParentID != "" {
+			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+		}
+		if s.Restricted {
+			display.Tag(c, locales.SessionRestricted(), display.TagProps{Size: theme.Small, Color: display.TagWarning})
+		}
 		if s.Model != "" {
 			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
 		}
@@ -102,7 +108,12 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, streaming b
 		label, text, color := noteWords(it)
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			display.Tag(c, label, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
-			ui.Text(c, text).Grow(1).MinWidth(0).TextColor(tk.TextSecondary).Selectable()
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				if it.Code == agent.NoteChildResult && it.Title != "" {
+					ui.Text(c, it.Title).FontWeight(600).TextColor(tk.Text).SingleLine()
+				}
+				ui.Text(c, text).TextColor(tk.TextSecondary).Selectable()
+			})
 		})
 	}
 }
@@ -119,6 +130,12 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteLabel(), locales.NoteSendFailed(), display.TagError
 	case agent.NoteNotSent:
 		return locales.NoteLabel(), locales.NoteNotSent(), display.TagWarning
+	case agent.NoteModelFailed:
+		return locales.NoteLabel(), locales.NoteModelFailed(), display.TagWarning
+	case agent.NoteTask:
+		return locales.NoteTask(), it.Text, display.TagProcessing
+	case agent.NoteChildResult:
+		return locales.NoteChildResult(), it.Text, display.TagSuccess
 	default:
 		return locales.NoteLabel(), it.Text, display.TagInfo
 	}

@@ -1,0 +1,93 @@
+package view
+
+import (
+	"testing"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+func modelCore() *fakeCore {
+	core := newFakeCore()
+	core.models = map[agent.Provider][]agent.Model{
+		agent.Codex:  {{ID: "gpt-sol", Name: "GPT Sol", Efforts: []string{"low", "high"}}, {ID: "gpt-luna", Name: "GPT Luna"}},
+		agent.Claude: {{ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}},
+	}
+	return core
+}
+
+func TestTheNewSessionDialogOffersTheAgentsModels(t *testing.T) {
+	core := modelCore()
+	m := NewModel(core)
+	m.home = t.TempDir()
+	m.openNewSession()
+	tt := newTester(t, m)
+	tt.Frame()
+	if !tt.HasText(locales.ModelLabel()) || !tt.HasText(locales.ModelDefault()) {
+		t.Fatalf("dialog = %q", tt.Texts())
+	}
+	m.newSession.model = "gpt-sol"
+	if !m.createSession() {
+		t.Fatalf("problem = %q", m.newSession.problem)
+	}
+	if got := core.control().created; got[0] != (created{agent.Codex, m.home, "gpt-sol"}) {
+		t.Fatalf("created = %+v", got)
+	}
+}
+
+func TestSwitchingAgentsClearsAModelOfTheOther(t *testing.T) {
+	m := NewModel(modelCore())
+	m.openNewSession()
+	m.newSession.model = "gpt-sol"
+	m.newSession.provider = 1 // Claude
+	m.fitModelChoice()
+	if m.newSession.model != "" {
+		t.Fatalf("model = %q", m.newSession.model)
+	}
+	m.newSession.model = "sonnet"
+	m.fitModelChoice()
+	if m.newSession.model != "sonnet" {
+		t.Fatal("a model of the chosen agent stays")
+	}
+}
+
+func TestTheComposerSwitchesModelAndEffort(t *testing.T) {
+	core := modelCore()
+	sessions := core.Sessions()
+	sessions[1].ModelChoice = "gpt-sol"
+	core.replace(sessions)
+	m := NewModel(core)
+	m.Select("s-codex")
+	tt := newTester(t, m)
+	if !tt.HasText("GPT Sol") || !tt.HasText(locales.EffortDefault()) {
+		t.Fatalf("composer = %q", tt.Texts())
+	}
+	s, _ := m.Selected()
+	m.chooseModel(s, "gpt-luna")
+	m.chooseEffort(s, "high")
+	got := core.control().modelSets
+	if len(got) != 2 || got[0] != (modelSet{"s-codex", "gpt-luna", ""}) || got[1] != (modelSet{"s-codex", "gpt-sol", "high"}) {
+		t.Fatalf("model sets = %+v", got)
+	}
+}
+
+func TestEffortsFollowTheReportedModelWhenTheDefaultIsChosen(t *testing.T) {
+	models := []agent.Model{{ID: "gpt-sol", Efforts: []string{"low"}}}
+	if got := effortsFor(models, agent.Snapshot{Model: "gpt-sol"}); len(got) != 1 {
+		t.Fatalf("efforts = %v", got)
+	}
+	if got := effortsFor(models, agent.Snapshot{ModelChoice: "other", Model: "gpt-sol"}); got != nil {
+		t.Fatalf("efforts = %v", got)
+	}
+	opts := modelOptions(models, "unlisted")
+	if len(opts) != 3 || opts[0].Label != locales.ModelDefault() || opts[2].Value != "unlisted" {
+		t.Fatalf("options = %+v", opts)
+	}
+}
+
+func TestAFailedModelSwitchIsNoted(t *testing.T) {
+	label, text, _ := noteWords(agent.Item{Kind: agent.ItemNote, Code: agent.NoteModelFailed})
+	if label != locales.NoteLabel() || text != locales.NoteModelFailed() {
+		t.Fatalf("note = %q %q", label, text)
+	}
+}

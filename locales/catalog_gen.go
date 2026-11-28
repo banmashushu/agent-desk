@@ -969,3 +969,93 @@ func NoteNotSent() string { return In(i18n.Locale()).NoteNotSent() }
 func (msgs Messages) NoteNotSent() string {
 	return Catalog.Format(msgs.locale, "noteNotSent", nil)
 }
+
+// NoteTask says "Task"
+// in the language the app shows.
+func NoteTask() string { return In(i18n.Locale()).NoteTask() }
+
+// NoteTask says "Task"
+// in the language of msgs.
+func (msgs Messages) NoteTask() string {
+	return Catalog.Format(msgs.locale, "noteTask", nil)
+}
+
+// NoteChildResult says "Agent result"
+// in the language the app shows.
+func NoteChildResult() string { return In(i18n.Locale()).NoteChildResult() }
+
+// NoteChildResult says "Agent result"
+// in the language of msgs.
+func (msgs Messages) NoteChildResult() string {
+	return Catalog.Format(msgs.locale, "noteChildResult", nil)
+}
+
+// SessionChild says "Sub-agent"
+// in the language the app shows.
+func SessionChild() string { return In(i18n.Locale()).SessionChild() }
+
+// SessionChild says "Sub-agent"
+// in the language of msgs.
+func (msgs Messages) SessionChild() string {
+	return Catalog.Format(msgs.locale, "sessionChild", nil)
+}
+
+// ModelLabel says "Model"
+// in the language the app shows.
+func ModelLabel() string { return In(i18n.Locale()).ModelLabel() }
+
+// ModelLabel says "Model"
+// in the language of msgs.
+func (msgs Messages) ModelLabel() string {
+	return Catalog.Format(msgs.locale, "modelLabel", nil)
+}
+
+// ModelDefault says "Default model"
+// in the language the app shows.
+func ModelDefault() string { return In(i18n.Locale()).ModelDefault() }
+
+// ModelDefault says "Default model"
+// in the language of msgs.
+func (msgs Messages) ModelDefault() string {
+	return Catalog.Format(msgs.locale, "modelDefault", nil)
+}
+
+// EffortLabel says "Reasoning effort"
+// in the language the app shows.
+func EffortLabel() string { return In(i18n.Locale()).EffortLabel() }
+
+// EffortLabel says "Reasoning effort"
+// in the language of msgs.
+func (msgs Messages) EffortLabel() string {
+	return Catalog.Format(msgs.locale, "effortLabel", nil)
+}
+
+// EffortDefault says "Default effort"
+// in the language the app shows.
+func EffortDefault() string { return In(i18n.Locale()).EffortDefault() }
+
+// EffortDefault says "Default effort"
+// in the language of msgs.
+func (msgs Messages) EffortDefault() string {
+	return Catalog.Format(msgs.locale, "effortDefault", nil)
+}
+
+// NoteModelFailed says "Couldn't switch to the chosen model. Try another one."
+// in the language the app shows.
+func NoteModelFailed() string { return In(i18n.Locale()).NoteModelFailed() }
+
+// NoteModelFailed says "Couldn't switch to the chosen model. Try another one."
+// in the language of msgs.
+func (msgs Messages) NoteModelFailed() string {
+	return Catalog.Format(msgs.locale, "noteModelFailed", nil)
+}
+
+// SessionRestricted says "Asks before changes"
+// in the language the app shows.
+func SessionRestricted() string { return In(i18n.Locale()).SessionRestricted() }
+
+// SessionRestricted says "Asks before changes"
+// in the language of msgs.
+func (msgs Messages) SessionRestricted() string {
+	return Catalog.Format(msgs.locale, "sessionRestricted", nil)
+}

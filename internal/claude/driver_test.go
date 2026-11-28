@@ -1,7 +1,10 @@
 package claude
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,10 +22,14 @@ type fakeSpawn struct {
 	fixture string
 	t       *testing.T
 	err     error
+	onSpawn func(proc.Spec)
 }
 
 func (f *fakeSpawn) spawn(spec proc.Spec) (process, error) {
 	f.specs = append(f.specs, spec)
+	if f.onSpawn != nil {
+		f.onSpawn(spec)
+	}
 	if f.err != nil {
 		return process{}, f.err
 	}
@@ -119,5 +126,118 @@ func TestStartFailures(t *testing.T) {
 		if is[agent.Disconnected](e) {
 			t.Fatal("a failed start is an error, not an event")
 		}
+	}
+}
+
+func TestTheMCPServerComesThroughAPrivateFile(t *testing.T) {
+	d, f := testDriver(t, "initialize.jsonl")
+	mcp := &agent.MCPServer{Name: "agent_desk", URL: "http://127.0.0.1:5/mcp", Token: "secret-token"}
+	var data []byte
+	f.onSpawn = func(spec proc.Spec) {
+		for _, a := range spec.Args {
+			if strings.Contains(a, "secret-token") {
+				t.Error("the token must not be on the command line")
+			}
+		}
+		i := slices.Index(spec.Args, "--mcp-config")
+		if i < 0 {
+			t.Errorf("args = %v", spec.Args)
+			return
+		}
+		path := spec.Args[i+1]
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("config file: %v %v", info, err)
+		}
+		if dir, err := os.Stat(filepath.Dir(path)); err != nil || dir.Mode().Perm() != 0o700 {
+			t.Errorf("config dir: %v", err)
+		}
+		data, _ = os.ReadFile(path)
+	}
+	sess, err := d.Start(ctxT(t), agent.StartOptions{Cwd: "/repo", MCP: mcp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	var cfg struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv := cfg.MCPServers["agent_desk"]
+	if srv.Type != "http" || srv.URL != mcp.URL || srv.Headers["Authorization"] != "Bearer secret-token" {
+		t.Fatalf("config = %s", data)
+	}
+}
+
+func TestTheMCPConfigFileIsGoneOnceClaudeStarted(t *testing.T) {
+	d, f := testDriver(t, "initialize.jsonl")
+	mcp := &agent.MCPServer{Name: "agent_desk", URL: "http://127.0.0.1:5/mcp", Token: "secret-token"}
+	var seen string
+	f.onSpawn = func(spec proc.Spec) {
+		seen = spec.Args[slices.Index(spec.Args, "--mcp-config")+1]
+		if _, err := os.Stat(seen); err != nil {
+			t.Errorf("the file must exist while Claude Code starts: %v", err)
+		}
+	}
+	sess, err := d.Start(ctxT(t), agent.StartOptions{Cwd: "/repo", MCP: mcp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := os.Stat(filepath.Dir(seen)); !os.IsNotExist(err) {
+		t.Fatalf("other agents could read the token while the session runs: %v", err)
+	}
+}
+
+func TestModelsComeFromInitialize(t *testing.T) {
+	d, f := testDriver(t, "initialize.jsonl")
+	models, err := d.Models(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) < 4 || models[0].ID == "default" {
+		t.Fatalf("models = %+v", models)
+	}
+	if models[0].ID != "opus" || models[0].Name != "Opus 5.5" {
+		t.Fatalf("first model = %+v", models[0])
+	}
+	if f.stops != 1 {
+		t.Fatalf("listing ends its process: stops = %d", f.stops)
+	}
+	if spec := f.specs[0]; spec.Dir == "" || !slices.Contains(spec.Args, "--strict-mcp-config") {
+		t.Fatalf("the listing process runs apart, without the user's MCP servers: %+v", spec)
+	}
+	// The list is kept: no second process.
+	if _, err := d.Models(ctxT(t)); err != nil || len(f.specs) != 1 {
+		t.Fatalf("second listing started %d processes: %v", len(f.specs), err)
+	}
+}
+
+func TestSetModelSwitchesTheRunningSession(t *testing.T) {
+	s, p, rec, _ := openPeerSession(t)
+	errs := make(chan error, 1)
+	go func() { errs <- s.SetModel(ctxT(t), "sonnet", "ignored") }()
+	req := p.read()
+	if req["request"].(map[string]any)["subtype"] != "set_model" || req["request"].(map[string]any)["model"] != "sonnet" {
+		t.Fatalf("request = %v", req)
+	}
+	p.send(`{"type":"control_response","response":{"subtype":"success","request_id":"` + req["request_id"].(string) + `","response":{"model":"claude-sonnet-5-5"}}}`)
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.next(t, is[agent.SessionStarted]).(agent.SessionStarted); got.Model != "claude-sonnet-5-5" {
+		t.Fatalf("started = %+v", got)
+	}
+	go func() { errs <- s.SetModel(ctxT(t), "", "") }()
+	if req := p.read(); req["request"].(map[string]any)["model"] != "default" {
+		t.Fatalf("the default is asked for by name: %v", req)
+	}
+	if err := s.SetModel(ctxT(t), "--bare", ""); err == nil {
+		t.Fatal("a model must not look like a flag")
 	}
 }

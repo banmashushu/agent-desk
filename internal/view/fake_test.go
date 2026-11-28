@@ -23,6 +23,7 @@ type fakeCore struct {
 	next      int
 	subs      []func()
 	providers []agent.Provider
+	models    map[agent.Provider][]agent.Model
 	ctl       controls
 }
 
@@ -153,14 +154,34 @@ type response struct {
 type created struct {
 	provider agent.Provider
 	cwd      string
+	model    string
 }
+
+type modelSet struct{ sessionID, model, effort string }
 
 // controls records what the session controls asked of the core.
 type controls struct {
 	created    []created
 	interrupts []string
 	responses  []response
+	modelSets  []modelSet
 	failWith   error
+}
+
+func (f *fakeCore) Models(p agent.Provider) []agent.Model {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]agent.Model(nil), f.models[p]...)
+}
+
+func (f *fakeCore) SetModel(sessionID, model, effort string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctl.failWith != nil {
+		return f.ctl.failWith
+	}
+	f.ctl.modelSets = append(f.ctl.modelSets, modelSet{sessionID, model, effort})
+	return nil
 }
 
 func (f *fakeCore) Providers() []agent.Provider {
@@ -181,7 +202,7 @@ func (f *fakeCore) NewSession(p agent.Provider, cwd, model string) (string, erro
 	}
 	f.next++
 	id := fmt.Sprintf("new-%d", f.next)
-	f.ctl.created = append(f.ctl.created, created{p, cwd})
+	f.ctl.created = append(f.ctl.created, created{p, cwd, model})
 	f.sessions = append([]agent.Snapshot{{ID: id, Provider: p, Model: model, Cwd: cwd}}, f.sessions...)
 	f.mu.Unlock()
 	f.changed()
@@ -213,6 +234,7 @@ func (f *fakeCore) control() controls {
 	defer f.mu.Unlock()
 	return controls{
 		created:    append([]created(nil), f.ctl.created...),
+		modelSets:  append([]modelSet(nil), f.ctl.modelSets...),
 		interrupts: append([]string(nil), f.ctl.interrupts...),
 		responses:  append([]response(nil), f.ctl.responses...),
 	}
