@@ -1,0 +1,237 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/store"
+)
+
+// fakeDriver starts fakeSessions and remembers how it was asked.
+type fakeDriver struct {
+	mu       sync.Mutex
+	starts   []agent.StartOptions
+	resumes  []string
+	sessions []*fakeSession
+	startErr error
+	started  chan *fakeSession
+	// gate, when set, holds starts until it is closed or their context ends.
+	gate chan struct{}
+}
+
+func newFakeDriver() *fakeDriver { return &fakeDriver{started: make(chan *fakeSession, 16)} }
+
+func (d *fakeDriver) Start(ctx context.Context, opts agent.StartOptions) (agent.Session, error) {
+	return d.open(ctx, opts, "")
+}
+
+func (d *fakeDriver) Resume(ctx context.Context, id string, opts agent.StartOptions) (agent.Session, error) {
+	return d.open(ctx, opts, id)
+}
+
+func (d *fakeDriver) open(ctx context.Context, opts agent.StartOptions, resumeID string) (agent.Session, error) {
+	d.mu.Lock()
+	gate := d.gate
+	d.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	d.mu.Lock()
+	if resumeID == "" {
+		d.starts = append(d.starts, opts)
+	} else {
+		d.resumes = append(d.resumes, resumeID)
+	}
+	if d.startErr != nil {
+		err := d.startErr
+		d.mu.Unlock()
+		return nil, err
+	}
+	s := &fakeSession{onEvent: opts.OnEvent, sent: make(chan string, 16)}
+	d.sessions = append(d.sessions, s)
+	d.mu.Unlock()
+	id := resumeID
+	if id == "" {
+		id = "prov-1"
+	}
+	opts.OnEvent(agent.SessionStarted{ProviderID: id, Model: "model-x"})
+	d.started <- s
+	return s, nil
+}
+
+func (d *fakeDriver) counts() (starts, resumes int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.starts), len(d.resumes)
+}
+
+// fakeSession is a session whose agent the test plays.
+type fakeSession struct {
+	onEvent func(agent.Event)
+
+	mu         sync.Mutex
+	sent       chan string
+	interrupts int
+	responses  map[string]agent.Decision
+	closed     bool
+	sendErr    error
+	respondErr error
+}
+
+func (s *fakeSession) Send(_ context.Context, text string) error {
+	s.mu.Lock()
+	err := s.sendErr
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.sent <- text
+	return nil
+}
+
+func (s *fakeSession) Interrupt(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.interrupts++
+	return nil
+}
+
+func (s *fakeSession) Respond(id string, d agent.Decision) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.respondErr != nil {
+		return s.respondErr
+	}
+	if s.responses == nil {
+		s.responses = map[string]agent.Decision{}
+	}
+	s.responses[id] = d
+	return nil
+}
+
+func (s *fakeSession) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	return nil
+}
+
+func (s *fakeSession) emit(events ...agent.Event) {
+	for _, e := range events {
+		s.onEvent(e)
+	}
+}
+
+func (s *fakeSession) state() (interrupts int, responses map[string]agent.Decision, closed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]agent.Decision{}
+	for k, v := range s.responses {
+		out[k] = v
+	}
+	return s.interrupts, out, s.closed
+}
+
+var errBoom = errors.New("boom")
+
+// harness is a manager on a temporary store with a fake Codex driver.
+type harness struct {
+	t      *testing.T
+	dir    string
+	store  *store.Sessions
+	driver *fakeDriver
+	m      *Manager
+	clock  time.Time
+	mu     sync.Mutex
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{t: t, dir: t.TempDir(), driver: newFakeDriver(), clock: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)}
+	h.open()
+	return h
+}
+
+func (h *harness) open() {
+	h.t.Helper()
+	st, err := store.OpenSessions(h.dir)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.store = st
+	h.m = NewManager(Options{
+		Store:   st,
+		Drivers: map[agent.Provider]agent.Driver{agent.Codex: h.driver},
+		Now:     h.now,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	h.t.Cleanup(h.m.Close)
+}
+
+func (h *harness) now() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clock = h.clock.Add(time.Second)
+	return h.clock
+}
+
+// session waits until the session's snapshot satisfies ok.
+func (h *harness) session(id string, ok func(agent.Snapshot) bool) agent.Snapshot {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last agent.Snapshot
+	for time.Now().Before(deadline) {
+		for _, s := range h.m.Sessions() {
+			if s.ID == id {
+				last = s
+				if ok(s) {
+					return s
+				}
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	h.t.Fatalf("session %s never got there; last = %+v", id, last)
+	return agent.Snapshot{}
+}
+
+func (h *harness) newSession() string {
+	h.t.Helper()
+	id, err := h.m.NewSession(agent.Codex, "/repo", "")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// sendAndStart sends text to a new session and returns the agent's side.
+func (h *harness) sendAndStart(id, text string) *fakeSession {
+	h.t.Helper()
+	if err := h.m.Send(id, text); err != nil {
+		h.t.Fatal(err)
+	}
+	select {
+	case s := <-h.driver.started:
+		if got := <-s.sent; got != text {
+			h.t.Fatalf("agent got %q, want %q", got, text)
+		}
+		return s
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("the agent was never started")
+		return nil
+	}
+}
+
+func status(st agent.Status) func(agent.Snapshot) bool {
+	return func(s agent.Snapshot) bool { return s.Status == st }
+}

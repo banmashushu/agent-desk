@@ -3,10 +3,12 @@
 package quota
 
 import (
+	"math"
 	"slices"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
 )
 
@@ -116,6 +118,25 @@ func codexWindows(snap codex.Snapshot) []Window {
 		win := Window{Kind: kindFor(w.WindowDurationMins), UsedPercent: w.UsedPercent}
 		if w.ResetsAt > 0 {
 			win.ResetsAt = time.Unix(w.ResetsAt, 0).UTC()
+		}
+		out = append(out, win)
+	}
+	return out
+}
+
+// claudeWindows turns Claude's windows, whose use is a share, into percent.
+func claudeWindows(rl claude.RateLimits) []Window {
+	var out []Window
+	for _, w := range []struct {
+		kind WindowKind
+		win  *claude.Window
+	}{{FiveHour, rl.FiveHour}, {Weekly, rl.SevenDay}} {
+		if w.win == nil {
+			continue
+		}
+		win := Window{Kind: w.kind, UsedPercent: math.Round(w.win.Utilization*10000) / 100}
+		if !w.win.ResetsAt.IsZero() {
+			win.ResetsAt = w.win.ResetsAt.UTC()
 		}
 		out = append(out, win)
 	}

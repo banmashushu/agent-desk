@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,10 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
 	"agent-desk/internal/proc"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/session"
 	"agent-desk/internal/store"
 )
 
@@ -23,13 +27,66 @@ const (
 	startTimeout     = 30 * time.Second
 	shellTimeout     = 5 * time.Second
 	quotaRefreshTick = 5 * time.Minute
+	// maxCodexRestarts is how often a crashed app server is started again.
+	maxCodexRestarts = 3
 )
 
 var errCodexStarting = errors.New("the Codex app server is not running")
 
-// lazyCodex is the Codex account before and after its app server runs:
-// while it does not, every call fails with errCodexStarting.
-type lazyCodex struct{ client atomic.Pointer[codex.Client] }
+// lazyCodex is the Codex app server's client before, between and after its
+// runs. Account calls fail at once while no server runs; sessions wait for
+// one that is starting.
+type lazyCodex struct {
+	client atomic.Pointer[codex.Client]
+
+	mu    sync.Mutex
+	ready chan struct{} // closed while a client is set
+	gone  chan struct{} // closed once no server will run again
+	once  sync.Once
+}
+
+func newLazyCodex() *lazyCodex {
+	return &lazyCodex{ready: make(chan struct{}), gone: make(chan struct{})}
+}
+
+// set makes c the client, or none when c is nil.
+func (l *lazyCodex) set(c *codex.Client) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.client.Store(c)
+	select {
+	case <-l.ready:
+		if c == nil {
+			l.ready = make(chan struct{})
+		}
+	default:
+		if c != nil {
+			close(l.ready)
+		}
+	}
+}
+
+// giveUp tells waiting sessions that no server is coming.
+func (l *lazyCodex) giveUp() { l.once.Do(func() { close(l.gone) }) }
+
+// Client returns the running server's client, waiting while one starts.
+func (l *lazyCodex) Client(ctx context.Context) (*codex.Client, error) {
+	for {
+		if c := l.client.Load(); c != nil {
+			return c, nil
+		}
+		l.mu.Lock()
+		ready := l.ready
+		l.mu.Unlock()
+		select {
+		case <-ready:
+		case <-l.gone:
+			return nil, errCodexStarting
+		case <-ctx.Done():
+			return nil, errCodexStarting
+		}
+	}
+}
 
 func (l *lazyCodex) RateLimits(ctx context.Context) (codex.RateLimits, error) {
 	c := l.client.Load()
@@ -54,36 +111,55 @@ type engine struct {
 	codexPath string
 	lazy      *lazyCodex
 	quotas    *quota.Service
+	sessions  *session.Manager
 	desk      *app.Desk
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu     sync.Mutex
-	server *codex.Server
+	mu       sync.Mutex
+	server   *codex.Server
+	restarts int
 }
 
 // newEngine sets up what the window needs without waiting on any agent:
 // the Codex app server starts later, in start.
-func newEngine(logger *slog.Logger) *engine {
+func newEngine(logger *slog.Logger) (*engine, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &engine{logger: logger, env: agentEnv(logger), ctx: ctx, cancel: cancel}
 	opts := quota.Options{Logger: logger}
 	if l := openLedger(logger); l != nil {
 		opts.Ledger = l
 	}
+	drivers := map[agent.Provider]agent.Driver{}
 	if path, err := proc.LookPath("codex", envValue(e.env, "PATH")); err == nil {
-		e.codexPath, e.lazy = path, &lazyCodex{}
+		e.codexPath, e.lazy = path, newLazyCodex()
 		opts.Codex = e.lazy
+		drivers[agent.Codex] = codex.NewDriver(e.lazy.Client)
 	} else {
-		logger.Warn("codex not found; Codex quota is off", "error", err)
+		logger.Warn("codex not found; Codex sessions and quota are off", "error", err)
+	}
+	if path, err := proc.LookPath("claude", envValue(e.env, "PATH")); err == nil {
+		drivers[agent.Claude] = &claude.Driver{
+			Path: path, Env: e.env, Logger: logger,
+			// Each session's usage events keep Claude's quota current.
+			OnRateLimits: func(rl claude.RateLimits) { e.quotas.ApplyClaudeUpdate(rl) },
+		}
+	} else {
+		logger.Warn("claude not found; Claude sessions are off", "error", err)
 	}
 	if cli, ok := quota.FindCodexBar(quota.DefaultCodexBarPath); ok {
 		opts.Claude = quota.CodexBar{Path: cli, Env: e.env}
 	}
 	e.quotas = quota.NewService(opts)
-	e.desk = app.NewDesk(app.NewDemo(time.Now), e.quotas)
-	return e
+	sessions, err := openSessions(logger)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	e.sessions = session.NewManager(session.Options{Store: sessions, Drivers: drivers, Logger: logger})
+	e.desk = app.NewDesk(e.sessions, e.quotas)
+	return e, nil
 }
 
 // start starts the Codex app server, then keeps the quota fresh. It runs on
@@ -114,7 +190,8 @@ func (e *engine) startCodex() {
 		Client: codex.Options{Logger: e.logger, OnRateLimitsUpdated: e.quotas.ApplyCodexUpdate},
 	})
 	if err != nil {
-		e.logger.Warn("codex app server did not start; Codex quota is off", "error", err)
+		e.logger.Warn("codex app server did not start; Codex sessions and quota are off", "error", err)
+		e.lazy.giveUp()
 		return
 	}
 	e.mu.Lock()
@@ -125,25 +202,44 @@ func (e *engine) startCodex() {
 	}
 	e.server = srv
 	e.mu.Unlock()
-	e.lazy.client.Store(srv.Client())
+	e.lazy.set(srv.Client())
 	go e.watchCodex(srv)
 }
 
-// watchCodex notes when the app server stops on its own.
+// watchCodex starts the app server again when it stops on its own, a few
+// times. Its sessions resume on their next message.
 func (e *engine) watchCodex(srv *codex.Server) {
 	select {
 	case <-srv.Done():
-		if e.ctx.Err() == nil {
-			e.lazy.client.Store(nil)
-			e.logger.Warn("the Codex app server stopped; Codex quota is off until agent-desk restarts")
-			e.desk.RefreshQuotas()
-		}
+	case <-e.ctx.Done():
+		return
+	}
+	if e.ctx.Err() != nil {
+		return
+	}
+	e.lazy.set(nil)
+	e.desk.RefreshQuotas()
+	e.mu.Lock()
+	e.restarts++
+	n := e.restarts
+	e.mu.Unlock()
+	if n > maxCodexRestarts {
+		e.logger.Warn("the Codex app server keeps stopping; Codex is off until agent-desk restarts")
+		e.lazy.giveUp()
+		return
+	}
+	e.logger.Warn("the Codex app server stopped; starting it again", "attempt", n)
+	select {
+	case <-time.After(time.Duration(n) * 2 * time.Second):
+		e.startCodex()
 	case <-e.ctx.Done():
 	}
 }
 
-// shutdown stops the refreshes and the Codex app server.
+// shutdown ends the sessions, then stops the refreshes and the Codex app
+// server.
 func (e *engine) shutdown() {
+	e.sessions.Close()
 	e.cancel()
 	e.mu.Lock()
 	srv := e.server
@@ -152,6 +248,23 @@ func (e *engine) shutdown() {
 	if srv != nil {
 		srv.Stop()
 	}
+}
+
+// openSessions opens the session store in ~/.agent-desk. When it cannot,
+// sessions live in a temporary directory for this run.
+func openSessions(logger *slog.Logger) (*store.Sessions, error) {
+	if home, err := os.UserHomeDir(); err == nil {
+		s, err := store.OpenSessions(filepath.Join(home, ".agent-desk"))
+		if err == nil {
+			return s, nil
+		}
+		logger.Warn("session store unreadable; sessions will not be kept", "error", err)
+	}
+	dir, err := os.MkdirTemp("", "agent-desk-sessions-")
+	if err != nil {
+		return nil, fmt.Errorf("no directory to keep sessions in: %w", err)
+	}
+	return store.OpenSessions(dir)
 }
 
 // openLedger returns the reset-credit ledger, or a nil Ledger interface when

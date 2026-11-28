@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/jsonrpc"
 )
 
@@ -27,21 +29,26 @@ type Options struct {
 	Logger              *slog.Logger
 }
 
-// Client talks to one app server.
+// Client talks to one app server. Its sessions are threads on it.
 type Client struct {
 	conn *jsonrpc.Conn
 	opts Options
+
+	mu      sync.Mutex
+	threads map[string]*thread
+	gone    bool
 }
 
 // NewClient returns a client on the app server's stdio stream.
 func NewClient(rwc io.ReadWriteCloser, opts Options) *Client {
-	c := &Client{opts: opts}
+	c := &Client{opts: opts, threads: map[string]*thread{}}
 	c.conn = jsonrpc.New(rwc, jsonrpc.Options{
 		OnNotification: c.onNotification,
 		OnRequest:      c.onRequest,
 		Allow:          allowed,
 		Logger:         opts.Logger,
 	})
+	go c.watch()
 	return c
 }
 
@@ -100,8 +107,37 @@ func (c *Client) Close() error { return c.conn.Close() }
 // Done is closed when the connection ends.
 func (c *Client) Done() <-chan struct{} { return c.conn.Done() }
 
+// call makes a request; a lost connection reads as a closed session.
+func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	err := c.conn.Call(ctx, method, params, result)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, jsonrpc.ErrClosed):
+		return fmt.Errorf("codex: %s: %w", method, agent.ErrClosed)
+	default:
+		return fmt.Errorf("codex: %s: %w", method, err)
+	}
+}
+
 func (c *Client) onNotification(method string, params json.RawMessage) {
-	if method != "account/rateLimits/updated" || c.opts.OnRateLimitsUpdated == nil {
+	if method == "account/rateLimits/updated" {
+		c.rateLimitsUpdated(params)
+		return
+	}
+	var head struct {
+		ThreadID string `json:"threadId"`
+	}
+	if json.Unmarshal(params, &head) != nil || head.ThreadID == "" {
+		return
+	}
+	if t := c.thread(head.ThreadID); t != nil {
+		t.notify(method, params)
+	}
+}
+
+func (c *Client) rateLimitsUpdated(params json.RawMessage) {
+	if c.opts.OnRateLimitsUpdated == nil {
 		return
 	}
 	var update struct {
@@ -114,10 +150,67 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 	c.opts.OnRateLimitsUpdated(update.RateLimits.toSnapshot())
 }
 
-// onRequest declines the server's requests until sessions land: approvals
-// and questions need a session to show them.
-func (c *Client) onRequest(_ context.Context, method string, _ json.RawMessage) (any, error) {
-	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not supported: " + method}
+// onRequest hands approval requests to their session, which waits for the
+// user. Anything else the server asks is refused.
+func (c *Client) onRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	kind, ok := approvalKinds[method]
+	if !ok {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not supported: " + method}
+	}
+	var p approvalParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad approval request"}
+	}
+	t := c.thread(p.ThreadID)
+	if t == nil {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: "no open session for the thread"}
+	}
+	requestID, _ := jsonrpc.RequestID(ctx)
+	return t.awaitApproval(ctx, kind, p, requestID)
+}
+
+func (c *Client) thread(id string) *thread {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.threads[id]
+}
+
+func (c *Client) register(t *thread) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gone {
+		return fmt.Errorf("codex: open thread: %w", agent.ErrClosed)
+	}
+	if _, open := c.threads[t.id]; open {
+		return fmt.Errorf("codex: thread %s is already open", t.id)
+	}
+	c.threads[t.id] = t
+	return nil
+}
+
+func (c *Client) unregister(t *thread) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.threads[t.id] == t {
+		delete(c.threads, t.id)
+	}
+}
+
+// watch closes every session when the connection ends.
+func (c *Client) watch() {
+	<-c.conn.Done()
+	cause := c.conn.Err()
+	if cause == nil {
+		cause = agent.ErrClosed
+	}
+	c.mu.Lock()
+	c.gone = true
+	open := c.threads
+	c.threads = map[string]*thread{}
+	c.mu.Unlock()
+	for _, t := range open {
+		t.shut(cause)
+	}
 }
 
 func (c *Client) logger() *slog.Logger {

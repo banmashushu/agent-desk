@@ -56,6 +56,7 @@ func (m *Model) Root(c *ui.Context) {
 		})
 		feedback.ToastHost(c, feedback.ToastHostProps{})
 		m.confirmDialog(c, tk)
+		m.newSessionDialog(c, tk)
 	})
 }
 
@@ -80,7 +81,7 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 		}
 		title := locales.AppName()
 		if s, ok := m.Selected(); ok {
-			title = s.Title
+			title = sessionTitle(s)
 		}
 		ui.Text(c, title).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
 		panelIcon := lucide.PanelRightClose()

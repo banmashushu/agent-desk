@@ -1,0 +1,275 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/jsonrpc"
+)
+
+// Sessions run with Codex's defaults for a supervised agent: it asks before
+// leaving the workspace or the sandbox, and may write inside the workspace.
+// Its questions always come to the user, never to a reviewing subagent,
+// whatever the user's Codex configuration says.
+const (
+	approvalPolicy    = "on-request"
+	sandboxMode       = "workspace-write"
+	approvalsReviewer = "user"
+)
+
+var errNoServer = errors.New("codex: the app server is not running")
+
+// ClientFunc returns the client of the running app server, waiting for one
+// that is starting as long as ctx allows.
+type ClientFunc func(ctx context.Context) (*Client, error)
+
+// Driver runs Codex sessions as threads of one app server.
+type Driver struct {
+	client ClientFunc
+}
+
+var _ agent.Driver = (*Driver)(nil)
+
+// NewDriver returns a driver that reaches the app server through client.
+func NewDriver(client ClientFunc) *Driver {
+	return &Driver{client: client}
+}
+
+// Start begins a new thread.
+func (d *Driver) Start(ctx context.Context, opts agent.StartOptions) (agent.Session, error) {
+	return d.open(ctx, "thread/start", threadParams(opts), opts)
+}
+
+// Resume reopens the thread with the given ID. The server keeps the
+// thread's history, so its turns are not sent again.
+func (d *Driver) Resume(ctx context.Context, threadID string, opts agent.StartOptions) (agent.Session, error) {
+	if threadID == "" {
+		return nil, errors.New("codex: resume needs a thread ID")
+	}
+	params := threadParams(opts)
+	params["threadId"] = threadID
+	params["excludeTurns"] = true
+	return d.open(ctx, "thread/resume", params, opts)
+}
+
+func threadParams(opts agent.StartOptions) map[string]any {
+	params := map[string]any{
+		"approvalPolicy": approvalPolicy, "sandbox": sandboxMode, "approvalsReviewer": approvalsReviewer,
+	}
+	if opts.Cwd != "" {
+		params["cwd"] = opts.Cwd
+	}
+	if opts.Model != "" {
+		params["model"] = opts.Model
+	}
+	return params
+}
+
+func (d *Driver) open(ctx context.Context, method string, params map[string]any, opts agent.StartOptions) (agent.Session, error) {
+	c, err := d.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, errNoServer
+	}
+	var res struct {
+		Thread struct {
+			ID  string `json:"id"`
+			Cwd string `json:"cwd"`
+		} `json:"thread"`
+		Model string `json:"model"`
+		Cwd   string `json:"cwd"`
+	}
+	if err := c.call(ctx, method, params, &res); err != nil {
+		return nil, err
+	}
+	if res.Thread.ID == "" {
+		return nil, fmt.Errorf("codex: %s: no thread in the answer", method)
+	}
+	cwd := firstNonEmpty(res.Cwd, res.Thread.Cwd, opts.Cwd)
+	t := newThread(c, res.Thread.ID, cwd, opts.OnEvent)
+	if err := c.register(t); err != nil {
+		return nil, err
+	}
+	t.emit(agent.SessionStarted{ProviderID: t.id, Model: res.Model})
+	return t, nil
+}
+
+// thread is one session: a Codex thread on the shared app server.
+type thread struct {
+	client  *Client
+	id      string
+	cwd     string
+	onEvent func(agent.Event)
+
+	mu        sync.Mutex
+	closed    bool
+	turnID    string // the running turn, if any
+	endedTurn string // the last turn that ended
+	started   map[string]agent.Item
+	pending   map[string]*waiting
+	// settled are requests the server resolved before they were handled:
+	// requests run on their own goroutines, so one can lag behind the
+	// notifications that follow it.
+	settled map[string]bool
+}
+
+// waiting is an approval request blocked on the user.
+type waiting struct {
+	kind      agent.ApprovalKind
+	params    approvalParams
+	approval  agent.Approval
+	requestID string
+	answer    chan agent.Decision
+}
+
+var _ agent.Session = (*thread)(nil)
+
+func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
+	if onEvent == nil {
+		onEvent = func(agent.Event) {}
+	}
+	return &thread{
+		client: c, id: id, cwd: cwd, onEvent: onEvent,
+		started: map[string]agent.Item{}, pending: map[string]*waiting{}, settled: map[string]bool{},
+	}
+}
+
+// Send starts a turn, or steers the running one: Codex adds the text to the
+// turn in progress.
+func (t *thread) Send(ctx context.Context, text string) error {
+	t.mu.Lock()
+	closed, running := t.closed, t.turnID
+	t.mu.Unlock()
+	if closed {
+		return agent.ErrClosed
+	}
+	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
+	if running != "" {
+		err := t.client.call(ctx, "turn/steer", map[string]any{
+			"threadId": t.id, "expectedTurnId": running, "input": input,
+		}, nil)
+		var rpcErr *jsonrpc.Error
+		if err == nil || !errors.As(err, &rpcErr) {
+			return err
+		}
+		// The turn ended before the steer arrived: start a new one.
+	}
+	var res struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	if err := t.client.call(ctx, "turn/start", map[string]any{"threadId": t.id, "input": input}, &res); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	if res.Turn.ID != "" && res.Turn.ID != t.endedTurn {
+		t.turnID = res.Turn.ID
+	}
+	t.mu.Unlock()
+	return nil
+}
+
+// Interrupt stops the running turn; it does nothing between turns.
+func (t *thread) Interrupt(ctx context.Context) error {
+	t.mu.Lock()
+	closed, running := t.closed, t.turnID
+	t.mu.Unlock()
+	if closed {
+		return agent.ErrClosed
+	}
+	if running == "" {
+		return nil
+	}
+	return t.client.call(ctx, "turn/interrupt", map[string]any{"threadId": t.id, "turnId": running}, nil)
+}
+
+// Respond answers an approval with one of the decisions it offers.
+func (t *thread) Respond(approvalID string, d agent.Decision) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	w, ok := t.pending[approvalID]
+	if !ok {
+		return agent.ErrNoApproval
+	}
+	if !w.approval.Offers(d) {
+		return fmt.Errorf("codex: approval %s does not offer %q", approvalID, d)
+	}
+	t.resolveLocked(approvalID, d)
+	return nil
+}
+
+// Close detaches the session from its thread and refuses what still waits.
+// The thread stays on the server, to resume later.
+func (t *thread) Close() error {
+	if t.shut(nil) {
+		t.client.unregister(t)
+	}
+	return nil
+}
+
+// shut marks the session closed and refuses its approvals; with a cause it
+// also reports the disconnection. It reports whether it closed the session.
+func (t *thread) shut(cause error) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.closed = true
+	t.turnID = ""
+	t.refuseAllLocked()
+	if cause != nil {
+		t.emitLocked(agent.Disconnected{Err: cause})
+	}
+	return true
+}
+
+// refuseAllLocked stops and refuses every waiting approval, in a stable order.
+func (t *thread) refuseAllLocked() {
+	ids := make([]string, 0, len(t.pending))
+	for id := range t.pending {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		t.resolveLocked(id, agent.DenyAndStop)
+	}
+}
+
+// resolveLocked hands the decision to the waiting request and tells the
+// session that the approval no longer waits.
+func (t *thread) resolveLocked(id string, d agent.Decision) {
+	w, ok := t.pending[id]
+	if !ok {
+		return
+	}
+	delete(t.pending, id)
+	w.answer <- d
+	t.emitLocked(agent.ApprovalResolved{ID: id})
+}
+
+func (t *thread) emit(e agent.Event) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.emitLocked(e)
+}
+
+// emitLocked reports an event. Holding the lock keeps events in order across
+// the reading goroutine and the approval goroutines.
+func (t *thread) emitLocked(e agent.Event) { t.onEvent(e) }
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

@@ -64,7 +64,25 @@ type Item struct {
 	Title string
 	// Failed marks a tool call that failed.
 	Failed bool
+	// Code names what an agent-desk note is about, for the interface to
+	// word; Text then holds the details, if any.
+	Code NoteCode
 }
+
+// NoteCode names a note agent-desk adds to a transcript.
+type NoteCode string
+
+const (
+	// NoteAgentError carries an error the agent reported, in Text.
+	NoteAgentError NoteCode = "agentError"
+	// NoteDisconnected means the agent's process or connection went away.
+	NoteDisconnected NoteCode = "disconnected"
+	// NoteSendFailed means agent-desk could not reach the agent.
+	NoteSendFailed NoteCode = "sendFailed"
+	// NoteNotSent means the user stopped the session before the messages
+	// above reached the agent.
+	NoteNotSent NoteCode = "notSent"
+)
 
 // Snapshot is a session as of one moment.
 //
@@ -82,7 +100,11 @@ type Snapshot struct {
 	Items []Item
 	// Live is the item being streamed, or nil when none is. When it
 	// finishes it moves to Items under the same ID.
-	Live      *Item
+	Live *Item
+	// Approvals are the actions waiting for the user's decision.
+	Approvals []Approval
+	// Cwd is the session's working directory.
+	Cwd       string
 	UpdatedAt time.Time
 }
 
@@ -103,6 +125,27 @@ func (s Snapshot) WithStatus(st Status, at time.Time) Snapshot {
 func (s Snapshot) WithLive(it Item) Snapshot {
 	s.Live = &it
 	return s
+}
+
+// WithLiveDelta returns s with delta added to the live item's text, when the
+// live item has the given ID.
+func (s Snapshot) WithLiveDelta(id, delta string) Snapshot {
+	if s.Live == nil || s.Live.ID != id {
+		return s
+	}
+	live := *s.Live
+	live.Text += delta
+	s.Live = &live
+	return s
+}
+
+// CompleteItem returns s with a finished item appended. When it is the live
+// item, it takes the live item's place.
+func (s Snapshot) CompleteItem(it Item) Snapshot {
+	if s.Live != nil && s.Live.ID == it.ID {
+		s.Live = nil
+	}
+	return s.WithItem(it)
 }
 
 // CompleteLive returns s with the live item finished with its final text and

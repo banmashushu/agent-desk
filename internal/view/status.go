@@ -68,3 +68,11 @@ func providerName(p agent.Provider) string {
 		return string(p)
 	}
 }
+
+// sessionTitle names a session; a new one is named after its first message.
+func sessionTitle(s agent.Snapshot) string {
+	if s.Title == "" {
+		return locales.SessionUntitled()
+	}
+	return s.Title
+}

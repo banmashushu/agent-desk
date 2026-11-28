@@ -1,0 +1,245 @@
+// Package session runs agent sessions: one actor goroutine per session owns
+// its state, takes the user's commands and the agent's events from an
+// inbox, writes what finished to the store, and then publishes a snapshot.
+package session
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/notify"
+	"agent-desk/internal/store"
+)
+
+// closeWait bounds how long Close waits for sessions to wind down.
+const closeWait = 10 * time.Second
+
+// Options configures a Manager.
+type Options struct {
+	// Store keeps sessions across restarts. Required.
+	Store *store.Sessions
+	// Drivers start sessions, by provider.
+	Drivers map[agent.Provider]agent.Driver
+	Now     func() time.Time
+	Logger  *slog.Logger
+}
+
+// Manager runs every session. Its methods only queue work for a session's
+// actor, so they never wait on an agent.
+type Manager struct {
+	opts    Options
+	ctx     context.Context
+	cancel  context.CancelFunc
+	changes notify.Notifier
+
+	mu     sync.Mutex
+	actors map[string]*actor
+	closed bool
+}
+
+// NewManager loads the stored sessions. Turns that were running when
+// agent-desk last stopped count as interrupted.
+func NewManager(opts Options) *Manager {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}}
+	for _, saved := range opts.Store.List() {
+		items, skipped, err := opts.Store.Items(saved.ID)
+		if err != nil {
+			m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+		}
+		if skipped > 0 {
+			m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
+		}
+		meta := saved
+		if meta.Status.Busy() {
+			meta.Status = agent.StatusInterrupted
+		}
+		m.add(meta, saved, items)
+	}
+	return m
+}
+
+// Providers returns the agents with a driver, Codex first.
+func (m *Manager) Providers() []agent.Provider {
+	out := make([]agent.Provider, 0, len(m.opts.Drivers))
+	for _, p := range []agent.Provider{agent.Codex, agent.Claude} {
+		if m.opts.Drivers[p] != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// NewSession creates an idle session of the given agent in cwd. An empty
+// model means the agent's default.
+func (m *Manager) NewSession(p agent.Provider, cwd, model string) (string, error) {
+	if _, ok := m.opts.Drivers[p]; !ok {
+		return "", fmt.Errorf("session: no driver for %q", p)
+	}
+	if !filepath.IsAbs(cwd) {
+		return "", fmt.Errorf("session: working directory %q is not absolute", cwd)
+	}
+	now := m.opts.Now()
+	meta := store.SessionMeta{
+		ID: newID(), Provider: p, Model: model, Cwd: filepath.Clean(cwd),
+		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
+	}
+	if m.add(meta, store.SessionMeta{}, nil) == nil {
+		return "", fmt.Errorf("session: new session: %w", agent.ErrClosed)
+	}
+	m.changes.Notify()
+	return meta.ID, nil
+}
+
+// add starts an actor for a session. saved is the session as stored, so
+// the actor writes what differs. It returns nil once the manager closed.
+func (m *Manager) add(meta, saved store.SessionMeta, items []agent.Item) *actor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
+	a := newActor(m, meta, saved, items)
+	m.actors[meta.ID] = a
+	go a.run(m.ctx)
+	return a
+}
+
+// Sessions returns every session, newest activity first.
+func (m *Manager) Sessions() []agent.Snapshot {
+	m.mu.Lock()
+	out := make([]agent.Snapshot, 0, len(m.actors))
+	for _, a := range m.actors {
+		out = append(out, *a.published.Load())
+	}
+	m.mu.Unlock()
+	slices.SortFunc(out, func(a, b agent.Snapshot) int {
+		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// Send sends the user's text to a session, starting or resuming its agent
+// when needed. Failures show in the session as notes.
+func (m *Manager) Send(sessionID, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return agent.ErrEmptyMessage
+	}
+	return m.queue(sessionID, cmdSend{text: text})
+}
+
+// Interrupt stops a session's running turn.
+func (m *Manager) Interrupt(sessionID string) error {
+	return m.queue(sessionID, cmdInterrupt{})
+}
+
+// Respond answers one of a session's waiting approvals.
+func (m *Manager) Respond(sessionID, approvalID string, d agent.Decision) error {
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	if !d.Valid() {
+		return fmt.Errorf("session: unknown decision %q", d)
+	}
+	snap := a.published.Load()
+	i := slices.IndexFunc(snap.Approvals, func(x agent.Approval) bool { return x.ID == approvalID })
+	if i < 0 {
+		return agent.ErrNoApproval
+	}
+	if !snap.Approvals[i].Offers(d) {
+		return fmt.Errorf("session: approval %s does not offer %q", approvalID, d)
+	}
+	return m.queue(sessionID, cmdRespond{approvalID: approvalID, decision: d})
+}
+
+// Subscribe calls fn after any session changes; fn must not block.
+func (m *Manager) Subscribe(fn func()) (cancel func()) {
+	return m.changes.Subscribe(fn)
+}
+
+// Close ends every session: running turns count as interrupted, and their
+// agents' sessions are closed. Closing twice is fine.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	actors := make([]*actor, 0, len(m.actors))
+	for _, a := range m.actors {
+		actors = append(actors, a)
+	}
+	m.mu.Unlock()
+
+	for _, a := range actors {
+		a.inbox.push(cmdClose{})
+		a.inbox.close()
+	}
+	// Abort calls in flight, such as a slow start, so the actors get to close.
+	m.cancel()
+	deadline := time.After(closeWait)
+	for _, a := range actors {
+		select {
+		case <-a.done:
+		case <-deadline:
+			m.opts.Logger.Warn("session: a session did not close in time", "session", a.id)
+			return
+		}
+	}
+}
+
+func (m *Manager) queue(sessionID string, msg any) error {
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	if !a.inbox.push(msg) {
+		return agent.ErrClosed
+	}
+	return nil
+}
+
+func (m *Manager) actor(id string) (*actor, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actors[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, id)
+	}
+	return a, nil
+}
+
+// newID returns a random ID that is safe as a file name.
+func newID() string { return strings.ToLower(rand.Text()) }
+
+// titleFrom names a session after the first line of its first message.
+func titleFrom(text string) string {
+	const max = 60
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return line
+}

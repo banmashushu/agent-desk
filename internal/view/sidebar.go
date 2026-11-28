@@ -2,8 +2,10 @@ package view
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -19,8 +21,13 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Column(c).Fill().TextColor(tk.TextSecondary).Children(func() {
-			ui.Text(c, locales.SidebarSessions()).Padding(8, 12).FontSize(tk.FontSizeSM).
-				FontWeight(500).TextColor(tk.TextDescription)
+			ui.Row(c).Padding(4, 8, 4, 12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
+					FontWeight(500).TextColor(tk.TextDescription)
+				if action.ActionIcon(c, lucide.SquarePen(), small(locales.SidebarNewSession())).Clicked() {
+					m.openNewSession()
+				}
+			})
 			// Rows read this build's sessions, never a later Refresh's.
 			sessions := m.sessions
 			m.sessionList.Key = func(i int) any { return sessionKey(sessions[i].ID) }
@@ -33,7 +40,8 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	active := s.ID == m.selected
-	row := ui.ButtonBase(c).Label(s.Title).Row().Height(48).PaddingX(6).Gap(8).AlignItems(ui.Center).
+	title := sessionTitle(s)
+	row := ui.ButtonBase(c).Label(title).Row().Height(48).PaddingX(6).Gap(8).AlignItems(ui.Center).
 		Justify(ui.Start).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
 	if active {
 		row.Background(tk.FillSecondary)
@@ -50,7 +58,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			if active {
 				text = tk.Text
 			}
-			ui.Text(c, s.Title).TextColor(text).SingleLine()
+			ui.Text(c, title).TextColor(text).SingleLine()
 			ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
 				FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})

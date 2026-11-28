@@ -1,0 +1,178 @@
+package codex
+
+import (
+	"encoding/json"
+	"slices"
+
+	"agent-desk/internal/agent"
+)
+
+// approvalKinds are the server requests that wait on the user. Every other
+// server request is refused.
+var approvalKinds = map[string]agent.ApprovalKind{
+	"item/commandExecution/requestApproval": agent.ApprovalCommand,
+	"item/fileChange/requestApproval":       agent.ApprovalFileChange,
+	"item/permissions/requestApproval":      agent.ApprovalPermissions,
+}
+
+// approvalParams reads the three approval requests; each sets its own part.
+type approvalParams struct {
+	ThreadID           string            `json:"threadId"`
+	TurnID             string            `json:"turnId"`
+	ItemID             string            `json:"itemId"`
+	Reason             *string           `json:"reason"`
+	Cwd                *string           `json:"cwd"`
+	Command            *string           `json:"command"`
+	CommandActions     []commandAction   `json:"commandActions"`
+	AvailableDecisions []json.RawMessage `json:"availableDecisions"`
+	Network            *struct {
+		Host     string `json:"host"`
+		Protocol string `json:"protocol"`
+	} `json:"networkApprovalContext"`
+	// Kind tells input for a running command from a new command.
+	Kind string `json:"kind"`
+	// AdditionalPermissions is what allowing a command also grants.
+	AdditionalPermissions json.RawMessage `json:"additionalPermissions"`
+	GrantRoot             *string         `json:"grantRoot"`
+	Permissions           json.RawMessage `json:"permissions"`
+}
+
+// Codex's names for the decisions.
+var wireDecisions = map[agent.Decision]string{
+	agent.Allow:           "accept",
+	agent.AllowForSession: "acceptForSession",
+	agent.Deny:            "decline",
+	agent.DenyAndStop:     "cancel",
+}
+
+var allDecisions = []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny, agent.DenyAndStop}
+
+// offered returns the plain decisions the server offers for a command; the
+// policy amendments it may also offer are left out.
+func (p approvalParams) offered() []string {
+	var out []string
+	for _, raw := range p.AvailableDecisions {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// newApproval describes a request for the user. started is the item the
+// request is about, when the server announced it. A request whose extra
+// access cannot be shown in full offers only refusals.
+func newApproval(kind agent.ApprovalKind, p approvalParams, id string, started *agent.Item) agent.Approval {
+	a := agent.Approval{ID: id, Kind: kind, Detail: deref(p.Reason)}
+	readable := true
+	switch kind {
+	case agent.ApprovalCommand:
+		// The exact command that runs, not the parsed summary of it.
+		a.Title = deref(p.Command)
+		if a.Title == "" {
+			a.Title = commandTitle(p.CommandActions, "")
+		}
+		if p.Network != nil {
+			a.Title = p.Network.Protocol + "://" + p.Network.Host
+		}
+		if p.Kind == "writeStdin" {
+			a.Kind = agent.ApprovalTerminalInput
+		}
+		if a.Detail == "" {
+			a.Detail = deref(p.Cwd)
+		}
+		a.Access, readable = parseAccess(p.AdditionalPermissions)
+		a.Options = commandOptions(p.offered())
+	case agent.ApprovalFileChange:
+		a.Title = deref(p.GrantRoot)
+		if started != nil {
+			a.Title = started.Title
+		}
+		a.Options = allDecisions
+	case agent.ApprovalPermissions:
+		a.Access, readable = parseAccess(p.Permissions)
+		a.Options = []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny}
+	}
+	if !readable {
+		a.Access = nil
+		a.Partial = true
+		a.Options = refusals(a.Options)
+	}
+	return a
+}
+
+// refusals keeps the decisions that refuse.
+func refusals(options []agent.Decision) []agent.Decision {
+	var out []agent.Decision
+	for _, d := range options {
+		if d == agent.Deny || d == agent.DenyAndStop {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		out = []agent.Decision{agent.DenyAndStop}
+	}
+	return out
+}
+
+func commandOptions(offered []string) []agent.Decision {
+	if len(offered) == 0 {
+		return allDecisions
+	}
+	var out []agent.Decision
+	for _, d := range allDecisions {
+		if slices.Contains(offered, wireDecisions[d]) {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		return allDecisions
+	}
+	return out
+}
+
+// commandDecision names d the way the server offered it. A decision the
+// server did not offer becomes the nearest stricter one.
+func commandDecision(d agent.Decision, offered []string) string {
+	want := wireDecisions[d]
+	if len(offered) == 0 || slices.Contains(offered, want) {
+		return want
+	}
+	switch d {
+	case agent.Allow, agent.AllowForSession:
+		return "accept"
+	default:
+		if d == agent.DenyAndStop || !slices.Contains(offered, "decline") {
+			return "cancel"
+		}
+		return "decline"
+	}
+}
+
+// approvalAnswer is the reply to a request the user decided on.
+func approvalAnswer(kind agent.ApprovalKind, p approvalParams, d agent.Decision) any {
+	switch kind {
+	case agent.ApprovalCommand:
+		return map[string]string{"decision": commandDecision(d, p.offered())}
+	case agent.ApprovalPermissions:
+		if d != agent.Allow && d != agent.AllowForSession {
+			return map[string]any{"permissions": struct{}{}, "scope": "turn"}
+		}
+		scope := "turn"
+		if d == agent.AllowForSession {
+			scope = "session"
+		}
+		granted := p.Permissions
+		if len(granted) == 0 || string(granted) == "null" {
+			granted = json.RawMessage(`{}`)
+		}
+		return map[string]any{"permissions": granted, "scope": scope}
+	default:
+		decision, ok := wireDecisions[d]
+		if !ok {
+			decision = "cancel"
+		}
+		return map[string]string{"decision": decision}
+	}
+}

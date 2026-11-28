@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -140,6 +141,7 @@ func TestRefreshFallsBackAndForgetsRemovedSessions(t *testing.T) {
 func TestFollowRefreshesOnChanges(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)
+	m.after = func(_ time.Duration, f func()) { f() }
 	posts := 0
 	cancel := m.Follow(func(fn func()) { posts++; fn() })
 

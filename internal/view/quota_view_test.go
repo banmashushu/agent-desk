@@ -67,7 +67,7 @@ func TestQuotaPanelStates(t *testing.T) {
 		{Provider: agent.Claude},
 	}
 	m, tt := newQuotaTester(t, core)
-	m.Follow(func(fn func()) { fn() })
+	followNow(m)
 	for _, want := range []string{locales.QuotaFailed(), locales.QuotaNoCards(), locales.QuotaClaudeHint()} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
@@ -147,7 +147,7 @@ func TestNewResultShowsAToastOnce(t *testing.T) {
 	old.Result = &quota.Result{Seq: 1, Outcome: codex.OutcomeReset}
 	core.quotas = []quota.Snapshot{old}
 	m, tt := newQuotaTester(t, core)
-	m.Follow(func(fn func()) { fn() })
+	followNow(m)
 
 	if tt.HasText(locales.ResultReset()) {
 		t.Fatal("showed a result from before the window opened")
@@ -194,7 +194,7 @@ func TestDialogClosesWhenTheCardChangesUnderIt(t *testing.T) {
 	core := newFakeCore()
 	core.quotas = []quota.Snapshot{codexQuota(card("a", quota.CardAvailable))}
 	m, tt := newQuotaTester(t, core)
-	m.Follow(func(fn func()) { fn() })
+	followNow(m)
 	if err := tt.Click(locales.QuotaCardUse()); err != nil {
 		t.Fatal(err)
 	}

@@ -9,20 +9,21 @@ import (
 // ErrLineTooLong is returned for a line longer than the reader's limit.
 var ErrLineTooLong = errors.New("jsonrpc: line too long")
 
-// lineReader reads lines that end in LF. It splits on LF alone: a CR or a
+// LineReader reads JSON Lines: lines that end in LF. It splits on LF alone: a CR or a
 // raw U+2028 inside JSON stays part of the line, as JSON allows them.
-type lineReader struct {
+type LineReader struct {
 	r   *bufio.Reader
 	max int
 }
 
-func newLineReader(r io.Reader, max int) *lineReader {
-	return &lineReader{r: bufio.NewReaderSize(r, 64<<10), max: max}
+// NewLineReader reads lines of at most max bytes from r.
+func NewLineReader(r io.Reader, max int) *LineReader {
+	return &LineReader{r: bufio.NewReaderSize(r, 64<<10), max: max}
 }
 
-// next returns the next line without its LF, in a slice of its own. The last
+// Next returns the next line without its LF, in a slice of its own. The last
 // line of the stream may lack an LF. At the end it returns io.EOF.
-func (l *lineReader) next() ([]byte, error) {
+func (l *LineReader) Next() ([]byte, error) {
 	var line []byte
 	for {
 		chunk, err := l.r.ReadSlice('\n')

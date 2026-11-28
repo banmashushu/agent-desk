@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
 )
 
@@ -142,5 +143,33 @@ func TestRefreshHonorsCancelledContext(t *testing.T) {
 	svc.Refresh(ctx) // must not hang or panic
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("context not cancelled")
+	}
+}
+
+func TestApplyClaudeUpdateShowsTheSessionWindows(t *testing.T) {
+	svc, _ := newService(t, nil, nil)
+	calls := 0
+	svc.Subscribe(func() { calls++ })
+	reset := time.Unix(1795781400, 0)
+	svc.ApplyClaudeUpdate(claude.RateLimits{
+		FiveHour: &claude.Window{Utilization: 0.52, ResetsAt: reset},
+		SevenDay: &claude.Window{Utilization: 0.3},
+	})
+	got := svc.Snapshots()[1]
+	if !got.Configured || !got.Available || len(got.Windows) != 2 || calls != 1 {
+		t.Fatalf("claude = %+v (calls %d)", got, calls)
+	}
+	five, week := got.Windows[0], got.Windows[1]
+	if five.Kind != FiveHour || five.UsedPercent != 52 || !five.ResetsAt.Equal(reset) || week.Kind != Weekly || week.UsedPercent != 30 {
+		t.Fatalf("windows = %+v", got.Windows)
+	}
+	// A later event with one window keeps the other.
+	svc.ApplyClaudeUpdate(claude.RateLimits{FiveHour: &claude.Window{Utilization: 0.6}})
+	if w := svc.Snapshots()[1].Windows; len(w) != 2 || w[0].UsedPercent != 60 || w[1].UsedPercent != 30 {
+		t.Fatalf("merged = %+v", w)
+	}
+	svc.ApplyClaudeUpdate(claude.RateLimits{})
+	if calls != 2 {
+		t.Fatalf("an empty event changes nothing: calls = %d", calls)
 	}
 }

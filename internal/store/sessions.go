@@ -1,0 +1,206 @@
+package store
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+const indexVersion = 1
+
+// validID keeps session IDs usable as file names, with no way out of the
+// sessions directory.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// SessionMeta is what the session list shows and what resuming needs.
+type SessionMeta struct {
+	ID       string
+	Title    string
+	Provider agent.Provider
+	Model    string
+	// ProviderID is the agent's own ID for the session, to resume it with.
+	ProviderID string
+	Cwd        string
+	Status     agent.Status
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// Sessions keeps the session index and each session's log under one
+// directory: sessions.json, and sessions/<id>.jsonl.
+type Sessions struct {
+	dir string
+
+	mu    sync.Mutex
+	metas map[string]SessionMeta
+}
+
+// OpenSessions reads the index in dir. A missing index is an empty one; an
+// unreadable one is moved aside, so a bad file never blocks starting.
+func OpenSessions(dir string) (*Sessions, error) {
+	if err := os.MkdirAll(filepath.Join(dir, "sessions"), dirPerm); err != nil {
+		return nil, fmt.Errorf("store: make %s: %w", dir, err)
+	}
+	// Transcripts hold what agents printed: keep the directory private even
+	// when something else made it first.
+	for _, d := range []string{dir, filepath.Join(dir, "sessions")} {
+		if err := os.Chmod(d, dirPerm); err != nil {
+			return nil, fmt.Errorf("store: make %s private: %w", d, err)
+		}
+	}
+	s := &Sessions{dir: dir, metas: map[string]SessionMeta{}}
+	metas, err := readIndex(s.indexPath())
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range metas {
+		if validID.MatchString(m.ID) {
+			s.metas[m.ID] = m
+		}
+	}
+	return s, nil
+}
+
+// List returns the sessions, most recently updated first.
+func (s *Sessions) List() []SessionMeta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SessionMeta, 0, len(s.metas))
+	for _, m := range s.metas {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, func(a, b SessionMeta) int {
+		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// Put adds or replaces a session in the index and writes the index.
+func (s *Sessions) Put(m SessionMeta) error {
+	if !validID.MatchString(m.ID) {
+		return fmt.Errorf("store: bad session ID %q", m.ID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make(map[string]SessionMeta, len(s.metas)+1)
+	for id, old := range s.metas {
+		next[id] = old
+	}
+	next[m.ID] = m
+	if err := writeIndex(s.indexPath(), next); err != nil {
+		return err
+	}
+	s.metas = next
+	return nil
+}
+
+func (s *Sessions) indexPath() string { return filepath.Join(s.dir, "sessions.json") }
+
+func (s *Sessions) logPath(id string) (string, error) {
+	if !validID.MatchString(id) {
+		return "", fmt.Errorf("store: bad session ID %q", id)
+	}
+	return filepath.Join(s.dir, "sessions", id+".jsonl"), nil
+}
+
+type indexFile struct {
+	Version  int         `json:"version"`
+	Sessions []indexMeta `json:"sessions"`
+}
+
+type indexMeta struct {
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Provider   string    `json:"provider"`
+	Model      string    `json:"model,omitempty"`
+	ProviderID string    `json:"providerId,omitempty"`
+	Cwd        string    `json:"cwd"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+func readIndex(path string) ([]SessionMeta, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read %s: %w", path, err)
+	}
+	var f indexFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		aside := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
+		if rerr := os.Rename(path, aside); rerr != nil {
+			return nil, fmt.Errorf("store: %s is unreadable (%v) and could not be moved aside: %w", path, err, rerr)
+		}
+		return nil, nil
+	}
+	if f.Version > indexVersion {
+		return nil, fmt.Errorf("store: %s is from a newer agent-desk (version %d)", path, f.Version)
+	}
+	out := make([]SessionMeta, 0, len(f.Sessions))
+	for _, m := range f.Sessions {
+		out = append(out, SessionMeta{
+			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
+			ProviderID: m.ProviderID, Cwd: m.Cwd, Status: parseStatus(m.Status),
+			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func writeIndex(path string, metas map[string]SessionMeta) error {
+	f := indexFile{Version: indexVersion, Sessions: make([]indexMeta, 0, len(metas))}
+	for _, m := range metas {
+		f.Sessions = append(f.Sessions, indexMeta{
+			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
+			ProviderID: m.ProviderID, Cwd: m.Cwd, Status: statusName(m.Status),
+			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		})
+	}
+	slices.SortFunc(f.Sessions, func(a, b indexMeta) int { return cmp.Compare(a.ID, b.ID) })
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return fmt.Errorf("store: encode session index: %w", err)
+	}
+	return WriteFileAtomic(path, data)
+}
+
+var statusNames = map[agent.Status]string{
+	agent.StatusIdle:        "idle",
+	agent.StatusWorking:     "working",
+	agent.StatusWaiting:     "waiting",
+	agent.StatusDone:        "done",
+	agent.StatusFailed:      "failed",
+	agent.StatusInterrupted: "interrupted",
+}
+
+func statusName(s agent.Status) string {
+	if name, ok := statusNames[s]; ok {
+		return name
+	}
+	return "idle"
+}
+
+func parseStatus(name string) agent.Status {
+	for s, n := range statusNames {
+		if n == name {
+			return s
+		}
+	}
+	return agent.StatusIdle
+}

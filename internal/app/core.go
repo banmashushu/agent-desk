@@ -4,17 +4,15 @@
 package app
 
 import (
-	"errors"
-
 	"agent-desk/internal/agent"
 	"agent-desk/internal/quota"
 )
 
 var (
 	// ErrUnknownSession is returned for a session ID the core does not know.
-	ErrUnknownSession = errors.New("unknown session")
+	ErrUnknownSession = agent.ErrUnknownSession
 	// ErrEmptyMessage is returned when the text to send is blank.
-	ErrEmptyMessage = errors.New("message is empty")
+	ErrEmptyMessage = agent.ErrEmptyMessage
 )
 
 // Core runs agent sessions and tracks quota for the interface.
@@ -25,8 +23,18 @@ var (
 type Core interface {
 	// Sessions returns every session, newest activity first.
 	Sessions() []agent.Snapshot
+	// Providers returns the agents new sessions can run, Codex first.
+	Providers() []agent.Provider
+	// NewSession creates an idle session of an agent working in cwd and
+	// returns its ID. An empty model means the agent's default.
+	NewSession(p agent.Provider, cwd, model string) (string, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
+	// Interrupt stops a session's running turn.
+	Interrupt(sessionID string) error
+	// Respond answers one of a session's waiting approvals. Only the
+	// user's own click may call it.
+	Respond(sessionID, approvalID string, d agent.Decision) error
 	// Quotas returns each agent's quota, Codex first.
 	Quotas() []quota.Snapshot
 	// RefreshQuotas reads the quota again.

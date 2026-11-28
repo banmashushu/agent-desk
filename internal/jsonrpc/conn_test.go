@@ -284,3 +284,25 @@ func TestNoNotificationsAfterClose(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+func TestHandlersSeeTheRequestID(t *testing.T) {
+	got := make(chan string, 2)
+	_, p := newPair(t, Options{OnRequest: func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		id, ok := RequestID(ctx)
+		if !ok {
+			got <- "none"
+		} else {
+			got <- id
+		}
+		return struct{}{}, nil
+	}})
+	p.write(`{"id":7,"method":"ask"}`)
+	p.write(`{"id":"s-1","method":"ask"}`)
+	seen := map[string]bool{<-got: true, <-got: true}
+	if !seen["7"] || !seen[`"s-1"`] {
+		t.Fatalf("request IDs seen = %v", seen)
+	}
+	if _, ok := RequestID(context.Background()); ok {
+		t.Fatal("a context outside a handler has no request ID")
+	}
+}

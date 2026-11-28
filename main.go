@@ -19,7 +19,10 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	eng := newEngine(logger)
+	eng, err := newEngine(logger)
+	if err != nil {
+		log.Fatal(err)
+	}
 	model := view.NewModel(eng.desk)
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(view.WindowOptions(model))

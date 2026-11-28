@@ -2,6 +2,7 @@ package view
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -26,18 +27,29 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		Children(func() {
 			s, ok := m.Selected()
 			if !ok {
-				ui.Text(c, locales.ChatEmpty()).Margin(ui.Auto).TextColor(tk.TextDescription)
+				m.emptyContent(c, tk)
 				return
 			}
 			m.sessionHeader(c, tk, s)
 			m.transcriptView(c, tk, s)
-			ui.Box(c).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s.ID) })
+			m.approvalCards(c, tk, s)
+			ui.Box(c).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
 		})
+}
+
+// emptyContent invites the user to start a session.
+func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Margin(ui.Auto).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, locales.ChatEmpty()).TextColor(tk.TextDescription)
+		if action.Button(c, locales.NewSessionTitle(), action.ButtonProps{Variant: action.Primary}).Clicked() {
+			m.openNewSession()
+		}
+	})
 }
 
 func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, s.Title).FontWeight(600).TextColor(tk.Text).SingleLine()
+		ui.Text(c, sessionTitle(s)).FontWeight(600).TextColor(tk.Text).SingleLine()
 		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small})
 		if s.Model != "" {
 			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
@@ -87,10 +99,28 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, streaming b
 	case agent.ItemTool:
 		toolCard(c, tk, it)
 	case agent.ItemNote:
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			display.Tag(c, locales.NoteLabel(), display.TagProps{Size: theme.Small, Color: display.TagInfo})
-			ui.Text(c, it.Text).TextColor(tk.TextSecondary).Selectable()
+		label, text, color := noteWords(it)
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+			display.Tag(c, label, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
+			ui.Text(c, text).Grow(1).MinWidth(0).TextColor(tk.TextSecondary).Selectable()
 		})
+	}
+}
+
+// noteWords words a note: agent-desk's own notes by their code, in the
+// user's language, and other notes by their text.
+func noteWords(it agent.Item) (label, text string, color display.TagColor) {
+	switch it.Code {
+	case agent.NoteAgentError:
+		return locales.NoteAgentError(), it.Text, display.TagError
+	case agent.NoteDisconnected:
+		return locales.NoteLabel(), locales.NoteDisconnected(), display.TagWarning
+	case agent.NoteSendFailed:
+		return locales.NoteLabel(), locales.NoteSendFailed(), display.TagError
+	case agent.NoteNotSent:
+		return locales.NoteLabel(), locales.NoteNotSent(), display.TagWarning
+	default:
+		return locales.NoteLabel(), it.Text, display.TagInfo
 	}
 }
 

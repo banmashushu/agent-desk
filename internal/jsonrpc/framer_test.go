@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-func readAll(t *testing.T, r *lineReader) []string {
+func readAll(t *testing.T, r *LineReader) []string {
 	t.Helper()
 	var lines []string
 	for {
-		line, err := r.next()
+		line, err := r.Next()
 		if errors.Is(err, io.EOF) {
 			return lines
 		}
@@ -25,7 +25,7 @@ func readAll(t *testing.T, r *lineReader) []string {
 
 func TestLineReaderSplitsOnLFOnly(t *testing.T) {
 	in := "{\"a\":1}\n{\"b\":\"x y\"}\r\n{\"c\":3}"
-	r := newLineReader(strings.NewReader(in), 1<<20)
+	r := NewLineReader(strings.NewReader(in), 1<<20)
 
 	got := readAll(t, r)
 
@@ -42,7 +42,7 @@ func TestLineReaderSplitsOnLFOnly(t *testing.T) {
 
 func TestLineReaderHandlesLinesLongerThanItsBuffer(t *testing.T) {
 	long := strings.Repeat("x", 300_000)
-	r := newLineReader(strings.NewReader(long+"\nshort\n"), 1<<20)
+	r := NewLineReader(strings.NewReader(long+"\nshort\n"), 1<<20)
 
 	got := readAll(t, r)
 
@@ -52,16 +52,16 @@ func TestLineReaderHandlesLinesLongerThanItsBuffer(t *testing.T) {
 }
 
 func TestLineReaderRejectsLinesOverTheLimit(t *testing.T) {
-	r := newLineReader(strings.NewReader(strings.Repeat("x", 100)+"\n"), 64)
-	if _, err := r.next(); !errors.Is(err, ErrLineTooLong) {
+	r := NewLineReader(strings.NewReader(strings.Repeat("x", 100)+"\n"), 64)
+	if _, err := r.Next(); !errors.Is(err, ErrLineTooLong) {
 		t.Fatalf("err = %v, want ErrLineTooLong", err)
 	}
 }
 
 func TestLineReaderLineIsACopy(t *testing.T) {
-	r := newLineReader(strings.NewReader("first\nsecond\n"), 1<<20)
-	first, _ := r.next()
-	if _, err := r.next(); err != nil {
+	r := NewLineReader(strings.NewReader("first\nsecond\n"), 1<<20)
+	first, _ := r.Next()
+	if _, err := r.Next(); err != nil {
 		t.Fatal(err)
 	}
 	if string(first) != "first" {
@@ -75,11 +75,11 @@ func FuzzLineReader(f *testing.F) {
 	f.Add([]byte("\n\n\n"))
 	f.Add([]byte("a\r\nb c\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := newLineReader(bytes.NewReader(data), 1<<16)
+		r := NewLineReader(bytes.NewReader(data), 1<<16)
 		var total int
 		var lines int
 		for {
-			line, err := r.next()
+			line, err := r.Next()
 			if errors.Is(err, io.EOF) {
 				break
 			}

@@ -214,7 +214,7 @@ func TestLoginMethodsCanNeverBeSent(t *testing.T) {
 	}
 }
 
-func TestServerRequestsAreDeclinedUntilHandled(t *testing.T) {
+func TestApprovalsForUnknownThreadsAreRefused(t *testing.T) {
 	_, s := newClientPair(t, Options{})
 	s.send(`{"id":0,"method":"item/commandExecution/requestApproval","params":{}}`)
 	if !s.in.Scan() {
@@ -313,6 +313,24 @@ func TestAllowlistIsASubsetOfTheSchemaWithoutAuthMethods(t *testing.T) {
 			if strings.Contains(lower, bad) && allowed(m) {
 				t.Errorf("auth method %s is allowed", m)
 			}
+		}
+	}
+}
+
+func TestUnsupportedServerRequestsAreRefused(t *testing.T) {
+	_, s := newClientPair(t, Options{})
+	s.send(`{"id":1,"method":"item/tool/requestUserInput","params":{}}`)
+	s.send(`{"id":2,"method":"item/fileChange/requestApproval","params":[]}`)
+	for i := 0; i < 2; i++ {
+		if !s.in.Scan() {
+			t.Fatal(s.in.Err())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(s.in.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp["error"] == nil {
+			t.Fatalf("resp = %v", resp)
 		}
 	}
 }

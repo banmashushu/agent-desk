@@ -96,3 +96,42 @@ func (d *Demo) record(sessionID, text string) error {
 	d.sessions[i] = d.sessions[i].WithItem(user).WithItem(reply).WithStatus(agent.StatusDone, d.now())
 	return nil
 }
+
+// Providers returns both agents.
+func (d *Demo) Providers() []agent.Provider { return []agent.Provider{agent.Codex, agent.Claude} }
+
+// NewSession adds an idle session.
+func (d *Demo) NewSession(p agent.Provider, cwd, model string) (string, error) {
+	if !p.Valid() {
+		return "", fmt.Errorf("demo: unknown provider %q", p)
+	}
+	d.mu.Lock()
+	d.next++
+	id := fmt.Sprintf("demo-new-%d", d.next)
+	d.sessions = append(d.sessions, agent.Snapshot{
+		ID: id, Provider: p, Model: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
+	})
+	d.mu.Unlock()
+	d.changes.Notify()
+	return id, nil
+}
+
+// Interrupt does nothing: demo turns finish at once.
+func (d *Demo) Interrupt(sessionID string) error { return d.known(sessionID) }
+
+// Respond fails: demo sessions never wait for approval.
+func (d *Demo) Respond(sessionID, _ string, _ agent.Decision) error {
+	if err := d.known(sessionID); err != nil {
+		return err
+	}
+	return agent.ErrNoApproval
+}
+
+func (d *Demo) known(sessionID string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !slices.ContainsFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID }) {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	return nil
+}

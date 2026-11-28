@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-desk/internal/agent"
+	"agent-desk/internal/codex"
 	"agent-desk/internal/quota"
 )
 
@@ -31,7 +33,7 @@ func TestUnreadableLedgerIsANilInterfaceAndNothingPanics(t *testing.T) {
 		t.Fatalf("ledger = %#v, want a nil interface", l)
 	}
 
-	svc := quota.NewService(quota.Options{Codex: &lazyCodex{}, Ledger: l, Logger: quiet})
+	svc := quota.NewService(quota.Options{Codex: newLazyCodex(), Ledger: l, Logger: quiet})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	svc.Refresh(ctx)
@@ -41,7 +43,7 @@ func TestUnreadableLedgerIsANilInterfaceAndNothingPanics(t *testing.T) {
 }
 
 func TestLazyCodexBeforeTheServerRuns(t *testing.T) {
-	l := &lazyCodex{}
+	l := newLazyCodex()
 	ctx := context.Background()
 	if _, err := l.RateLimits(ctx); !errors.Is(err, errCodexStarting) {
 		t.Fatalf("RateLimits err = %v", err)
@@ -72,7 +74,10 @@ func TestEngineWithoutCodexStartsAndStops(t *testing.T) {
 	t.Setenv("SHELL", shell)
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
 
-	e := newEngine(quiet)
+	e, err := newEngine(quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if envValue(e.env, "PATH") != home {
 		t.Fatalf("PATH = %q, want the login shell's", envValue(e.env, "PATH"))
@@ -86,6 +91,12 @@ func TestEngineWithoutCodexStartsAndStops(t *testing.T) {
 	if snaps := e.desk.Quotas(); len(snaps) == 0 || snaps[0].Configured {
 		t.Fatalf("codex quota = %+v, want not configured", snaps)
 	}
+	if got := e.desk.Providers(); len(got) != 0 {
+		t.Fatalf("providers without codex = %v", got)
+	}
+	if info, err := os.Stat(filepath.Join(home, ".agent-desk", "sessions")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("session store: %v", err)
+	}
 	done := make(chan struct{})
 	go func() { e.start(); close(done) }()
 	e.shutdown()
@@ -93,5 +104,69 @@ func TestEngineWithoutCodexStartsAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("start did not return after shutdown")
+	}
+}
+
+func TestLazyCodexClientWaitsForTheServer(t *testing.T) {
+	l := newLazyCodex()
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := l.Client(short); !errors.Is(err, errCodexStarting) {
+		t.Fatalf("no server yet = %v", err)
+	}
+
+	got := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, err := l.Client(ctx)
+		if err == nil && c == nil {
+			err = errors.New("nil client")
+		}
+		got <- err
+	}()
+	pr, _ := io.Pipe()
+	c := codex.NewClient(struct {
+		io.Reader
+		io.Writer
+		io.Closer
+	}{pr, io.Discard, pr}, codex.Options{})
+	defer c.Close()
+	l.set(c)
+	if err := <-got; err != nil {
+		t.Fatalf("waiting caller = %v", err)
+	}
+	l.set(nil)
+	l.giveUp()
+	if _, err := l.Client(context.Background()); !errors.Is(err, errCodexStarting) {
+		t.Fatalf("after giving up = %v", err)
+	}
+	l.giveUp() // twice is fine
+}
+
+func TestEngineOffersClaudeWhenItIsInstalled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shell := filepath.Join(home, "fake-shell")
+	script := "#!/bin/sh\nPATH=" + bin + "\nexport PATH\neval \"$2\"\n"
+	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+
+	e, err := newEngine(quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.shutdown()
+	if got := e.desk.Providers(); len(got) != 1 || got[0] != agent.Claude {
+		t.Fatalf("providers = %v", got)
 	}
 }

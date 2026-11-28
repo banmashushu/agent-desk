@@ -122,3 +122,24 @@ func TestDeskWithoutQuotas(t *testing.T) {
 	d.RedeemResetCard("x")
 	d.Subscribe(func() {})()
 }
+
+func TestDeskPassesSessionControlsThrough(t *testing.T) {
+	demo := NewDemo(fixedNow)
+	d := NewDesk(demo, nil)
+	id, err := d.NewSession(agent.Claude, "/w", "opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := byID(d.Sessions(), id); got.ID != id || got.Model != "opus" {
+		t.Fatalf("session = %+v", got)
+	}
+	if err := d.Interrupt(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Providers(); len(got) != 2 || got[0] != agent.Codex {
+		t.Fatalf("providers = %v", got)
+	}
+	if err := d.Respond(id, "x", agent.Deny); err == nil {
+		t.Fatal("the demo has no approvals")
+	}
+}

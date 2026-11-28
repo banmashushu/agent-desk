@@ -6,6 +6,7 @@ package view
 import (
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -55,6 +56,22 @@ type Model struct {
 	confirm confirmation
 	// now is the clock the panel counts down with.
 	now func() time.Time
+
+	// newSession is the new-session dialog.
+	newSession newSessionForm
+	// home is where a new session works when no folder was used yet.
+	home string
+	// lastCwd is the folder the last new session works in.
+	lastCwd string
+	// post runs a function on the main thread and draws a frame; Follow
+	// sets it.
+	post func(func())
+	// after runs a function after a delay, as time.AfterFunc does.
+	after func(time.Duration, func())
+	// background runs slow work, such as a system dialog, off the main thread.
+	background func(func())
+	// pickFolder shows the system's folder picker; "" when canceled.
+	pickFolder func() (string, error)
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
@@ -70,16 +87,23 @@ func NewModel(core app.Core) *Model {
 		sessionList:  ui.ListState{KeepOffset: true},
 		transcripts:  map[string]*ui.ListState{},
 		now:          time.Now,
+		after:        func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		background:   func(f func()) { go f() },
+		pickFolder:   pickFolderDialog,
 	}
+	m.home, _ = os.UserHomeDir()
 	m.Refresh()
 	return m
 }
 
-// Follow refreshes the model whenever the core's sessions change. post runs
-// a function on the main thread and draws a frame, as Window.Update does; it
-// is called on the core's goroutine. The returned function stops following.
+// Follow refreshes the model when the core changes. post runs a function on
+// the main thread and draws a frame, as Window.Update does. Changes that come
+// close together, as a streamed reply's, are drawn in one frame. The returned
+// function stops following.
 func (m *Model) Follow(post func(func())) (cancel func()) {
-	return m.core.Subscribe(func() { post(m.Refresh) })
+	m.post = post
+	k := &coalescer{after: m.after, flush: func() { post(m.Refresh) }}
+	return m.core.Subscribe(k.poke)
 }
 
 // Sessions returns the sessions the window shows.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
 	"agent-desk/internal/notify"
 	"agent-desk/internal/store"
@@ -129,6 +130,21 @@ func (s *Service) ApplyCodexUpdate(snap codex.Snapshot) {
 	}
 	s.codex.Available = true
 	s.codex.UpdatedAt = s.opts.Now()
+	s.mu.Unlock()
+	s.changes.Notify()
+}
+
+// ApplyClaudeUpdate takes the usage windows a Claude session reported. It
+// runs on the session's reading goroutine and does not block.
+func (s *Service) ApplyClaudeUpdate(rl claude.RateLimits) {
+	update := claudeWindows(rl)
+	if len(update) == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.claude.Windows = mergeWindows(s.claude.Windows, update)
+	s.claude.Configured, s.claude.Available, s.claude.Failed = true, true, false
+	s.claude.UpdatedAt = s.opts.Now()
 	s.mu.Unlock()
 	s.changes.Notify()
 }

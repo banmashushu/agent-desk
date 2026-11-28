@@ -125,3 +125,38 @@ func TestDemoSessionsAreSnapshots(t *testing.T) {
 		t.Fatalf("a held snapshot changed after Send: %d -> %d items", before, len(held[0].Items))
 	}
 }
+
+func TestDemoNewSessionAndControls(t *testing.T) {
+	d := NewDemo(fixedNow)
+	id, err := d.NewSession(agent.Codex, "/repo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := byID(d.Sessions(), id); s.Cwd != "/repo" || s.Provider != agent.Codex || s.Status != agent.StatusIdle {
+		t.Fatalf("new session = %+v", s)
+	}
+	if _, err := d.NewSession("robot", "/repo", ""); err == nil {
+		t.Fatal("an unknown provider is refused")
+	}
+	if err := d.Interrupt(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Respond(id, "a1", agent.Allow); !errors.Is(err, agent.ErrNoApproval) {
+		t.Fatalf("respond = %v", err)
+	}
+	if err := d.Interrupt("missing"); !errors.Is(err, ErrUnknownSession) {
+		t.Fatalf("interrupt unknown = %v", err)
+	}
+	if err := d.Respond("missing", "a1", agent.Allow); !errors.Is(err, ErrUnknownSession) {
+		t.Fatalf("respond unknown = %v", err)
+	}
+}
+
+func byID(sessions []agent.Snapshot, id string) agent.Snapshot {
+	for _, s := range sessions {
+		if s.ID == id {
+			return s
+		}
+	}
+	return agent.Snapshot{}
+}

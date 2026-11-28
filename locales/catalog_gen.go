@@ -476,11 +476,11 @@ func (msgs Messages) QuotaCardRetry() string {
 	return Catalog.Format(msgs.locale, "quotaCardRetry", nil)
 }
 
-// QuotaClaudeHint says "Install CodexBar to see Claude's quota here."
+// QuotaClaudeHint says "Claude's quota shows here after a Claude session runs a turn, or with CodexBar installed."
 // in the language the app shows.
 func QuotaClaudeHint() string { return In(i18n.Locale()).QuotaClaudeHint() }
 
-// QuotaClaudeHint says "Install CodexBar to see Claude's quota here."
+// QuotaClaudeHint says "Claude's quota shows here after a Claude session runs a turn, or with CodexBar installed."
 // in the language of msgs.
 func (msgs Messages) QuotaClaudeHint() string {
 	return Catalog.Format(msgs.locale, "quotaClaudeHint", nil)
@@ -638,4 +638,334 @@ func QuotaCardUnavailable() string { return In(i18n.Locale()).QuotaCardUnavailab
 // in the language of msgs.
 func (msgs Messages) QuotaCardUnavailable() string {
 	return Catalog.Format(msgs.locale, "quotaCardUnavailable", nil)
+}
+
+// SessionUntitled says "New session"
+// in the language the app shows.
+func SessionUntitled() string { return In(i18n.Locale()).SessionUntitled() }
+
+// SessionUntitled says "New session"
+// in the language of msgs.
+func (msgs Messages) SessionUntitled() string {
+	return Catalog.Format(msgs.locale, "sessionUntitled", nil)
+}
+
+// NewSessionTitle says "New session"
+// in the language the app shows.
+func NewSessionTitle() string { return In(i18n.Locale()).NewSessionTitle() }
+
+// NewSessionTitle says "New session"
+// in the language of msgs.
+func (msgs Messages) NewSessionTitle() string {
+	return Catalog.Format(msgs.locale, "newSessionTitle", nil)
+}
+
+// NewSessionAgent says "Agent"
+// in the language the app shows.
+func NewSessionAgent() string { return In(i18n.Locale()).NewSessionAgent() }
+
+// NewSessionAgent says "Agent"
+// in the language of msgs.
+func (msgs Messages) NewSessionAgent() string {
+	return Catalog.Format(msgs.locale, "newSessionAgent", nil)
+}
+
+// NewSessionFolder says "Working folder"
+// in the language the app shows.
+func NewSessionFolder() string { return In(i18n.Locale()).NewSessionFolder() }
+
+// NewSessionFolder says "Working folder"
+// in the language of msgs.
+func (msgs Messages) NewSessionFolder() string {
+	return Catalog.Format(msgs.locale, "newSessionFolder", nil)
+}
+
+// NewSessionChoose says "Choose…"
+// in the language the app shows.
+func NewSessionChoose() string { return In(i18n.Locale()).NewSessionChoose() }
+
+// NewSessionChoose says "Choose…"
+// in the language of msgs.
+func (msgs Messages) NewSessionChoose() string {
+	return Catalog.Format(msgs.locale, "newSessionChoose", nil)
+}
+
+// NewSessionCreate says "Create"
+// in the language the app shows.
+func NewSessionCreate() string { return In(i18n.Locale()).NewSessionCreate() }
+
+// NewSessionCreate says "Create"
+// in the language of msgs.
+func (msgs Messages) NewSessionCreate() string {
+	return Catalog.Format(msgs.locale, "newSessionCreate", nil)
+}
+
+// NewSessionCancel says "Cancel"
+// in the language the app shows.
+func NewSessionCancel() string { return In(i18n.Locale()).NewSessionCancel() }
+
+// NewSessionCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) NewSessionCancel() string {
+	return Catalog.Format(msgs.locale, "newSessionCancel", nil)
+}
+
+// NewSessionFolderInvalid says "Choose a folder that exists, by its full path."
+// in the language the app shows.
+func NewSessionFolderInvalid() string { return In(i18n.Locale()).NewSessionFolderInvalid() }
+
+// NewSessionFolderInvalid says "Choose a folder that exists, by its full path."
+// in the language of msgs.
+func (msgs Messages) NewSessionFolderInvalid() string {
+	return Catalog.Format(msgs.locale, "newSessionFolderInvalid", nil)
+}
+
+// NewSessionFailed says "Couldn't create the session. Try again."
+// in the language the app shows.
+func NewSessionFailed() string { return In(i18n.Locale()).NewSessionFailed() }
+
+// NewSessionFailed says "Couldn't create the session. Try again."
+// in the language of msgs.
+func (msgs Messages) NewSessionFailed() string {
+	return Catalog.Format(msgs.locale, "newSessionFailed", nil)
+}
+
+// NewSessionNoAgents says "No agent is available. Install the Codex CLI and sign in first."
+// in the language the app shows.
+func NewSessionNoAgents() string { return In(i18n.Locale()).NewSessionNoAgents() }
+
+// NewSessionNoAgents says "No agent is available. Install the Codex CLI and sign in first."
+// in the language of msgs.
+func (msgs Messages) NewSessionNoAgents() string {
+	return Catalog.Format(msgs.locale, "newSessionNoAgents", nil)
+}
+
+// ApprovalWaiting says "Waiting for you"
+// in the language the app shows.
+func ApprovalWaiting() string { return In(i18n.Locale()).ApprovalWaiting() }
+
+// ApprovalWaiting says "Waiting for you"
+// in the language of msgs.
+func (msgs Messages) ApprovalWaiting() string {
+	return Catalog.Format(msgs.locale, "approvalWaiting", nil)
+}
+
+// ApprovalCommand says "Run a command"
+// in the language the app shows.
+func ApprovalCommand() string { return In(i18n.Locale()).ApprovalCommand() }
+
+// ApprovalCommand says "Run a command"
+// in the language of msgs.
+func (msgs Messages) ApprovalCommand() string {
+	return Catalog.Format(msgs.locale, "approvalCommand", nil)
+}
+
+// ApprovalFileChange says "Change files"
+// in the language the app shows.
+func ApprovalFileChange() string { return In(i18n.Locale()).ApprovalFileChange() }
+
+// ApprovalFileChange says "Change files"
+// in the language of msgs.
+func (msgs Messages) ApprovalFileChange() string {
+	return Catalog.Format(msgs.locale, "approvalFileChange", nil)
+}
+
+// ApprovalPermissions says "Extra permissions"
+// in the language the app shows.
+func ApprovalPermissions() string { return In(i18n.Locale()).ApprovalPermissions() }
+
+// ApprovalPermissions says "Extra permissions"
+// in the language of msgs.
+func (msgs Messages) ApprovalPermissions() string {
+	return Catalog.Format(msgs.locale, "approvalPermissions", nil)
+}
+
+// ApprovalTool says "Use a tool"
+// in the language the app shows.
+func ApprovalTool() string { return In(i18n.Locale()).ApprovalTool() }
+
+// ApprovalTool says "Use a tool"
+// in the language of msgs.
+func (msgs Messages) ApprovalTool() string {
+	return Catalog.Format(msgs.locale, "approvalTool", nil)
+}
+
+// ApprovalAllow says "Allow"
+// in the language the app shows.
+func ApprovalAllow() string { return In(i18n.Locale()).ApprovalAllow() }
+
+// ApprovalAllow says "Allow"
+// in the language of msgs.
+func (msgs Messages) ApprovalAllow() string {
+	return Catalog.Format(msgs.locale, "approvalAllow", nil)
+}
+
+// ApprovalAllowSession says "Allow for this session"
+// in the language the app shows.
+func ApprovalAllowSession() string { return In(i18n.Locale()).ApprovalAllowSession() }
+
+// ApprovalAllowSession says "Allow for this session"
+// in the language of msgs.
+func (msgs Messages) ApprovalAllowSession() string {
+	return Catalog.Format(msgs.locale, "approvalAllowSession", nil)
+}
+
+// ApprovalDeny says "Deny"
+// in the language the app shows.
+func ApprovalDeny() string { return In(i18n.Locale()).ApprovalDeny() }
+
+// ApprovalDeny says "Deny"
+// in the language of msgs.
+func (msgs Messages) ApprovalDeny() string {
+	return Catalog.Format(msgs.locale, "approvalDeny", nil)
+}
+
+// ApprovalDenyStop says "Deny and stop"
+// in the language the app shows.
+func ApprovalDenyStop() string { return In(i18n.Locale()).ApprovalDenyStop() }
+
+// ApprovalDenyStop says "Deny and stop"
+// in the language of msgs.
+func (msgs Messages) ApprovalDenyStop() string {
+	return Catalog.Format(msgs.locale, "approvalDenyStop", nil)
+}
+
+// ApprovalFailed says "Couldn't pass your decision to the agent. Click again."
+// in the language the app shows.
+func ApprovalFailed() string { return In(i18n.Locale()).ApprovalFailed() }
+
+// ApprovalFailed says "Couldn't pass your decision to the agent. Click again."
+// in the language of msgs.
+func (msgs Messages) ApprovalFailed() string {
+	return Catalog.Format(msgs.locale, "approvalFailed", nil)
+}
+
+// ComposerStop says "Stop"
+// in the language the app shows.
+func ComposerStop() string { return In(i18n.Locale()).ComposerStop() }
+
+// ComposerStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) ComposerStop() string {
+	return Catalog.Format(msgs.locale, "composerStop", nil)
+}
+
+// StopFailed says "Couldn't stop the agent. Try again."
+// in the language the app shows.
+func StopFailed() string { return In(i18n.Locale()).StopFailed() }
+
+// StopFailed says "Couldn't stop the agent. Try again."
+// in the language of msgs.
+func (msgs Messages) StopFailed() string {
+	return Catalog.Format(msgs.locale, "stopFailed", nil)
+}
+
+// NoteAgentError says "Agent error"
+// in the language the app shows.
+func NoteAgentError() string { return In(i18n.Locale()).NoteAgentError() }
+
+// NoteAgentError says "Agent error"
+// in the language of msgs.
+func (msgs Messages) NoteAgentError() string {
+	return Catalog.Format(msgs.locale, "noteAgentError", nil)
+}
+
+// NoteDisconnected says "Lost the connection to the agent; this turn was interrupted. Send another message to pick the session up again."
+// in the language the app shows.
+func NoteDisconnected() string { return In(i18n.Locale()).NoteDisconnected() }
+
+// NoteDisconnected says "Lost the connection to the agent; this turn was interrupted. Send another message to pick the session up again."
+// in the language of msgs.
+func (msgs Messages) NoteDisconnected() string {
+	return Catalog.Format(msgs.locale, "noteDisconnected", nil)
+}
+
+// NoteSendFailed says "Couldn't hand the message to the agent. Try again."
+// in the language the app shows.
+func NoteSendFailed() string { return In(i18n.Locale()).NoteSendFailed() }
+
+// NoteSendFailed says "Couldn't hand the message to the agent. Try again."
+// in the language of msgs.
+func (msgs Messages) NoteSendFailed() string {
+	return Catalog.Format(msgs.locale, "noteSendFailed", nil)
+}
+
+// ApprovalTerminalInput says "Type into a running command"
+// in the language the app shows.
+func ApprovalTerminalInput() string { return In(i18n.Locale()).ApprovalTerminalInput() }
+
+// ApprovalTerminalInput says "Type into a running command"
+// in the language of msgs.
+func (msgs Messages) ApprovalTerminalInput() string {
+	return Catalog.Format(msgs.locale, "approvalTerminalInput", nil)
+}
+
+// ApprovalAlsoGrants says "Allowing also grants:"
+// in the language the app shows.
+func ApprovalAlsoGrants() string { return In(i18n.Locale()).ApprovalAlsoGrants() }
+
+// ApprovalAlsoGrants says "Allowing also grants:"
+// in the language of msgs.
+func (msgs Messages) ApprovalAlsoGrants() string {
+	return Catalog.Format(msgs.locale, "approvalAlsoGrants", nil)
+}
+
+// AccessNetwork says "Network access"
+// in the language the app shows.
+func AccessNetwork() string { return In(i18n.Locale()).AccessNetwork() }
+
+// AccessNetwork says "Network access"
+// in the language of msgs.
+func (msgs Messages) AccessNetwork() string {
+	return Catalog.Format(msgs.locale, "accessNetwork", nil)
+}
+
+// AccessRead says "Read {path}"
+// in the language the app shows.
+func AccessRead(path string) string { return In(i18n.Locale()).AccessRead(path) }
+
+// AccessRead says "Read {path}"
+// in the language of msgs.
+func (msgs Messages) AccessRead(path string) string {
+	return Catalog.Format(msgs.locale, "accessRead", map[string]any{"path": path})
+}
+
+// AccessWrite says "Write {path}"
+// in the language the app shows.
+func AccessWrite(path string) string { return In(i18n.Locale()).AccessWrite(path) }
+
+// AccessWrite says "Write {path}"
+// in the language of msgs.
+func (msgs Messages) AccessWrite(path string) string {
+	return Catalog.Format(msgs.locale, "accessWrite", map[string]any{"path": path})
+}
+
+// AccessDeny says "No access to {path}"
+// in the language the app shows.
+func AccessDeny(path string) string { return In(i18n.Locale()).AccessDeny(path) }
+
+// AccessDeny says "No access to {path}"
+// in the language of msgs.
+func (msgs Messages) AccessDeny(path string) string {
+	return Catalog.Format(msgs.locale, "accessDeny", map[string]any{"path": path})
+}
+
+// ApprovalUnreadable says "This request asks for access agent-desk cannot show, so it can only be denied."
+// in the language the app shows.
+func ApprovalUnreadable() string { return In(i18n.Locale()).ApprovalUnreadable() }
+
+// ApprovalUnreadable says "This request asks for access agent-desk cannot show, so it can only be denied."
+// in the language of msgs.
+func (msgs Messages) ApprovalUnreadable() string {
+	return Catalog.Format(msgs.locale, "approvalUnreadable", nil)
+}
+
+// NoteNotSent says "Stopped before the message above reached the agent."
+// in the language the app shows.
+func NoteNotSent() string { return In(i18n.Locale()).NoteNotSent() }
+
+// NoteNotSent says "Stopped before the message above reached the agent."
+// in the language of msgs.
+func (msgs Messages) NoteNotSent() string {
+	return Catalog.Format(msgs.locale, "noteNotSent", nil)
 }

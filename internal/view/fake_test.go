@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -21,6 +22,8 @@ type fakeCore struct {
 	err       error
 	next      int
 	subs      []func()
+	providers []agent.Provider
+	ctl       controls
 }
 
 func (f *fakeCore) Quotas() []quota.Snapshot {
@@ -140,4 +143,90 @@ func (f *fakeCore) sentMessages() []sentMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]sentMessage(nil), f.sent...)
+}
+
+type response struct {
+	sessionID, approvalID string
+	decision              agent.Decision
+}
+
+type created struct {
+	provider agent.Provider
+	cwd      string
+}
+
+// controls records what the session controls asked of the core.
+type controls struct {
+	created    []created
+	interrupts []string
+	responses  []response
+	failWith   error
+}
+
+func (f *fakeCore) Providers() []agent.Provider {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.providers != nil {
+		return append([]agent.Provider(nil), f.providers...)
+	}
+	return []agent.Provider{agent.Codex, agent.Claude}
+}
+
+func (f *fakeCore) NewSession(p agent.Provider, cwd, model string) (string, error) {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return "", err
+	}
+	f.next++
+	id := fmt.Sprintf("new-%d", f.next)
+	f.ctl.created = append(f.ctl.created, created{p, cwd})
+	f.sessions = append([]agent.Snapshot{{ID: id, Provider: p, Model: model, Cwd: cwd}}, f.sessions...)
+	f.mu.Unlock()
+	f.changed()
+	return id, nil
+}
+
+func (f *fakeCore) Interrupt(sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctl.failWith != nil {
+		return f.ctl.failWith
+	}
+	f.ctl.interrupts = append(f.ctl.interrupts, sessionID)
+	return nil
+}
+
+func (f *fakeCore) Respond(sessionID, approvalID string, d agent.Decision) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctl.failWith != nil {
+		return f.ctl.failWith
+	}
+	f.ctl.responses = append(f.ctl.responses, response{sessionID, approvalID, d})
+	return nil
+}
+
+func (f *fakeCore) control() controls {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return controls{
+		created:    append([]created(nil), f.ctl.created...),
+		interrupts: append([]string(nil), f.ctl.interrupts...),
+		responses:  append([]response(nil), f.ctl.responses...),
+	}
+}
+
+func (f *fakeCore) failControls(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ctl.failWith = err
+}
+
+// followNow follows the core with every change drawn at once, on the
+// goroutine that made it.
+func followNow(m *Model) {
+	m.after = func(_ time.Duration, f func()) { f() }
+	m.Follow(func(fn func()) { fn() })
 }

@@ -189,9 +189,9 @@ func (c *Conn) write(msg any) error {
 }
 
 func (c *Conn) readLoop() {
-	lr := newLineReader(c.rwc, c.opts.MaxLine)
+	lr := NewLineReader(c.rwc, c.opts.MaxLine)
 	for {
-		line, err := lr.next()
+		line, err := lr.Next()
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				c.log.Warn("jsonrpc: read failed", "error", err)
@@ -253,7 +253,7 @@ func (c *Conn) answer(req incoming) {
 	resp := outgoingResponse{ID: req.ID}
 	if c.opts.OnRequest == nil {
 		resp.Error = &Error{Code: CodeMethodNotFound, Message: "method not found: " + req.Method}
-	} else if result, err := c.opts.OnRequest(c.handlers, req.Method, req.Params); err != nil {
+	} else if result, err := c.opts.OnRequest(withRequestID(c.handlers, req.ID), req.Method, req.Params); err != nil {
 		resp.Error = toWireError(err, c.log, req.Method)
 	} else if raw, mErr := json.Marshal(result); mErr != nil {
 		resp.Error = toWireError(mErr, c.log, req.Method)
@@ -285,4 +285,18 @@ func (c *Conn) shutdown(reason error) {
 		close(c.done)
 		c.closeErr = c.rwc.Close()
 	})
+}
+
+type requestIDKey struct{}
+
+func withRequestID(ctx context.Context, id json.RawMessage) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, string(id))
+}
+
+// RequestID returns the ID of the request a handler answers, as the JSON text
+// the peer sent (a number, or a quoted string), so the peer's later mentions
+// of the request can be matched to it.
+func RequestID(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(requestIDKey{}).(string)
+	return id, ok
 }

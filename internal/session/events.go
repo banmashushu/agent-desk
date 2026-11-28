@@ -1,0 +1,189 @@
+package session
+
+import (
+	"slices"
+	"unicode/utf8"
+
+	"agent-desk/internal/agent"
+)
+
+const (
+	// maxLiveText bounds the text of an item being written; its tail shows,
+	// as that is where a command's output moves. The finished item has it all.
+	maxLiveText = 64 << 10
+	// maxNoteText bounds an agent's error as noted; its start says what
+	// went wrong.
+	maxNoteText = 2 << 10
+)
+
+// apply folds one of the agent's events into the session.
+func (a *actor) apply(e agent.Event) {
+	switch e := e.(type) {
+	case agent.SessionStarted:
+		a.meta.ProviderID = e.ProviderID
+		if e.Model != "" {
+			a.meta.Model = e.Model
+		}
+	case agent.TurnStarted:
+		a.turnError = ""
+		if a.meta.Status == agent.StatusWaiting {
+			a.beforeWaiting = agent.StatusWorking
+		} else {
+			a.setStatus(agent.StatusWorking)
+		}
+	case agent.ItemStarted:
+		a.startItem(e.Item)
+	case agent.ItemDelta:
+		a.growItem(e.ID, e.Delta)
+	case agent.ItemCompleted:
+		a.inflight = slices.DeleteFunc(slices.Clone(a.inflight), func(it agent.Item) bool { return it.ID == e.Item.ID })
+		a.appendItem(e.Item)
+	case agent.ApprovalRequested:
+		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithApproval(e.Approval).Approvals
+		if a.meta.Status != agent.StatusWaiting {
+			a.beforeWaiting = a.meta.Status
+		}
+		a.setStatus(agent.StatusWaiting)
+	case agent.ApprovalResolved:
+		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithoutApproval(e.ID).Approvals
+		if len(a.approvals) == 0 && a.meta.Status == agent.StatusWaiting {
+			a.setStatus(a.beforeWaiting)
+		}
+	case agent.TurnEnded:
+		a.endTurn(e)
+	case agent.Notice:
+		// A retry is the agent's business; a give-up is the user's.
+		if !e.Retrying {
+			a.noteAgentError(e.Message)
+		}
+	case agent.Disconnected:
+		a.disconnected(e)
+	case agent.Dropped:
+		if e.Count > 0 {
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteNotSent})
+		}
+	}
+}
+
+// startItem shows an item being written. Items can overlap, as commands
+// that run side by side do; each keeps its own text until it finishes.
+func (a *actor) startItem(it agent.Item) {
+	it.Text = tail(it.Text)
+	out := slices.DeleteFunc(slices.Clone(a.inflight), func(x agent.Item) bool { return x.ID == it.ID })
+	a.inflight = append(out, it)
+}
+
+func (a *actor) growItem(id, delta string) {
+	i := slices.IndexFunc(a.inflight, func(it agent.Item) bool { return it.ID == id })
+	if i < 0 {
+		return
+	}
+	out := slices.Clone(a.inflight)
+	out[i].Text = tail(out[i].Text + delta)
+	a.inflight = out
+}
+
+// tail keeps the end of s within maxLiveText, cut at a character.
+func tail(s string) string {
+	if len(s) <= maxLiveText {
+		return s
+	}
+	cut := len(s) - maxLiveText
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return "…" + s[cut:]
+}
+
+func (a *actor) endTurn(e agent.TurnEnded) {
+	a.finishInflight()
+	if e.Message != "" {
+		a.noteAgentError(e.Message)
+	}
+	a.approvals = nil
+	status := e.Status
+	if status.Busy() || status == agent.StatusIdle {
+		status = agent.StatusDone
+	}
+	a.setStatus(status)
+	a.syncLog()
+}
+
+// noteAgentError notes an error the agent gave up on, once per turn: it
+// tends to report one as an error and again as the turn's end.
+func (a *actor) noteAgentError(msg string) {
+	if msg == "" || msg == a.turnError {
+		return
+	}
+	a.turnError = msg
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteAgentError, Text: head(msg, maxNoteText)})
+}
+
+// head keeps the start of s within n bytes, cut at a character.
+func head(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}
+
+func (a *actor) disconnected(e agent.Disconnected) {
+	a.m.opts.Logger.Warn("session: the agent went away", "session", a.id, "error", e.Err)
+	a.stopStart()
+	a.dropSession()
+	a.approvals = nil
+	if a.meta.Status.Busy() {
+		a.finishInflight()
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteDisconnected})
+		a.setStatus(agent.StatusInterrupted)
+	}
+	a.syncLog()
+}
+
+// finishInflight keeps the items being written as they stand, when the
+// turn ends before they do.
+func (a *actor) finishInflight() {
+	pending := a.inflight
+	a.inflight = nil
+	for _, it := range pending {
+		a.appendItem(it)
+	}
+}
+
+// appendItem adds a finished item and writes it to the transcript. An item
+// seen before is ignored, as item IDs key the interface's rows.
+func (a *actor) appendItem(it agent.Item) {
+	if a.ids[it.ID] {
+		return
+	}
+	a.ids[it.ID] = true
+	a.items = append(a.items, it)
+	if a.log == nil {
+		log, err := a.m.opts.Store.OpenLog(a.id)
+		if err != nil {
+			a.m.opts.Logger.Warn("session: opening the transcript failed", "session", a.id, "error", err)
+			return
+		}
+		a.log = log
+	}
+	if err := a.log.Append(it); err != nil {
+		a.m.opts.Logger.Warn("session: writing the transcript failed", "session", a.id, "error", err)
+	}
+}
+
+func (a *actor) syncLog() {
+	if a.log == nil {
+		return
+	}
+	if err := a.log.Sync(); err != nil {
+		a.m.opts.Logger.Warn("session: syncing the transcript failed", "session", a.id, "error", err)
+	}
+}
+
+func (a *actor) setStatus(st agent.Status) {
+	a.meta.Status = st
+	a.meta.UpdatedAt = a.m.opts.Now()
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/quota"
 	"agent-desk/locales"
@@ -50,6 +51,29 @@ func TestSnapshot(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	writePNG(t, filepath.Join(dir, "confirm.png"), tt)
+
+	// A session waiting on an approval, with notes, and the new-session dialog.
+	waiting := waitingCore()
+	sessions := waiting.Sessions()
+	sessions[1] = sessions[1].
+		WithItem(agent.Item{ID: "n1", Kind: agent.ItemNote, Code: agent.NoteDisconnected}).
+		WithItem(agent.Item{ID: "n2", Kind: agent.ItemNote, Code: agent.NoteAgentError, Text: "usage limit reached"}).
+		WithApproval(agent.Approval{
+			ID: "p1", Kind: agent.ApprovalPermissions, Detail: "needs to fetch the module index",
+			Access:  []agent.Access{{Kind: agent.AccessNetwork}, {Kind: agent.AccessWrite, Path: "~/go/pkg/mod"}},
+			Options: []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny},
+		})
+	waiting.replace(sessions)
+	m = NewModel(waiting)
+	m.Select("s-codex")
+	tt = ui.NewTester(m.Root, 1280, 820)
+	tt.Advance(2 * time.Second)
+	writePNG(t, filepath.Join(dir, "approval.png"), tt)
+	m.home = "/Users/me/projects/shop"
+	m.openNewSession()
+	tt.Frame()
+	tt.Advance(time.Second)
+	writePNG(t, filepath.Join(dir, "newsession.png"), tt)
 }
 
 func writePNG(t *testing.T, path string, tt *ui.Tester) {

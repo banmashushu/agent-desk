@@ -14,10 +14,14 @@ const (
 	redeemTimeout  = time.Minute
 )
 
-// SessionSource runs agent sessions.
+// SessionSource runs agent sessions; see session.Manager.
 type SessionSource interface {
 	Sessions() []agent.Snapshot
+	Providers() []agent.Provider
+	NewSession(p agent.Provider, cwd, model string) (string, error)
 	Send(sessionID, text string) error
+	Interrupt(sessionID string) error
+	Respond(sessionID, approvalID string, d agent.Decision) error
 	Subscribe(fn func()) (cancel func())
 }
 
@@ -42,7 +46,19 @@ func NewDesk(sessions SessionSource, quotas QuotaSource) *Desk {
 
 func (d *Desk) Sessions() []agent.Snapshot { return d.sessions.Sessions() }
 
+func (d *Desk) Providers() []agent.Provider { return d.sessions.Providers() }
+
+func (d *Desk) NewSession(p agent.Provider, cwd, model string) (string, error) {
+	return d.sessions.NewSession(p, cwd, model)
+}
+
 func (d *Desk) Send(sessionID, text string) error { return d.sessions.Send(sessionID, text) }
+
+func (d *Desk) Interrupt(sessionID string) error { return d.sessions.Interrupt(sessionID) }
+
+func (d *Desk) Respond(sessionID, approvalID string, decision agent.Decision) error {
+	return d.sessions.Respond(sessionID, approvalID, decision)
+}
 
 func (d *Desk) Quotas() []quota.Snapshot {
 	if d.quotas == nil {
