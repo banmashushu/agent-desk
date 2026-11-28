@@ -15,7 +15,7 @@ var sessT0 = time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 func meta(id string, at time.Time) SessionMeta {
 	return SessionMeta{
 		ID: id, Title: "fix " + id, Provider: agent.Codex, Model: "m", ProviderID: "th-" + id,
-		Cwd: "/repo", ParentID: "p-" + id, ModelChoice: "sonnet", Effort: "high",
+		Cwd: "/repo", ParentID: "p-" + id, ModelChoice: "sonnet", Effort: "high", Worktree: "/wt/" + id, Branch: "agent-desk/x", Base: "abc1234",
 		Status: agent.StatusDone, CreatedAt: sessT0, UpdatedAt: at,
 	}
 }
@@ -49,7 +49,7 @@ func TestSessionIndexSurvivesReopen(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
 		t.Fatalf("list = %+v", got)
 	}
-	if got[0].Status != agent.StatusWorking || got[0].ProviderID != "th-a" || got[0].ParentID != "p-a" || got[0].ModelChoice != "sonnet" || got[0].Effort != "high" || !got[0].UpdatedAt.Equal(sessT0.Add(2*time.Hour)) {
+	if got[0].Status != agent.StatusWorking || got[0].ProviderID != "th-a" || got[0].ParentID != "p-a" || got[0].ModelChoice != "sonnet" || got[0].Effort != "high" || got[0].Worktree != "/wt/a" || got[0].Base != "abc1234" || !got[0].UpdatedAt.Equal(sessT0.Add(2*time.Hour)) {
 		t.Fatalf("reloaded meta = %+v", got[0])
 	}
 	assertPrivate(t, filepath.Join(dir, "sessions.json"))

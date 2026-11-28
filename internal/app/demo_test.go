@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/session"
 )
 
 var fixedNow = func() time.Time { return time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC) }
@@ -128,14 +129,14 @@ func TestDemoSessionsAreSnapshots(t *testing.T) {
 
 func TestDemoNewSessionAndControls(t *testing.T) {
 	d := NewDemo(fixedNow)
-	id, err := d.NewSession(agent.Codex, "/repo", "")
+	id, err := d.Create(session.Spec{Provider: agent.Codex, Cwd: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := byID(d.Sessions(), id); s.Cwd != "/repo" || s.Provider != agent.Codex || s.Status != agent.StatusIdle {
 		t.Fatalf("new session = %+v", s)
 	}
-	if _, err := d.NewSession("robot", "/repo", ""); err == nil {
+	if _, err := d.Create(session.Spec{Provider: "robot", Cwd: "/repo"}); err == nil {
 		t.Fatal("an unknown provider is refused")
 	}
 	if err := d.Interrupt(id); err != nil {

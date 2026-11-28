@@ -95,12 +95,21 @@ func (a *actor) setModel(ctx context.Context, model, effort string) {
 func (a *actor) choice() modelChoice { return modelChoice{a.meta.ModelChoice, a.meta.Effort} }
 
 // switchModel asks the running agent for the chosen model in the
-// background, so a slow answer never holds the session up.
+// background, so a slow answer never holds the session up. One switch is
+// in flight at a time, so the agent ends on the latest choice.
 func (a *actor) switchModel(ctx context.Context, prev modelChoice) {
 	sw, ok := a.sess.(agent.ModelSwitcher)
 	if !ok {
 		return
 	}
+	if a.switching {
+		if !a.switchQueued {
+			a.queuedPrev = prev
+		}
+		a.switchQueued = true
+		return
+	}
+	a.switching = true
 	tried, gen := a.choice(), a.gen
 	a.startedModel = tried
 	go func() {
@@ -111,18 +120,39 @@ func (a *actor) switchModel(ctx context.Context, prev modelChoice) {
 	}()
 }
 
-// onModelResult notes a failed switch. A model the agent refused is not
-// kept as the choice; one it may still take, after a timeout or a lost
-// connection, is.
-func (a *actor) onModelResult(r modelResult) {
-	if r.err == nil || r.gen != a.gen {
+// onModelResult ends a switch, notes it if it failed, and starts the one
+// that waited for it.
+func (a *actor) onModelResult(ctx context.Context, r modelResult) {
+	a.switching = false
+	refused := r.gen == a.gen && r.err != nil && !undecided(r.err)
+	if r.gen == a.gen && r.err != nil {
+		a.noteFailedSwitch(r, refused)
+	}
+	if !a.switchQueued {
 		return
 	}
+	a.switchQueued = false
+	prev := a.queuedPrev
+	if refused && prev == r.tried {
+		prev = r.prev
+	}
+	if a.sess != nil {
+		a.switchModel(ctx, prev)
+	}
+}
+
+// noteFailedSwitch notes a failed switch. A model the agent refused is not
+// kept as the choice; one it may still take, after a timeout or a lost
+// connection, is.
+func (a *actor) noteFailedSwitch(r modelResult, refused bool) {
 	a.m.opts.Logger.Warn("session: switching the model failed", "session", a.id, "error", r.err)
 	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteModelFailed})
-	undecided := errors.Is(r.err, agent.ErrClosed) || errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, context.Canceled)
-	if !undecided && a.choice() == r.tried {
+	if refused && a.choice() == r.tried {
 		a.meta.ModelChoice, a.meta.Effort = r.prev.model, r.prev.effort
 		a.startedModel = r.prev
 	}
+}
+
+func undecided(err error) bool {
+	return errors.Is(err, agent.ErrClosed) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }

@@ -8,6 +8,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/changes"
 	"agent-desk/internal/quota"
 )
 
@@ -24,7 +25,11 @@ type fakeCore struct {
 	subs      []func()
 	providers []agent.Provider
 	models    map[agent.Provider][]agent.Model
-	ctl       controls
+	notRepo   bool
+	// changes are the sessions' changes, by session.
+	changes          map[string]changes.Result
+	refreshedChanges []string
+	ctl              controls
 }
 
 func (f *fakeCore) Quotas() []quota.Snapshot {
@@ -168,6 +173,18 @@ type controls struct {
 	failWith   error
 }
 
+func (f *fakeCore) Changes(s agent.Snapshot) changes.Result {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.changes[s.ID]
+}
+
+func (f *fakeCore) RefreshChanges(s agent.Snapshot) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshedChanges = append(f.refreshedChanges, s.ID)
+}
+
 func (f *fakeCore) Models(p agent.Provider) []agent.Model {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -193,7 +210,8 @@ func (f *fakeCore) Providers() []agent.Provider {
 	return []agent.Provider{agent.Codex, agent.Claude}
 }
 
-func (f *fakeCore) NewSession(p agent.Provider, cwd, model string) (string, error) {
+func (f *fakeCore) NewSession(req app.NewSessionRequest) (string, error) {
+	p, cwd, model := req.Provider, req.Cwd, req.Model
 	f.mu.Lock()
 	if f.ctl.failWith != nil {
 		err := f.ctl.failWith
@@ -203,6 +221,12 @@ func (f *fakeCore) NewSession(p agent.Provider, cwd, model string) (string, erro
 	f.next++
 	id := fmt.Sprintf("new-%d", f.next)
 	f.ctl.created = append(f.ctl.created, created{p, cwd, model})
+	if req.Worktree && f.notRepo {
+		f.ctl.created = f.ctl.created[:len(f.ctl.created)-1]
+		f.next--
+		f.mu.Unlock()
+		return "", app.ErrNotRepo
+	}
 	f.sessions = append([]agent.Snapshot{{ID: id, Provider: p, Model: model, Cwd: cwd}}, f.sessions...)
 	f.mu.Unlock()
 	f.changed()

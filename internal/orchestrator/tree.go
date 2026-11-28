@@ -1,6 +1,10 @@
 package orchestrator
 
-import "agent-desk/internal/agent"
+import (
+	"slices"
+
+	"agent-desk/internal/agent"
+)
 
 func index(snaps []agent.Snapshot) map[string]agent.Snapshot {
 	out := make(map[string]agent.Snapshot, len(snaps))
@@ -39,4 +43,36 @@ func children(tree map[string]agent.Snapshot, rootID string) int {
 		}
 	}
 	return n
+}
+
+// descendants are the sessions under id, nearest first.
+func descendants(tree map[string]agent.Snapshot, id string) []string {
+	var out []string
+	level := []string{id}
+	for d := 0; d < MaxDepth && len(level) > 0; d++ {
+		var next []string
+		for _, parent := range level {
+			for cid, s := range tree {
+				if s.ParentID == parent && cid != id {
+					next = append(next, cid)
+				}
+			}
+		}
+		slices.Sort(next)
+		out = append(out, next...)
+		level = next
+	}
+	return out
+}
+
+// isDescendant reports whether id is a session under ancestor.
+func isDescendant(tree map[string]agent.Snapshot, ancestor, id string) bool {
+	s, ok := tree[id]
+	for i := 0; ok && i <= MaxDepth && s.ParentID != ""; i++ {
+		if s.ParentID == ancestor {
+			return true
+		}
+		s, ok = tree[s.ParentID]
+	}
+	return false
 }

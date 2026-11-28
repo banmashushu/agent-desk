@@ -1,0 +1,94 @@
+package orchestrator
+
+import (
+	"errors"
+	"strconv"
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+// MaxTreeTime bounds how long the agents of one session tree work on their
+// own: the clock starts when an agent hands work on, and the user writing
+// to any session of the tree winds it back.
+const MaxTreeTime = 2 * time.Hour
+
+// ErrOutOfTime is returned when a tree's agents used up their time.
+var ErrOutOfTime = errors.New("orchestrator: the agents of this session tree have used up their time; " +
+	"they may hand on more work once the user writes to a session")
+
+// budget is a tree's clock. gen tells its timers apart, so one set before
+// the user wound the clock back does nothing.
+type budget struct {
+	gen              int
+	running, expired bool
+}
+
+// startClockLocked starts a tree's clock, unless it runs already.
+func (o *Orchestrator) startClockLocked(rootID string) {
+	b := o.budgets[rootID]
+	if b.running || b.expired {
+		return
+	}
+	gen := b.gen + 1
+	o.budgets[rootID] = budget{gen: gen, running: true}
+	o.after(MaxTreeTime, func() { o.timeUp(rootID, gen) })
+}
+
+// renewLocked gives a tree its whole budget again, time and deliveries: the
+// clock starts over if its agents still owe results.
+func (o *Orchestrator) renewLocked(rootID string, tree map[string]agent.Snapshot) {
+	o.budgets[rootID] = budget{gen: o.budgets[rootID].gen + 1}
+	delete(o.delivered, rootID)
+	for child := range o.awaiting {
+		if root(tree, child) == rootID {
+			o.startClockLocked(rootID)
+			return
+		}
+	}
+}
+
+// timeUp ends a tree's time. A quiet tree just stops its clock; in one
+// still at work the agents stop, and may hand on no more work until the
+// user writes to the tree again.
+func (o *Orchestrator) timeUp(rootID string, gen int) {
+	tree := index(o.s.Sessions())
+	subtree := descendants(tree, rootID)
+	o.mu.Lock()
+	b := o.budgets[rootID]
+	if b.gen != gen || !b.running {
+		o.mu.Unlock()
+		return
+	}
+	if !o.atWorkLocked(tree, rootID, subtree) {
+		o.budgets[rootID] = budget{gen: gen}
+		o.mu.Unlock()
+		return
+	}
+	o.budgets[rootID] = budget{gen: gen, expired: true}
+	// Results now reach the tree as notes: none wakes a session in it.
+	o.muteLocked(subtree)
+	stop := o.claimBusyLocked(tree, subtree)
+	o.mu.Unlock()
+	o.log.Warn("orchestrator: a session tree's agents ran out of time; stopping them", "root", rootID, "stopping", len(stop))
+	hours := strconv.Itoa(int(MaxTreeTime / time.Hour))
+	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteOutOfTime, Text: hours}
+	if err := o.s.Record(rootID, []agent.Item{note}); err != nil {
+		o.log.Warn("orchestrator: noting the time running out failed", "root", rootID, "error", err)
+	}
+	o.interruptAll(stop)
+}
+
+// atWorkLocked reports whether a tree is busy with handed-on work: a
+// session in it works, or a child still owes its result.
+func (o *Orchestrator) atWorkLocked(tree map[string]agent.Snapshot, rootID string, subtree []string) bool {
+	if tree[rootID].Status.Busy() {
+		return true
+	}
+	for _, id := range subtree {
+		if o.awaiting[id] || tree[id].Status.Busy() {
+			return true
+		}
+	}
+	return false
+}

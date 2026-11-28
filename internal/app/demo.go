@@ -10,6 +10,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/notify"
+	"agent-desk/internal/session"
 )
 
 // Demo is a Core with canned sessions and replies, for building the
@@ -124,8 +125,9 @@ func (d *Demo) SetModel(sessionID, model, effort string) error {
 	return nil
 }
 
-// NewSession adds an idle session.
-func (d *Demo) NewSession(p agent.Provider, cwd, model string) (string, error) {
+// Create adds an idle session.
+func (d *Demo) Create(spec session.Spec) (string, error) {
+	p, cwd, model := spec.Provider, spec.Cwd, spec.Model
 	if !p.Valid() {
 		return "", fmt.Errorf("demo: unknown provider %q", p)
 	}

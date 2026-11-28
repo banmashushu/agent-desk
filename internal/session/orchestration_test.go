@@ -10,7 +10,8 @@ import (
 func TestRestrictedAndReportingSessionsKeepThatAcrossRestarts(t *testing.T) {
 	h := newHarness(t)
 	parent := h.newSession()
-	id, err := h.m.Create(Spec{Provider: agent.Codex, Cwd: "/repo", ParentID: parent, Restricted: true, Reporting: true})
+	id, err := h.m.Create(Spec{Provider: agent.Codex, Cwd: "/wt/x/pkg", ParentID: parent, Restricted: true, Reporting: true,
+		Worktree: "/wt/x", Branch: "agent-desk/x", Base: "abc1234"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +31,28 @@ func TestRestrictedAndReportingSessionsKeepThatAcrossRestarts(t *testing.T) {
 	h.session(id, func(s agent.Snapshot) bool { return !s.Reporting })
 	h.m.Close()
 	h.open()
-	if s := h.session(id, func(agent.Snapshot) bool { return true }); !s.Restricted || s.Reporting {
+	if s := h.session(id, func(agent.Snapshot) bool { return true }); !s.Restricted || s.Reporting || s.Worktree != "/wt/x" || s.Base != "abc1234" {
 		t.Fatalf("after restart = %+v", s)
+	}
+	// Another task makes it owe a result again; a session the user started
+	// owes none.
+	if err := h.m.Assigned(id); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.Reporting })
+	if err := h.m.Assigned(parent); err != nil {
+		t.Fatal(err)
+	}
+	// A note queued after it shows once it was handled.
+	if err := h.m.Record(parent, []agent.Item{{Kind: agent.ItemNote, Text: "barrier"}}); err != nil {
+		t.Fatal(err)
+	}
+	seen := func(s agent.Snapshot) bool { return len(s.Items) > 0 && s.Items[len(s.Items)-1].Text == "barrier" }
+	if s := h.session(parent, seen); s.Reporting {
+		t.Fatal("a session the user started never reports")
+	}
+	if err := h.m.Assigned("nobody"); err == nil {
+		t.Fatal("an unknown session is refused")
 	}
 }
 

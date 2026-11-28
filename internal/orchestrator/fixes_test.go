@@ -11,7 +11,7 @@ import (
 
 func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 	o, f, _ := newOrch(t) // root is a Claude session, which asks for everything
-	id, err := o.CreateAgent("root", CreateRequest{Agent: "codex", Prompt: "x"})
+	id, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,11 +21,11 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 	f.mu.Lock()
 	f.snaps["free"] = agent.Snapshot{ID: "free", Provider: agent.Codex, Cwd: "/repo"}
 	f.mu.Unlock()
-	free, _ := o.CreateAgent("free", CreateRequest{Agent: "codex", Prompt: "y"})
+	free, _ := createID(o, "free", CreateRequest{Agent: "codex", Prompt: "y"})
 	if f.snaps[free].Restricted {
 		t.Fatal("a Codex child of an ordinary Codex session keeps Codex's defaults")
 	}
-	grand, _ := o.CreateAgent(id, CreateRequest{Agent: "codex", Prompt: "z"})
+	grand, _ := createID(o, id, CreateRequest{Agent: "codex", Prompt: "z"})
 	if !f.snaps[grand].Restricted {
 		t.Fatal("a child of a restricted session is restricted")
 	}
@@ -33,7 +33,7 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 
 func TestAReportIsMarkedOnlyOnceDelivered(t *testing.T) {
 	o, f, tm := newOrch(t)
-	id, _ := o.CreateAgent("root", CreateRequest{Agent: "codex", Prompt: "x"})
+	id, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	f.mu.Lock()
 	f.deliverErr = errBoom
 	f.mu.Unlock()
@@ -42,7 +42,7 @@ func TestAReportIsMarkedOnlyOnceDelivered(t *testing.T) {
 	if len(f.reported) != 0 || !f.snaps[id].Reporting {
 		t.Fatal("a result that did not get through is still owed, for a restart to report")
 	}
-	other, _ := o.CreateAgent("root", CreateRequest{Agent: "codex", Prompt: "y"})
+	other, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "y"})
 	f.mu.Lock()
 	f.deliverErr = nil
 	f.mu.Unlock()

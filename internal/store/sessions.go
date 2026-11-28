@@ -42,9 +42,12 @@ type SessionMeta struct {
 	Restricted bool
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
-	Status    agent.Status
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// Worktree, Branch and Base are the session's own git worktree, its
+	// branch, and the commit it was cut from.
+	Worktree, Branch, Base string
+	Status                 agent.Status
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }
 
 // Sessions keeps the session index and each session's log under one
@@ -144,6 +147,9 @@ type indexMeta struct {
 	Effort     string    `json:"effort,omitempty"`
 	Restricted bool      `json:"restricted,omitempty"`
 	Reporting  bool      `json:"reporting,omitempty"`
+	Worktree   string    `json:"worktree,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	Base       string    `json:"base,omitempty"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -173,7 +179,8 @@ func readIndex(path string) ([]SessionMeta, error) {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
-			Restricted: m.Restricted, Reporting: m.Reporting, Status: parseStatus(m.Status),
+			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Status:    parseStatus(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
@@ -186,7 +193,8 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
-			Restricted: m.Restricted, Reporting: m.Reporting, Status: statusName(m.Status),
+			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Status:    statusName(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}

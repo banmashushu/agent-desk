@@ -57,6 +57,7 @@ func (m *Model) Root(c *ui.Context) {
 		feedback.ToastHost(c, feedback.ToastHostProps{})
 		m.confirmDialog(c, tk)
 		m.newSessionDialog(c, tk)
+		m.inboxDrawer(c, tk)
 	})
 }
 
@@ -84,6 +85,7 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 			title = sessionTitle(s)
 		}
 		ui.Text(c, title).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+		m.inboxButton(c)
 		panelIcon := lucide.PanelRightClose()
 		if !m.panelOpen {
 			panelIcon = lucide.PanelRightOpen()

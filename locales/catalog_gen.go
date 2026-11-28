@@ -990,6 +990,26 @@ func (msgs Messages) NoteChildResult() string {
 	return Catalog.Format(msgs.locale, "noteChildResult", nil)
 }
 
+// NoteCancelled says "Stopped by the agent session that started it."
+// in the language the app shows.
+func NoteCancelled() string { return In(i18n.Locale()).NoteCancelled() }
+
+// NoteCancelled says "Stopped by the agent session that started it."
+// in the language of msgs.
+func (msgs Messages) NoteCancelled() string {
+	return Catalog.Format(msgs.locale, "noteCancelled", nil)
+}
+
+// NoteOutOfTime says "The agents this session started worked on their own for over {hours} hours, so agent-desk stopped them. Write to this…"
+// in the language the app shows.
+func NoteOutOfTime(hours string) string { return In(i18n.Locale()).NoteOutOfTime(hours) }
+
+// NoteOutOfTime says "The agents this session started worked on their own for over {hours} hours, so agent-desk stopped them. Write to this…"
+// in the language of msgs.
+func (msgs Messages) NoteOutOfTime(hours string) string {
+	return Catalog.Format(msgs.locale, "noteOutOfTime", map[string]any{"hours": hours})
+}
+
 // SessionChild says "Sub-agent"
 // in the language the app shows.
 func SessionChild() string { return In(i18n.Locale()).SessionChild() }
@@ -1058,4 +1078,154 @@ func SessionRestricted() string { return In(i18n.Locale()).SessionRestricted() }
 // in the language of msgs.
 func (msgs Messages) SessionRestricted() string {
 	return Catalog.Format(msgs.locale, "sessionRestricted", nil)
+}
+
+// NewSessionWorktree says "Work in its own git worktree"
+// in the language the app shows.
+func NewSessionWorktree() string { return In(i18n.Locale()).NewSessionWorktree() }
+
+// NewSessionWorktree says "Work in its own git worktree"
+// in the language of msgs.
+func (msgs Messages) NewSessionWorktree() string {
+	return Catalog.Format(msgs.locale, "newSessionWorktree", nil)
+}
+
+// NewSessionNotRepo says "This folder is not in a git repository, so it cannot get its own worktree."
+// in the language the app shows.
+func NewSessionNotRepo() string { return In(i18n.Locale()).NewSessionNotRepo() }
+
+// NewSessionNotRepo says "This folder is not in a git repository, so it cannot get its own worktree."
+// in the language of msgs.
+func (msgs Messages) NewSessionNotRepo() string {
+	return Catalog.Format(msgs.locale, "newSessionNotRepo", nil)
+}
+
+// ChangesLoading says "Reading changes…"
+// in the language the app shows.
+func ChangesLoading() string { return In(i18n.Locale()).ChangesLoading() }
+
+// ChangesLoading says "Reading changes…"
+// in the language of msgs.
+func (msgs Messages) ChangesLoading() string {
+	return Catalog.Format(msgs.locale, "changesLoading", nil)
+}
+
+// ChangesNotRepo says "This folder is not in a git repository."
+// in the language the app shows.
+func ChangesNotRepo() string { return In(i18n.Locale()).ChangesNotRepo() }
+
+// ChangesNotRepo says "This folder is not in a git repository."
+// in the language of msgs.
+func (msgs Messages) ChangesNotRepo() string {
+	return Catalog.Format(msgs.locale, "changesNotRepo", nil)
+}
+
+// ChangesFailed says "Couldn't read the changes. Refresh to try again."
+// in the language the app shows.
+func ChangesFailed() string { return In(i18n.Locale()).ChangesFailed() }
+
+// ChangesFailed says "Couldn't read the changes. Refresh to try again."
+// in the language of msgs.
+func (msgs Messages) ChangesFailed() string {
+	return Catalog.Format(msgs.locale, "changesFailed", nil)
+}
+
+// ChangesRefresh says "Refresh changes"
+// in the language the app shows.
+func ChangesRefresh() string { return In(i18n.Locale()).ChangesRefresh() }
+
+// ChangesRefresh says "Refresh changes"
+// in the language of msgs.
+func (msgs Messages) ChangesRefresh() string {
+	return Catalog.Format(msgs.locale, "changesRefresh", nil)
+}
+
+// ChangesTruncated says "Too many changes; only some are shown."
+// in the language the app shows.
+func ChangesTruncated() string { return In(i18n.Locale()).ChangesTruncated() }
+
+// ChangesTruncated says "Too many changes; only some are shown."
+// in the language of msgs.
+func (msgs Messages) ChangesTruncated() string {
+	return Catalog.Format(msgs.locale, "changesTruncated", nil)
+}
+
+// ChangesBranch says "Branch {branch}"
+// in the language the app shows.
+func ChangesBranch(branch string) string { return In(i18n.Locale()).ChangesBranch(branch) }
+
+// ChangesBranch says "Branch {branch}"
+// in the language of msgs.
+func (msgs Messages) ChangesBranch(branch string) string {
+	return Catalog.Format(msgs.locale, "changesBranch", map[string]any{"branch": branch})
+}
+
+// ChangesMore says "{count} more lines not shown"
+// in the language the app shows.
+func ChangesMore(count string) string { return In(i18n.Locale()).ChangesMore(count) }
+
+// ChangesMore says "{count} more lines not shown"
+// in the language of msgs.
+func (msgs Messages) ChangesMore(count string) string {
+	return Catalog.Format(msgs.locale, "changesMore", map[string]any{"count": count})
+}
+
+// TitleBarInbox says "Approvals"
+// in the language the app shows.
+func TitleBarInbox() string { return In(i18n.Locale()).TitleBarInbox() }
+
+// TitleBarInbox says "Approvals"
+// in the language of msgs.
+func (msgs Messages) TitleBarInbox() string {
+	return Catalog.Format(msgs.locale, "titleBarInbox", nil)
+}
+
+// InboxTitle says "Waiting for your decision"
+// in the language the app shows.
+func InboxTitle() string { return In(i18n.Locale()).InboxTitle() }
+
+// InboxTitle says "Waiting for your decision"
+// in the language of msgs.
+func (msgs Messages) InboxTitle() string {
+	return Catalog.Format(msgs.locale, "inboxTitle", nil)
+}
+
+// InboxEmpty says "Nothing is waiting for your decision."
+// in the language the app shows.
+func InboxEmpty() string { return In(i18n.Locale()).InboxEmpty() }
+
+// InboxEmpty says "Nothing is waiting for your decision."
+// in the language of msgs.
+func (msgs Messages) InboxEmpty() string {
+	return Catalog.Format(msgs.locale, "inboxEmpty", nil)
+}
+
+// InboxOpen says "Open “{title}”"
+// in the language the app shows.
+func InboxOpen(title string) string { return In(i18n.Locale()).InboxOpen(title) }
+
+// InboxOpen says "Open “{title}”"
+// in the language of msgs.
+func (msgs Messages) InboxOpen(title string) string {
+	return Catalog.Format(msgs.locale, "inboxOpen", map[string]any{"title": title})
+}
+
+// NewSessionNoCommits says "This repository has no commits yet, so it cannot get its own worktree."
+// in the language the app shows.
+func NewSessionNoCommits() string { return In(i18n.Locale()).NewSessionNoCommits() }
+
+// NewSessionNoCommits says "This repository has no commits yet, so it cannot get its own worktree."
+// in the language of msgs.
+func (msgs Messages) NewSessionNoCommits() string {
+	return Catalog.Format(msgs.locale, "newSessionNoCommits", nil)
+}
+
+// NewSessionCreating says "Making its worktree…"
+// in the language the app shows.
+func NewSessionCreating() string { return In(i18n.Locale()).NewSessionCreating() }
+
+// NewSessionCreating says "Making its worktree…"
+// in the language of msgs.
+func (msgs Messages) NewSessionCreating() string {
+	return Catalog.Format(msgs.locale, "newSessionCreating", nil)
 }

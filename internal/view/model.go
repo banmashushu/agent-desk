@@ -40,6 +40,8 @@ type Model struct {
 	sidebarOpen  bool
 	panelWidth   float32
 	panelOpen    bool
+	// inboxOpen shows every session's waiting actions.
+	inboxOpen bool
 
 	sessionList ui.ListState
 	transcripts map[string]*ui.ListState
@@ -72,6 +74,11 @@ type Model struct {
 	background func(func())
 	// pickFolder shows the system's folder picker; "" when canceled.
 	pickFolder func() (string, error)
+
+	// openFiles are the changed files whose patch shows, by session and
+	// path; patches are the sessions' parsed patches.
+	openFiles map[string]bool
+	patches   map[string]parsed
 }
 
 // NewModel returns the model of a window showing core's sessions, with the

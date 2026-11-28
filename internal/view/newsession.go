@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,11 +10,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/locales"
 )
 
@@ -25,9 +28,12 @@ type newSessionForm struct {
 	provider int
 	// model is the model chosen for the agent, "" for its default.
 	model string
-	cwd   string
-	// picking is set while the system's folder picker is up.
-	picking bool
+	// worktree starts the session in its own git worktree.
+	worktree bool
+	cwd      string
+	// picking is set while the system's folder picker is up, creating while
+	// a session in its own worktree is being made.
+	picking, creating bool
 	// problem says why the session was not created.
 	problem string
 }
@@ -42,32 +48,72 @@ func (m *Model) openNewSession() {
 }
 
 // createSession creates the session the dialog describes and selects it.
-// It reports whether it did; when not, the dialog says why.
+// One in its own worktree is made off the main thread, as git may take a
+// while; the dialog waits for it. It reports whether the session was made,
+// or is being made; when not, the dialog says why.
 func (m *Model) createSession() bool {
+	if m.newSession.creating {
+		return true
+	}
+	req, ok := m.sessionRequest()
+	if !ok {
+		return false
+	}
+	if !req.Worktree || m.post == nil {
+		id, err := m.core.NewSession(req)
+		m.sessionCreated(req.Cwd, id, err)
+		return err == nil
+	}
+	m.newSession.creating, m.newSession.problem = true, ""
+	core, post := m.core, m.post
+	m.background(func() {
+		id, err := core.NewSession(req)
+		post(func() { m.sessionCreated(req.Cwd, id, err) })
+	})
+	return true
+}
+
+// sessionRequest is the session the dialog describes, if it describes one.
+func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	providers := m.core.Providers()
 	if len(providers) == 0 {
 		m.newSession.problem = locales.NewSessionNoAgents()
-		return false
+		return app.NewSessionRequest{}, false
 	}
 	p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
 	m.fitModelChoice()
 	cwd := strings.TrimSpace(m.newSession.cwd)
 	if !isDir(cwd) {
 		m.newSession.problem = locales.NewSessionFolderInvalid()
-		return false
+		return app.NewSessionRequest{}, false
 	}
-	cwd = filepath.Clean(cwd)
-	id, err := m.core.NewSession(p, cwd, m.newSession.model)
+	return app.NewSessionRequest{Provider: p, Cwd: filepath.Clean(cwd), Model: m.newSession.model, Worktree: m.newSession.worktree}, true
+}
+
+// sessionCreated selects the new session and closes the dialog, or says in
+// the dialog why there is none.
+func (m *Model) sessionCreated(cwd, id string, err error) {
+	m.newSession.creating = false
 	if err != nil {
-		slog.Warn("creating a session failed", "error", err)
-		m.newSession.problem = locales.NewSessionFailed()
-		return false
+		m.newSession.problem = createProblem(err)
+		return
 	}
 	m.lastCwd = cwd
 	m.newSession = newSessionForm{}
 	m.Refresh()
 	m.Select(id)
-	return true
+}
+
+func createProblem(err error) string {
+	switch {
+	case errors.Is(err, app.ErrNotRepo):
+		return locales.NewSessionNotRepo()
+	case errors.Is(err, app.ErrNoCommits):
+		return locales.NewSessionNoCommits()
+	default:
+		slog.Warn("creating a session failed", "error", err)
+		return locales.NewSessionFailed()
+	}
 }
 
 // fitModelChoice drops a chosen model the chosen agent does not run, as
@@ -150,6 +196,10 @@ func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
 			}
 			formLabel(c, tk, locales.NewSessionFolder())
 			m.folderRow(c)
+			choice.Checkbox(c, &m.newSession.worktree, locales.NewSessionWorktree(), choice.CheckboxProps{})
+			if m.newSession.creating {
+				ui.Text(c, locales.NewSessionCreating()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			}
 			if m.newSession.problem != "" {
 				ui.Text(c, m.newSession.problem).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
 			}

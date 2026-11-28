@@ -136,6 +136,10 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteTask(), it.Text, display.TagProcessing
 	case agent.NoteChildResult:
 		return locales.NoteChildResult(), it.Text, display.TagSuccess
+	case agent.NoteCancelled:
+		return locales.NoteLabel(), locales.NoteCancelled(), display.TagWarning
+	case agent.NoteOutOfTime:
+		return locales.NoteLabel(), locales.NoteOutOfTime(it.Text), display.TagWarning
 	default:
 		return locales.NoteLabel(), it.Text, display.TagInfo
 	}

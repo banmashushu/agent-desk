@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 
 	"agent-desk/internal/agent"
@@ -82,6 +83,16 @@ func TestEffortsFollowTheReportedModelWhenTheDefaultIsChosen(t *testing.T) {
 	opts := modelOptions(models, "unlisted")
 	if len(opts) != 3 || opts[0].Label != locales.ModelDefault() || opts[2].Value != "unlisted" {
 		t.Fatalf("options = %+v", opts)
+	}
+}
+
+func TestStopsByAgentDeskAreNoted(t *testing.T) {
+	_, text, _ := noteWords(agent.Item{Kind: agent.ItemNote, Code: agent.NoteOutOfTime, Text: "2"})
+	if text != locales.NoteOutOfTime("2") || !strings.Contains(text, "2") {
+		t.Fatalf("out of time = %q", text)
+	}
+	if _, text, _ := noteWords(agent.Item{Kind: agent.ItemNote, Code: agent.NoteCancelled}); text != locales.NoteCancelled() {
+		t.Fatalf("cancelled = %q", text)
 	}
 }
 

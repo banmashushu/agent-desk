@@ -4,8 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
-
-	"agent-desk/locales"
 )
 
 // sidePanel is the right panel: quota and reset cards, and the session's
@@ -20,7 +18,7 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 	}, func() {
 		ui.Column(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
 			m.quotaSection(c, tk)
-			panelSection(c, tk, locales.PanelChanges(), locales.PanelChangesEmpty())
+			m.changesSection(c, tk)
 		})
 	})
 }

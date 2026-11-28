@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/notify"
 	"agent-desk/internal/quota"
 )
@@ -126,7 +129,7 @@ func TestDeskWithoutQuotas(t *testing.T) {
 func TestDeskPassesSessionControlsThrough(t *testing.T) {
 	demo := NewDemo(fixedNow)
 	d := NewDesk(demo, nil)
-	id, err := d.NewSession(agent.Claude, "/w", "opus")
+	id, err := d.NewSession(NewSessionRequest{Provider: agent.Claude, Cwd: "/w", Model: "opus"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +156,83 @@ func TestDeskPassesSessionControlsThrough(t *testing.T) {
 	}
 	if err := d.Respond(id, "x", agent.Deny); err == nil {
 		t.Fatal("the demo has no approvals")
+	}
+}
+
+type fakeWorktrees struct {
+	err     error
+	removed *[]string
+}
+
+func (f fakeWorktrees) Create(_ context.Context, dir, _ string) (gitx.Worktree, error) {
+	if f.err != nil {
+		return gitx.Worktree{}, f.err
+	}
+	return gitx.Worktree{Path: "/wt/r-1", Cwd: "/wt/r-1/sub", Branch: "agent-desk/task-1", Base: "abc1234"}, nil
+}
+
+func (f fakeWorktrees) Remove(_ context.Context, wt gitx.Worktree) error {
+	if f.removed != nil {
+		*f.removed = append(*f.removed, wt.Path)
+	}
+	return errors.New("kept")
+}
+
+func TestASessionCanStartInItsOwnWorktree(t *testing.T) {
+	demo := NewDemo(fixedNow)
+	d := NewDesk(demo, nil).WithWorktrees(fakeWorktrees{})
+	id, err := d.NewSession(NewSessionRequest{Provider: agent.Codex, Cwd: "/repo/sub", Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := byID(d.Sessions(), id); s.Cwd != "/wt/r-1/sub" {
+		t.Fatalf("session = %+v", s)
+	}
+	bad := NewDesk(demo, nil).WithWorktrees(fakeWorktrees{err: ErrNotRepo})
+	if _, err := bad.NewSession(NewSessionRequest{Provider: agent.Codex, Cwd: "/tmp", Worktree: true}); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("outside a repository = %v", err)
+	}
+	if _, err := NewDesk(demo, nil).NewSession(NewSessionRequest{Provider: agent.Codex, Cwd: "/r", Worktree: true}); err == nil {
+		t.Fatal("without git there are no worktrees")
+	}
+	var removed []string
+	failing := NewDesk(demo, nil).WithWorktrees(fakeWorktrees{removed: &removed})
+	if _, err := failing.NewSession(NewSessionRequest{Provider: "gemini", Cwd: "/repo", Worktree: true}); err == nil {
+		t.Fatal("an agent that is not there is refused")
+	}
+	if len(removed) != 1 || removed[0] != "/wt/r-1" {
+		t.Fatalf("the unused worktree is taken back: %v", removed)
+	}
+}
+
+type fakeChanges struct {
+	refreshed int
+	subs      notify.Notifier
+}
+
+func (f *fakeChanges) Get(agent.Snapshot) changes.Result {
+	return changes.Result{State: changes.Ready, Changes: gitx.Changes{Files: []gitx.FileChange{{Path: "a.go"}}}}
+}
+func (f *fakeChanges) Refresh(agent.Snapshot)              { f.refreshed++ }
+func (f *fakeChanges) Subscribe(fn func()) (cancel func()) { return f.subs.Subscribe(fn) }
+
+func TestDeskPassesChangesThrough(t *testing.T) {
+	plain := NewDesk(NewDemo(fixedNow), nil)
+	if r := plain.Changes(agent.Snapshot{}); r.State != changes.Unknown {
+		t.Fatalf("without a source = %+v", r)
+	}
+	plain.RefreshChanges(agent.Snapshot{})
+	src := &fakeChanges{}
+	d := plain.WithChanges(src)
+	if r := d.Changes(agent.Snapshot{}); r.State != changes.Ready || len(r.Changes.Files) != 1 {
+		t.Fatalf("changes = %+v", r)
+	}
+	d.RefreshChanges(agent.Snapshot{})
+	calls := 0
+	cancel := d.Subscribe(func() { calls++ })
+	src.subs.Notify()
+	cancel()
+	if src.refreshed != 1 || calls != 1 {
+		t.Fatalf("refreshed %d, notified %d", src.refreshed, calls)
 	}
 }

@@ -86,6 +86,12 @@ const (
 	NoteModelFailed NoteCode = "modelFailed"
 	// NoteTask is a task another agent gave this session, in Text.
 	NoteTask NoteCode = "task"
+	// NoteCancelled means the agent session that started this one stopped
+	// it.
+	NoteCancelled NoteCode = "cancelled"
+	// NoteOutOfTime means the agents this session started ran too long on
+	// their own, so agent-desk stopped them; Text is how many hours.
+	NoteOutOfTime NoteCode = "outOfTime"
 	// NoteChildResult is what a child session reported back: Title names
 	// the child, Text holds its result.
 	NoteChildResult NoteCode = "childResult"
@@ -124,7 +130,10 @@ type Snapshot struct {
 	Restricted bool
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
-	UpdatedAt time.Time
+	// Worktree is the session's own git worktree, if it has one, on Branch;
+	// Base is the commit its changes are measured against, "" for HEAD.
+	Worktree, Branch, Base string
+	UpdatedAt              time.Time
 }
 
 // WithItem returns s with it appended to its items.

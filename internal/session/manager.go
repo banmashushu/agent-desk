@@ -59,6 +59,9 @@ type Spec struct {
 	Restricted bool
 	// Reporting marks a child that owes its parent its result.
 	Reporting bool
+	// Worktree, Branch and Base name the session's own git worktree, when
+	// it works in one; Cwd is then inside Worktree.
+	Worktree, Branch, Base string
 }
 
 // Manager runs every session. Its methods only queue work for a session's
@@ -143,6 +146,7 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	meta := store.SessionMeta{
 		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
 		ParentID: spec.ParentID, Restricted: spec.Restricted, Reporting: spec.Reporting,
+		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base,
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, nil) == nil {
@@ -224,6 +228,12 @@ func (m *Manager) stopping(sessionID string) {
 	if m.opts.OnInterrupt != nil {
 		m.opts.OnInterrupt(sessionID)
 	}
+}
+
+// Assigned notes that a child owes its parent a result again, as after
+// its parent gave it another task.
+func (m *Manager) Assigned(sessionID string) error {
+	return m.queue(sessionID, cmdAssigned{})
 }
 
 // Reported notes that a child's result reached its parent.

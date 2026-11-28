@@ -17,6 +17,23 @@ import (
 	"agent-desk/locales"
 )
 
+// TestSnapshotInbox renders the approval inbox open over the window.
+func TestSnapshotInbox(t *testing.T) {
+	dir := os.Getenv("SNAPSHOT_DIR")
+	if dir == "" {
+		t.Skip("SNAPSHOT_DIR not set")
+	}
+	m := NewModel(twoWaitingCore())
+	tt := ui.NewTester(m.Root, 1280, 820)
+	tt.Advance(time.Second)
+	writePNG(t, filepath.Join(dir, "inbox-closed.png"), tt)
+	if err := tt.Click(locales.TitleBarInbox()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	writePNG(t, filepath.Join(dir, "inbox.png"), tt)
+}
+
 // TestSnapshot renders the window to PNG files for a visual check. Run with:
 // SNAPSHOT_DIR=/tmp/shots go test -tags snapshot -run TestSnapshot ./internal/view
 func TestSnapshot(t *testing.T) {

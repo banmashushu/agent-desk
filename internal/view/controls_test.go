@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/locales"
 )
 
@@ -260,5 +261,63 @@ func TestAnsweringASettledApprovalIsNotAnError(t *testing.T) {
 	tt.Frame()
 	if tt.HasText(locales.ApprovalFailed()) {
 		t.Fatal("an approval that no longer waits needs no error")
+	}
+}
+
+func TestAWorktreeOutsideARepositoryIsExplained(t *testing.T) {
+	core := newFakeCore()
+	core.notRepo = true
+	m := NewModel(core)
+	m.home = t.TempDir()
+	m.openNewSession()
+	m.newSession.worktree = true
+	if m.createSession() || m.newSession.problem != locales.NewSessionNotRepo() {
+		t.Fatalf("problem = %q", m.newSession.problem)
+	}
+	m.newSession.worktree = false
+	if !m.createSession() {
+		t.Fatalf("without a worktree it starts: %q", m.newSession.problem)
+	}
+}
+
+func TestAWorktreeSessionIsMadeOffTheMainThread(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	m.home = t.TempDir()
+	var jobs, posted []func()
+	m.background = func(f func()) { jobs = append(jobs, f) }
+	m.post = func(f func()) { posted = append(posted, f) }
+	m.openNewSession()
+	m.newSession.worktree = true
+	if !m.createSession() || !m.newSession.creating || len(jobs) != 1 {
+		t.Fatalf("creating = %v, jobs %d", m.newSession.creating, len(jobs))
+	}
+	tt := newTester(t, m)
+	if !tt.HasText(locales.NewSessionCreating()) {
+		t.Fatalf("texts = %q", tt.Texts())
+	}
+	if !m.createSession() || len(jobs) != 1 {
+		t.Fatal("a second click makes no second session")
+	}
+	jobs[0]()
+	if len(posted) != 1 || !m.newSession.creating {
+		t.Fatal("the result comes back on the main thread")
+	}
+	posted[0]()
+	if m.newSession.open || m.newSession.creating || m.selected == "s-codex" {
+		t.Fatalf("form = %+v, selected %q", m.newSession, m.selected)
+	}
+}
+
+func TestCreateProblemsAreWorded(t *testing.T) {
+	cases := map[error]string{
+		app.ErrNotRepo:          locales.NewSessionNotRepo(),
+		app.ErrNoCommits:        locales.NewSessionNoCommits(),
+		errors.New("disk full"): locales.NewSessionFailed(),
+	}
+	for err, want := range cases {
+		if got := createProblem(err); got != want {
+			t.Errorf("%v = %q", err, got)
+		}
 	}
 }

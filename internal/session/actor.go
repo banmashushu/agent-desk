@@ -23,6 +23,7 @@ type (
 	cmdSend     struct{ text string }
 	cmdSetModel struct{ model, effort string }
 	cmdReported struct{}
+	cmdAssigned struct{}
 	cmdDeliver  struct {
 		notes []agent.Item
 		text  string
@@ -76,6 +77,10 @@ type actor struct {
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
+	// switching is set while a model switch is in flight; switchQueued
+	// while a later choice waits for it, queuedPrev being the choice before.
+	switching, switchQueued bool
+	queuedPrev              modelChoice
 	// revokeMCP ends the started agent's access to the MCP server.
 	revokeMCP func()
 	log       *store.Log
@@ -131,8 +136,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.setModel(ctx, m.model, m.effort)
 	case cmdReported:
 		a.meta.Reporting = false
+	case cmdAssigned:
+		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
-		a.onModelResult(m)
+		a.onModelResult(ctx, m)
 	case cmdInterrupt:
 		a.interrupt(ctx)
 	case cmdRespond:
@@ -337,6 +344,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
 		Restricted: a.meta.Restricted, Reporting: a.meta.Reporting,
+		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base,
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

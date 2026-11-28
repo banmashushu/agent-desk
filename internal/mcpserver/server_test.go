@@ -25,16 +25,18 @@ type fakeAgents struct {
 	mu    sync.Mutex
 	calls []call
 	err   error
+	// acts are the calls other than create_agent: "name caller id [prompt]".
+	acts []string
 }
 
-func (f *fakeAgents) CreateAgent(caller string, req orchestrator.CreateRequest) (string, error) {
+func (f *fakeAgents) CreateAgent(caller string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call{caller, req})
 	if f.err != nil {
-		return "", f.err
+		return orchestrator.CreateResult{}, f.err
 	}
-	return "child-1", nil
+	return orchestrator.CreateResult{ID: "child-1", Worktree: "/wt/child-1", Branch: "agent-desk/t-1", SourceDirty: true}, nil
 }
 
 func start(t *testing.T) (*Server, *fakeAgents) {
@@ -110,14 +112,15 @@ func TestCreateAgentActsForTheTokensSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools, err := csA.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "create_agent" {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatalf("tools = %+v, %v", tools, err)
 	}
 	res := callCreate(t, csA, map[string]any{"agent": "codex", "prompt": "add tests", "title": "tests"})
 	if res.IsError || !strings.Contains(text(res), "child-1") {
 		t.Fatalf("result = %+v", text(res))
 	}
-	if out, _ := res.StructuredContent.(map[string]any); out["agent_id"] != "child-1" || !strings.Contains(out["next"].(string), "do not wait") {
+	if out, _ := res.StructuredContent.(map[string]any); out["agent_id"] != "child-1" || out["branch"] != "agent-desk/t-1" ||
+		!strings.Contains(out["next"].(string), "do not wait") || !strings.Contains(out["next"].(string), "uncommitted changes are not in it") {
 		t.Fatalf("structured output = %v", res.StructuredContent)
 	}
 	csB, err := connect(t, b.URL, b.Token)

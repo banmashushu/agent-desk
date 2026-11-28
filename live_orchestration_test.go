@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func TestLiveClaudeHandsWorkToCodex(t *testing.T) {
 		},
 	})
 	defer m.Close()
-	agents.attach(m, quiet)
+	agents.attach(m, quiet, nil)
 
 	work := t.TempDir()
 	parent, err := m.NewSession(agent.Claude, work, "")
@@ -111,7 +112,7 @@ func TestLiveCodexHandsWorkToClaude(t *testing.T) {
 		},
 	})
 	defer m.Close()
-	agents.attach(m, quiet)
+	agents.attach(m, quiet, nil)
 
 	parent, _ := m.NewSession(agent.Codex, t.TempDir(), "")
 	send(t, m, parent, "Call the create_agent tool of the agent_desk MCP server with agent \"claude\" and the prompt "+
@@ -128,8 +129,8 @@ func TestLiveCodexHandsWorkToClaude(t *testing.T) {
 }
 
 // allowOnly answers the session's approvals until its turn ends: the named
-// tool is allowed, anything else denied.
-func allowOnly(t *testing.T, m *session.Manager, id, tool string) {
+// tools are allowed, anything else denied.
+func allowOnly(t *testing.T, m *session.Manager, id string, tools ...string) {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -139,7 +140,7 @@ func allowOnly(t *testing.T, m *session.Manager, id, tool string) {
 		}
 		for _, a := range s.Approvals {
 			d := agent.Deny
-			if a.Title == tool && a.Offers(agent.Allow) {
+			if slices.Contains(tools, a.Title) && a.Offers(agent.Allow) {
 				d = agent.Allow
 			}
 			t.Logf("approval %s %q: %s", a.Kind, a.Title, d)

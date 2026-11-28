@@ -25,7 +25,7 @@ import (
 )
 
 // Name is the server's name as agents see it; their tools read
-// mcp__agent_desk__create_agent.
+// mcp__agent_desk__create_agent and so on.
 const Name = "agent_desk"
 
 const (
@@ -34,9 +34,16 @@ const (
 	closeTimeout = 5 * time.Second
 )
 
-// Agents starts child sessions; see orchestrator.Orchestrator.
+// Agents starts child sessions and acts on them; see
+// orchestrator.Orchestrator. Every call acts for callerID, on sessions
+// under it only.
 type Agents interface {
-	CreateAgent(callerID string, req orchestrator.CreateRequest) (string, error)
+	CreateAgent(callerID string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error)
+	SendPrompt(callerID, id, prompt string) error
+	AgentStatus(callerID, id string) (orchestrator.AgentInfo, error)
+	AgentResult(callerID, id string) (orchestrator.AgentResult, error)
+	ListAgents(callerID string) ([]orchestrator.AgentInfo, error)
+	CancelAgent(callerID, id string) (int, error)
 }
 
 // Options configures a Server.

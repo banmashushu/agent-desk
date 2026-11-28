@@ -112,3 +112,44 @@ func TestARejectedModelIsNotKept(t *testing.T) {
 		t.Fatal("a model the agent never confirmed is not shown as running")
 	}
 }
+
+func TestModelSwitchesGoOneAtATime(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "go")
+	gate := make(chan struct{})
+	agentSide.mu.Lock()
+	agentSide.gate, agentSide.rejected = gate, "a"
+	agentSide.mu.Unlock()
+	switches := func() []string {
+		agentSide.mu.Lock()
+		defer agentSide.mu.Unlock()
+		return append([]string(nil), agentSide.models...)
+	}
+	if err := h.m.SetModel(id, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(switches()) == 1 })
+	for _, m := range []string{"b", "c"} {
+		if err := h.m.SetModel(id, m, "high"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.ModelChoice == "c" })
+	if got := switches(); len(got) != 1 {
+		t.Fatalf("a second switch went out while one was in flight: %v", got)
+	}
+	close(gate)
+	// The refused "a" is noted; only the latest choice follows it.
+	waitFor(t, func() bool { got := switches(); return len(got) == 2 && got[1] == "c:high" })
+	s := h.session(id, func(s agent.Snapshot) bool {
+		return len(s.Items) > 0 && s.Items[len(s.Items)-1].Code == agent.NoteModelFailed
+	})
+	if s.ModelChoice != "c" {
+		t.Fatalf("choice = %q", s.ModelChoice)
+	}
+	if err := h.m.SetModel(id, "d", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { got := switches(); return len(got) == 3 && got[2] == "d:" })
+}

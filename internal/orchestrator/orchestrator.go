@@ -5,10 +5,7 @@ package orchestrator
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -48,7 +45,11 @@ type Sessions interface {
 	Deliver(sessionID string, notes []agent.Item, text string) error
 	// Record adds notes to a transcript without waking the agent.
 	Record(sessionID string, notes []agent.Item) error
-	// Reported notes that a child's result reached its parent.
+	// Interrupt stops a session's running turn.
+	Interrupt(sessionID string) error
+	// Assigned notes that a child owes its parent a result again, and
+	// Reported that the result reached the parent.
+	Assigned(sessionID string) error
 	Reported(sessionID string) error
 }
 
@@ -58,19 +59,15 @@ type Options struct {
 	Logger   *slog.Logger
 	// After runs f after d, as time.AfterFunc; tests replace it.
 	After func(d time.Duration, f func())
-}
-
-// CreateRequest is what an agent asks for.
-type CreateRequest struct {
-	// Agent is "codex" or "claude".
-	Agent  string
-	Prompt string
-	Title  string
+	// Worktrees gives each child its own git worktree when its parent works
+	// in a repository; without it children share their parent's folder.
+	Worktrees Worktrees
 }
 
 // Orchestrator tracks which children report to which parent.
 type Orchestrator struct {
 	s     Sessions
+	wt    Worktrees
 	log   *slog.Logger
 	after func(time.Duration, func())
 
@@ -83,8 +80,9 @@ type Orchestrator struct {
 	awaiting map[string]bool
 	// parentOf is each child's parent.
 	parentOf map[string]string
-	// muted are sessions the user stopped: results reach them as notes
-	// only, until the user writes to them again.
+	// muted are sessions that were stopped, and the sessions under them:
+	// results reach them as notes only, until the user writes to them or
+	// their parent gives them another task.
 	muted map[string]bool
 	// settling are children whose report waits to see them stay idle.
 	settling map[string]bool
@@ -95,6 +93,15 @@ type Orchestrator struct {
 	delivered map[string]int
 	// pending are results waiting to go to a parent together.
 	pending map[string][]report
+	// budgets are the trees' clocks, by root.
+	budgets map[string]budget
+	// stopping are sessions agent-desk is stopping, as part of a larger stop.
+	stopping map[string]bool
+	// held are sessions the user stopped: no agent may start them again.
+	held map[string]bool
+	// tasks counts the tasks handed to each child, and waits how often its
+	// report waited for the session to show the latest of them.
+	tasks, waits map[string]int
 }
 
 type report struct {
@@ -106,10 +113,12 @@ type report struct {
 // New returns an Orchestrator over opts.Sessions.
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
-		s: opts.Sessions, log: opts.Logger, after: opts.After,
+		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},
+		budgets: map[string]budget{}, stopping: map[string]bool{}, held: map[string]bool{},
+		tasks: map[string]int{}, waits: map[string]int{},
 	}
 	if o.log == nil {
 		o.log = slog.Default()
@@ -125,80 +134,27 @@ func New(opts Options) *Orchestrator {
 // those that are not working report what they have, so no parent waits on
 // a result that will never come.
 func (o *Orchestrator) adopt() {
+	tree := index(o.s.Sessions())
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for _, s := range o.s.Sessions() {
+	for _, s := range tree {
+		// A session left stopped, by the user or by agent-desk quitting, is
+		// not woken by results; a child is not restarted by an agent either.
+		if s.Status == agent.StatusInterrupted {
+			o.muted[s.ID] = true
+			if s.ParentID != "" {
+				o.held[s.ID] = true
+			}
+		}
 		if !s.Reporting || s.ParentID == "" {
 			continue
 		}
 		o.awaiting[s.ID], o.parentOf[s.ID] = true, s.ParentID
+		o.startClockLocked(root(tree, s.ID))
 		if !s.Status.Busy() {
 			o.settleLaterLocked(s.ID, s.ParentID)
 		}
 	}
-}
-
-// CreateAgent starts a child of the caller's session on a task, in the
-// caller's working directory, and returns its ID.
-func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (string, error) {
-	provider, err := o.checkRequest(req)
-	if err != nil {
-		return "", err
-	}
-	o.createMu.Lock()
-	defer o.createMu.Unlock()
-	tree := index(o.s.Sessions())
-	caller, ok := tree[callerID]
-	if !ok {
-		return "", fmt.Errorf("%w: %q", agent.ErrUnknownSession, callerID)
-	}
-	if depth(tree, callerID)+1 > MaxDepth {
-		return "", ErrTooDeep
-	}
-	if children(tree, root(tree, callerID)) >= MaxChildren {
-		return "", ErrTooMany
-	}
-	title := tidyTitle(req.Title, req.Prompt)
-	id, err := o.s.Create(session.Spec{
-		Provider: provider, Cwd: caller.Cwd, ParentID: callerID, Title: title,
-		Restricted: asksForEverything(caller), Reporting: true,
-	})
-	if err != nil {
-		return "", err
-	}
-	o.mu.Lock()
-	o.awaiting[id], o.parentOf[id] = true, callerID
-	o.mu.Unlock()
-	task := agent.Item{Kind: agent.ItemNote, Code: agent.NoteTask, Text: req.Prompt}
-	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, req.Prompt, newNonce())); err != nil {
-		o.mu.Lock()
-		delete(o.awaiting, id)
-		delete(o.parentOf, id)
-		o.mu.Unlock()
-		return "", err
-	}
-	return id, nil
-}
-
-// asksForEverything reports whether a session asks the user before every
-// change: Claude sessions do, and restricted ones. Their children must too,
-// so handing work on never buys more freedom than the session had.
-func asksForEverything(s agent.Snapshot) bool {
-	return s.Provider == agent.Claude || s.Restricted
-}
-
-func (o *Orchestrator) checkRequest(req CreateRequest) (agent.Provider, error) {
-	if strings.TrimSpace(req.Prompt) == "" {
-		return "", errors.New("orchestrator: the task is empty")
-	}
-	if len(req.Prompt) > maxPrompt {
-		return "", fmt.Errorf("orchestrator: the task is longer than %d bytes", maxPrompt)
-	}
-	p := agent.Provider(strings.ToLower(strings.TrimSpace(req.Agent)))
-	if !slices.Contains(o.s.Providers(), p) {
-		return "", fmt.Errorf("orchestrator: agent %q is not available", req.Agent)
-	}
-	return p, nil
 }
 
 // TurnEnded takes a turn that is over, however it ended. A child's task
@@ -220,7 +176,9 @@ func (o *Orchestrator) settleLaterLocked(id, parentID string) {
 	o.after(settleDelay, func() { o.settle(id) })
 }
 
-// settle reports a child that stayed idle with nothing outstanding.
+// settle reports a child that stayed idle with nothing outstanding, once
+// the session shows the last task it was handed: until then the idle it
+// shows is from before that task.
 func (o *Orchestrator) settle(id string) {
 	s, ok := index(o.s.Sessions())[id]
 	o.mu.Lock()
@@ -229,6 +187,33 @@ func (o *Orchestrator) settle(id string) {
 	if !ok || !o.awaiting[id] || s.Status.Busy() || o.outstandingLocked(id) {
 		return
 	}
+	if countTasks(s) < o.tasks[id] && o.waits[id] < maxWaits {
+		o.waits[id]++
+		o.settleLaterLocked(id, s.ParentID)
+		return
+	}
+	delete(o.waits, id)
+	o.reportLocked(s)
+}
+
+// maxWaits bounds how many times a report waits for its task to show.
+const maxWaits = 60
+
+// countTasks counts the tasks a session's transcript shows.
+func countTasks(s agent.Snapshot) int {
+	n := 0
+	for _, it := range s.Items {
+		if it.Code == agent.NoteTask {
+			n++
+		}
+	}
+	return n
+}
+
+// reportLocked sends a child's result to its parent, together with others
+// that come in a moment.
+func (o *Orchestrator) reportLocked(s agent.Snapshot) {
+	id := s.ID
 	delete(o.awaiting, id)
 	delete(o.parentOf, id)
 	rep := report{id: id, title: s.Title, status: s.Status, result: turnResult(s) + unseenText(o.unseen[id])}
@@ -253,22 +238,6 @@ func (o *Orchestrator) outstandingLocked(id string) bool {
 	return false
 }
 
-// Interrupted notes that the user stopped a session: results meant for it
-// no longer wake its agent.
-func (o *Orchestrator) Interrupted(sessionID string) {
-	o.mu.Lock()
-	o.muted[sessionID] = true
-	o.mu.Unlock()
-}
-
-// UserSent notes that the user wrote to a session: results wake its agent
-// again.
-func (o *Orchestrator) UserSent(sessionID string) {
-	o.mu.Lock()
-	delete(o.muted, sessionID)
-	o.mu.Unlock()
-}
-
 // flush delivers the results waiting for a parent, in one message.
 func (o *Orchestrator) flush(parentID string) {
 	tree := index(o.s.Sessions())
@@ -276,7 +245,7 @@ func (o *Orchestrator) flush(parentID string) {
 	o.mu.Lock()
 	reps := o.pending[parentID]
 	delete(o.pending, parentID)
-	muted := o.muted[parentID]
+	muted := o.muted[parentID] || o.budgets[rootID].expired
 	capped := !muted && o.delivered[rootID] >= MaxDeliveries
 	if !muted && !capped {
 		o.delivered[rootID]++
@@ -295,12 +264,15 @@ func (o *Orchestrator) flush(parentID string) {
 			return
 		}
 		o.markReported(reps)
-		// No turn may follow: a parent that waited on these settles, and
-		// carries them up, as its agent never saw them.
-		o.mu.Lock()
-		o.unseen[parentID] = append(o.unseen[parentID], reps...)
-		o.settleLaterLocked(parentID, tree[parentID].ParentID)
-		o.mu.Unlock()
+		// No turn may follow: a child that waited on these settles, and
+		// carries them up, as its agent never saw them. A session the user
+		// started carries nothing up.
+		if grand := tree[parentID].ParentID; grand != "" {
+			o.mu.Lock()
+			o.unseen[parentID] = append(o.unseen[parentID], shortened(reps)...)
+			o.settleLaterLocked(parentID, grand)
+			o.mu.Unlock()
+		}
 	default:
 		if err := o.s.Deliver(parentID, resultNotes(reps), resultsMessage(reps, newNonce())); err != nil {
 			o.log.Warn("orchestrator: delivering results failed", "parent", parentID, "error", err)
@@ -314,8 +286,32 @@ func (o *Orchestrator) flush(parentID string) {
 // parent's hands; until then a restart reports them again.
 func (o *Orchestrator) markReported(reps []report) {
 	for _, r := range reps {
+		if o.owes(r.id) { // given another task since: it owes that result
+			continue
+		}
 		if err := o.s.Reported(r.id); err != nil {
 			o.log.Debug("orchestrator: noting a report failed", "session", r.id, "error", err)
 		}
+		// Another task may have come in meanwhile: its debt must stand.
+		if o.owes(r.id) {
+			if err := o.s.Assigned(r.id); err != nil {
+				o.log.Debug("orchestrator: noting a debt failed", "session", r.id, "error", err)
+			}
+		}
 	}
+}
+
+func (o *Orchestrator) owes(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.awaiting[id]
+}
+
+// shortened are reports cut to what a message carries.
+func shortened(reps []report) []report {
+	out := make([]report, len(reps))
+	for i, r := range reps {
+		out[i] = report{id: r.id, title: r.title, status: r.status, result: shorten(r.result)}
+	}
+	return out
 }

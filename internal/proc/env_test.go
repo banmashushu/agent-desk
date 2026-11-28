@@ -2,7 +2,9 @@ package proc
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,5 +144,27 @@ func TestLoginPathHonorsItsTimeout(t *testing.T) {
 	}
 	if took := time.Since(start); took > 4*time.Second {
 		t.Fatalf("LoginPath took %v", took)
+	}
+}
+
+func TestOutputLimitedStopsAProgramThatWritesTooMuch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	out, truncated, err := OutputLimited(ctx, Spec{Path: "/usr/bin/yes"}, 1000)
+	if err != nil || !truncated || len(out) != 1000 {
+		t.Fatalf("out = %d bytes, truncated %v, err %v", len(out), truncated, err)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	out, truncated, err = OutputLimited(ctx, Spec{Path: "/bin/echo", Args: []string{"hi"}}, 1000)
+	if err != nil || truncated || string(out) != "hi\n" {
+		t.Fatalf("small output = %q %v %v", out, truncated, err)
+	}
+	_, _, err = OutputLimited(ctx, Spec{Path: "/bin/sh", Args: []string{"-c", "echo oops >&2; exit 3"}}, 1000)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || strings.TrimSpace(string(exit.Stderr)) != "oops" {
+		t.Fatalf("err = %v", err)
 	}
 }

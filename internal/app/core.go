@@ -5,6 +5,8 @@ package app
 
 import (
 	"agent-desk/internal/agent"
+	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
 )
 
@@ -13,7 +15,22 @@ var (
 	ErrUnknownSession = agent.ErrUnknownSession
 	// ErrEmptyMessage is returned when the text to send is blank.
 	ErrEmptyMessage = agent.ErrEmptyMessage
+	// ErrNotRepo is returned for a worktree asked for outside a repository,
+	// and ErrNoCommits for one asked for in a repository with no commit.
+	ErrNotRepo   = gitx.ErrNotRepo
+	ErrNoCommits = gitx.ErrNoCommits
 )
+
+// NewSessionRequest describes a session the user starts.
+type NewSessionRequest struct {
+	Provider agent.Provider
+	Cwd      string
+	// Model is the agent's default when empty.
+	Model string
+	// Worktree makes the session work in its own git worktree, cut from the
+	// commit Cwd's checkout is on.
+	Worktree bool
+}
 
 // Core runs agent sessions and tracks quota for the interface.
 //
@@ -31,9 +48,13 @@ type Core interface {
 	// SetModel chooses a session's model and reasoning effort, "" for the
 	// agent's defaults.
 	SetModel(sessionID, model, effort string) error
-	// NewSession creates an idle session of an agent working in cwd and
-	// returns its ID. An empty model means the agent's default.
-	NewSession(p agent.Provider, cwd, model string) (string, error)
+	// Changes returns what is known of a session's changes in its folder;
+	// reading them goes on in the background.
+	Changes(s agent.Snapshot) changes.Result
+	// RefreshChanges reads a session's changes again.
+	RefreshChanges(s agent.Snapshot)
+	// NewSession creates an idle session as req says and returns its ID.
+	NewSession(req NewSessionRequest) (string, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// Interrupt stops a session's running turn.

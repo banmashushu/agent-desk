@@ -63,6 +63,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
 				FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})
+		waitingTag(c, s)
 	})
 	if row.Clicked() {
 		m.Select(s.ID)

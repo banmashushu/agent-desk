@@ -98,12 +98,20 @@ type fakeSession struct {
 	models     []string // model:effort, as set
 	// rejected is a model the fake agent refuses.
 	rejected string
+	// gate, when set, holds each model switch until it can receive.
+	gate chan struct{}
 }
 
 func (s *fakeSession) SetModel(_ context.Context, model, effort string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.models = append(s.models, model+":"+effort)
+	gate := s.gate
+	s.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if model != "" && model == s.rejected {
 		return errBoom
 	}

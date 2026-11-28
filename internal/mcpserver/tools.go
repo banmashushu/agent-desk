@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,13 +17,19 @@ type createAgentInput struct {
 
 type createAgentOutput struct {
 	AgentID string `json:"agent_id" jsonschema:"the new agent session"`
+	// Worktree and Branch are where the agent works, when that is its own
+	// git worktree.
+	Worktree string `json:"worktree,omitempty" jsonschema:"the agent's own git worktree, if it has one"`
+	Branch   string `json:"branch,omitempty" jsonschema:"the worktree's branch"`
 	// Next repeats the guidance, as some agents read only this output.
 	Next string `json:"next" jsonschema:"what happens next"`
 }
 
 const nextStep = "Its result will be sent to you as a message when it finishes; do not wait or poll for it."
 
-const createAgentDescription = "Start another coding agent (codex or claude) on a task, in this session's working directory. " +
+const createAgentDescription = "Start another coding agent (codex or claude) on a task. When this session works in a git " +
+	"repository with commits, the agent gets its own git worktree on a new branch, cut from this session's current commit " +
+	"(your uncommitted changes are not in it); otherwise it works in this session's working directory. " +
 	"It works in its own session in the background, and this call returns at once. When it finishes, " +
 	"agent-desk sends you its result as a message, so do not wait or poll for it. " +
 	"Write the whole task into prompt: the agent sees nothing else from this conversation."
@@ -39,21 +44,32 @@ func (s *Server) newServer(sessionID string) *mcp.Server {
 			if err != nil {
 				return nil, createAgentOutput{}, err
 			}
-			msg := fmt.Sprintf("Started agent session %s. %s", out.AgentID, nextStep)
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, out, nil
+			return textResult(fmt.Sprintf("Started agent session %s. %s", out.AgentID, out.Next)), out, nil
 		})
+	s.addAgentTools(srv, sessionID)
 	return srv
 }
 
-// createAgent acts for a session whose agent still runs: a request that
-// passed its token check just before the token was revoked stops here.
+// createAgent acts for a session whose agent still runs.
 func (s *Server) createAgent(sessionID string, in createAgentInput) (createAgentOutput, error) {
-	if !s.alive(sessionID) {
-		return createAgentOutput{}, errors.New("this session's agent has stopped")
+	if err := s.live(sessionID); err != nil {
+		return createAgentOutput{}, err
 	}
-	id, err := s.opts.Agents.CreateAgent(sessionID, orchestrator.CreateRequest{Agent: in.Agent, Prompt: in.Prompt, Title: in.Title})
+	res, err := s.opts.Agents.CreateAgent(sessionID, orchestrator.CreateRequest{Agent: in.Agent, Prompt: in.Prompt, Title: in.Title})
 	if err != nil {
 		return createAgentOutput{}, err
 	}
-	return createAgentOutput{AgentID: id, Next: nextStep}, nil
+	return createAgentOutput{AgentID: res.ID, Worktree: res.Worktree, Branch: res.Branch, Next: nextFor(res)}, nil
+}
+
+// nextFor says what happens next, and where the agent works.
+func nextFor(res orchestrator.CreateResult) string {
+	if res.Worktree == "" {
+		return nextStep
+	}
+	where := fmt.Sprintf("It works in its own git worktree %s, on branch %s. ", res.Worktree, res.Branch)
+	if res.SourceDirty {
+		where += "Your uncommitted changes are not in it. "
+	}
+	return where + nextStep
 }

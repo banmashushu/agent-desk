@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/session"
 )
 
 const (
@@ -20,7 +24,7 @@ type SessionSource interface {
 	Providers() []agent.Provider
 	Models(p agent.Provider) []agent.Model
 	SetModel(sessionID, model, effort string) error
-	NewSession(p agent.Provider, cwd, model string) (string, error)
+	Create(spec session.Spec) (string, error)
 	Send(sessionID, text string) error
 	Interrupt(sessionID string) error
 	Respond(sessionID, approvalID string, d agent.Decision) error
@@ -35,10 +39,49 @@ type QuotaSource interface {
 	Subscribe(fn func()) (cancel func())
 }
 
+// Worktrees cuts sessions' own git worktrees, and takes back one nothing
+// was done in; see gitx.Worktrees.
+type Worktrees interface {
+	Create(ctx context.Context, dir, title string) (gitx.Worktree, error)
+	Remove(ctx context.Context, wt gitx.Worktree) error
+}
+
+// worktreeTimeout bounds cutting a worktree for a new session.
+const worktreeTimeout = time.Minute
+
+// ChangeSource reads sessions' changes; see changes.Source.
+type ChangeSource interface {
+	Get(s agent.Snapshot) changes.Result
+	Refresh(s agent.Snapshot)
+	Subscribe(fn func()) (cancel func())
+}
+
 // Desk is the Core of the app: sessions from one source, quota from another.
 type Desk struct {
-	sessions SessionSource
-	quotas   QuotaSource
+	sessions  SessionSource
+	quotas    QuotaSource
+	worktrees Worktrees
+	changes   ChangeSource
+}
+
+// WithChanges returns d, reading sessions' changes from src.
+func (d *Desk) WithChanges(src ChangeSource) *Desk {
+	c := *d
+	c.changes = src
+	return &c
+}
+
+func (d *Desk) Changes(s agent.Snapshot) changes.Result {
+	if d.changes == nil {
+		return changes.Result{}
+	}
+	return d.changes.Get(s)
+}
+
+func (d *Desk) RefreshChanges(s agent.Snapshot) {
+	if d.changes != nil {
+		d.changes.Refresh(s)
+	}
 }
 
 // NewDesk returns a Desk. quotas may be nil when no agent's quota can be read.
@@ -56,8 +99,40 @@ func (d *Desk) SetModel(sessionID, model, effort string) error {
 	return d.sessions.SetModel(sessionID, model, effort)
 }
 
-func (d *Desk) NewSession(p agent.Provider, cwd, model string) (string, error) {
-	return d.sessions.NewSession(p, cwd, model)
+// WithWorktrees returns d, able to start sessions in their own worktrees.
+func (d *Desk) WithWorktrees(w Worktrees) *Desk {
+	c := *d
+	c.worktrees = w
+	return &c
+}
+
+// NewSession creates a session; one asked to work in its own worktree gets
+// it first, in the same place inside the repository. Cutting a worktree
+// runs git, which may take a while: callers on the main thread run such a
+// request in the background.
+func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
+	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model}
+	if !req.Worktree {
+		return d.sessions.Create(spec)
+	}
+	if d.worktrees == nil {
+		return "", errors.New("app: git is not available for worktrees")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	wt, err := d.worktrees.Create(ctx, req.Cwd, "")
+	if err != nil {
+		return "", err
+	}
+	spec.Cwd, spec.Worktree, spec.Branch, spec.Base = wt.Cwd, wt.Path, wt.Branch, wt.Base
+	id, err := d.sessions.Create(spec)
+	if err != nil {
+		if rmErr := d.worktrees.Remove(ctx, wt); rmErr != nil {
+			slog.Warn("app: an unused worktree stays", "worktree", wt.Path, "error", rmErr)
+		}
+		return "", err
+	}
+	return id, nil
 }
 
 func (d *Desk) Send(sessionID, text string) error { return d.sessions.Send(sessionID, text) }
@@ -103,6 +178,9 @@ func (d *Desk) Subscribe(fn func()) (cancel func()) {
 	cancels := []func(){d.sessions.Subscribe(fn)}
 	if d.quotas != nil {
 		cancels = append(cancels, d.quotas.Subscribe(fn))
+	}
+	if d.changes != nil {
+		cancels = append(cancels, d.changes.Subscribe(fn))
 	}
 	return func() {
 		for _, c := range cancels {

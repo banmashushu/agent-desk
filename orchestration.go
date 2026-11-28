@@ -35,18 +35,61 @@ func startOrchestration(logger *slog.Logger) *orchestration {
 	return o
 }
 
-// attach puts the orchestrator over the session engine.
-func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger) {
-	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger}))
+// attach puts the orchestrator over the session engine; with worktrees,
+// children of a session in a repository get their own.
+func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees) {
+	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees}))
 }
 
 // CreateAgent serves the MCP server's create_agent.
-func (o *orchestration) CreateAgent(callerID string, req orchestrator.CreateRequest) (string, error) {
+func (o *orchestration) CreateAgent(callerID string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
 	orch := o.orch.Load()
 	if orch == nil {
-		return "", errOrchestrationStarting
+		return orchestrator.CreateResult{}, errOrchestrationStarting
 	}
 	return orch.CreateAgent(callerID, req)
+}
+
+// SendPrompt, AgentStatus, AgentResult, ListAgents and CancelAgent serve
+// the MCP server's other tools.
+func (o *orchestration) SendPrompt(callerID, id, prompt string) error {
+	orch := o.orch.Load()
+	if orch == nil {
+		return errOrchestrationStarting
+	}
+	return orch.SendPrompt(callerID, id, prompt)
+}
+
+func (o *orchestration) AgentStatus(callerID, id string) (orchestrator.AgentInfo, error) {
+	orch := o.orch.Load()
+	if orch == nil {
+		return orchestrator.AgentInfo{}, errOrchestrationStarting
+	}
+	return orch.AgentStatus(callerID, id)
+}
+
+func (o *orchestration) AgentResult(callerID, id string) (orchestrator.AgentResult, error) {
+	orch := o.orch.Load()
+	if orch == nil {
+		return orchestrator.AgentResult{}, errOrchestrationStarting
+	}
+	return orch.AgentResult(callerID, id)
+}
+
+func (o *orchestration) ListAgents(callerID string) ([]orchestrator.AgentInfo, error) {
+	orch := o.orch.Load()
+	if orch == nil {
+		return nil, errOrchestrationStarting
+	}
+	return orch.ListAgents(callerID)
+}
+
+func (o *orchestration) CancelAgent(callerID, id string) (int, error) {
+	orch := o.orch.Load()
+	if orch == nil {
+		return 0, errOrchestrationStarting
+	}
+	return orch.CancelAgent(callerID, id)
 }
 
 // issue gives a session's agent its own access to the MCP server.

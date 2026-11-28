@@ -14,8 +14,10 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/changes"
 	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/proc"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/session"
@@ -164,8 +166,13 @@ func newEngine(logger *slog.Logger) (*engine, error) {
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
 		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted,
 	})
-	e.agents.attach(e.sessions, logger)
 	e.desk = app.NewDesk(e.sessions, e.quotas)
+	if worktrees := findWorktrees(e.env, logger); worktrees != nil {
+		e.agents.attach(e.sessions, logger, worktrees)
+		e.desk = e.desk.WithWorktrees(worktrees).WithChanges(changes.New(worktrees.Git, time.Now))
+	} else {
+		e.agents.attach(e.sessions, logger, nil)
+	}
 	return e, nil
 }
 
@@ -256,6 +263,21 @@ func (e *engine) shutdown() {
 	if srv != nil {
 		srv.Stop()
 	}
+}
+
+// findWorktrees is how sessions get their own git worktrees, under
+// ~/.agent-desk/worktrees; nil without git or a home directory.
+func findWorktrees(env []string, logger *slog.Logger) *gitx.Worktrees {
+	path, err := proc.LookPath("git", envValue(env, "PATH"))
+	if err != nil {
+		logger.Warn("git not found; sessions cannot get their own worktrees", "error", err)
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return &gitx.Worktrees{Git: gitx.Git{Path: path, Env: env}, Root: filepath.Join(home, ".agent-desk", "worktrees")}
 }
 
 // openSessions opens the session store in ~/.agent-desk. When it cannot,
