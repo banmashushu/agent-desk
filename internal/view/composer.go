@@ -42,8 +42,10 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) })
 			})
 			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				m.permissionPicker(c, s)
 				m.modelPickers(c, s)
 				ui.Spacer(c)
+				m.delegateMenu(c, tk, s)
 				if s.Status.Busy() {
 					m.stopButton(c, tk, id)
 				}

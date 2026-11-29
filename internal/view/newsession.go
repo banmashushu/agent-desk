@@ -30,9 +30,12 @@ type newSessionForm struct {
 	model string
 	// worktree starts the session in its own git worktree.
 	worktree bool
-	// restricted makes a Codex session ask before every change.
-	restricted bool
-	cwd        string
+	// permission is how freely the session's agent works at first, as the
+	// user chose it for permissionOf; otherwise the settings' default for
+	// the agent chosen.
+	permission   string
+	permissionOf agent.Provider
+	cwd          string
 	// picking is set while the system's folder picker is up, creating while
 	// a session in its own worktree is being made.
 	picking, creating bool
@@ -53,8 +56,7 @@ func (m *Model) openNewSession() {
 	}
 	m.newSession = newSessionForm{open: true, cwd: cwd}
 	if h := m.settings.hooks; h != nil {
-		defaults := h.Store.Get()
-		m.newSession.worktree, m.newSession.restricted = defaults.Worktree, defaults.AskEveryChange
+		m.newSession.worktree = h.Store.Get().Worktree
 	}
 }
 
@@ -100,7 +102,7 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	}
 	return app.NewSessionRequest{
 		Provider: p, Cwd: filepath.Clean(cwd), Model: m.newSession.model, Worktree: m.newSession.worktree,
-		Restricted: m.newSession.restricted && p == agent.Codex,
+		Permission: m.newSessionPermission(p),
 	}, true
 }
 
@@ -114,7 +116,7 @@ func (m *Model) sessionCreated(cwd, id string, err error) {
 	}
 	m.lastCwd = cwd
 	m.newSession = newSessionForm{}
-	m.settingsOpen = false
+	m.showSession()
 	m.Refresh()
 	m.Select(id)
 }
@@ -205,15 +207,21 @@ func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
 				m.fitModelChoice()
 				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
 				formLabel(c, tk, locales.ModelLabel())
-				field.Select(c, &m.newSession.model, field.SelectProps{
-					Options: modelOptions(m.core.Models(p), m.newSession.model),
-				}).Label(locales.ModelLabel())
+				picker(c, &m.newSession.model, pickOptions(modelOptions(m.core.Models(p), m.newSession.model)), pickerProps{Filled: true}).
+					Label(locales.ModelLabel())
 			}
 			formLabel(c, tk, locales.NewSessionFolder())
 			m.folderRow(c)
 			choice.Checkbox(c, &m.newSession.worktree, locales.NewSessionWorktree(), choice.CheckboxProps{})
-			if len(providers) > 0 && providers[min(max(m.newSession.provider, 0), len(providers)-1)] == agent.Codex {
-				choice.Checkbox(c, &m.newSession.restricted, locales.NewSessionAskEveryChange(), choice.CheckboxProps{})
+			if len(providers) > 0 {
+				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+				shown := string(m.newSessionPermission(p))
+				chosen := shown
+				formLabel(c, tk, locales.PermissionLabel())
+				picker(c, &chosen, permissionOptions(p), pickerProps{Filled: true}).Label(locales.PermissionLabel())
+				if chosen != shown {
+					m.newSession.permission, m.newSession.permissionOf = chosen, p
+				}
 			}
 			if m.newSession.creating {
 				ui.Text(c, locales.NewSessionCreating()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
@@ -251,4 +259,17 @@ func providerNames(ps []agent.Provider) []string {
 		names[i] = providerName(p)
 	}
 	return names
+}
+
+// newSessionPermission is the permission the dialog starts agent p with:
+// the one chosen, when p offers it, or else the settings' default for p.
+func (m *Model) newSessionPermission(p agent.Provider) agent.Permission {
+	chosen := agent.Permission(m.newSession.permission)
+	if m.newSession.permissionOf == p && chosen.Valid() && agent.FitPermission(p, chosen) == chosen {
+		return chosen
+	}
+	if h := m.settings.hooks; h != nil {
+		return h.Store.Get().Permission(p)
+	}
+	return agent.DefaultPermission(p)
 }

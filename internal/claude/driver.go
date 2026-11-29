@@ -25,10 +25,11 @@ const stopGrace = 2 * time.Second
 
 // baseArgs run Claude Code headless on the user's own login: stream-json
 // both ways, and every permission question sent to agent-desk, which asks
-// the user. Never --bare, which would skip the login.
+// the user. Never --bare, which would skip the login. modeArgs add the
+// permission mode.
 var baseArgs = []string{
 	"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-	"--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", "manual",
+	"--include-partial-messages", "--permission-prompt-tool", "stdio",
 }
 
 var (
@@ -90,7 +91,7 @@ func (d *Driver) Resume(ctx context.Context, id string, opts agent.StartOptions)
 }
 
 func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent.StartOptions) (agent.Session, error) {
-	args := append(append([]string(nil), baseArgs...), extra...)
+	args := append(append(slices.Clone(baseArgs), modeArgs(opts.Permission)...), extra...)
 	if opts.Model != "" {
 		if !modelRE.MatchString(opts.Model) {
 			return nil, fmt.Errorf("claude: %q is not a model name", opts.Model)
@@ -242,7 +243,7 @@ func (d *Driver) Models(ctx context.Context) ([]agent.Model, error) {
 	}
 	// Only to ask: in a neutral folder, and without the user's MCP servers,
 	// which would start for a session nobody uses.
-	args := append(slices.Clone(baseArgs), "--strict-mcp-config")
+	args := append(append(slices.Clone(baseArgs), modeArgs(agent.PermissionAsk)...), "--strict-mcp-config")
 	p, err := spawn(proc.Spec{Path: d.Path, Args: args, Dir: os.TempDir(), Env: d.Env})
 	if err != nil {
 		return nil, fmt.Errorf("claude: list models: %w", err)

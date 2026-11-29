@@ -151,18 +151,19 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
 		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived,
 	})
-	e.desk = app.NewDesk(e.sessions, e.quotas)
+	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	if git, err := findTool("git", settings.Get().Tools.Git, e.env, logger); err == nil {
 		e.tools.Git = git
 	} else {
 		logger.Warn("git not found; sessions cannot get their own worktrees", "error", err)
 	}
 	e.worktrees = findWorktrees(e.tools.Git, e.env)
+	startPermission := func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) }
 	if e.worktrees != nil {
-		e.agents.attach(e.sessions, logger, e.worktrees)
+		e.agents.attach(e.sessions, logger, e.worktrees, startPermission)
 		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(changes.New(e.worktrees.Git, time.Now))
 	} else {
-		e.agents.attach(e.sessions, logger, nil)
+		e.agents.attach(e.sessions, logger, nil, startPermission)
 	}
 	return e, nil
 }

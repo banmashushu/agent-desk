@@ -255,3 +255,25 @@ func TestBlankLinesAreIgnored(t *testing.T) {
 		t.Fatalf("items = %+v, skipped %d, err %v", items, skipped, err)
 	}
 }
+
+func TestSessionsStoredBeforePermissionsKeepAsking(t *testing.T) {
+	dir := t.TempDir()
+	index := `{"version":1,"sessions":[
+		{"id":"old","title":"Old","provider":"codex","cwd":"/r","restricted":true,"status":"done"},
+		{"id":"free","title":"Free","provider":"codex","cwd":"/r","status":"done"},
+		{"id":"new","title":"New","provider":"claude","cwd":"/r","permission":"plan","status":"done"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "sessions.json"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenSessions(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]agent.Permission{}
+	for _, m := range s.List() {
+		got[m.ID] = m.Permission
+	}
+	if got["old"] != agent.PermissionAsk || got["free"] != "" || got["new"] != agent.PermissionPlan {
+		t.Fatalf("permissions = %v", got)
+	}
+}

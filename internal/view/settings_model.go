@@ -69,7 +69,7 @@ func (m *Model) OpenSettings() {
 	m.settings.language = h.Locale()
 	m.settings.tools = h.Store.Get().Tools
 	m.settings.toolErr = nil
-	m.settingsOpen, m.inboxOpen = true, false
+	m.settingsOpen, m.overviewOpen, m.inboxOpen = true, false, false
 	m.loadWorktrees()
 }
 

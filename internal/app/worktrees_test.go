@@ -76,11 +76,11 @@ func TestWorktreesWithoutGitAreNone(t *testing.T) {
 
 func TestANewSessionCanAskBeforeEveryChange(t *testing.T) {
 	d := NewDesk(NewDemo(fixedNow), nil)
-	id, err := d.NewSession(NewSessionRequest{Provider: agent.Codex, Cwd: "/r", Restricted: true})
+	id, err := d.NewSession(NewSessionRequest{Provider: agent.Codex, Cwd: "/r", Permission: agent.PermissionAsk})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := byID(d.Sessions(), id); !s.Restricted {
+	if s := byID(d.Sessions(), id); s.Permission != agent.PermissionAsk {
 		t.Fatalf("session = %+v", s)
 	}
 }

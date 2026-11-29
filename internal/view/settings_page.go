@@ -10,6 +10,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
 
@@ -74,7 +75,9 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	next := cur
 	settingsSection(c, tk, locales.SettingsNewSessions(), func() {
 		switchRow(c, tk, &next.Worktree, locales.SettingsWorktree(), locales.SettingsWorktreeDesc())
-		switchRow(c, tk, &next.AskEveryChange, locales.SettingsAskEveryChange(), locales.SettingsAskEveryChangeDesc())
+		ui.Text(c, locales.SettingsPermissionDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		permissionRow(c, tk, &next.CodexPermission, agent.Codex, locales.SettingsCodexPermission())
+		permissionRow(c, tk, &next.ClaudePermission, agent.Claude, locales.SettingsClaudePermission())
 	})
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
@@ -164,5 +167,16 @@ func settingRow(c *ui.Context, tk *theme.Tokens, label, desc string, control fun
 func switchRow(c *ui.Context, tk *theme.Tokens, on *bool, label, desc string) {
 	settingRow(c, tk, label, desc, func() {
 		choice.Switch(c, on, choice.SwitchProps{}).Label(label)
+	})
+}
+
+// permissionRow chooses how freely the new sessions of an agent work.
+func permissionRow(c *ui.Context, tk *theme.Tokens, perm *agent.Permission, p agent.Provider, label string) {
+	settingRow(c, tk, label, "", func() {
+		chosen := string(agent.FitPermission(p, *perm))
+		ui.Box(c.Key(permissionKey(p))).Width(200).Children(func() {
+			picker(c, &chosen, permissionOptions(p), pickerProps{Filled: true}).Label(label)
+		})
+		*perm = agent.Permission(chosen)
 	})
 }

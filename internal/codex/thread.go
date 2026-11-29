@@ -19,10 +19,12 @@ const (
 	approvalPolicy    = "on-request"
 	sandboxMode       = "workspace-write"
 	approvalsReviewer = "user"
-	// A restricted thread asks before every change and every command that
-	// is not plainly safe: as strict as a session that asks for everything.
+	// A thread that asks does so before every change and every command
+	// that is not plainly safe. Its sandbox may write, so file changes come
+	// to the user as questions: in a read-only one Codex gives them up
+	// unasked.
 	restrictedPolicy  = "untrusted"
-	restrictedSandbox = "read-only"
+	restrictedSandbox = "workspace-write"
 )
 
 var errNoServer = errors.New("codex: the app server is not running")
@@ -73,7 +75,7 @@ func threadParams(opts agent.StartOptions) map[string]any {
 	params := map[string]any{
 		"approvalPolicy": approvalPolicy, "sandbox": sandboxMode, "approvalsReviewer": approvalsReviewer,
 	}
-	if opts.Restricted {
+	if asksForEverything(opts.Permission) {
 		params["approvalPolicy"], params["sandbox"] = restrictedPolicy, restrictedSandbox
 	}
 	if opts.Cwd != "" {
@@ -157,6 +159,8 @@ type thread struct {
 	// requests run on their own goroutines, so one can lag behind the
 	// notifications that follow it.
 	settled map[string]bool
+	// permission is asked for on each turn once the user changed it.
+	permission agent.Permission
 }
 
 // waiting is an approval request blocked on the user.
@@ -230,6 +234,9 @@ func (t *thread) turnParams(input []map[string]any) map[string]any {
 	}
 	if t.effort != "" {
 		params["effort"] = t.effort
+	}
+	if t.permission != "" {
+		params["approvalPolicy"], params["sandboxPolicy"] = turnPolicy(t.permission)
 	}
 	return params
 }

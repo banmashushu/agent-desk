@@ -1,0 +1,123 @@
+package view
+
+import (
+	"fmt"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+)
+
+// The fake core's archiving, renaming, permissions and hand-offs.
+
+func (f *fakeCore) Archive(id string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	tree := subtree(f.sessions, id)
+	if len(tree) == 0 {
+		f.mu.Unlock()
+		return app.ErrUnknownSession
+	}
+	if treeBusy(f.sessions, id) {
+		f.mu.Unlock()
+		return app.ErrBusy
+	}
+	kept := f.sessions[:0:0]
+	for _, s := range f.sessions {
+		if !inSnapshotList(tree, s.ID) {
+			kept = append(kept, s)
+		}
+	}
+	f.sessions, f.archived = kept, append(f.archived, tree...)
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
+func (f *fakeCore) Unarchive(id string) error {
+	f.mu.Lock()
+	tree := subtree(f.archived, id)
+	kept := f.archived[:0:0]
+	for _, s := range f.archived {
+		if !inSnapshotList(tree, s.ID) {
+			kept = append(kept, s)
+		}
+	}
+	f.archived, f.sessions = kept, append(f.sessions, tree...)
+	err := f.unarchiveErr
+	f.mu.Unlock()
+	f.changed()
+	return err
+}
+
+func (f *fakeCore) Delegate(id string, providers []agent.Provider, task string) ([]agent.Provider, error) {
+	f.mu.Lock()
+	if f.delegateErr != nil {
+		err := f.delegateErr
+		f.mu.Unlock()
+		return nil, err
+	}
+	for _, p := range providers {
+		f.next++
+		kid := fmt.Sprintf("handed-%d", f.next)
+		f.sessions = append(append([]agent.Snapshot(nil), f.sessions...),
+			agent.Snapshot{ID: kid, ParentID: id, Title: task, Provider: p, Status: agent.StatusWorking})
+	}
+	f.handed = append(f.handed, handOff{id, providers, task})
+	f.mu.Unlock()
+	f.changed()
+	return providers, nil
+}
+
+type handOff struct {
+	parent    string
+	providers []agent.Provider
+	task      string
+}
+
+func (f *fakeCore) SetPermission(id string, perm agent.Permission) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == id {
+			next[i].Permission = perm
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
+func (f *fakeCore) Rename(id, title string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == id {
+			next[i].Title = title
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
+func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]agent.Snapshot(nil), f.archived...)
+}

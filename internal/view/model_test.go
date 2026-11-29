@@ -133,8 +133,9 @@ func TestRefreshFallsBackAndForgetsRemovedSessions(t *testing.T) {
 	if _, ok := m.transcripts["s-codex"]; ok {
 		t.Error("kept the scroll state of a removed session")
 	}
-	if _, ok := m.drafts["s-codex"]; ok {
-		t.Error("kept the draft of a removed session")
+	// A written draft waits, as the session may be archived and come back.
+	if d, ok := m.drafts["s-codex"]; !ok || *d != "draft" {
+		t.Error("lost the written draft of a session that went away")
 	}
 }
 

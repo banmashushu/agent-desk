@@ -5,7 +5,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
-	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -34,6 +33,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 			m.sessionHeader(c, tk, s)
 			m.transcriptView(c, tk, s)
 			m.approvalCards(c, tk, s)
+			m.childTasks(c, tk, s)
 			ui.Box(c).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
 		})
 }
@@ -50,13 +50,10 @@ func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, sessionTitle(s)).FontWeight(600).TextColor(tk.Text).SingleLine()
+		m.titleEditor(c, tk, s)
 		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small})
 		if s.ParentID != "" {
 			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
-		}
-		if s.Restricted {
-			display.Tag(c, locales.SessionRestricted(), display.TagProps{Size: theme.Small, Color: display.TagWarning})
 		}
 		if s.Model != "" {
 			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
@@ -87,7 +84,7 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	}
 	list.Key = func(i int) any { return itemKey(rows[i].ID) }
 	ui.List(c.Key(sessionKey(s.ID)), list, len(rows), func(i int) {
-		m.item(c, tk, rows[i], i == streaming)
+		m.item(c, tk, rows[i], rowKey(s.ID, rows[i].ID), i == streaming)
 	}).Grow(1).Basis(0).Padding(16, 24).Gap(16).Justify(ui.End).Children(func() {
 		if len(rows) == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
@@ -97,7 +94,7 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 
 // item builds one transcript row. streaming marks the item still being
 // written, whose text fades in as it comes.
-func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, streaming bool) {
+func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
 		ui.Row(c).Children(func() {
@@ -106,18 +103,16 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, streaming b
 				Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
 		})
 	case agent.ItemAgent:
-		ui.Column(c).MaxWidth(760).Children(func() {
-			markdown.Markdown(c, it.Text, markdown.MarkdownProps{Variant: markdown.Chat, Animated: streaming})
-		})
+		m.agentReply(c, it, key, streaming)
 	case agent.ItemTool:
-		toolCard(c, tk, it)
+		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:
 		label, text, color := noteWords(it)
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			display.Tag(c, label, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				if it.Code == agent.NoteChildResult && it.Title != "" {
-					ui.Text(c, it.Title).FontWeight(600).TextColor(tk.Text).SingleLine()
+				if (it.Code == agent.NoteChildResult && it.Title != "") || it.Code == agent.NoteDelegated {
+					m.childResultTitle(c, tk, it)
 				}
 				ui.Text(c, text).TextColor(tk.TextSecondary).Selectable()
 			})
@@ -145,26 +140,11 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteChildResult(), it.Text, display.TagSuccess
 	case agent.NoteCancelled:
 		return locales.NoteLabel(), locales.NoteCancelled(), display.TagWarning
+	case agent.NoteDelegated:
+		return locales.NoteDelegated(providerName(agent.Provider(it.Title))), it.Text, display.TagProcessing
 	case agent.NoteOutOfTime:
 		return locales.NoteLabel(), locales.NoteOutOfTime(it.Text), display.TagWarning
 	default:
 		return locales.NoteLabel(), it.Text, display.TagInfo
 	}
-}
-
-func toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item) {
-	ui.Column(c).MaxWidth(760).Padding(8, 12).Gap(6).Radius(tk.BorderRadius).
-		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			display.Tag(c, locales.ToolLabel(), display.TagProps{Size: theme.Small})
-			ui.Text(c, it.Title).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-			if it.Failed {
-				display.Tag(c, locales.ToolFailed(), display.TagProps{Size: theme.Small, Color: display.TagError})
-			}
-		})
-		if it.Text != "" {
-			ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).
-				TextColor(tk.TextSecondary).Selectable()
-		}
-	})
 }

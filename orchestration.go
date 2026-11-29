@@ -36,9 +36,10 @@ func startOrchestration(logger *slog.Logger) *orchestration {
 }
 
 // attach puts the orchestrator over the session engine; with worktrees,
-// children of a session in a repository get their own.
-func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees) {
-	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees}))
+// children of a session in a repository get their own. start is how the
+// user starts each agent's sessions, which children never exceed.
+func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees, start func(agent.Provider) agent.Permission) {
+	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees, StartPermission: start}))
 }
 
 // CreateAgent serves the MCP server's create_agent.
@@ -48,6 +49,15 @@ func (o *orchestration) CreateAgent(callerID string, req orchestrator.CreateRequ
 		return orchestrator.CreateResult{}, errOrchestrationStarting
 	}
 	return orch.CreateAgent(callerID, req)
+}
+
+// Delegate hands the user's task to another agent.
+func (o *orchestration) Delegate(parentID string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
+	orch := o.orch.Load()
+	if orch == nil {
+		return orchestrator.CreateResult{}, errOrchestrationStarting
+	}
+	return orch.Delegate(parentID, req)
 }
 
 // SendPrompt, AgentStatus, AgentResult, ListAgents and CancelAgent serve

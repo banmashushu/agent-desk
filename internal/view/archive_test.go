@@ -148,3 +148,47 @@ func TestAnOrphanIsArchivedAndRestoredOnItsOwn(t *testing.T) {
 		t.Fatalf("the orphan is not listed to restore: %q", tt.Texts())
 	}
 }
+
+func TestTheHeaderTitleRenamesTheSession(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	tt := newTester(t, m)
+	// The header's title, right of the sidebar's row of the same name.
+	var title ui.Rect
+	for _, a := range named(tt, "Claude task") {
+		if a.Bounds.X > title.X {
+			title = a.Bounds
+		}
+	}
+	tt.ClickAt(title.X+5, title.Y+5)
+	tt.ClickAt(title.X+5, title.Y+5) // a double click edits it
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Login refactor")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if s, _ := m.Selected(); s.Title != "Login refactor" {
+		t.Fatalf("title = %q", s.Title)
+	}
+}
+
+func TestAFailedRenameSaysSo(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	core.failControls(errors.New("gone"))
+	tt := newTester(t, m)
+	var title ui.Rect
+	for _, a := range named(tt, "Claude task") {
+		if a.Bounds.X > title.X {
+			title = a.Bounds
+		}
+	}
+	tt.ClickAt(title.X+5, title.Y+5)
+	tt.ClickAt(title.X+5, title.Y+5)
+	tt.Type("X")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(locales.RenameFailed()) {
+		t.Fatalf("texts = %q", tt.Texts())
+	}
+}

@@ -54,7 +54,7 @@ func TestLiveClaudeHandsWorkToCodex(t *testing.T) {
 		},
 	})
 	defer m.Close()
-	agents.attach(m, quiet, nil)
+	agents.attach(m, quiet, nil, nil)
 
 	work := t.TempDir()
 	parent, err := m.NewSession(agent.Claude, work, "")
@@ -112,7 +112,7 @@ func TestLiveCodexHandsWorkToClaude(t *testing.T) {
 		},
 	})
 	defer m.Close()
-	agents.attach(m, quiet, nil)
+	agents.attach(m, quiet, nil, nil)
 
 	parent, _ := m.NewSession(agent.Codex, t.TempDir(), "")
 	send(t, m, parent, "Call the create_agent tool of the agent_desk MCP server with agent \"claude\" and the prompt "+
@@ -121,7 +121,7 @@ func TestLiveCodexHandsWorkToClaude(t *testing.T) {
 	logTranscript(t, snapshot(m, parent))
 
 	child := waitChild(t, m, parent)
-	t.Logf("child %s (%s), restricted %v", child.ID, child.Provider, child.Restricted)
+	t.Logf("child %s (%s), permission %s", child.ID, child.Provider, child.Permission)
 	done := waitFor(t, m, child.ID, 5*time.Minute, func(s agent.Snapshot) bool { return !s.Status.Busy() && len(s.Items) > 1 })
 	logTranscript(t, done)
 	got := waitFor(t, m, parent, 5*time.Minute, func(s agent.Snapshot) bool { return hasResult(s, "mango") && !s.Status.Busy() })

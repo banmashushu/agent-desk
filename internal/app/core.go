@@ -7,6 +7,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/orchestrator"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/session"
 	"context"
@@ -24,6 +25,12 @@ var (
 	ErrNoCommits = gitx.ErrNoCommits
 	// ErrBusy is returned when archiving a session at work, or one under it.
 	ErrBusy = session.ErrBusy
+	// ErrTooDeep, ErrTooMany and ErrOutOfTime say why a task could not be
+	// handed on: the session is too deep, its tree has all the agents it
+	// may, or the tree's agents used up their time.
+	ErrTooDeep   = orchestrator.ErrTooDeep
+	ErrTooMany   = orchestrator.ErrTooMany
+	ErrOutOfTime = orchestrator.ErrOutOfTime
 	// ErrWorktreeNotRestored is returned when archived sessions came back
 	// but one's cleaned worktree could not be made again.
 	ErrWorktreeNotRestored = errors.New("app: a worktree could not be made again")
@@ -38,8 +45,9 @@ type NewSessionRequest struct {
 	// Worktree makes the session work in its own git worktree, cut from the
 	// commit Cwd's checkout is on.
 	Worktree bool
-	// Restricted makes the session ask before every change.
-	Restricted bool
+	// Permission is how freely the session's agent works; its default
+	// when empty.
+	Permission agent.Permission
 }
 
 // Core runs agent sessions and tracks quota for the interface.
@@ -86,6 +94,16 @@ type Core interface {
 	Send(sessionID, text string) error
 	// Interrupt stops a session's running turn.
 	Interrupt(sessionID string) error
+	// Rename gives a session the user's title; a blank one is refused.
+	Rename(sessionID, title string) error
+	// SetPermission changes how freely a session's agent works, from its
+	// next step or turn.
+	SetPermission(sessionID string, p agent.Permission) error
+	// Delegate hands the user's task to each of agents, as children of the
+	// session, whose results come back to it. It may cut worktrees, so
+	// callers on the main thread run it in the background. It returns the
+	// agents the task went to, and why it did not go to the others.
+	Delegate(sessionID string, agents []agent.Provider, task string) ([]agent.Provider, error)
 	// Respond answers one of a session's waiting approvals. Only the
 	// user's own click may call it.
 	Respond(sessionID, approvalID string, d agent.Decision) error

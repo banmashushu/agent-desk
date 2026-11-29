@@ -23,8 +23,11 @@ type (
 	cmdSend     struct{ text string }
 	cmdSetModel struct{ model, effort string }
 	cmdReported struct{}
-	cmdAssigned struct{}
-	cmdDeliver  struct {
+	cmdRename   struct{ title string }
+	// cmdSetPermission changes how freely the session's agent works.
+	cmdSetPermission struct{ permission agent.Permission }
+	cmdAssigned      struct{}
+	cmdDeliver       struct {
 		notes []agent.Item
 		text  string
 	}
@@ -89,6 +92,11 @@ type actor struct {
 	// archiving is set once the session is being archived: however the
 	// actor stops, it writes the session down as archived.
 	archiving atomic.Bool
+	// stalePermission is set when the running agent kept its old
+	// permission: it starts again, with the new one, before its next turn.
+	// startedPermission is what the agent was started with.
+	stalePermission   bool
+	startedPermission agent.Permission
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -141,6 +149,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.setModel(ctx, m.model, m.effort)
 	case cmdReported:
 		a.meta.Reporting = false
+	case cmdRename:
+		a.meta.Title = m.title
+	case cmdSetPermission:
+		a.setPermission(ctx, m.permission)
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
@@ -169,6 +181,10 @@ func (a *actor) send(ctx context.Context, text string) {
 // post records items in the transcript, then hands text to the agent, if
 // there is any text.
 func (a *actor) post(ctx context.Context, items []agent.Item, text string) {
+	if a.stalePermission && a.sess != nil && !a.meta.Status.Busy() && text != "" {
+		a.dropSession() // resumed with the permission the user chose
+		a.stalePermission = false
+	}
 	running := a.sess != nil && a.meta.Status.Busy()
 	if a.meta.Title == "" {
 		a.meta.Title = titleFrom(firstText(items, text))
@@ -352,7 +368,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
-		Restricted: a.meta.Restricted, Reporting: a.meta.Reporting,
+		Permission: a.meta.Permission, Reporting: a.meta.Reporting,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 	}
 	if n := len(a.inflight); n > 0 {

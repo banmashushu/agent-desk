@@ -42,6 +42,12 @@ type CreateRequest struct {
 // CreateAgent starts a child of the caller's session on a task: in its own
 // worktree of the caller's repository, or else in the caller's folder.
 func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (CreateResult, error) {
+	return o.createAgent(callerID, req, false)
+}
+
+// createAgent starts the child; byUser marks a task the user handed on,
+// which the child is told comes from the user.
+func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bool) (CreateResult, error) {
 	provider, err := o.checkRequest(req)
 	if err != nil {
 		return CreateResult{}, err
@@ -73,23 +79,32 @@ func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (CreateRe
 	}
 	id, err := o.s.Create(session.Spec{
 		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title,
-		Restricted: asksForEverything(caller), Reporting: true,
+		Permission: childPermission(caller, provider, o.startPermission(provider)), Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
 	})
 	if err != nil {
 		o.dropWorktree(wt)
 		return CreateResult{}, err
 	}
-	o.mu.Lock()
-	o.awaiting[id], o.parentOf[id], o.tasks[id] = true, callerID, 1
-	o.startClockLocked(root(tree, callerID))
-	o.mu.Unlock()
+	o.adoptChild(tree, callerID, id, req.Prompt, byUser)
 	task := agent.Item{Kind: agent.ItemNote, Code: agent.NoteTask, Text: req.Prompt}
-	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, req.Prompt, newNonce(), wt)); err != nil {
+	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, req.Prompt, newNonce(), wt, byUser)); err != nil {
 		o.unassign(id)
 		return CreateResult{}, err
 	}
 	return CreateResult{ID: id, Worktree: wt.Path, Branch: wt.Branch, SourceDirty: wt.SourceDirty}, nil
+}
+
+// adoptChild makes the new child owe its caller its task's result, and
+// starts the tree's clock.
+func (o *Orchestrator) adoptChild(tree map[string]agent.Snapshot, callerID, id, prompt string, byUser bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.awaiting[id], o.parentOf[id], o.tasks[id] = true, callerID, 1
+	if byUser {
+		o.handed[id] = prompt
+	}
+	o.startClockLocked(root(tree, callerID))
 }
 
 // mayCreate checks that the caller may have another child: not too deep,
@@ -153,11 +168,21 @@ func (o *Orchestrator) worktree(dir, title string) (gitx.Worktree, error) {
 	return wt, nil
 }
 
-// asksForEverything reports whether a session asks the user before every
-// change: Claude sessions do, and restricted ones. Their children must too,
-// so handing work on never buys more freedom than the session had.
-func asksForEverything(s agent.Snapshot) bool {
-	return s.Provider == agent.Claude || s.Restricted
+// childPermission is how freely a child works: as the user starts that
+// agent's sessions, but never more freely than the session that started
+// it, as freedom compares across agents, so handing work on never buys
+// more freedom than the session had.
+func childPermission(caller agent.Snapshot, child agent.Provider, start agent.Permission) agent.Permission {
+	limit := min(agent.Freedom(caller.Provider, caller.Permission), agent.Freedom(child, start))
+	return agent.Within(child, limit)
+}
+
+// startPermission is how the user starts sessions of agent p.
+func (o *Orchestrator) startPermission(p agent.Provider) agent.Permission {
+	if o.start != nil {
+		return agent.FitPermission(p, o.start(p))
+	}
+	return agent.DefaultPermission(p)
 }
 
 func (o *Orchestrator) checkRequest(req CreateRequest) (agent.Provider, error) {

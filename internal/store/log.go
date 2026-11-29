@@ -41,6 +41,7 @@ type logItem struct {
 	Title  string `json:"title,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
 	Code   string `json:"code,omitempty"`
+	Ref    string `json:"ref,omitempty"`
 }
 
 var kindNames = map[agent.ItemKind]string{
@@ -89,7 +90,7 @@ func endWithNewline(f *os.File) error {
 func (l *Log) Append(it agent.Item) error {
 	line, err := json.Marshal(logRecord{V: logVersion, Item: &logItem{
 		ID: it.ID, Kind: kindNames[it.Kind], Text: it.Text, Title: it.Title, Failed: it.Failed,
-		Code: string(it.Code),
+		Code: string(it.Code), Ref: it.Ref,
 	}})
 	if err != nil {
 		return fmt.Errorf("store: encode item: %w", err)
@@ -187,7 +188,7 @@ func decodeItem(line []byte) (agent.Item, bool) {
 		if name == rec.Item.Kind {
 			it := rec.Item
 			return agent.Item{
-				ID: it.ID, Kind: kind, Text: it.Text, Title: it.Title, Failed: it.Failed, Code: agent.NoteCode(it.Code),
+				ID: it.ID, Kind: kind, Text: it.Text, Title: it.Title, Failed: it.Failed, Code: agent.NoteCode(it.Code), Ref: it.Ref,
 			}, true
 		}
 	}

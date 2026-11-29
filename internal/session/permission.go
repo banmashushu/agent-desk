@@ -1,0 +1,140 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+var (
+	// ErrNoSuchPermission is returned for a permission the session's agent
+	// does not offer.
+	ErrNoSuchPermission = errors.New("session: the agent does not offer that permission")
+	// ErrFreerThanParent is returned for a permission freer than the
+	// session's parent has.
+	ErrFreerThanParent = errors.New("session: an agent's session may not work more freely than the session that started it")
+)
+
+// SetPermission changes how freely a session's agent works. A running
+// agent switches from its next step or turn; one that cannot switch while
+// it runs takes the permission when it starts again. A session never gets
+// more freedom than its parent; the sessions under it come down to what
+// it has, if they had more.
+func (m *Manager) SetPermission(sessionID string, p agent.Permission) error {
+	changes, err := m.permissionChanges(sessionID, p)
+	if err != nil {
+		return err
+	}
+	for _, c := range changes {
+		if err := m.queue(c.id, cmdSetPermission{permission: c.permission}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type permissionChange struct {
+	id         string
+	permission agent.Permission
+}
+
+// permissionChanges are the permissions to set: sessionID's, then those of
+// the sessions under it that would be freer than their parent.
+func (m *Manager) permissionChanges(sessionID string, p agent.Permission) ([]permissionChange, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actors[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	s := a.published.Load()
+	if !slices.Contains(agent.Permissions(s.Provider), p) {
+		return nil, fmt.Errorf("%w: %q", ErrNoSuchPermission, p)
+	}
+	if parent, ok := m.actors[s.ParentID]; ok {
+		ps := parent.published.Load()
+		if agent.Freedom(s.Provider, p) > agent.Freedom(ps.Provider, ps.Permission) {
+			return nil, ErrFreerThanParent
+		}
+	}
+	limit := map[string]int{sessionID: agent.Freedom(s.Provider, p)}
+	out := []permissionChange{{sessionID, p}}
+	for _, k := range m.treeLocked(sessionID)[1:] {
+		ks := k.published.Load()
+		perm := agent.FitPermission(ks.Provider, ks.Permission)
+		if agent.Freedom(ks.Provider, perm) > limit[ks.ParentID] {
+			perm = agent.Within(ks.Provider, limit[ks.ParentID])
+			out = append(out, permissionChange{k.id, perm})
+		}
+		limit[k.id] = agent.Freedom(ks.Provider, perm)
+	}
+	return out, nil
+}
+
+// permissionTimeout bounds asking a running agent to switch permission.
+const permissionTimeout = 10 * time.Second
+
+func (a *actor) setPermission(ctx context.Context, p agent.Permission) {
+	if p == a.meta.Permission {
+		return
+	}
+	a.meta.Permission = p
+	if a.sess != nil {
+		a.switchPermission(ctx)
+	}
+	// Starting, or not running: the start in flight is caught up when it
+	// lands, and the next one takes it.
+}
+
+// switchPermission brings the running agent to the session's permission:
+// at once where it can; from the next turn where only that can be; or by
+// starting it again, before its next turn, where it cannot switch at all.
+func (a *actor) switchPermission(ctx context.Context) {
+	setter, ok := a.sess.(agent.PermissionSetter)
+	var err error
+	if ok {
+		sctx, cancel := context.WithTimeout(ctx, permissionTimeout)
+		err = setter.SetPermission(sctx, a.meta.Permission)
+		cancel()
+	}
+	switch {
+	case ok && err == nil:
+		a.stalePermission = false
+		return
+	case errors.Is(err, agent.ErrPermissionNextTurn):
+		a.stalePermission = false
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NotePermissionLater})
+		return
+	case err != nil:
+		a.m.opts.Logger.Warn("session: the agent did not switch permission", "session", a.id, "error", err)
+	}
+	if !a.meta.Status.Busy() {
+		a.dropSession() // idle: it starts again with the new permission
+		return
+	}
+	a.stalePermission = true
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NotePermissionLater})
+}
+
+// onPermissionChanged follows the permission the agent says it has: one
+// it moved to with the user's yes shows as it is; one agent-desk never
+// allows, it is switched back out of.
+func (a *actor) onPermissionChanged(e agent.PermissionChanged) {
+	switch {
+	case !e.Allowed:
+		a.m.opts.Logger.Warn("session: the agent reports a mode agent-desk never allows; switching it back", "session", a.id)
+		if a.sess != nil {
+			a.switchPermission(a.m.ctx)
+		}
+	case e.Permission == a.meta.Permission || a.sess == nil || a.stalePermission:
+	case e.Permission == a.startedPermission:
+		// What the agent started with, reported late: the user's later
+		// choice stands, and the switch to it is on its way.
+	default:
+		a.meta.Permission = e.Permission
+	}
+}

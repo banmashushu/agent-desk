@@ -56,6 +56,10 @@ func (m *Model) Root(c *ui.Context) {
 				m.settingsPage(c, tk)
 				return
 			}
+			if m.overviewOpen {
+				m.overviewPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.sidePanel(c, tk)
 		})
@@ -85,22 +89,8 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 		if action.ActionIcon(c, sidebarIcon, small(locales.TitleBarToggleSidebar())).Clicked() {
 			m.sidebarOpen = !m.sidebarOpen
 		}
-		title := locales.AppName()
-		if s, ok := m.Selected(); ok {
-			title = sessionTitle(s)
-		}
-		if m.settingsOpen {
-			title = locales.SettingsTitle()
-		}
-		ui.Text(c, title).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
-		m.inboxButton(c)
-		if m.settings.hooks != nil && action.ActionIcon(c, lucide.Settings(), small(locales.SettingsTitle())).Clicked() {
-			if m.settingsOpen {
-				m.CloseSettings()
-			} else {
-				m.OpenSettings()
-			}
-		}
+		ui.Text(c, m.windowTitle()).Grow(1).FontSize(tk.FontSize).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+		m.pageButtons(c)
 		panelIcon := lucide.PanelRightClose()
 		if !m.panelOpen {
 			panelIcon = lucide.PanelRightOpen()
@@ -109,6 +99,39 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 			m.panelOpen = !m.panelOpen
 		}
 	})
+}
+
+// windowTitle names what the window shows: a page, or the session.
+func (m *Model) windowTitle() string {
+	switch {
+	case m.settingsOpen:
+		return locales.SettingsTitle()
+	case m.overviewOpen:
+		return locales.OverviewTitle()
+	}
+	if s, ok := m.Selected(); ok {
+		return sessionTitle(s)
+	}
+	return locales.AppName()
+}
+
+// pageButtons open and close the overview, the inbox and the settings.
+func (m *Model) pageButtons(c *ui.Context) {
+	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
+		if m.overviewOpen {
+			m.overviewOpen = false
+		} else {
+			m.OpenOverview()
+		}
+	}
+	m.inboxButton(c)
+	if m.settings.hooks != nil && action.ActionIcon(c, lucide.Settings(), small(locales.SettingsTitle())).Clicked() {
+		if m.settingsOpen {
+			m.CloseSettings()
+		} else {
+			m.OpenSettings()
+		}
+	}
 }
 
 // showPendingToast shows a failure the composer recorded outside the build.

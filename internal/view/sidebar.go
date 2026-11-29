@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -27,8 +28,12 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 					m.openNewSession()
 				}
 			})
+			m.sidebarTools(c, tk)
 			// Rows read this build's sessions, never a later Refresh's.
-			rows := treeRows(m.sessions)
+			rows := m.sidebarRows()
+			if len(rows) == 0 && len(m.sessions) > 0 {
+				ui.Text(c, locales.SidebarNoMatch()).Padding(12).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			}
 			m.sessionList.Key = func(i int) any { return sessionKey(rows[i].ID) }
 			ui.List(c, &m.sessionList, len(rows), func(i int) {
 				m.sessionRow(c, tk, rows[i])
@@ -42,7 +47,12 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	active := s.ID == m.selected
 	title := sessionTitle(s)
 	// A child sits under its parent, indented a step for each level.
-	row := ui.ButtonBase(c).Label(title).Row().Height(48).Padding(0, 6, 0, 6+float32(r.depth)*16).Gap(8).AlignItems(ui.Center).
+	// The row reads as its title, and says when it has news.
+	name := title
+	if m.unread(s) {
+		name += ", " + locales.SessionUnread()
+	}
+	row := ui.ButtonBase(c).Label(name).Row().Height(48).Padding(0, 6, 0, 6+float32(r.depth)*16).Gap(8).AlignItems(ui.Center).
 		Justify(ui.Start).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
 	if active {
 		row.Background(tk.FillSecondary)
@@ -59,14 +69,35 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			if active {
 				text = tk.Text
 			}
-			ui.Text(c, title).TextColor(text).SingleLine()
+			label := ui.Text(c, title).TextColor(text).SingleLine()
+			if m.unread(s) {
+				label.FontWeight(600).TextColor(tk.Text)
+			}
 			ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
 				FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})
 		waitingTag(c, s)
+		if m.unread(s) {
+			ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
+		}
 	})
 	if row.Clicked() {
 		m.Select(s.ID)
-		m.settingsOpen = false
+		m.showSession()
 	}
+}
+
+// sidebarTools narrow the sessions: a search, and whose turn it is.
+func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
+	if len(m.sessions) == 0 {
+		return
+	}
+	ui.Column(c).Padding(0, 8, 6, 8).Gap(6).Children(func() {
+		field.Input(c, &m.sidebarQuery, field.InputProps{
+			Placeholder: locales.SidebarSearch(), Size: theme.Small, Variant: field.InputFilled, Prefix: lucide.Search(),
+		}).Label(locales.SidebarSearch())
+		action.Segmented(c, &m.sidebarFilter, []string{
+			locales.SidebarFilterAll(), locales.SidebarFilterAttention(), locales.SidebarFilterRunning(),
+		}, action.SegmentedProps{Size: theme.Small, Block: true})
+	})
 }

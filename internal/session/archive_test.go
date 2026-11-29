@@ -248,3 +248,21 @@ func TestAnOrphanStandsForItself(t *testing.T) {
 		t.Fatal("the child did not come back")
 	}
 }
+
+func TestASessionCanBeRenamed(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	if err := h.m.Rename(id, "  Parser work\nsecond line"); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.Title == "Parser work" })
+	if err := h.m.Rename(id, " \n "); !errors.Is(err, ErrBlankTitle) {
+		t.Fatalf("blank = %v", err)
+	}
+	if err := h.m.Rename("nobody", "x"); !errors.Is(err, agent.ErrUnknownSession) {
+		t.Fatalf("nobody = %v", err)
+	}
+	h.m.Close()
+	h.open()
+	h.session(id, func(s agent.Snapshot) bool { return s.Title == "Parser work" })
+}

@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
 )
 
@@ -26,9 +29,10 @@ type Settings struct {
 	// Worktree is the new-session dialog's default: a session in its own
 	// git worktree.
 	Worktree bool `json:"worktree"`
-	// AskEveryChange makes the Codex sessions the user starts ask before
-	// every change; Claude sessions always do.
-	AskEveryChange bool `json:"askEveryChange"`
+	// CodexPermission and ClaudePermission are how freely the sessions the
+	// user starts work at first.
+	CodexPermission  agent.Permission `json:"codexPermission"`
+	ClaudePermission agent.Permission `json:"claudePermission"`
 	// Notify chooses the system notifications shown while agent-desk is
 	// in the background.
 	Notify Notify `json:"notify"`
@@ -51,7 +55,29 @@ type Notify struct {
 
 // Defaults are the settings before the user changes any.
 func Defaults() Settings {
-	return Settings{Version: Version, Notify: Notify{Approvals: true, Finished: true}}
+	return Settings{
+		Version: Version, Notify: Notify{Approvals: true, Finished: true},
+		CodexPermission: agent.DefaultPermission(agent.Codex), ClaudePermission: agent.DefaultPermission(agent.Claude),
+	}
+}
+
+// Permission is how freely a new session of provider p works at first.
+func (s Settings) Permission(p agent.Provider) agent.Permission {
+	if p == agent.Claude {
+		return agent.FitPermission(p, s.ClaudePermission)
+	}
+	return agent.FitPermission(p, s.CodexPermission)
+}
+
+// ErrBadPermission is returned for a permission an agent does not offer.
+var ErrBadPermission = errors.New("config: the agent does not offer that permission")
+
+func (s Settings) checkPermissions() error {
+	if !slices.Contains(agent.Permissions(agent.Codex), s.CodexPermission) ||
+		!slices.Contains(agent.Permissions(agent.Claude), s.ClaudePermission) {
+		return ErrBadPermission
+	}
+	return nil
 }
 
 var (
@@ -134,6 +160,15 @@ func Open(path string) (*Store, error) {
 	if err := json.Unmarshal(data, &read); err != nil {
 		return s, fmt.Errorf("config: %s is unreadable: %w", path, err)
 	}
+	// Before permissions, one switch made Codex sessions ask.
+	var old struct {
+		AskEveryChange bool `json:"askEveryChange"`
+	}
+	if json.Unmarshal(data, &old) == nil && old.AskEveryChange && !strings.Contains(string(data), `"codexPermission"`) {
+		read.CodexPermission = agent.PermissionAsk
+	}
+	read.CodexPermission = agent.FitPermission(agent.Codex, read.CodexPermission)
+	read.ClaudePermission = agent.FitPermission(agent.Claude, read.ClaudePermission)
 	read.Version = Version
 	s.cur = read
 	return s, nil
@@ -152,6 +187,9 @@ func (s *Store) Save(next Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := next.Tools.CheckChanged(s.cur.Tools); err != nil {
+		return err
+	}
+	if err := next.checkPermissions(); err != nil {
 		return err
 	}
 	next.Version = Version

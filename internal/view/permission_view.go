@@ -1,0 +1,65 @@
+package view
+
+import (
+	"log/slog"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+type permissionKey string
+
+// permissionOptions are the permissions an agent offers, as a picker
+// shows them: each with what it lets the agent do.
+func permissionOptions(p agent.Provider) []pickOption {
+	var out []pickOption
+	for _, perm := range agent.Permissions(p) {
+		out = append(out, pickOption{Value: string(perm), Label: permissionName(perm), Detail: permissionDetail(p, perm)})
+	}
+	return out
+}
+
+func permissionName(perm agent.Permission) string {
+	switch perm {
+	case agent.PermissionPlan:
+		return locales.PermissionPlan()
+	case agent.PermissionEdit:
+		return locales.PermissionEdit()
+	default:
+		return locales.PermissionAsk()
+	}
+}
+
+func permissionDetail(p agent.Provider, perm agent.Permission) string {
+	switch {
+	case perm == agent.PermissionPlan:
+		return locales.PermissionPlanDetail()
+	case perm == agent.PermissionEdit && p == agent.Claude:
+		return locales.PermissionEditClaude()
+	case perm == agent.PermissionEdit:
+		return locales.PermissionEditCodex()
+	default:
+		return locales.PermissionAskDetail()
+	}
+}
+
+// permissionPicker changes how freely the session's agent works, from its
+// next step or turn.
+func (m *Model) permissionPicker(c *ui.Context, s agent.Snapshot) {
+	current := string(agent.FitPermission(s.Provider, s.Permission))
+	chosen := current
+	picker(c.Key(permissionKey(s.ID)), &chosen, permissionOptions(s.Provider), pickerProps{Small: true}).
+		Label(locales.PermissionLabel())
+	if chosen == current {
+		return
+	}
+	if err := m.core.SetPermission(s.ID, agent.Permission(chosen)); err != nil {
+		slog.Warn("changing a session's permission failed", "error", err)
+		feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.Refresh()
+}

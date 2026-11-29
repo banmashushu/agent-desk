@@ -4,9 +4,11 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -17,7 +19,7 @@ import (
 // started and it shows.
 func (m *Model) ArchiveSelected() {
 	s, ok := m.Selected()
-	if !ok || !m.standsAlone(s) || m.settingsOpen {
+	if !ok || !m.standsAlone(s) || m.pageOpen() {
 		return
 	}
 	m.archive(s)
@@ -54,6 +56,24 @@ func (m *Model) archived(s agent.Snapshot, err error) {
 		slog.Warn("archiving a session failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
 	}
+}
+
+// titleEditor shows the session's title; a double click, or Enter while it
+// has the focus, edits it.
+func (m *Model) titleEditor(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	title := sessionTitle(s)
+	if !ui.EditableText(c, &title).FontWeight(600).TextColor(tk.Text).Changed() {
+		return
+	}
+	if strings.TrimSpace(title) == "" || title == sessionTitle(s) {
+		return
+	}
+	if err := m.core.Rename(s.ID, title); err != nil {
+		slog.Warn("renaming a session failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.RenameFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.Refresh()
 }
 
 // treeBusy reports whether the session id, or one under it, is at work.

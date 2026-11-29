@@ -71,7 +71,7 @@ func (m *Model) inboxSession(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 		})
 		if open.Clicked() {
 			m.Select(s.ID)
-			m.settingsOpen = false
+			m.showSession()
 			m.inboxOpen = false
 		}
 		for _, a := range s.Approvals {

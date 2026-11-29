@@ -16,6 +16,7 @@ func (s *session) onMessage(m Message) {
 		if m.Subtype == "init" {
 			s.onInit(m.Raw)
 		}
+		s.onPermissionMode(m.Raw)
 	case "stream_event":
 		s.onStream(m.Raw)
 	case "assistant":

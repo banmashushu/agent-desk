@@ -230,25 +230,40 @@ func TestAFailedWorktreeReadSaysSo(t *testing.T) {
 func TestNewSessionsStartFromTheSettings(t *testing.T) {
 	r := newSettingsRig(t)
 	next := r.store.Get()
-	next.Worktree, next.AskEveryChange = true, true
+	next.Worktree, next.CodexPermission, next.ClaudePermission = true, agent.PermissionAsk, agent.PermissionPlan
 	r.store.Save(next)
 	r.m.home = t.TempDir()
 	r.m.openNewSession()
-	if !r.m.newSession.worktree || !r.m.newSession.restricted {
+	if !r.m.newSession.worktree {
 		t.Fatalf("form = %+v", r.m.newSession)
 	}
 	tt := newTester(t, r.m)
-	if !tt.HasText(locales.NewSessionAskEveryChange()) {
-		t.Fatal("the Codex dialog offers asking before every change")
+	if !tt.HasText(locales.PermissionAsk()) {
+		t.Fatalf("the dialog shows Codex's default permission: %q", tt.Texts())
 	}
 	r.m.newSession.worktree = false
 	r.m.createSession()
 	r.m.openNewSession()
 	r.m.newSession.worktree, r.m.newSession.provider = false, 1 // Claude
 	r.m.createSession()
+	r.m.openNewSession()
+	r.m.newSession.permission, r.m.newSession.permissionOf = string(agent.PermissionEdit), agent.Claude
+	r.m.newSession.provider = 1
+	r.m.createSession()
 	reqs := r.core.requests
-	if len(reqs) != 2 || !reqs[0].Restricted || reqs[0].Provider != agent.Codex || reqs[1].Restricted {
+	if len(reqs) != 3 || reqs[0].Permission != agent.PermissionAsk || reqs[0].Provider != agent.Codex ||
+		reqs[1].Permission != agent.PermissionPlan || reqs[1].Provider != agent.Claude || reqs[2].Permission != agent.PermissionEdit {
 		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
+func TestTheSettingsChooseEachAgentsStartingPermission(t *testing.T) {
+	r := newSettingsRig(t)
+	tt := openSettingsPage(t, r)
+	for _, want := range []string{locales.SettingsCodexPermission(), locales.SettingsClaudePermission(), locales.PermissionEdit(), locales.PermissionAsk()} {
+		if !tt.HasText(want) {
+			t.Errorf("missing %q", want)
+		}
 	}
 }
 

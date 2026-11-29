@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
@@ -23,9 +22,8 @@ type (
 func (m *Model) modelPickers(c *ui.Context, s agent.Snapshot) {
 	models := m.core.Models(s.Provider)
 	choice := s.ModelChoice
-	field.Select(c.Key(modelKey(s.ID)), &choice, field.SelectProps{
-		Options: modelOptions(models, s.ModelChoice), Size: theme.Small, Variant: field.InputBorderless,
-	}).Label(locales.ModelLabel())
+	picker(c.Key(modelKey(s.ID)), &choice, pickOptions(modelOptions(models, s.ModelChoice)), pickerProps{Small: true}).
+		Label(locales.ModelLabel())
 	if choice != s.ModelChoice {
 		m.showModelError(c, m.chooseModel(s, choice))
 	}
@@ -34,9 +32,8 @@ func (m *Model) modelPickers(c *ui.Context, s agent.Snapshot) {
 		return
 	}
 	effort := s.Effort
-	field.Select(c.Key(effortKey(s.ID)), &effort, field.SelectProps{
-		Options: effortOptions(efforts), Size: theme.Small, Variant: field.InputBorderless,
-	}).Label(locales.EffortLabel())
+	picker(c.Key(effortKey(s.ID)), &effort, pickOptions(effortOptions(efforts)), pickerProps{Small: true}).
+		Label(locales.EffortLabel())
 	if effort != s.Effort {
 		m.showModelError(c, m.chooseEffort(s, effort))
 	}

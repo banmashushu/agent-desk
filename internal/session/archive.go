@@ -17,6 +17,8 @@ var (
 	ErrNotRoot = errors.New("session: only a session the user started is archived or brought back")
 	// ErrNotArchived is returned when there is no such archived session.
 	ErrNotArchived = errors.New("session: no such archived session")
+	// ErrBlankTitle is returned for a title with nothing in it.
+	ErrBlankTitle = errors.New("session: the title is blank")
 	// ErrStillStopping is returned when sessions being archived have not
 	// stopped yet.
 	ErrStillStopping = errors.New("session: archived sessions are still stopping")
@@ -203,12 +205,22 @@ func (m *Manager) archivedTree(id string) ([]store.SessionMeta, error) {
 	return out, nil
 }
 
+// Rename gives a session a title of the user's choosing: its first line,
+// cut to a list's width. A blank title is refused.
+func (m *Manager) Rename(sessionID, title string) error {
+	title = titleFrom(title)
+	if title == "" {
+		return ErrBlankTitle
+	}
+	return m.queue(sessionID, cmdRename{title: title})
+}
+
 // metaSnapshot is a stored session as a snapshot without its transcript.
 func metaSnapshot(meta store.SessionMeta) agent.Snapshot {
 	return agent.Snapshot{
 		ID: meta.ID, Title: meta.Title, Provider: meta.Provider, Model: meta.Model, Status: meta.Status,
 		Cwd: meta.Cwd, ParentID: meta.ParentID, UpdatedAt: meta.UpdatedAt,
-		ModelChoice: meta.ModelChoice, Effort: meta.Effort, Restricted: meta.Restricted,
+		ModelChoice: meta.ModelChoice, Effort: meta.Effort, Permission: agent.FitPermission(meta.Provider, meta.Permission),
 		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo,
 	}
 }

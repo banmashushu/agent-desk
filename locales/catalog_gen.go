@@ -1070,16 +1070,6 @@ func (msgs Messages) NoteModelFailed() string {
 	return Catalog.Format(msgs.locale, "noteModelFailed", nil)
 }
 
-// SessionRestricted says "Asks before changes"
-// in the language the app shows.
-func SessionRestricted() string { return In(i18n.Locale()).SessionRestricted() }
-
-// SessionRestricted says "Asks before changes"
-// in the language of msgs.
-func (msgs Messages) SessionRestricted() string {
-	return Catalog.Format(msgs.locale, "sessionRestricted", nil)
-}
-
 // NewSessionWorktree says "Work in its own git worktree"
 // in the language the app shows.
 func NewSessionWorktree() string { return In(i18n.Locale()).NewSessionWorktree() }
@@ -1520,26 +1510,6 @@ func (msgs Messages) SettingsWorktreeDesc() string {
 	return Catalog.Format(msgs.locale, "settingsWorktreeDesc", nil)
 }
 
-// SettingsAskEveryChange says "Codex asks before every change"
-// in the language the app shows.
-func SettingsAskEveryChange() string { return In(i18n.Locale()).SettingsAskEveryChange() }
-
-// SettingsAskEveryChange says "Codex asks before every change"
-// in the language of msgs.
-func (msgs Messages) SettingsAskEveryChange() string {
-	return Catalog.Format(msgs.locale, "settingsAskEveryChange", nil)
-}
-
-// SettingsAskEveryChangeDesc says "Otherwise Codex edits files in the session's folder freely and asks before anything else. Claude always asks."
-// in the language the app shows.
-func SettingsAskEveryChangeDesc() string { return In(i18n.Locale()).SettingsAskEveryChangeDesc() }
-
-// SettingsAskEveryChangeDesc says "Otherwise Codex edits files in the session's folder freely and asks before anything else. Claude always asks."
-// in the language of msgs.
-func (msgs Messages) SettingsAskEveryChangeDesc() string {
-	return Catalog.Format(msgs.locale, "settingsAskEveryChangeDesc", nil)
-}
-
 // SettingsNotifications says "Notifications"
 // in the language the app shows.
 func SettingsNotifications() string { return In(i18n.Locale()).SettingsNotifications() }
@@ -1816,16 +1786,6 @@ func (msgs Messages) SettingsWorktreesRefresh() string {
 	return Catalog.Format(msgs.locale, "settingsWorktreesRefresh", nil)
 }
 
-// NewSessionAskEveryChange says "Ask before every change"
-// in the language the app shows.
-func NewSessionAskEveryChange() string { return In(i18n.Locale()).NewSessionAskEveryChange() }
-
-// NewSessionAskEveryChange says "Ask before every change"
-// in the language of msgs.
-func (msgs Messages) NewSessionAskEveryChange() string {
-	return Catalog.Format(msgs.locale, "newSessionAskEveryChange", nil)
-}
-
 // SettingsWorktreesConfirm says "Remove"
 // in the language the app shows.
 func SettingsWorktreesConfirm() string { return In(i18n.Locale()).SettingsWorktreesConfirm() }
@@ -2018,4 +1978,464 @@ func SettingsWorktreeArchived(title string) string {
 // in the language of msgs.
 func (msgs Messages) SettingsWorktreeArchived(title string) string {
 	return Catalog.Format(msgs.locale, "settingsWorktreeArchived", map[string]any{"title": title})
+}
+
+// ToolShowAll says "Show all {count} lines"
+// in the language the app shows.
+func ToolShowAll(count string) string { return In(i18n.Locale()).ToolShowAll(count) }
+
+// ToolShowAll says "Show all {count} lines"
+// in the language of msgs.
+func (msgs Messages) ToolShowAll(count string) string {
+	return Catalog.Format(msgs.locale, "toolShowAll", map[string]any{"count": count})
+}
+
+// ToolCollapse says "Show less"
+// in the language the app shows.
+func ToolCollapse() string { return In(i18n.Locale()).ToolCollapse() }
+
+// ToolCollapse says "Show less"
+// in the language of msgs.
+func (msgs Messages) ToolCollapse() string {
+	return Catalog.Format(msgs.locale, "toolCollapse", nil)
+}
+
+// CopyText says "Copy"
+// in the language the app shows.
+func CopyText() string { return In(i18n.Locale()).CopyText() }
+
+// CopyText says "Copy"
+// in the language of msgs.
+func (msgs Messages) CopyText() string {
+	return Catalog.Format(msgs.locale, "copyText", nil)
+}
+
+// CopiedText says "Copied"
+// in the language the app shows.
+func CopiedText() string { return In(i18n.Locale()).CopiedText() }
+
+// CopiedText says "Copied"
+// in the language of msgs.
+func (msgs Messages) CopiedText() string {
+	return Catalog.Format(msgs.locale, "copiedText", nil)
+}
+
+// RenameFailed says "The session was not renamed"
+// in the language the app shows.
+func RenameFailed() string { return In(i18n.Locale()).RenameFailed() }
+
+// RenameFailed says "The session was not renamed"
+// in the language of msgs.
+func (msgs Messages) RenameFailed() string {
+	return Catalog.Format(msgs.locale, "renameFailed", nil)
+}
+
+// PermissionLabel says "Permission"
+// in the language the app shows.
+func PermissionLabel() string { return In(i18n.Locale()).PermissionLabel() }
+
+// PermissionLabel says "Permission"
+// in the language of msgs.
+func (msgs Messages) PermissionLabel() string {
+	return Catalog.Format(msgs.locale, "permissionLabel", nil)
+}
+
+// PermissionPlan says "Plan"
+// in the language the app shows.
+func PermissionPlan() string { return In(i18n.Locale()).PermissionPlan() }
+
+// PermissionPlan says "Plan"
+// in the language of msgs.
+func (msgs Messages) PermissionPlan() string {
+	return Catalog.Format(msgs.locale, "permissionPlan", nil)
+}
+
+// PermissionPlanDetail says "Reads and plans; changes nothing"
+// in the language the app shows.
+func PermissionPlanDetail() string { return In(i18n.Locale()).PermissionPlanDetail() }
+
+// PermissionPlanDetail says "Reads and plans; changes nothing"
+// in the language of msgs.
+func (msgs Messages) PermissionPlanDetail() string {
+	return Catalog.Format(msgs.locale, "permissionPlanDetail", nil)
+}
+
+// PermissionAsk says "Ask"
+// in the language the app shows.
+func PermissionAsk() string { return In(i18n.Locale()).PermissionAsk() }
+
+// PermissionAsk says "Ask"
+// in the language of msgs.
+func (msgs Messages) PermissionAsk() string {
+	return Catalog.Format(msgs.locale, "permissionAsk", nil)
+}
+
+// PermissionAskDetail says "Asks before every change and command"
+// in the language the app shows.
+func PermissionAskDetail() string { return In(i18n.Locale()).PermissionAskDetail() }
+
+// PermissionAskDetail says "Asks before every change and command"
+// in the language of msgs.
+func (msgs Messages) PermissionAskDetail() string {
+	return Catalog.Format(msgs.locale, "permissionAskDetail", nil)
+}
+
+// PermissionEdit says "Auto-edit"
+// in the language the app shows.
+func PermissionEdit() string { return In(i18n.Locale()).PermissionEdit() }
+
+// PermissionEdit says "Auto-edit"
+// in the language of msgs.
+func (msgs Messages) PermissionEdit() string {
+	return Catalog.Format(msgs.locale, "permissionEdit", nil)
+}
+
+// PermissionEditClaude says "Edits files on its own; asks before commands"
+// in the language the app shows.
+func PermissionEditClaude() string { return In(i18n.Locale()).PermissionEditClaude() }
+
+// PermissionEditClaude says "Edits files on its own; asks before commands"
+// in the language of msgs.
+func (msgs Messages) PermissionEditClaude() string {
+	return Catalog.Format(msgs.locale, "permissionEditClaude", nil)
+}
+
+// PermissionEditCodex says "Edits files in the session's folder on its own; asks before anything else"
+// in the language the app shows.
+func PermissionEditCodex() string { return In(i18n.Locale()).PermissionEditCodex() }
+
+// PermissionEditCodex says "Edits files in the session's folder on its own; asks before anything else"
+// in the language of msgs.
+func (msgs Messages) PermissionEditCodex() string {
+	return Catalog.Format(msgs.locale, "permissionEditCodex", nil)
+}
+
+// PermissionFailed says "The permission was not changed"
+// in the language the app shows.
+func PermissionFailed() string { return In(i18n.Locale()).PermissionFailed() }
+
+// PermissionFailed says "The permission was not changed"
+// in the language of msgs.
+func (msgs Messages) PermissionFailed() string {
+	return Catalog.Format(msgs.locale, "permissionFailed", nil)
+}
+
+// NotePermissionLater says "The agent keeps its old permission for this turn; the new one holds from its next turn."
+// in the language the app shows.
+func NotePermissionLater() string { return In(i18n.Locale()).NotePermissionLater() }
+
+// NotePermissionLater says "The agent keeps its old permission for this turn; the new one holds from its next turn."
+// in the language of msgs.
+func (msgs Messages) NotePermissionLater() string {
+	return Catalog.Format(msgs.locale, "notePermissionLater", nil)
+}
+
+// SettingsCodexPermission says "Codex sessions start in"
+// in the language the app shows.
+func SettingsCodexPermission() string { return In(i18n.Locale()).SettingsCodexPermission() }
+
+// SettingsCodexPermission says "Codex sessions start in"
+// in the language of msgs.
+func (msgs Messages) SettingsCodexPermission() string {
+	return Catalog.Format(msgs.locale, "settingsCodexPermission", nil)
+}
+
+// SettingsClaudePermission says "Claude sessions start in"
+// in the language the app shows.
+func SettingsClaudePermission() string { return In(i18n.Locale()).SettingsClaudePermission() }
+
+// SettingsClaudePermission says "Claude sessions start in"
+// in the language of msgs.
+func (msgs Messages) SettingsClaudePermission() string {
+	return Catalog.Format(msgs.locale, "settingsClaudePermission", nil)
+}
+
+// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has."
+// in the language the app shows.
+func SettingsPermissionDesc() string { return In(i18n.Locale()).SettingsPermissionDesc() }
+
+// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has."
+// in the language of msgs.
+func (msgs Messages) SettingsPermissionDesc() string {
+	return Catalog.Format(msgs.locale, "settingsPermissionDesc", nil)
+}
+
+// ChildTasks says "Agents it started"
+// in the language the app shows.
+func ChildTasks() string { return In(i18n.Locale()).ChildTasks() }
+
+// ChildTasks says "Agents it started"
+// in the language of msgs.
+func (msgs Messages) ChildTasks() string {
+	return Catalog.Format(msgs.locale, "childTasks", nil)
+}
+
+// ChildTasksRunning says "{count} at work"
+// in the language the app shows.
+func ChildTasksRunning(count string) string { return In(i18n.Locale()).ChildTasksRunning(count) }
+
+// ChildTasksRunning says "{count} at work"
+// in the language of msgs.
+func (msgs Messages) ChildTasksRunning(count string) string {
+	return Catalog.Format(msgs.locale, "childTasksRunning", map[string]any{"count": count})
+}
+
+// ChildOpen says "Open"
+// in the language the app shows.
+func ChildOpen() string { return In(i18n.Locale()).ChildOpen() }
+
+// ChildOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) ChildOpen() string {
+	return Catalog.Format(msgs.locale, "childOpen", nil)
+}
+
+// ChildWaiting says "{count} waiting"
+// in the language the app shows.
+func ChildWaiting(count string) string { return In(i18n.Locale()).ChildWaiting(count) }
+
+// ChildWaiting says "{count} waiting"
+// in the language of msgs.
+func (msgs Messages) ChildWaiting(count string) string {
+	return Catalog.Format(msgs.locale, "childWaiting", map[string]any{"count": count})
+}
+
+// ChildStarting says "Starting…"
+// in the language the app shows.
+func ChildStarting() string { return In(i18n.Locale()).ChildStarting() }
+
+// ChildStarting says "Starting…"
+// in the language of msgs.
+func (msgs Messages) ChildStarting() string {
+	return Catalog.Format(msgs.locale, "childStarting", nil)
+}
+
+// Delegate says "Hand off"
+// in the language the app shows.
+func Delegate() string { return In(i18n.Locale()).Delegate() }
+
+// Delegate says "Hand off"
+// in the language of msgs.
+func (msgs Messages) Delegate() string {
+	return Catalog.Format(msgs.locale, "delegate", nil)
+}
+
+// DelegateTo says "Hand to {agent}"
+// in the language the app shows.
+func DelegateTo(agent string) string { return In(i18n.Locale()).DelegateTo(agent) }
+
+// DelegateTo says "Hand to {agent}"
+// in the language of msgs.
+func (msgs Messages) DelegateTo(agent string) string {
+	return Catalog.Format(msgs.locale, "delegateTo", map[string]any{"agent": agent})
+}
+
+// DelegateBoth says "Hand to both, to compare"
+// in the language the app shows.
+func DelegateBoth() string { return In(i18n.Locale()).DelegateBoth() }
+
+// DelegateBoth says "Hand to both, to compare"
+// in the language of msgs.
+func (msgs Messages) DelegateBoth() string {
+	return Catalog.Format(msgs.locale, "delegateBoth", nil)
+}
+
+// Delegated says "Handed to {agent}"
+// in the language the app shows.
+func Delegated(agent string) string { return In(i18n.Locale()).Delegated(agent) }
+
+// Delegated says "Handed to {agent}"
+// in the language of msgs.
+func (msgs Messages) Delegated(agent string) string {
+	return Catalog.Format(msgs.locale, "delegated", map[string]any{"agent": agent})
+}
+
+// DelegateFailed says "The task was not handed off"
+// in the language the app shows.
+func DelegateFailed() string { return In(i18n.Locale()).DelegateFailed() }
+
+// DelegateFailed says "The task was not handed off"
+// in the language of msgs.
+func (msgs Messages) DelegateFailed() string {
+	return Catalog.Format(msgs.locale, "delegateFailed", nil)
+}
+
+// NoteDelegated says "Handed to {agent}"
+// in the language the app shows.
+func NoteDelegated(agent string) string { return In(i18n.Locale()).NoteDelegated(agent) }
+
+// NoteDelegated says "Handed to {agent}"
+// in the language of msgs.
+func (msgs Messages) NoteDelegated(agent string) string {
+	return Catalog.Format(msgs.locale, "noteDelegated", map[string]any{"agent": agent})
+}
+
+// DelegateTooDeep says "Sessions this deep cannot hand work on."
+// in the language the app shows.
+func DelegateTooDeep() string { return In(i18n.Locale()).DelegateTooDeep() }
+
+// DelegateTooDeep says "Sessions this deep cannot hand work on."
+// in the language of msgs.
+func (msgs Messages) DelegateTooDeep() string {
+	return Catalog.Format(msgs.locale, "delegateTooDeep", nil)
+}
+
+// DelegateTooMany says "This session tree has as many agents as it may."
+// in the language the app shows.
+func DelegateTooMany() string { return In(i18n.Locale()).DelegateTooMany() }
+
+// DelegateTooMany says "This session tree has as many agents as it may."
+// in the language of msgs.
+func (msgs Messages) DelegateTooMany() string {
+	return Catalog.Format(msgs.locale, "delegateTooMany", nil)
+}
+
+// DelegateOutOfTime says "This tree's agents used up their time."
+// in the language the app shows.
+func DelegateOutOfTime() string { return In(i18n.Locale()).DelegateOutOfTime() }
+
+// DelegateOutOfTime says "This tree's agents used up their time."
+// in the language of msgs.
+func (msgs Messages) DelegateOutOfTime() string {
+	return Catalog.Format(msgs.locale, "delegateOutOfTime", nil)
+}
+
+// OverviewTitle says "Agents overview"
+// in the language the app shows.
+func OverviewTitle() string { return In(i18n.Locale()).OverviewTitle() }
+
+// OverviewTitle says "Agents overview"
+// in the language of msgs.
+func (msgs Messages) OverviewTitle() string {
+	return Catalog.Format(msgs.locale, "overviewTitle", nil)
+}
+
+// OverviewRunning says "{count} at work"
+// in the language the app shows.
+func OverviewRunning(count string) string { return In(i18n.Locale()).OverviewRunning(count) }
+
+// OverviewRunning says "{count} at work"
+// in the language of msgs.
+func (msgs Messages) OverviewRunning(count string) string {
+	return Catalog.Format(msgs.locale, "overviewRunning", map[string]any{"count": count})
+}
+
+// OverviewWaiting says "{count} waiting for you"
+// in the language the app shows.
+func OverviewWaiting(count string) string { return In(i18n.Locale()).OverviewWaiting(count) }
+
+// OverviewWaiting says "{count} waiting for you"
+// in the language of msgs.
+func (msgs Messages) OverviewWaiting(count string) string {
+	return Catalog.Format(msgs.locale, "overviewWaiting", map[string]any{"count": count})
+}
+
+// OverviewDone says "{count} finished"
+// in the language the app shows.
+func OverviewDone(count string) string { return In(i18n.Locale()).OverviewDone(count) }
+
+// OverviewDone says "{count} finished"
+// in the language of msgs.
+func (msgs Messages) OverviewDone(count string) string {
+	return Catalog.Format(msgs.locale, "overviewDone", map[string]any{"count": count})
+}
+
+// OverviewActiveOnly says "Only trees at work"
+// in the language the app shows.
+func OverviewActiveOnly() string { return In(i18n.Locale()).OverviewActiveOnly() }
+
+// OverviewActiveOnly says "Only trees at work"
+// in the language of msgs.
+func (msgs Messages) OverviewActiveOnly() string {
+	return Catalog.Format(msgs.locale, "overviewActiveOnly", nil)
+}
+
+// OverviewEmpty says "No agents at work. Hand a task to an agent, or let one hand work on."
+// in the language the app shows.
+func OverviewEmpty() string { return In(i18n.Locale()).OverviewEmpty() }
+
+// OverviewEmpty says "No agents at work. Hand a task to an agent, or let one hand work on."
+// in the language of msgs.
+func (msgs Messages) OverviewEmpty() string {
+	return Catalog.Format(msgs.locale, "overviewEmpty", nil)
+}
+
+// OverviewEmptyAll says "No session has started an agent yet."
+// in the language the app shows.
+func OverviewEmptyAll() string { return In(i18n.Locale()).OverviewEmptyAll() }
+
+// OverviewEmptyAll says "No session has started an agent yet."
+// in the language of msgs.
+func (msgs Messages) OverviewEmptyAll() string {
+	return Catalog.Format(msgs.locale, "overviewEmptyAll", nil)
+}
+
+// MenuOverview says "Agents Overview"
+// in the language the app shows.
+func MenuOverview() string { return In(i18n.Locale()).MenuOverview() }
+
+// MenuOverview says "Agents Overview"
+// in the language of msgs.
+func (msgs Messages) MenuOverview() string {
+	return Catalog.Format(msgs.locale, "menuOverview", nil)
+}
+
+// SidebarFilterAll says "All"
+// in the language the app shows.
+func SidebarFilterAll() string { return In(i18n.Locale()).SidebarFilterAll() }
+
+// SidebarFilterAll says "All"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterAll() string {
+	return Catalog.Format(msgs.locale, "sidebarFilterAll", nil)
+}
+
+// SidebarFilterAttention says "For me"
+// in the language the app shows.
+func SidebarFilterAttention() string { return In(i18n.Locale()).SidebarFilterAttention() }
+
+// SidebarFilterAttention says "For me"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterAttention() string {
+	return Catalog.Format(msgs.locale, "sidebarFilterAttention", nil)
+}
+
+// SidebarFilterRunning says "At work"
+// in the language the app shows.
+func SidebarFilterRunning() string { return In(i18n.Locale()).SidebarFilterRunning() }
+
+// SidebarFilterRunning says "At work"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterRunning() string {
+	return Catalog.Format(msgs.locale, "sidebarFilterRunning", nil)
+}
+
+// SidebarSearch says "Search sessions"
+// in the language the app shows.
+func SidebarSearch() string { return In(i18n.Locale()).SidebarSearch() }
+
+// SidebarSearch says "Search sessions"
+// in the language of msgs.
+func (msgs Messages) SidebarSearch() string {
+	return Catalog.Format(msgs.locale, "sidebarSearch", nil)
+}
+
+// SidebarNoMatch says "No sessions match."
+// in the language the app shows.
+func SidebarNoMatch() string { return In(i18n.Locale()).SidebarNoMatch() }
+
+// SidebarNoMatch says "No sessions match."
+// in the language of msgs.
+func (msgs Messages) SidebarNoMatch() string {
+	return Catalog.Format(msgs.locale, "sidebarNoMatch", nil)
+}
+
+// SessionUnread says "New since you looked"
+// in the language the app shows.
+func SessionUnread() string { return In(i18n.Locale()).SessionUnread() }
+
+// SessionUnread says "New since you looked"
+// in the language of msgs.
+func (msgs Messages) SessionUnread() string {
+	return Catalog.Format(msgs.locale, "sessionUnread", nil)
 }

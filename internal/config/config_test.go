@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"agent-desk/internal/agent"
 )
 
 func program(t *testing.T, dir, name string) string {
@@ -33,7 +35,7 @@ func TestSavedSettingsAreReadBackPrivately(t *testing.T) {
 	s, _ := Open(path)
 	next := s.Get()
 	next.Tools.Claude = program(t, dir, "claude")
-	next.Worktree, next.AskEveryChange = true, true
+	next.Worktree, next.CodexPermission, next.ClaudePermission = true, agent.PermissionAsk, agent.PermissionPlan
 	next.Notify.Finished = false
 	if err := s.Save(next); err != nil {
 		t.Fatal(err)
@@ -154,5 +156,29 @@ func TestAPathThatStoppedWorkingDoesNotBlockOtherSettings(t *testing.T) {
 	next.Tools.Codex = filepath.Join(dir, "elsewhere")
 	if err := reopened.Save(next); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a new bad path = %v", err)
+	}
+}
+
+func TestTheOldAskSwitchBecomesCodexAsking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"version":1,"askEveryChange":true}`), 0o600)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get(); got.CodexPermission != agent.PermissionAsk || got.ClaudePermission != agent.PermissionAsk {
+		t.Fatalf("got %+v", got)
+	}
+	if s.Get().Permission(agent.Codex) != agent.PermissionAsk || Defaults().Permission(agent.Codex) != agent.PermissionEdit {
+		t.Fatal("Permission reads the wrong agent's setting")
+	}
+}
+
+func TestAPermissionTheAgentLacksIsNotSaved(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "settings.json"))
+	next := s.Get()
+	next.CodexPermission = agent.PermissionPlan
+	if err := s.Save(next); !errors.Is(err, ErrBadPermission) {
+		t.Fatalf("Codex in plan mode = %v", err)
 	}
 }

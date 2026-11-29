@@ -62,6 +62,9 @@ type Options struct {
 	// Worktrees gives each child its own git worktree when its parent works
 	// in a repository; without it children share their parent's folder.
 	Worktrees Worktrees
+	// StartPermission is how the user starts sessions of an agent, which
+	// its children never exceed; the agent's default without it.
+	StartPermission func(agent.Provider) agent.Permission
 }
 
 // Orchestrator tracks which children report to which parent.
@@ -70,6 +73,7 @@ type Orchestrator struct {
 	wt    Worktrees
 	log   *slog.Logger
 	after func(time.Duration, func())
+	start func(agent.Provider) agent.Permission
 
 	// createMu makes checking the limits and creating a child one step, so
 	// calls at the same time cannot all pass the check.
@@ -102,23 +106,28 @@ type Orchestrator struct {
 	// tasks counts the tasks handed to each child, and waits how often its
 	// report waited for the session to show the latest of them.
 	tasks, waits map[string]int
+	// handed are the tasks the user handed to children, by child, until
+	// their result goes up with the task it answers.
+	handed map[string]string
 }
 
 type report struct {
 	id, title string
 	status    agent.Status
 	result    string
+	// task is the task the user handed the child, if the user did.
+	task string
 }
 
 // New returns an Orchestrator over opts.Sessions.
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
-		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees,
+		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, start: opts.StartPermission,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},
 		budgets: map[string]budget{}, stopping: map[string]bool{}, held: map[string]bool{},
-		tasks: map[string]int{}, waits: map[string]int{},
+		tasks: map[string]int{}, waits: map[string]int{}, handed: map[string]string{},
 	}
 	if o.log == nil {
 		o.log = slog.Default()
@@ -216,7 +225,8 @@ func (o *Orchestrator) reportLocked(s agent.Snapshot) {
 	id := s.ID
 	delete(o.awaiting, id)
 	delete(o.parentOf, id)
-	rep := report{id: id, title: s.Title, status: s.Status, result: turnResult(s) + unseenText(o.unseen[id])}
+	rep := report{id: id, title: s.Title, status: s.Status, result: turnResult(s) + unseenText(o.unseen[id]), task: o.handed[id]}
+	delete(o.handed, id)
 	delete(o.unseen, id)
 	o.pending[s.ParentID] = append(o.pending[s.ParentID], rep)
 	if len(o.pending[s.ParentID]) == 1 {

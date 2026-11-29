@@ -15,7 +15,7 @@ func (m *Model) NewSession() { m.openNewSession() }
 // StopSelected stops the selected session's running turn, while it shows.
 func (m *Model) StopSelected() {
 	s, ok := m.Selected()
-	if !ok || !s.Status.Busy() || m.settingsOpen {
+	if !ok || !s.Status.Busy() || m.pageOpen() {
 		return
 	}
 	if err := m.core.Interrupt(s.ID); err != nil {
@@ -26,7 +26,7 @@ func (m *Model) StopSelected() {
 // SelectAdjacent selects the session delta rows away in the sidebar, the
 // first or last one when none is selected.
 func (m *Model) SelectAdjacent(delta int) {
-	rows := treeRows(m.sessions)
+	rows := m.sidebarRows()
 	if len(rows) == 0 {
 		return
 	}
@@ -40,7 +40,7 @@ func (m *Model) SelectAdjacent(delta int) {
 	if at < 0 && delta < 0 {
 		next = len(rows) - 1
 	}
-	m.settingsOpen = false
+	m.showSession()
 	m.Select(rows[min(max(next, 0), len(rows)-1)].ID)
 }
 
@@ -48,9 +48,16 @@ func (m *Model) SelectAdjacent(delta int) {
 // does.
 func (m *Model) OpenSession(id string) {
 	m.Refresh()
-	m.settingsOpen, m.inboxOpen = false, false
+	m.showSession()
+	m.inboxOpen = false
 	m.Select(id)
 }
+
+// pageOpen reports whether a page hides the session.
+func (m *Model) pageOpen() bool { return m.settingsOpen || m.overviewOpen }
+
+// showSession closes the page over the session, if any.
+func (m *Model) showSession() { m.settingsOpen, m.overviewOpen = false, false }
 
 // ToggleInbox shows or hides the actions waiting in every session.
 func (m *Model) ToggleInbox() { m.inboxOpen = !m.inboxOpen }
@@ -109,6 +116,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 			{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
 			mygo.Separator(),
 			{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
+			{Label: locales.MenuOverview(), Accelerator: "Shift+CmdOrCtrl+O", Click: run(m.OpenOverview)},
 			mygo.Separator(),
 			{Label: locales.MenuArchive(), Click: run(m.ArchiveSelected)},
 		}},

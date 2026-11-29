@@ -34,7 +34,7 @@ func TestChildrenFollowTheirParent(t *testing.T) {
 func TestOrchestrationShowsInTheTranscriptAndSidebar(t *testing.T) {
 	core := newFakeCore()
 	sessions := core.Sessions()
-	child := agent.Snapshot{ID: "kid", Title: "parser tests", Provider: agent.Codex, ParentID: "s-claude", Status: agent.StatusWorking, Restricted: true}
+	child := agent.Snapshot{ID: "kid", Title: "parser tests", Provider: agent.Codex, ParentID: "s-claude", Status: agent.StatusWorking, Permission: agent.PermissionAsk}
 	child = child.WithItem(agent.Item{ID: "n1", Kind: agent.ItemNote, Code: agent.NoteTask, Text: "add tests for the parser"})
 	sessions[0] = sessions[0].WithItem(agent.Item{ID: "n2", Kind: agent.ItemNote, Code: agent.NoteChildResult, Title: "parser tests", Text: "12 tests added"})
 	core.replace(append(sessions, child))
@@ -47,7 +47,7 @@ func TestOrchestrationShowsInTheTranscriptAndSidebar(t *testing.T) {
 	}
 	m.Select("kid")
 	tt.Frame()
-	for _, want := range []string{locales.NoteTask(), "add tests for the parser", locales.SessionChild(), locales.SessionRestricted()} {
+	for _, want := range []string{locales.NoteTask(), "add tests for the parser", locales.SessionChild(), locales.PermissionAsk()} {
 		if !tt.HasText(want) {
 			t.Errorf("child lacks %q: %q", want, tt.Texts())
 		}

@@ -67,6 +67,9 @@ type Item struct {
 	// Code names what an agent-desk note is about, for the interface to
 	// word; Text then holds the details, if any.
 	Code NoteCode
+	// Ref is the session a note is about, as the child whose result it
+	// carries.
+	Ref string
 }
 
 // NoteCode names a note agent-desk adds to a transcript.
@@ -84,6 +87,12 @@ const (
 	NoteNotSent NoteCode = "notSent"
 	// NoteModelFailed means the agent would not switch to the chosen model.
 	NoteModelFailed NoteCode = "modelFailed"
+	// NoteDelegated records a task the user handed to another agent: Title
+	// is the agent, Text the task, Ref the session doing it.
+	NoteDelegated NoteCode = "delegated"
+	// NotePermissionLater means the agent could not switch permission while
+	// it runs: the permission holds from its next start.
+	NotePermissionLater NoteCode = "permissionLater"
 	// NoteTask is a task another agent gave this session, in Text.
 	NoteTask NoteCode = "task"
 	// NoteCancelled means the agent session that started this one stopped
@@ -126,8 +135,8 @@ type Snapshot struct {
 	// effort, "" for the default.
 	ModelChoice string
 	Effort      string
-	// Restricted sessions ask before every change.
-	Restricted bool
+	// Permission is how freely the session's agent works.
+	Permission Permission
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
 	// Worktree is the session's own git worktree, if it has one, on Branch;

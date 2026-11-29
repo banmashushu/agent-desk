@@ -205,6 +205,7 @@ func (o *Orchestrator) Forget(ids []string) {
 		delete(o.waits, id)
 		delete(o.stopping, id)
 		delete(o.muted, id)
+		delete(o.handed, id)
 		if b, ok := o.budgets[id]; ok {
 			// A new generation leaves the old clock's timer nothing to do.
 			o.budgets[id] = budget{gen: b.gen + 1}

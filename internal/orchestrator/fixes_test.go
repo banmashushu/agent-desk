@@ -15,19 +15,55 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.snaps[id].Restricted || !f.snaps[id].Reporting {
+	if f.snaps[id].Permission != agent.PermissionAsk || !f.snaps[id].Reporting {
 		t.Fatalf("a Codex child of a Claude session = %+v", f.snaps[id])
 	}
 	f.mu.Lock()
 	f.snaps["free"] = agent.Snapshot{ID: "free", Provider: agent.Codex, Cwd: "/repo"}
 	f.mu.Unlock()
 	free, _ := createID(o, "free", CreateRequest{Agent: "codex", Prompt: "y"})
-	if f.snaps[free].Restricted {
+	if f.snaps[free].Permission != agent.PermissionEdit {
 		t.Fatal("a Codex child of an ordinary Codex session keeps Codex's defaults")
 	}
 	grand, _ := createID(o, id, CreateRequest{Agent: "codex", Prompt: "z"})
-	if !f.snaps[grand].Restricted {
-		t.Fatal("a child of a restricted session is restricted")
+	if f.snaps[grand].Permission != agent.PermissionAsk {
+		t.Fatal("a child of a session that asks asks too")
+	}
+	cases := []struct {
+		parent     agent.Provider
+		parentPerm agent.Permission
+		child      agent.Provider
+		start      agent.Permission
+		want       agent.Permission
+	}{
+		// Claude's auto-edit asks before commands; Codex's does not: under
+		// it a Codex child asks.
+		{agent.Claude, agent.PermissionEdit, agent.Codex, agent.PermissionEdit, agent.PermissionAsk},
+		{agent.Claude, agent.PermissionPlan, agent.Codex, agent.PermissionEdit, agent.PermissionAsk}, // Codex has no plan
+		{agent.Claude, agent.PermissionPlan, agent.Claude, agent.PermissionEdit, agent.PermissionPlan},
+		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionAsk, agent.PermissionAsk}, // as the user starts Claude
+		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionEdit, agent.PermissionEdit},
+		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionAsk, agent.PermissionAsk}, // the user starts Codex asking
+		{agent.Codex, "", agent.Codex, agent.PermissionEdit, agent.PermissionEdit},
+	}
+	for _, c := range cases {
+		got := childPermission(agent.Snapshot{Provider: c.parent, Permission: c.parentPerm}, c.child, c.start)
+		if got != c.want {
+			t.Errorf("%s/%q parent, %s child = %q, want %q", c.parent, c.parentPerm, c.child, got, c.want)
+		}
+	}
+}
+
+func TestChildrenFollowHowTheUserStartsTheirAgent(t *testing.T) {
+	f, tm := newFake(), &timers{}
+	f.snaps["root"] = agent.Snapshot{ID: "root", Provider: agent.Codex, Cwd: "/repo", Permission: agent.PermissionEdit}
+	o := New(Options{Sessions: f, After: tm.after, StartPermission: func(agent.Provider) agent.Permission { return agent.PermissionAsk }})
+	id, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.snaps[id].Permission; got != agent.PermissionAsk {
+		t.Fatalf("a Codex child when the user starts Codex asking = %q", got)
 	}
 }
 

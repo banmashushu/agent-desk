@@ -38,8 +38,8 @@ type SessionMeta struct {
 	ModelChoice string
 	// Effort is the reasoning effort chosen, "" for the default.
 	Effort string
-	// Restricted sessions ask before every change.
-	Restricted bool
+	// Permission is how freely the session's agent works.
+	Permission agent.Permission
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
 	// Worktree, Branch and Base are the session's own git worktree, its
@@ -164,7 +164,8 @@ type indexMeta struct {
 	ParentID   string    `json:"parentId,omitempty"`
 	Choice     string    `json:"modelChoice,omitempty"`
 	Effort     string    `json:"effort,omitempty"`
-	Restricted bool      `json:"restricted,omitempty"`
+	Restricted bool      `json:"restricted,omitempty"` // before permissions: ask
+	Permission string    `json:"permission,omitempty"`
 	Reporting  bool      `json:"reporting,omitempty"`
 	Worktree   string    `json:"worktree,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
@@ -200,7 +201,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
-			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Permission: readPermission(m), Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
@@ -214,7 +215,8 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
-			Restricted: m.Restricted, Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Permission: string(m.Permission), Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
+			Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
@@ -225,6 +227,18 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 		return fmt.Errorf("store: encode session index: %w", err)
 	}
 	return WriteFileAtomic(path, data)
+}
+
+// readPermission is a stored session's permission; one stored before
+// permissions said only whether it asked before every change.
+func readPermission(m indexMeta) agent.Permission {
+	if p := agent.Permission(m.Permission); p.Valid() {
+		return p
+	}
+	if m.Restricted {
+		return agent.PermissionAsk
+	}
+	return ""
 }
 
 var statusNames = map[agent.Status]string{

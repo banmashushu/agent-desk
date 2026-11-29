@@ -15,6 +15,9 @@ func TestToolsWaitForTheOrchestrator(t *testing.T) {
 	if _, err := o.CreateAgent("s", orchestrator.CreateRequest{}); !errors.Is(err, errOrchestrationStarting) {
 		t.Errorf("create = %v", err)
 	}
+	if _, err := o.Delegate("s", orchestrator.CreateRequest{}); !errors.Is(err, errOrchestrationStarting) {
+		t.Errorf("delegate = %v", err)
+	}
 	if err := o.SendPrompt("s", "c", "x"); !errors.Is(err, errOrchestrationStarting) {
 		t.Errorf("send = %v", err)
 	}

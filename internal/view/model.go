@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -45,9 +46,10 @@ type Model struct {
 	panelOpen    bool
 	// inboxOpen shows every session's waiting actions.
 	inboxOpen bool
-	// settingsOpen shows the settings page in place of the session.
-	settingsOpen bool
-	settings     settingsState
+	// settingsOpen shows the settings page in place of the session, and
+	// overviewOpen the agents overview; overviewAll shows trees at rest too.
+	settingsOpen, overviewOpen, overviewAll bool
+	settings                                settingsState
 
 	sessionList ui.ListState
 	transcripts map[string]*ui.ListState
@@ -85,24 +87,48 @@ type Model struct {
 	// path; patches are the sessions' parsed patches.
 	openFiles map[string]bool
 	patches   map[string]parsed
+
+	// openTools are the tool calls whose whole output shows, by session
+	// and item; copied is the item whose text was copied last.
+	openTools map[string]bool
+	copied    string
+	// foldedChildren are the sessions whose strip of children is closed.
+	foldedChildren map[string]bool
+	// delegateOpen shows the hand-off menu; delegating are the sessions
+	// whose task is being handed on.
+	delegateOpen map[string]bool
+	delegating   map[string]bool
+
+	// seen is when the user last looked at each session; seeded is set once
+	// the sessions there at start counted as seen.
+	seen   map[string]time.Time
+	seeded bool
+	// sidebarFilter and sidebarQuery narrow the sidebar's sessions.
+	sidebarFilter int
+	sidebarQuery  string
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
 // first one selected.
 func NewModel(core app.Core) *Model {
 	m := &Model{
-		core:         core,
-		drafts:       map[string]*string{},
-		sidebarWidth: defaultSidebarWidth,
-		sidebarOpen:  true,
-		panelWidth:   defaultPanelWidth,
-		panelOpen:    true,
-		sessionList:  ui.ListState{KeepOffset: true},
-		transcripts:  map[string]*ui.ListState{},
-		now:          time.Now,
-		after:        func(d time.Duration, f func()) { time.AfterFunc(d, f) },
-		background:   func(f func()) { go f() },
-		pickFolder:   pickFolderDialog,
+		core:           core,
+		drafts:         map[string]*string{},
+		sidebarWidth:   defaultSidebarWidth,
+		sidebarOpen:    true,
+		panelWidth:     defaultPanelWidth,
+		panelOpen:      true,
+		sessionList:    ui.ListState{KeepOffset: true},
+		transcripts:    map[string]*ui.ListState{},
+		openTools:      map[string]bool{},
+		foldedChildren: map[string]bool{},
+		delegating:     map[string]bool{},
+		delegateOpen:   map[string]bool{},
+		seen:           map[string]time.Time{},
+		now:            time.Now,
+		after:          func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		background:     func(f func()) { go f() },
+		pickFolder:     pickFolderDialog,
 	}
 	m.home, _ = os.UserHomeDir()
 	m.Refresh()
@@ -139,6 +165,7 @@ func (m *Model) Select(id string) {
 	for _, s := range m.sessions {
 		if s.ID == id {
 			m.selected = id
+			m.seen[id] = s.UpdatedAt
 			return
 		}
 	}
@@ -159,18 +186,19 @@ func (m *Model) Refresh() {
 			delete(m.transcripts, id)
 		}
 	}
-	for id := range m.drafts {
-		if !live[id] {
+	for id, d := range m.drafts {
+		// A draft of an archived session waits for it to come back.
+		if !live[id] && strings.TrimSpace(*d) == "" {
 			delete(m.drafts, id)
 		}
 	}
-	if live[m.selected] {
-		return
+	if !live[m.selected] {
+		m.selected = ""
+		if len(m.sessions) > 0 {
+			m.selected = m.sessions[0].ID
+		}
 	}
-	m.selected = ""
-	if len(m.sessions) > 0 {
-		m.selected = m.sessions[0].ID
-	}
+	m.look()
 }
 
 // SendDraft sends the selected session's draft and clears it. On failure the

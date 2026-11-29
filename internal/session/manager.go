@@ -57,8 +57,9 @@ type Spec struct {
 	ParentID string
 	// Title names the session; its first message does when empty.
 	Title string
-	// Restricted makes the session ask before every change.
-	Restricted bool
+	// Permission is how freely the session's agent works; the agent's
+	// default when empty.
+	Permission agent.Permission
 	// Reporting marks a child that owes its parent its result.
 	Reporting bool
 	// Worktree, Branch and Base name the session's own git worktree, when
@@ -125,6 +126,7 @@ func (m *Manager) load(saved store.SessionMeta) *actor {
 	if meta.Status.Busy() {
 		meta.Status = agent.StatusInterrupted
 	}
+	meta.Permission = agent.FitPermission(meta.Provider, meta.Permission)
 	return m.add(meta, saved, items)
 }
 
@@ -161,7 +163,7 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	now := m.opts.Now()
 	meta := store.SessionMeta{
 		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
-		ParentID: spec.ParentID, Restricted: spec.Restricted, Reporting: spec.Reporting,
+		ParentID: spec.ParentID, Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
 		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo,
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}

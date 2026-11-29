@@ -40,56 +40,9 @@ type fakeCore struct {
 	// archived are the archived sessions; unarchiveErr what Unarchive says.
 	archived     []agent.Snapshot
 	unarchiveErr error
-}
-
-func (f *fakeCore) Archive(id string) error {
-	f.mu.Lock()
-	if f.ctl.failWith != nil {
-		err := f.ctl.failWith
-		f.mu.Unlock()
-		return err
-	}
-	tree := subtree(f.sessions, id)
-	if len(tree) == 0 {
-		f.mu.Unlock()
-		return app.ErrUnknownSession
-	}
-	if treeBusy(f.sessions, id) {
-		f.mu.Unlock()
-		return app.ErrBusy
-	}
-	kept := f.sessions[:0:0]
-	for _, s := range f.sessions {
-		if !inSnapshotList(tree, s.ID) {
-			kept = append(kept, s)
-		}
-	}
-	f.sessions, f.archived = kept, append(f.archived, tree...)
-	f.mu.Unlock()
-	f.changed()
-	return nil
-}
-
-func (f *fakeCore) Unarchive(id string) error {
-	f.mu.Lock()
-	tree := subtree(f.archived, id)
-	kept := f.archived[:0:0]
-	for _, s := range f.archived {
-		if !inSnapshotList(tree, s.ID) {
-			kept = append(kept, s)
-		}
-	}
-	f.archived, f.sessions = kept, append(f.sessions, tree...)
-	err := f.unarchiveErr
-	f.mu.Unlock()
-	f.changed()
-	return err
-}
-
-func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]agent.Snapshot(nil), f.archived...)
+	// handed are the tasks handed on; delegateErr what Delegate says.
+	handed      []handOff
+	delegateErr error
 }
 
 func (f *fakeCore) Worktrees(context.Context) ([]app.WorktreeInfo, error) {

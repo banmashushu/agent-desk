@@ -24,6 +24,10 @@ type fakeDriver struct {
 	started  chan *fakeSession
 	// gate, when set, holds starts until it is closed or their context ends.
 	gate chan struct{}
+	// opened are the permissions sessions were started or resumed with;
+	// fixed makes its sessions unable to switch permission while they run.
+	opened []agent.Permission
+	fixed  bool
 }
 
 func newFakeDriver() *fakeDriver { return &fakeDriver{started: make(chan *fakeSession, 16)} }
@@ -53,6 +57,8 @@ func (d *fakeDriver) open(ctx context.Context, opts agent.StartOptions, resumeID
 	} else {
 		d.resumes = append(d.resumes, resumeID)
 	}
+	d.opened = append(d.opened, opts.Permission)
+	fixed := d.fixed
 	if d.startErr != nil {
 		err := d.startErr
 		d.mu.Unlock()
@@ -67,7 +73,24 @@ func (d *fakeDriver) open(ctx context.Context, opts agent.StartOptions, resumeID
 	}
 	opts.OnEvent(agent.SessionStarted{ProviderID: id, Model: "model-x"})
 	d.started <- s
+	if fixed {
+		return fixedSession{s}, nil
+	}
 	return s, nil
+}
+
+// fixedSession is a session that cannot switch permission while it runs.
+type fixedSession struct{ s *fakeSession }
+
+func (f fixedSession) Send(ctx context.Context, text string) error { return f.s.Send(ctx, text) }
+func (f fixedSession) Interrupt(ctx context.Context) error         { return f.s.Interrupt(ctx) }
+func (f fixedSession) Respond(id string, d agent.Decision) error   { return f.s.Respond(id, d) }
+func (f fixedSession) Close() error                                { return f.s.Close() }
+
+func (d *fakeDriver) openedWith() []agent.Permission {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]agent.Permission(nil), d.opened...)
 }
 
 // Models makes the fake driver list models, counting the requests.
@@ -101,6 +124,17 @@ type fakeSession struct {
 	// gate, when set, holds each model switch until it can receive;
 	// closeGate holds Close the same way.
 	gate, closeGate chan struct{}
+	// permissions are the switches asked of the running agent; permErr is
+	// what they answer.
+	permissions []agent.Permission
+	permErr     error
+}
+
+func (s *fakeSession) SetPermission(_ context.Context, p agent.Permission) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.permissions = append(s.permissions, p)
+	return s.permErr
 }
 
 func (s *fakeSession) SetModel(_ context.Context, model, effort string) error {

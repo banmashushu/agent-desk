@@ -100,3 +100,32 @@ func TestArchivedSessionsWorktreesCanGo(t *testing.T) {
 		t.Fatalf("removed %d (%v): %v", n, err, discarded)
 	}
 }
+
+func TestSessionsAreRenamed(t *testing.T) {
+	d, _, root, _ := archivableDesk(t)
+	if err := d.Rename(root, "New name"); err != nil || byID(d.Sessions(), root).Title != "New name" {
+		t.Fatalf("rename = %v, %+v", err, byID(d.Sessions(), root))
+	}
+	if err := d.Rename(root, "  "); !errors.Is(err, session.ErrBlankTitle) {
+		t.Fatalf("blank = %v", err)
+	}
+	if err := d.Rename("nobody", "x"); !errors.Is(err, agent.ErrUnknownSession) {
+		t.Fatalf("nobody = %v", err)
+	}
+}
+
+func TestPermissionsChangeThroughTheDesk(t *testing.T) {
+	d, _, root, _ := archivableDesk(t)
+	if s := byID(d.Sessions(), root); s.Permission != agent.PermissionEdit {
+		t.Fatalf("a Codex session starts at %q", s.Permission)
+	}
+	if err := d.SetPermission(root, agent.PermissionAsk); err != nil || byID(d.Sessions(), root).Permission != agent.PermissionAsk {
+		t.Fatalf("SetPermission = %v", err)
+	}
+	if err := d.SetPermission(root, agent.PermissionPlan); !errors.Is(err, session.ErrNoSuchPermission) {
+		t.Fatalf("Codex in plan mode = %v", err)
+	}
+	if err := d.SetPermission("nobody", agent.PermissionAsk); !errors.Is(err, agent.ErrUnknownSession) {
+		t.Fatalf("nobody = %v", err)
+	}
+}

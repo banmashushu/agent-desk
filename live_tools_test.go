@@ -50,7 +50,7 @@ func liveRig(t *testing.T) *session.Manager {
 		},
 	})
 	t.Cleanup(m.Close)
-	agents.attach(m, quiet, nil)
+	agents.attach(m, quiet, nil, nil)
 	return m
 }
 

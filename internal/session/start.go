@@ -13,12 +13,12 @@ func (a *actor) beginStart(ctx context.Context) {
 	a.gen++
 	gen := a.gen
 	opts := agent.StartOptions{
-		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Restricted: a.meta.Restricted,
+		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Permission: a.meta.Permission,
 		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
 	}
 	provider, providerID := a.meta.Provider, a.meta.ProviderID
 	opts.MCP = a.issueMCP()
-	a.startedModel = a.choice()
+	a.startedModel, a.startedPermission = a.choice(), a.meta.Permission
 	drv := a.m.opts.Drivers[provider]
 	sctx, cancel := context.WithTimeout(ctx, startTimeout)
 	a.cancelStart = cancel
@@ -60,8 +60,12 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 		return
 	}
 	a.sess = r.sess
+	a.stalePermission = false // started with the permission of its start
 	if a.startedModel != a.choice() {
 		a.switchModel(ctx, a.startedModel) // chosen while the agent started
+	}
+	if a.startedPermission != a.meta.Permission {
+		a.switchPermission(ctx) // chosen while the agent started
 	}
 	running := false
 	for _, text := range texts {

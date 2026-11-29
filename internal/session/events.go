@@ -16,6 +16,27 @@ const (
 	maxNoteText = 2 << 10
 )
 
+// approvalRequested waits for the user on another action.
+func (a *actor) approvalRequested(ap agent.Approval) {
+	a.approvals = agent.Snapshot{Approvals: a.approvals}.WithApproval(ap).Approvals
+	if a.meta.Status != agent.StatusWaiting {
+		a.beforeWaiting = a.meta.Status
+	}
+	a.setStatus(agent.StatusWaiting)
+}
+
+// approvalResolved stops waiting on an action; with none left, the
+// session goes back to what it was doing.
+func (a *actor) approvalResolved(id string) {
+	a.approvals = agent.Snapshot{Approvals: a.approvals}.WithoutApproval(id).Approvals
+	if len(a.approvals) == 0 && a.meta.Status == agent.StatusWaiting {
+		a.setStatus(a.beforeWaiting)
+		if !a.beforeWaiting.Busy() {
+			a.turnOver() // a wait between turns is over, as a turn is
+		}
+	}
+}
+
 // apply folds one of the agent's events into the session.
 func (a *actor) apply(e agent.Event) {
 	switch e := e.(type) {
@@ -24,6 +45,8 @@ func (a *actor) apply(e agent.Event) {
 		if e.Model != "" {
 			a.meta.Model = e.Model
 		}
+	case agent.PermissionChanged:
+		a.onPermissionChanged(e)
 	case agent.TurnStarted:
 		a.turnError = ""
 		if a.meta.Status == agent.StatusWaiting {
@@ -39,19 +62,9 @@ func (a *actor) apply(e agent.Event) {
 		a.inflight = slices.DeleteFunc(slices.Clone(a.inflight), func(it agent.Item) bool { return it.ID == e.Item.ID })
 		a.appendItem(e.Item)
 	case agent.ApprovalRequested:
-		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithApproval(e.Approval).Approvals
-		if a.meta.Status != agent.StatusWaiting {
-			a.beforeWaiting = a.meta.Status
-		}
-		a.setStatus(agent.StatusWaiting)
+		a.approvalRequested(e.Approval)
 	case agent.ApprovalResolved:
-		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithoutApproval(e.ID).Approvals
-		if len(a.approvals) == 0 && a.meta.Status == agent.StatusWaiting {
-			a.setStatus(a.beforeWaiting)
-			if !a.beforeWaiting.Busy() {
-				a.turnOver() // a wait between turns is over, as a turn is
-			}
-		}
+		a.approvalResolved(e.ID)
 	case agent.TurnEnded:
 		a.endTurn(e)
 	case agent.Notice:

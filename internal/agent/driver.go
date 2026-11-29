@@ -29,6 +29,14 @@ type SessionStarted struct {
 	Model      string
 }
 
+// PermissionChanged reports the permission the agent says it works with,
+// as when it left plan mode with the user's yes. Allowed is false for a
+// mode agent-desk never lets an agent use, which it is switched out of.
+type PermissionChanged struct {
+	Permission Permission
+	Allowed    bool
+}
+
 // TurnStarted reports that the agent began working on a turn.
 type TurnStarted struct{ TurnID string }
 
@@ -73,6 +81,7 @@ type Disconnected struct{ Err error }
 type Dropped struct{ Count int }
 
 func (SessionStarted) isEvent()    {}
+func (PermissionChanged) isEvent() {}
 func (TurnStarted) isEvent()       {}
 func (TurnEnded) isEvent()         {}
 func (ItemStarted) isEvent()       {}
@@ -97,9 +106,8 @@ type StartOptions struct {
 	// Effort is the reasoning effort, for agents that have one; their
 	// default when empty.
 	Effort string
-	// Restricted makes an agent that would change files on its own ask
-	// before every change, as a session started by a stricter one must.
-	Restricted bool
+	// Permission is how freely the agent works; one the agent offers.
+	Permission Permission
 }
 
 // Model is a model an agent can run.

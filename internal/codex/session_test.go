@@ -292,12 +292,12 @@ func TestARestrictedThreadAsksBeforeEveryChange(t *testing.T) {
 	c, s := newClientPair(t, Options{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := driverFor(c).Start(testCtx(t), agent.StartOptions{Cwd: "/repo", Restricted: true})
+		_, err := driverFor(c).Start(testCtx(t), agent.StartOptions{Cwd: "/repo", Permission: agent.PermissionAsk})
 		done <- err
 	}()
 	req := s.expect("thread/start")
 	p := req["params"].(map[string]any)
-	if p["approvalPolicy"] != "untrusted" || p["sandbox"] != "read-only" || p["approvalsReviewer"] != "user" {
+	if p["approvalPolicy"] != "untrusted" || p["sandbox"] != "workspace-write" || p["approvalsReviewer"] != "user" {
 		t.Fatalf("restricted thread/start = %v", p)
 	}
 	s.reply(req, `{"thread":{"id":"th-r"}}`)

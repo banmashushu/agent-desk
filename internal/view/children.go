@@ -1,0 +1,170 @@
+package view
+
+import (
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+const (
+	// maxActivity bounds the line saying what a child does now.
+	maxActivity = 90
+	// childListHeight bounds the strip of children; more scroll.
+	childListHeight = 180
+)
+
+// children are the sessions s started, in the order they came.
+func children(sessions []agent.Snapshot, id string) []agent.Snapshot {
+	var out []agent.Snapshot
+	for _, s := range sessions {
+		if s.ParentID == id && s.ID != id {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// childTasks shows, above the composer, the agents this session started:
+// what each does now and what waits for the user, each a click from its
+// own transcript.
+func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	kids := children(m.sessions, s.ID)
+	if len(kids) == 0 {
+		return
+	}
+	running := 0
+	for _, k := range kids {
+		if k.Status.Busy() {
+			running++
+		}
+	}
+	label := locales.ChildTasks() + " · " + strconv.Itoa(len(kids))
+	if running > 0 {
+		label += " · " + locales.ChildTasksRunning(strconv.Itoa(running))
+	}
+	open := !m.foldedChildren[s.ID]
+	ui.Column(c).Margin(0, 16, 8, 16).Padding(8).Gap(4).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		ui.Collapsible(c, label, &open, func() {
+			ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
+				for _, k := range kids {
+					m.childRow(c.Key(sessionKey(k.ID)), tk, k)
+				}
+			})
+		}).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
+	})
+	m.foldedChildren[s.ID] = !open
+}
+
+// childRow is one agent: a click opens it, and one at work has a stop
+// button of its own beside it.
+func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		open := ui.ButtonBase(c).Label(locales.ChildOpen()+" "+sessionTitle(k)).Row().Grow(1).MinWidth(0).
+			Padding(4, 6).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+		if open.Hovered() {
+			open.Background(tk.FillTertiary)
+		}
+		open.Children(func() {
+			display.AgentAvatar(c, display.AgentAvatarProps{Seed: k.ID, Name: providerName(k.Provider), Size: 22, State: avatarState(k.Status)})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, sessionTitle(k)).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
+				ui.Text(c, providerName(k.Provider)+" · "+activity(k)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
+			})
+			if n := len(k.Approvals); n > 0 {
+				display.Tag(c, locales.ChildWaiting(strconv.Itoa(n)), display.TagProps{Size: theme.Small, Color: display.TagWarning})
+			}
+			display.Tag(c, statusLabel(k.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(k.Status)})
+		})
+		if open.Clicked() {
+			m.OpenSession(k.ID)
+		}
+		if k.Status.Busy() {
+			stop := action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + sessionTitle(k))
+			if stop.Clicked() {
+				m.stopChild(c, k)
+			}
+		}
+	})
+}
+
+func (m *Model) stopChild(c *ui.Context, k agent.Snapshot) {
+	if err := m.core.Interrupt(k.ID); err != nil {
+		slog.Warn("stopping an agent failed", "error", err)
+		feedback.ShowToast(c, feedback.ToastProps{Title: locales.StopFailed(), Type: feedback.ToastError})
+	}
+}
+
+// activity says what a session does now: the action waiting for the
+// user, the step it is on, or the last thing it did.
+func activity(s agent.Snapshot) string {
+	if len(s.Approvals) > 0 {
+		return firstLine(s.Approvals[0].Title)
+	}
+	if s.Live != nil {
+		if line := itemLine(*s.Live); line != "" {
+			return line
+		}
+	}
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if line := itemLine(s.Items[i]); line != "" {
+			return line
+		}
+	}
+	if s.Status.Busy() {
+		return locales.ChildStarting()
+	}
+	return statusLabel(s.Status)
+}
+
+func itemLine(it agent.Item) string {
+	switch it.Kind {
+	case agent.ItemTool:
+		return firstLine(it.Title)
+	case agent.ItemAgent:
+		return firstLine(it.Text)
+	}
+	return ""
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > maxActivity {
+		return string(r[:maxActivity]) + "…"
+	}
+	return line
+}
+
+// childResultTitle names the child a note is about, the one whose result
+// it carries or that a task went to: a link to its session while that
+// session is there.
+func (m *Model) childResultTitle(c *ui.Context, tk *theme.Tokens, it agent.Item) {
+	title := it.Title
+	i := slices.IndexFunc(m.sessions, func(s agent.Snapshot) bool { return s.ID == it.Ref })
+	if it.Code == agent.NoteDelegated {
+		if i < 0 {
+			return // the task went to a session that is gone
+		}
+		title = sessionTitle(m.sessions[i])
+	}
+	if it.Ref == "" || i < 0 {
+		ui.Text(c, title).FontWeight(600).TextColor(tk.Text).SingleLine()
+		return
+	}
+	link := action.Button(c, title, action.ButtonProps{Variant: action.Link, Size: theme.Small}).AlignSelf(ui.Start)
+	if link.Clicked() {
+		m.OpenSession(it.Ref)
+	}
+}

@@ -33,6 +33,8 @@ type SessionSource interface {
 	Archive(sessionID string) error
 	Unarchive(sessionID string) ([]agent.Snapshot, error)
 	Archived() []agent.Snapshot
+	Rename(sessionID, title string) error
+	SetPermission(sessionID string, p agent.Permission) error
 }
 
 // QuotaSource tracks quota; see quota.Service.
@@ -69,6 +71,7 @@ type Desk struct {
 	quotas    QuotaSource
 	worktrees Worktrees
 	changes   ChangeSource
+	delegator Delegator
 	// cleaning makes cleaning worktrees and bringing sessions back one at
 	// a time, so a cleaning never takes a worktree a session just got back.
 	// The copies With makes share it.
@@ -122,7 +125,7 @@ func (d *Desk) WithWorktrees(w Worktrees) *Desk {
 // runs git, which may take a while: callers on the main thread run such a
 // request in the background.
 func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
-	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model, Restricted: req.Restricted}
+	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model, Permission: req.Permission}
 	if !req.Worktree {
 		return d.sessions.Create(spec)
 	}
@@ -149,6 +152,12 @@ func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 func (d *Desk) Send(sessionID, text string) error { return d.sessions.Send(sessionID, text) }
 
 func (d *Desk) Interrupt(sessionID string) error { return d.sessions.Interrupt(sessionID) }
+
+func (d *Desk) Rename(sessionID, title string) error { return d.sessions.Rename(sessionID, title) }
+
+func (d *Desk) SetPermission(sessionID string, p agent.Permission) error {
+	return d.sessions.SetPermission(sessionID, p)
+}
 
 func (d *Desk) Respond(sessionID, approvalID string, decision agent.Decision) error {
 	return d.sessions.Respond(sessionID, approvalID, decision)

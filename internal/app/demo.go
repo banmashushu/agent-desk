@@ -137,7 +137,7 @@ func (d *Demo) Create(spec session.Spec) (string, error) {
 	id := fmt.Sprintf("demo-new-%d", d.next)
 	d.sessions = append(d.sessions, agent.Snapshot{
 		ID: id, Provider: p, Model: model, ModelChoice: model, Cwd: cwd, Status: agent.StatusIdle, UpdatedAt: d.now(),
-		Restricted: spec.Restricted, Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Title: spec.Title,
+		Permission: agent.FitPermission(p, spec.Permission), Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Title: spec.Title,
 		ParentID: spec.ParentID, Repo: spec.Repo, Reporting: spec.Reporting,
 	})
 	d.mu.Unlock()
@@ -212,4 +212,44 @@ func (d *Demo) Archived() []agent.Snapshot {
 
 func inTree(tree []agent.Snapshot, id string) bool {
 	return slices.ContainsFunc(tree, func(s agent.Snapshot) bool { return s.ID == id })
+}
+
+// Rename retitles a session.
+func (d *Demo) Rename(sessionID, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return session.ErrBlankTitle
+	}
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	next := slices.Clone(d.sessions)
+	next[i].Title = title
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
+// SetPermission changes a session's permission.
+func (d *Demo) SetPermission(sessionID string, p agent.Permission) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	if !slices.Contains(agent.Permissions(d.sessions[i].Provider), p) {
+		d.mu.Unlock()
+		return session.ErrNoSuchPermission
+	}
+	next := slices.Clone(d.sessions)
+	next[i].Permission = p
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
 }
