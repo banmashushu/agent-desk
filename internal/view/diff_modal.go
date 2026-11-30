@@ -73,9 +73,12 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	if s.Branch != "" {
 		title += " · " + s.Branch
 	}
-	width, height := responsiveModalSize(c, diffSplitWidth, diffModalHeight)
-	if m.diffUnified && width > 1180 {
+	width, height := m.diffModalBox.resolve(c, diffSplitWidth, diffModalHeight)
+	if m.diffUnified && m.diffModalBox.customW <= 0 && width > 1180 {
 		width = 1180
+	}
+	if m.diffSidebarW <= 0 {
+		m.diffSidebarW = diffSidebarWidth
 	}
 	feedback.Modal(c, &m.diffOpen, feedback.ModalProps{
 		Title:    title,
@@ -97,59 +100,62 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 		numbered := numberDiffLines(lines)
 		comments := m.diffComments[s.ID]
 
-		ui.Row(c).Height(height).Gap(12).AlignItems(ui.Stretch).Children(func() {
-			m.diffFileList(c, tk, s.ID, files, comments)
-
-			// Right patch pane.
-			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.diffFile).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
-					if len(files) > 1 {
-						ui.Text(c, fmt.Sprintf("%d / %d", curIdx+1, len(files))).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
-						if action.ActionIcon(c, lucide.ChevronUp(), small(locales.DiffPrevFile())).Label(locales.DiffPrevFile()).Clicked() {
-							m.diffFile = files[(curIdx-1+len(files))%len(files)].Path
+		m.diffModalBox.resizeChrome(c, tk, width, height, func() {
+			ui.Split(c, &m.diffSidebarW,
+				func() { m.diffFileList(c, tk, s.ID, files, comments) },
+				func() {
+					// Right patch pane.
+					ui.Column(c).Fill().Padding(0, 0, 0, 6).Gap(8).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, m.diffFile).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
+							if len(files) > 1 {
+								ui.Text(c, fmt.Sprintf("%d / %d", curIdx+1, len(files))).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+								if action.ActionIcon(c, lucide.ChevronUp(), small(locales.DiffPrevFile())).Label(locales.DiffPrevFile()).Clicked() {
+									m.diffFile = files[(curIdx-1+len(files))%len(files)].Path
+								}
+								if action.ActionIcon(c, lucide.ChevronDown(), small(locales.DiffNextFile())).Label(locales.DiffNextFile()).Clicked() {
+									m.diffFile = files[(curIdx+1)%len(files)].Path
+								}
+							}
+							if s.Cwd != "" {
+								ed := m.activeEditor()
+								if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {
+									m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(m.diffFile)))
+								}
+							}
+							if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(m.diffFile))).Label(locales.ChangesMention(m.diffFile)).Clicked() {
+								m.insertFileMention(s.ID, m.diffFile)
+								m.diffOpen = false
+								m.composerInput.Focus(c)
+							}
+							if action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(m.diffFile))).Label(locales.ChangesRevertFile(m.diffFile)).Clicked() {
+								m.requestRevert(s.ID, m.diffFile)
+							}
+							if len(lines) > 0 {
+								m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, strings.Join(lines, "\n"))
+							}
+							m.diffViewToggle(c)
+						})
+						if !m.diffUnified {
+							splitDiffHeader(c, tk)
 						}
-						if action.ActionIcon(c, lucide.ChevronDown(), small(locales.DiffNextFile())).Label(locales.DiffNextFile()).Clicked() {
-							m.diffFile = files[(curIdx+1)%len(files)].Path
-						}
-					}
-					if s.Cwd != "" {
-						ed := m.activeEditor()
-						if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {
-							m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(m.diffFile)))
-						}
-					}
-					if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(m.diffFile))).Label(locales.ChangesMention(m.diffFile)).Clicked() {
-						m.insertFileMention(s.ID, m.diffFile)
-						m.diffOpen = false
-						m.composerInput.Focus(c)
-					}
-					if action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(m.diffFile))).Label(locales.ChangesRevertFile(m.diffFile)).Clicked() {
-						m.requestRevert(s.ID, m.diffFile)
-					}
-					if len(lines) > 0 {
-						m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, strings.Join(lines, "\n"))
-					}
-					m.diffViewToggle(c)
-				})
-				if !m.diffUnified {
-					splitDiffHeader(c, tk)
-				}
-				ui.Scroll(c).Grow(1).Basis(0).Padding(8, 10).Gap(1).Radius(tk.BorderRadius).
-					Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-					if m.diffUnified {
-						for i, dl := range numbered {
-							m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl)
-						}
-					} else {
-						m.splitDiffView(c, tk, s.ID, m.diffFile, lines)
-					}
-					if more > 0 {
-						ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
-					}
-				})
-				m.diffReviewBar(c, tk, s.ID)
-			})
+						ui.Scroll(c).Grow(1).Basis(0).Padding(8, 10).Gap(1).Radius(tk.BorderRadius).
+							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+							if m.diffUnified {
+								for i, dl := range numbered {
+									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl)
+								}
+							} else {
+								m.splitDiffView(c, tk, s.ID, m.diffFile, lines)
+							}
+							if more > 0 {
+								ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
+							}
+						})
+						m.diffReviewBar(c, tk, s.ID)
+					})
+				},
+			).Fill().SplitReset(diffSidebarWidth)
 		})
 	})
 }

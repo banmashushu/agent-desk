@@ -365,9 +365,15 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 	if m.gitTree.tree.Branch != "" {
 		title += " · " + m.gitTree.tree.Branch
 	}
-	modalW, modalH := responsiveModalSize(c, gitTreeModalWidth, gitTreeModalHeight)
-	leftW := clampF32(modalW*0.24, 280, 380)
-	graphH := clampF32(modalH*0.35, 180, 340)
+	modalW, modalH := m.gitTreeBox.resolve(c, gitTreeModalWidth, gitTreeModalHeight)
+	defaultLeftW := clampF32(modalW*0.24, 280, 380)
+	if m.gitTreeLeftW <= 0 {
+		m.gitTreeLeftW = defaultLeftW
+	}
+	defaultGraphH := clampF32(modalH*0.35, 180, 340)
+	if m.gitTreeGraphH <= 0 {
+		m.gitTreeGraphH = defaultGraphH
+	}
 	subListMaxH := clampF32(modalH*0.16, 92, 160)
 
 	feedback.Modal(c, &m.gitTree.open, feedback.ModalProps{
@@ -383,11 +389,13 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 			ui.Text(c, locales.GitTreeLoading()).TextColor(tk.TextDescription)
 			return
 		}
-		ui.Column(c).Height(modalH).Gap(10).Children(func() {
-			m.gitTreeBanners(c, tk, s)
-			ui.Row(c).Grow(1).Basis(0).MinHeight(0).Gap(12).AlignItems(ui.Stretch).Children(func() {
-				m.gitTreeLeftColumn(c, tk, s, leftW, subListMaxH)
-				m.gitTreeRightColumn(c, tk, s, graphH)
+		m.gitTreeBox.resizeChrome(c, tk, modalW, modalH, func() {
+			ui.Column(c).Fill().Gap(10).Children(func() {
+				m.gitTreeBanners(c, tk, s)
+				ui.Split(c, &m.gitTreeLeftW,
+					func() { m.gitTreeLeftColumn(c, tk, s, subListMaxH) },
+					func() { m.gitTreeRightColumn(c, tk, s, defaultGraphH) },
+				).Grow(1).Basis(0).MinHeight(0).SplitReset(defaultLeftW)
 			})
 		})
 	})
@@ -488,8 +496,8 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	}
 }
 
-func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, leftW, subListMaxH float32) {
-	ui.Column(c).Width(leftW).Shrink(0).Gap(8).Children(func() {
+func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, subListMaxH float32) {
+	ui.Column(c).Fill().Padding(0, 6, 0, 0).Gap(8).Children(func() {
 		// Create branch input (optionally from a right-clicked branch or commit).
 		placeholder := locales.GitTreeNewBranch()
 		if m.gitTree.branchBase != "" {
@@ -780,42 +788,49 @@ func (m *Model) gitWorktreeRow(c *ui.Context, tk *theme.Tokens, wt gitx.RepoWork
 	}
 }
 
-func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, graphH float32) {
-	ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
-		// Top pane: Commit Graph + Fetch/Pull/Push toolbar.
-		ui.Column(c).Height(graphH).Shrink(0).Padding(8).Gap(6).
-			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.GitTreeCommits()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
-				if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).Label(locales.GitTreeFetch()).Disabled(m.gitTree.busy).Clicked() {
-					m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error { return m.core.FetchGit(s.ID) })
-				}
-				if action.ActionIcon(c, lucide.ArrowDown(), small(locales.GitTreePull())).Label(locales.GitTreePull()).Disabled(m.gitTree.busy).Clicked() {
-					m.runGitBranchOp(s.ID, locales.GitTreePulled(), func() error { return m.core.PullGit(s.ID) })
-				}
-				if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreePush())).Label(locales.GitTreePush()).Disabled(m.gitTree.busy).Clicked() {
-					m.runGitBranchOp(s.ID, locales.GitTreePushed(), func() error { return m.core.PushGit(s.ID) })
-				}
-				if m.gitTree.tree.Branch != "" {
-					m.copyButton(c, "git-branch:"+s.ID+":"+m.gitTree.tree.Branch, m.gitTree.tree.Branch)
-				}
-				if action.ActionIcon(c, lucide.RefreshCw(), small(locales.ChangesRefresh())).Disabled(m.gitTree.loading).Clicked() {
-					m.reloadGitTree(s.ID)
-				}
+func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, defaultGraphH float32) {
+	ui.SplitVertical(c, &m.gitTreeGraphH,
+		func() {
+			// Top pane: Commit Graph + Fetch/Pull/Push toolbar.
+			ui.Column(c).Fill().Padding(0, 0, 6, 6).Children(func() {
+				ui.Column(c).Fill().Padding(8).Gap(6).
+					Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, locales.GitTreeCommits()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
+						if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).Label(locales.GitTreeFetch()).Disabled(m.gitTree.busy).Clicked() {
+							m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error { return m.core.FetchGit(s.ID) })
+						}
+						if action.ActionIcon(c, lucide.ArrowDown(), small(locales.GitTreePull())).Label(locales.GitTreePull()).Disabled(m.gitTree.busy).Clicked() {
+							m.runGitBranchOp(s.ID, locales.GitTreePulled(), func() error { return m.core.PullGit(s.ID) })
+						}
+						if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreePush())).Label(locales.GitTreePush()).Disabled(m.gitTree.busy).Clicked() {
+							m.runGitBranchOp(s.ID, locales.GitTreePushed(), func() error { return m.core.PushGit(s.ID) })
+						}
+						if m.gitTree.tree.Branch != "" {
+							m.copyButton(c, "git-branch:"+s.ID+":"+m.gitTree.tree.Branch, m.gitTree.tree.Branch)
+						}
+						if action.ActionIcon(c, lucide.RefreshCw(), small(locales.ChangesRefresh())).Disabled(m.gitTree.loading).Clicked() {
+							m.reloadGitTree(s.ID)
+						}
+					})
+					ui.Scroll(c).Grow(1).Basis(0).Gap(1).Children(func() {
+						for i, row := range m.gitTree.tree.Graph {
+							m.gitGraphRow(c, tk, s.ID, i, row)
+						}
+					})
+				})
 			})
-			ui.Scroll(c).Grow(1).Basis(0).Gap(1).Children(func() {
-				for i, row := range m.gitTree.tree.Graph {
-					m.gitGraphRow(c, tk, s.ID, i, row)
-				}
+		},
+		func() {
+			// Bottom pane: Selected Commit IDEA-style Side-by-Side Diff Inspector.
+			ui.Column(c).Fill().Padding(6, 0, 0, 6).Children(func() {
+				ui.Column(c).Fill().Padding(8).Gap(6).
+					Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+					m.gitCommitInspector(c, tk, s)
+				})
 			})
-		})
-
-		// Bottom pane: Selected Commit IDEA-style Side-by-Side Diff Inspector.
-		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(8).Gap(6).
-			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-			m.gitCommitInspector(c, tk, s)
-		})
-	})
+		},
+	).Fill().SplitReset(defaultGraphH)
 }
 
 func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, idx int, row gitx.GraphRow) {

@@ -85,7 +85,10 @@ type Model struct {
 	// prDlg is the GitHub Pull Request creation modal.
 	prDlg prDialogState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
-	gitTree gitTreeState
+	gitTree       gitTreeState
+	gitTreeBox    modalBoxSize
+	gitTreeLeftW  float32
+	gitTreeGraphH float32
 	// termOpen toggles the built-in shell drawer; terms keeps per-session state.
 	termOpen      bool
 	terms         map[string]*termState
@@ -145,9 +148,11 @@ type Model struct {
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
 	// drive the full-size diff review modal and inline review comments.
-	openFiles map[string]bool
-	patches   map[string]parsed
-	diffOpen  bool
+	openFiles    map[string]bool
+	patches      map[string]parsed
+	diffOpen     bool
+	diffModalBox modalBoxSize
+	diffSidebarW float32
 	// changesByFolder groups the panel's changed files by folder;
 	// changesFolded are its folded groups and folders, by session.
 	changesByFolder bool

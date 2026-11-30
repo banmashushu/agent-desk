@@ -21,7 +21,7 @@ const diffTreeIndent = 14
 // folders or a flat list, with a button to switch between them.
 func (m *Model) diffFileList(c *ui.Context, tk *theme.Tokens, sessionID string, files []gitx.FileChange, comments []diffComment) {
 	m.revealDiffFile(sessionID)
-	ui.Column(c).Width(diffSidebarWidth).Shrink(0).Gap(4).Children(func() {
+	ui.Column(c).Fill().Gap(4).Padding(0, 6, 0, 0).Children(func() {
 		ui.Row(c).Padding(0, 4).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, locales.DiffFileCount(strconv.Itoa(len(files)))).Grow(1).FontSize(11).TextColor(tk.TextDescription)
 			icon, label := lucide.List(), locales.DiffShowFlat()
