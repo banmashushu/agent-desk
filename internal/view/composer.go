@@ -57,27 +57,33 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					_ = area
 				}
 			})
-			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-				m.attachButton(c, id)
-				if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
-					m.insertTrigger(id, '@')
-					handle.Focus(c)
-				}
-				if action.ActionIcon(c, lucide.Sparkles(), small(locales.ComposerSkills())).Label(locales.ComposerSkills()).Clicked() {
-					m.insertTrigger(id, '$')
-					handle.Focus(c)
-				}
-				m.snippetMenu(c, tk, id, handle)
-				m.permissionPicker(c, s)
-				m.modelPickers(c, s)
-				m.contextMeter(c, tk, s)
-				ui.Spacer(c)
-				m.workflowMenu(c, tk, s)
-				m.delegateMenu(c, tk, s)
-				if s.Status.Busy() {
-					m.stopButton(c, tk, id)
-				}
-				m.sendButton(c, tk, id)
+			// The tools and pickers wrap onto more lines when the composer is
+			// narrow; workflow, hand-off and send stay at the right, on a line
+			// of their own when even that is too narrow.
+			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).Wrap().AlignItems(ui.End).Children(func() {
+				ui.Row(c).Grow(1).Shrink(1).Basis(160).MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					m.attachButton(c, id)
+					if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
+						m.insertTrigger(id, '@')
+						handle.Focus(c)
+					}
+					if action.ActionIcon(c, lucide.Sparkles(), small(locales.ComposerSkills())).Label(locales.ComposerSkills()).Clicked() {
+						m.insertTrigger(id, '$')
+						handle.Focus(c)
+					}
+					m.snippetMenu(c, tk, id, handle)
+					m.permissionPicker(c, s)
+					m.modelPickers(c, s)
+					m.contextMeter(c, tk, s)
+				})
+				ui.Row(c).Shrink(1).MinWidth(0).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
+					m.workflowMenu(c, tk, s)
+					m.delegateMenu(c, tk, s)
+					if s.Status.Busy() {
+						m.stopButton(c, tk, id)
+					}
+					m.sendButton(c, tk, id)
+				})
 			})
 		})
 }
