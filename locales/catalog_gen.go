@@ -3753,3 +3753,165 @@ func WorkflowCompareAllText(task string) string {
 func (msgs Messages) WorkflowCompareAllText(task string) string {
 	return Catalog.Format(msgs.locale, "workflowCompareAllText", map[string]any{"task": task})
 }
+
+// ChangesRevertFile says "Discard changes to {path}"
+// in the language the app shows.
+func ChangesRevertFile(path string) string { return In(i18n.Locale()).ChangesRevertFile(path) }
+
+// ChangesRevertFile says "Discard changes to {path}"
+// in the language of msgs.
+func (msgs Messages) ChangesRevertFile(path string) string {
+	return Catalog.Format(msgs.locale, "changesRevertFile", map[string]any{"path": path})
+}
+
+// ChangesRevertTitle says "Discard file changes"
+// in the language the app shows.
+func ChangesRevertTitle() string { return In(i18n.Locale()).ChangesRevertTitle() }
+
+// ChangesRevertTitle says "Discard file changes"
+// in the language of msgs.
+func (msgs Messages) ChangesRevertTitle() string {
+	return Catalog.Format(msgs.locale, "changesRevertTitle", nil)
+}
+
+// ChangesRevertBody says "Discard all local changes to {path}? Tracked files are restored to HEAD; untracked files are deleted."
+// in the language the app shows.
+func ChangesRevertBody(path string) string { return In(i18n.Locale()).ChangesRevertBody(path) }
+
+// ChangesRevertBody says "Discard all local changes to {path}? Tracked files are restored to HEAD; untracked files are deleted."
+// in the language of msgs.
+func (msgs Messages) ChangesRevertBody(path string) string {
+	return Catalog.Format(msgs.locale, "changesRevertBody", map[string]any{"path": path})
+}
+
+// ChangesRevertConfirm says "Discard"
+// in the language the app shows.
+func ChangesRevertConfirm() string { return In(i18n.Locale()).ChangesRevertConfirm() }
+
+// ChangesRevertConfirm says "Discard"
+// in the language of msgs.
+func (msgs Messages) ChangesRevertConfirm() string {
+	return Catalog.Format(msgs.locale, "changesRevertConfirm", nil)
+}
+
+// ChangesReverted says "Discarded changes to {path}"
+// in the language the app shows.
+func ChangesReverted(path string) string { return In(i18n.Locale()).ChangesReverted(path) }
+
+// ChangesReverted says "Discarded changes to {path}"
+// in the language of msgs.
+func (msgs Messages) ChangesReverted(path string) string {
+	return Catalog.Format(msgs.locale, "changesReverted", map[string]any{"path": path})
+}
+
+// ChangesRevertFailed says "Couldn't discard changes"
+// in the language the app shows.
+func ChangesRevertFailed() string { return In(i18n.Locale()).ChangesRevertFailed() }
+
+// ChangesRevertFailed says "Couldn't discard changes"
+// in the language of msgs.
+func (msgs Messages) ChangesRevertFailed() string {
+	return Catalog.Format(msgs.locale, "changesRevertFailed", nil)
+}
+
+// ChangesCommitPlaceholder says "Commit message…"
+// in the language the app shows.
+func ChangesCommitPlaceholder() string { return In(i18n.Locale()).ChangesCommitPlaceholder() }
+
+// ChangesCommitPlaceholder says "Commit message…"
+// in the language of msgs.
+func (msgs Messages) ChangesCommitPlaceholder() string {
+	return Catalog.Format(msgs.locale, "changesCommitPlaceholder", nil)
+}
+
+// ChangesCommit says "Commit all changes"
+// in the language the app shows.
+func ChangesCommit() string { return In(i18n.Locale()).ChangesCommit() }
+
+// ChangesCommit says "Commit all changes"
+// in the language of msgs.
+func (msgs Messages) ChangesCommit() string {
+	return Catalog.Format(msgs.locale, "changesCommit", nil)
+}
+
+// ChangesCommitted says "Committed {sha}"
+// in the language the app shows.
+func ChangesCommitted(sha string) string { return In(i18n.Locale()).ChangesCommitted(sha) }
+
+// ChangesCommitted says "Committed {sha}"
+// in the language of msgs.
+func (msgs Messages) ChangesCommitted(sha string) string {
+	return Catalog.Format(msgs.locale, "changesCommitted", map[string]any{"sha": sha})
+}
+
+// ChangesCommitFailed says "Couldn't commit changes"
+// in the language the app shows.
+func ChangesCommitFailed() string { return In(i18n.Locale()).ChangesCommitFailed() }
+
+// ChangesCommitFailed says "Couldn't commit changes"
+// in the language of msgs.
+func (msgs Messages) ChangesCommitFailed() string {
+	return Catalog.Format(msgs.locale, "changesCommitFailed", nil)
+}
+
+// ChangesAICommit says "Ask agent to commit"
+// in the language the app shows.
+func ChangesAICommit() string { return In(i18n.Locale()).ChangesAICommit() }
+
+// ChangesAICommit says "Ask agent to commit"
+// in the language of msgs.
+func (msgs Messages) ChangesAICommit() string {
+	return Catalog.Format(msgs.locale, "changesAICommit", nil)
+}
+
+// ChangesAICommitPrompt says "Review the current git diff, stage all changes, and create a clear, concise git commit describing the changes."
+// in the language the app shows.
+func ChangesAICommitPrompt() string { return In(i18n.Locale()).ChangesAICommitPrompt() }
+
+// ChangesAICommitPrompt says "Review the current git diff, stage all changes, and create a clear, concise git commit describing the changes."
+// in the language of msgs.
+func (msgs Messages) ChangesAICommitPrompt() string {
+	return Catalog.Format(msgs.locale, "changesAICommitPrompt", nil)
+}
+
+// MergeConflictTitle says "Merge conflict"
+// in the language the app shows.
+func MergeConflictTitle() string { return In(i18n.Locale()).MergeConflictTitle() }
+
+// MergeConflictTitle says "Merge conflict"
+// in the language of msgs.
+func (msgs Messages) MergeConflictTitle() string {
+	return Catalog.Format(msgs.locale, "mergeConflictTitle", nil)
+}
+
+// MergeConflictBody says "Merging branch {branch} conflicted with your current checkout. Ask the parent session's agent to merge and resolve th…"
+// in the language the app shows.
+func MergeConflictBody(branch string) string { return In(i18n.Locale()).MergeConflictBody(branch) }
+
+// MergeConflictBody says "Merging branch {branch} conflicted with your current checkout. Ask the parent session's agent to merge and resolve th…"
+// in the language of msgs.
+func (msgs Messages) MergeConflictBody(branch string) string {
+	return Catalog.Format(msgs.locale, "mergeConflictBody", map[string]any{"branch": branch})
+}
+
+// MergeResolveWithAgent says "Resolve with agent"
+// in the language the app shows.
+func MergeResolveWithAgent() string { return In(i18n.Locale()).MergeResolveWithAgent() }
+
+// MergeResolveWithAgent says "Resolve with agent"
+// in the language of msgs.
+func (msgs Messages) MergeResolveWithAgent() string {
+	return Catalog.Format(msgs.locale, "mergeResolveWithAgent", nil)
+}
+
+// MergeResolvePrompt says "Please merge branch {branch} (from worktree {worktree}) into this checkout, carefully resolve all merge conflicts, ru…"
+// in the language the app shows.
+func MergeResolvePrompt(branch string, worktree string) string {
+	return In(i18n.Locale()).MergeResolvePrompt(branch, worktree)
+}
+
+// MergeResolvePrompt says "Please merge branch {branch} (from worktree {worktree}) into this checkout, carefully resolve all merge conflicts, ru…"
+// in the language of msgs.
+func (msgs Messages) MergeResolvePrompt(branch string, worktree string) string {
+	return Catalog.Format(msgs.locale, "mergeResolvePrompt", map[string]any{"branch": branch, "worktree": worktree})
+}

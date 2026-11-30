@@ -173,3 +173,23 @@ func (f *fakeCore) MergeChild(id string) (int, error) {
 	f.mergedIDs = append(f.mergedIDs, id)
 	return 2, f.mergeErr
 }
+
+func (f *fakeCore) RevertFile(sessionID, relPath string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.reverted = append(f.reverted, sessionID+":"+relPath)
+	return nil
+}
+
+func (f *fakeCore) CommitChanges(sessionID, message string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return "", f.gitErr
+	}
+	f.commits = append(f.commits, sessionID+":"+message)
+	return "a1b2c3d", nil
+}

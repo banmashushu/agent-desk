@@ -1,0 +1,104 @@
+package gitx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ErrBadPath is returned when a file path escapes the repository root.
+var ErrBadPath = errors.New("gitx: invalid repository file path")
+
+// ErrEmptyCommitMessage is returned when a commit message is blank.
+var ErrEmptyCommitMessage = errors.New("gitx: commit message is empty")
+
+// RevertFile discards both staged and unstaged changes to relPath inside dir's
+// repository: tracked files are restored to HEAD, and untracked/newly-added
+// files are unstaged and removed.
+func (g Git) RevertFile(ctx context.Context, dir, relPath string) error {
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	clean, abs, err := safeRepoPath(root, relPath)
+	if err != nil {
+		return err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	slash := filepath.ToSlash(clean)
+	if _, err := s.run(ctx, root, "cat-file", "-e", "HEAD:"+slash); err == nil {
+		_, err = s.run(ctx, root, "checkout", "HEAD", "--", slash)
+		return err
+	}
+	// File does not exist in HEAD: unstage if staged, then remove from disk.
+	_, _ = s.run(ctx, root, "rm", "--cached", "-f", "--", slash)
+	if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitx: remove %s: %w", clean, err)
+	}
+	return nil
+}
+
+// CommitAll stages all changes in dir's repository and commits them with
+// message, returning the short commit SHA.
+func (g Git) CommitAll(ctx context.Context, dir, message string) (string, error) {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return "", ErrEmptyCommitMessage
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.run(ctx, root, "add", "-A"); err != nil {
+		return "", err
+	}
+	if _, err := s.run(ctx, root, "commit", "-m", msg); err != nil {
+		return "", err
+	}
+	sha, err := s.run(ctx, root, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(sha), nil
+}
+
+func safeRepoPath(root, relPath string) (clean, abs string, err error) {
+	p := strings.TrimSpace(relPath)
+	if p == "" || filepath.IsAbs(p) {
+		return "", "", ErrBadPath
+	}
+	clean = filepath.Clean(p)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", "", ErrBadPath
+	}
+	if clean == ".git" || strings.HasPrefix(clean, ".git"+string(filepath.Separator)) {
+		return "", "", ErrBadPath
+	}
+	abs = filepath.Join(root, clean)
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", ErrBadPath
+	}
+	return clean, abs, nil
+}
+
+// RevertFile discards changes to relPath inside dir's repository.
+func (w *Worktrees) RevertFile(ctx context.Context, dir, relPath string) error {
+	return w.Git.RevertFile(ctx, dir, relPath)
+}
+
+// CommitAll stages all changes in dir's repository and commits them.
+func (w *Worktrees) CommitAll(ctx context.Context, dir, message string) (string, error) {
+	return w.Git.CommitAll(ctx, dir, message)
+}

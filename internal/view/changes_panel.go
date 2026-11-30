@@ -70,6 +70,7 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 		if res.Changes.Truncated {
 			panelNote(c, tk, locales.ChangesTruncated())
 		}
+		m.commitBar(c, tk, s)
 	}
 }
 
@@ -99,6 +100,10 @@ func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, sessionID string, f git
 		if mention.Clicked() {
 			m.insertFileMention(sessionID, f.Path)
 			m.composerInput.Focus(c)
+		}
+		revert := action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(f.Path))).Label(locales.ChangesRevertFile(f.Path))
+		if revert.Clicked() {
+			m.requestRevert(sessionID, f.Path)
 		}
 	})
 	if m.openFiles[key] {

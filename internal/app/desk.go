@@ -68,6 +68,8 @@ type Worktrees interface {
 	Discard(ctx context.Context, wt gitx.Worktree, keepBranch bool) (kept bool, err error)
 	Restore(ctx context.Context, wt gitx.Worktree) error
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
+	RevertFile(ctx context.Context, dir, relPath string) error
+	CommitAll(ctx context.Context, dir, message string) (string, error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -218,6 +220,50 @@ func (d *Desk) ListExternal(ctx context.Context) ([]agent.ExternalSession, error
 
 func (d *Desk) ImportSession(ext agent.ExternalSession) (string, error) {
 	return d.sessions.Import(ext)
+}
+
+func (d *Desk) RevertFile(sessionID, relPath string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.RevertFile(ctx, s.Cwd, relPath); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
+}
+
+func (d *Desk) CommitChanges(sessionID, message string) (string, error) {
+	if d.worktrees == nil {
+		return "", errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	sha, err := d.worktrees.CommitAll(ctx, s.Cwd, message)
+	if err != nil {
+		return "", err
+	}
+	d.RefreshChanges(s)
+	return sha, nil
+}
+
+func (d *Desk) findSession(id string) (agent.Snapshot, bool) {
+	for _, s := range d.sessions.Sessions() {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return agent.Snapshot{}, false
 }
 
 func (d *Desk) Rename(sessionID, title string) error { return d.sessions.Rename(sessionID, title) }

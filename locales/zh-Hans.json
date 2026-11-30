@@ -368,5 +368,21 @@
   "workflowBuildReviewAgy": "Antigravity 实现，Claude 审查",
   "workflowBuildReviewAgyText": "请按这个流程完成任务：\n1. 用 agent_desk 的 create_agent 工具把任务交给 antigravity 实现。\n2. 收到结果后，再用 create_agent 让 claude 审查 antigravity 的改动：告诉它工作树路径和分支，请它找出正确性问题和遗漏。\n3. 审查意见里需要改的，用 send_agent_prompt 发回给 antigravity 修改，直到没有严重问题。\n4. 最后汇总改动和审查结论。\n\n任务：{task}",
   "workflowCompareAll": "三方方案对比（Codex / Claude / Antigravity）",
-  "workflowCompareAllText": "请用 agent_desk 的 create_agent 工具把同一个任务分别交给 codex、claude 和 antigravity，各自独立完成。三个结果都回来后，对比三者的做法、改动范围和风险，推荐一个并说明理由；不要自己再实现一遍。\n\n任务：{task}"
+  "workflowCompareAllText": "请用 agent_desk 的 create_agent 工具把同一个任务分别交给 codex、claude 和 antigravity，各自独立完成。三个结果都回来后，对比三者的做法、改动范围和风险，推荐一个并说明理由；不要自己再实现一遍。\n\n任务：{task}",
+  "changesRevertFile": "撤销 {path} 的改动",
+  "changesRevertTitle": "撤销文件改动",
+  "changesRevertBody": "确定丢弃 {path} 的所有本地改动吗？已跟踪文件会恢复到 HEAD，未跟踪的新文件会被删除。",
+  "changesRevertConfirm": "撤销改动",
+  "changesReverted": "已撤销 {path} 的改动",
+  "changesRevertFailed": "没能撤销该文件的改动",
+  "changesCommitPlaceholder": "输入提交信息…",
+  "changesCommit": "提交所有改动",
+  "changesCommitted": "已提交 {sha}",
+  "changesCommitFailed": "提交失败",
+  "changesAICommit": "让 Agent 生成并提交",
+  "changesAICommitPrompt": "请检查当前的 git diff，暂存所有改动并创建一个清晰简洁的 git commit。",
+  "mergeConflictTitle": "合并冲突",
+  "mergeConflictBody": "合并分支 {branch} 时与当前工作区产生冲突，要让父会话的 Agent 来合并并解决冲突吗？",
+  "mergeResolveWithAgent": "交给 Agent 解决冲突",
+  "mergeResolvePrompt": "请将分支 {branch}（来自工作树 {worktree}）合并到当前工作区，仔细解决所有合并冲突，运行测试确认通过，然后总结本次合并内容。"
 }

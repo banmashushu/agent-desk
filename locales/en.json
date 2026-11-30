@@ -409,5 +409,21 @@
   "workflowBuildReviewAgy": "Antigravity builds, Claude reviews",
   "workflowBuildReviewAgyText": "Work through this task as follows:\n1. Hand the task to antigravity with agent_desk's create_agent tool.\n2. When its result arrives, have claude review antigravity's changes with create_agent: give it the worktree and branch, and ask for correctness problems and gaps.\n3. Send what the review says must change back to antigravity with send_agent_prompt, until nothing serious is left.\n4. Finish with a summary of the changes and the review.\n\nTask: {task}",
   "workflowCompareAll": "Compare all three (Codex / Claude / Antigravity)",
-  "workflowCompareAllText": "With agent_desk's create_agent tool, hand the same task to codex, claude, and antigravity, each to do on its own. Once all three results are in, compare their approaches, how much each changed, and the risks; recommend one and say why. Do not build it a fourth time yourself.\n\nTask: {task}"
+  "workflowCompareAllText": "With agent_desk's create_agent tool, hand the same task to codex, claude, and antigravity, each to do on its own. Once all three results are in, compare their approaches, how much each changed, and the risks; recommend one and say why. Do not build it a fourth time yourself.\n\nTask: {task}",
+  "changesRevertFile": "Discard changes to {path}",
+  "changesRevertTitle": "Discard file changes",
+  "changesRevertBody": "Discard all local changes to {path}? Tracked files are restored to HEAD; untracked files are deleted.",
+  "changesRevertConfirm": "Discard",
+  "changesReverted": "Discarded changes to {path}",
+  "changesRevertFailed": "Couldn't discard changes",
+  "changesCommitPlaceholder": "Commit message…",
+  "changesCommit": "Commit all changes",
+  "changesCommitted": "Committed {sha}",
+  "changesCommitFailed": "Couldn't commit changes",
+  "changesAICommit": "Ask agent to commit",
+  "changesAICommitPrompt": "Review the current git diff, stage all changes, and create a clear, concise git commit describing the changes.",
+  "mergeConflictTitle": "Merge conflict",
+  "mergeConflictBody": "Merging branch {branch} conflicted with your current checkout. Ask the parent session's agent to merge and resolve the conflicts?",
+  "mergeResolveWithAgent": "Resolve with agent",
+  "mergeResolvePrompt": "Please merge branch {branch} (from worktree {worktree}) into this checkout, carefully resolve all merge conflicts, run tests to verify everything passes, and summarize what was merged."
 }

@@ -122,6 +122,11 @@ type Core interface {
 	// ErrMergeConflict when they clash. It runs git, so callers on the main
 	// thread run it in the background. It returns how many files changed.
 	MergeChild(childID string) (int, error)
+	// RevertFile discards changes to relPath in sessionID's repository.
+	RevertFile(sessionID, relPath string) error
+	// CommitChanges stages all changes in sessionID's repository and commits
+	// them with message, returning the short commit SHA.
+	CommitChanges(sessionID, message string) (string, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

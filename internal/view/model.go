@@ -123,10 +123,13 @@ type Model struct {
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
 	// drive the full-size diff review modal.
-	openFiles map[string]bool
-	patches   map[string]parsed
-	diffOpen  bool
-	diffFile  string
+	openFiles    map[string]bool
+	patches      map[string]parsed
+	diffOpen     bool
+	diffFile     string
+	revertTarget revertReq
+	commitMsg    string
+	committing   bool
 
 	// openTools are the tool calls whose whole output shows, by session
 	// and item; openThinking are the thinking blocks toggled by the user;
@@ -145,8 +148,9 @@ type Model struct {
 	delegating   map[string]bool
 	workflowOpen map[string]bool
 	// confirmMerge is the agent whose changes wait for the user's yes to
-	// merge; merging the one being merged.
-	confirmMerge, merging string
+	// merge; merging the one being merged; mergeConflict the one whose merge
+	// hit conflicts and can be handed to the parent agent.
+	confirmMerge, merging, mergeConflict string
 
 	// seen is when the user last looked at each session; seeded is set once
 	// the sessions there at start counted as seen.

@@ -177,6 +177,12 @@ func (f fakeWorktrees) Merge(_ context.Context, from gitx.Worktree, into string)
 	return 3, nil
 }
 
+func (f fakeWorktrees) RevertFile(_ context.Context, _, _ string) error { return f.err }
+
+func (f fakeWorktrees) CommitAll(_ context.Context, _, _ string) (string, error) {
+	return "abc1234", f.err
+}
+
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {
 		return errors.New("no repository")

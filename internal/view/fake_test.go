@@ -50,6 +50,9 @@ type fakeCore struct {
 	// mergedIDs are the agents merged; mergeErr what MergeChild says.
 	mergedIDs []string
 	mergeErr  error
+	reverted  []string
+	commits   []string
+	gitErr    error
 }
 
 func (f *fakeCore) Worktrees(context.Context) ([]app.WorktreeInfo, error) {

@@ -104,6 +104,9 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 						m.diffOpen = false
 						m.composerInput.Focus(c)
 					}
+					if action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(m.diffFile))).Label(locales.ChangesRevertFile(m.diffFile)).Clicked() {
+						m.requestRevert(s.ID, m.diffFile)
+					}
 					if len(lines) > 0 {
 						m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, strings.Join(lines, "\n"))
 					}

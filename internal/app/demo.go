@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/notify"
 	"agent-desk/internal/session"
 )
@@ -361,3 +362,17 @@ func (d *Demo) Import(ext agent.ExternalSession) (string, error) {
 
 // ImportSession creates a demo session from ext.
 func (d *Demo) ImportSession(ext agent.ExternalSession) (string, error) { return d.Import(ext) }
+
+// RevertFile is a no-op for demo sessions.
+func (d *Demo) RevertFile(sessionID, _ string) error { return d.known(sessionID) }
+
+// CommitChanges returns a demo commit SHA.
+func (d *Demo) CommitChanges(sessionID, message string) (string, error) {
+	if err := d.known(sessionID); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(message) == "" {
+		return "", gitx.ErrEmptyCommitMessage
+	}
+	return "demo123", nil
+}

@@ -57,18 +57,18 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 func (m *Model) merge(k agent.Snapshot) {
 	if m.post == nil {
 		n, err := m.core.MergeChild(k.ID)
-		m.merged(n, err)
+		m.merged(k, n, err)
 		return
 	}
 	m.merging = k.ID
 	core, post := m.core, m.post
 	m.background(func() {
 		n, err := core.MergeChild(k.ID)
-		post(func() { m.merged(n, err) })
+		post(func() { m.merged(k, n, err) })
 	})
 }
 
-func (m *Model) merged(n int, err error) {
+func (m *Model) merged(k agent.Snapshot, n int, err error) {
 	m.merging = ""
 	switch {
 	case err == nil:
@@ -76,11 +76,48 @@ func (m *Model) merged(n int, err error) {
 		m.Refresh()
 	case errors.Is(err, app.ErrMergeConflict):
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: locales.MergeConflict(), Type: feedback.ToastWarning})
+		if k.ParentID != "" && k.Branch != "" {
+			m.mergeConflict = k.ID
+		}
 	case errors.Is(err, app.ErrNothingToMerge):
 		m.toast(feedback.ToastProps{Title: locales.MergeNothing(), Type: feedback.ToastInfo})
 	default:
 		slog.Warn("merging an agent's changes failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Type: feedback.ToastError})
+	}
+}
+
+// mergeConflictDialog offers to hand a conflicting branch merge to the parent
+// session's agent so it can merge and resolve conflicts cleanly.
+func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
+	if m.mergeConflict == "" {
+		return
+	}
+	k, ok := m.session(m.mergeConflict)
+	if !ok || k.ParentID == "" {
+		m.mergeConflict = ""
+		return
+	}
+	open := true
+	yes := feedback.Modal(c, &open, feedback.ModalProps{
+		Title:      locales.MergeConflictTitle(),
+		OkText:     locales.MergeResolveWithAgent(),
+		CancelText: locales.QuitCancel(),
+	}, func() {
+		ui.Text(c, locales.MergeConflictBody(k.Branch)).TextColor(tk.TextSecondary)
+	})
+	if !open || yes {
+		m.mergeConflict = ""
+	}
+	if yes {
+		prompt := locales.MergeResolvePrompt(k.Branch, k.Worktree)
+		if err := m.core.Send(k.ParentID, prompt); err != nil {
+			slog.Warn("sending conflict resolution prompt failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
+			return
+		}
+		m.Select(k.ParentID)
+		m.Refresh()
 	}
 }
 

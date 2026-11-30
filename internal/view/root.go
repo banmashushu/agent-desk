@@ -70,7 +70,9 @@ func (m *Model) Root(c *ui.Context) {
 		m.envModal(c, tk)
 		m.inboxDrawer(c, tk)
 		m.mergeDialog(c, tk)
+		m.mergeConflictDialog(c, tk)
 		m.diffModal(c, tk)
+		m.revertConfirmDialog(c, tk)
 	})
 }
 
