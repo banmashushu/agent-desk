@@ -5125,3 +5125,43 @@ func DiffAfter() string { return In(i18n.Locale()).DiffAfter() }
 func (msgs Messages) DiffAfter() string {
 	return Catalog.Format(msgs.locale, "diffAfter", nil)
 }
+
+// DiffShowTree says "Show as a tree"
+// in the language the app shows.
+func DiffShowTree() string { return In(i18n.Locale()).DiffShowTree() }
+
+// DiffShowTree says "Show as a tree"
+// in the language of msgs.
+func (msgs Messages) DiffShowTree() string {
+	return Catalog.Format(msgs.locale, "diffShowTree", nil)
+}
+
+// DiffShowFlat says "Show as a list"
+// in the language the app shows.
+func DiffShowFlat() string { return In(i18n.Locale()).DiffShowFlat() }
+
+// DiffShowFlat says "Show as a list"
+// in the language of msgs.
+func (msgs Messages) DiffShowFlat() string {
+	return Catalog.Format(msgs.locale, "diffShowFlat", nil)
+}
+
+// DiffFileCount says "{count} files"
+// in the language the app shows.
+func DiffFileCount(count string) string { return In(i18n.Locale()).DiffFileCount(count) }
+
+// DiffFileCount says "{count} files"
+// in the language of msgs.
+func (msgs Messages) DiffFileCount(count string) string {
+	return Catalog.Format(msgs.locale, "diffFileCount", map[string]any{"count": count})
+}
+
+// DiffFolderToggle says "Fold or unfold {path}"
+// in the language the app shows.
+func DiffFolderToggle(path string) string { return In(i18n.Locale()).DiffFolderToggle(path) }
+
+// DiffFolderToggle says "Fold or unfold {path}"
+// in the language of msgs.
+func (msgs Messages) DiffFolderToggle(path string) string {
+	return Catalog.Format(msgs.locale, "diffFolderToggle", map[string]any{"path": path})
+}

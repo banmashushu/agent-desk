@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -51,6 +50,7 @@ type numberedDiffLine struct {
 
 func (m *Model) openDiffModal(files []gitx.FileChange) {
 	m.diffOpen = true
+	files = m.diffFileOrder(files)
 	if !slices.ContainsFunc(files, func(f gitx.FileChange) bool { return f.Path == m.diffFile }) && len(files) > 0 {
 		m.diffFile = files[0].Path
 	}
@@ -86,7 +86,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 			ui.Text(c, locales.PanelChangesEmpty()).TextColor(tk.TextDescription)
 			return
 		}
-		files := res.Changes.Files
+		files := m.diffFileOrder(res.Changes.Files)
 		curIdx := slices.IndexFunc(files, func(f gitx.FileChange) bool { return f.Path == m.diffFile })
 		if curIdx < 0 {
 			curIdx = 0
@@ -98,37 +98,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 		comments := m.diffComments[s.ID]
 
 		ui.Row(c).Height(diffModalHeight).Gap(12).AlignItems(ui.Stretch).Children(func() {
-			// Left file list.
-			ui.Scroll(c).Width(diffSidebarWidth).Shrink(0).Padding(4).Gap(2).
-				Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-				for _, f := range files {
-					active := f.Path == m.diffFile
-					fileCommentCount := countFileComments(comments, f.Path)
-					row := ui.ButtonBase(c.Key(diffFileKey(f.Path))).Label(f.Path).Row().Padding(6, 8).Gap(6).
-						AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
-					if active {
-						row.Background(tk.FillSecondary)
-					} else if row.Hovered() {
-						row.Background(tk.FillTertiary)
-					}
-					row.Children(func() {
-						ui.Text(c, statusMark(f.Status)).Font("monospace").FontSize(12).TextColor(tk.TextDescription)
-						ui.Text(c, f.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine()
-						if fileCommentCount > 0 {
-							display.Tag(c, strconv.Itoa(fileCommentCount), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
-						}
-						if f.Added > 0 {
-							ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(11).TextColor(tk.SuccessText).Shrink(0)
-						}
-						if f.Deleted > 0 {
-							ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(11).TextColor(tk.ErrorText).Shrink(0)
-						}
-					})
-					if row.Clicked() {
-						m.diffFile = f.Path
-					}
-				}
-			})
+			m.diffFileList(c, tk, s.ID, files, comments)
 
 			// Right patch pane.
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {

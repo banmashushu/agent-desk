@@ -504,5 +504,9 @@
   "diffSideBySide": "并排对比",
   "diffUnified": "统一视图",
   "diffBefore": "修改前",
-  "diffAfter": "修改后"
+  "diffAfter": "修改后",
+  "diffShowTree": "按目录树显示",
+  "diffShowFlat": "平铺显示",
+  "diffFileCount": "{count} 个文件",
+  "diffFolderToggle": "折叠或展开 {path}"
 }

@@ -73,7 +73,7 @@ func (m *Model) diffLineExtras(c *ui.Context, tk *theme.Tokens, sessionID, file,
 			Radius(tk.BorderRadiusSM).Border(1, tk.Border).Background(tk.BgElevated).Children(func() {
 			ui.Icon(c, lucide.MessageSquare()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, cm.Body).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
-			if action.ActionIcon(c, lucide.X(), small(locales.DiffCommentDelete())).Label(locales.DiffCommentDelete()+" "+cm.ID).Clicked() {
+			if action.ActionIcon(c, lucide.X(), small(locales.DiffCommentDelete())).Label(locales.DiffCommentDelete() + " " + cm.ID).Clicked() {
 				m.removeDiffComment(sessionID, cm.ID)
 			}
 		})

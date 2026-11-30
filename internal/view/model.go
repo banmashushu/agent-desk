@@ -147,7 +147,13 @@ type Model struct {
 	patches   map[string]parsed
 	diffOpen  bool
 	// diffUnified shows the diff in one column, not side by side.
-	diffUnified      bool
+	diffUnified bool
+	// diffFlat lists the changed files flat rather than as a tree;
+	// diffFolded are the tree's folded folders, by session; diffRevealed
+	// is the file whose folders were last unfolded to show it.
+	diffFlat         bool
+	diffFolded       map[string]map[string]bool
+	diffRevealed     string
 	diffFile         string
 	diffComments     map[string][]diffComment
 	diffCommentKey   string
