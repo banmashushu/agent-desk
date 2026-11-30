@@ -95,6 +95,11 @@ type MCPStatusUpdated struct {
 	Replace bool
 }
 
+// PlanUpdated reports the agent's latest live task checklist/plan.
+type PlanUpdated struct {
+	Steps []Step
+}
+
 func (SessionStarted) isEvent()    {}
 func (PermissionChanged) isEvent() {}
 func (UsageReported) isEvent()     {}
@@ -109,6 +114,7 @@ func (Notice) isEvent()            {}
 func (Disconnected) isEvent()      {}
 func (Dropped) isEvent()           {}
 func (MCPStatusUpdated) isEvent()  {}
+func (PlanUpdated) isEvent()       {}
 
 // StartOptions configures a new or resumed session.
 type StartOptions struct {

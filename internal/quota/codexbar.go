@@ -45,12 +45,18 @@ type codexBarWindow struct {
 }
 
 type codexBarEntry struct {
-	Provider string `json:"provider"`
-	Usage    struct {
+	Provider         string `json:"provider"`
+	RateWindowLabels struct {
+		Primary   string `json:"primary"`
+		Secondary string `json:"secondary"`
+		Tertiary  string `json:"tertiary"`
+	} `json:"rateWindowLabels"`
+	Usage struct {
 		Primary   *codexBarWindow `json:"primary"`
 		Secondary *codexBarWindow `json:"secondary"`
 		Tertiary  *codexBarWindow `json:"tertiary"`
 		Extra     []struct {
+			ID     string         `json:"id"`
 			Window codexBarWindow `json:"window"`
 			Title  string         `json:"title"`
 		} `json:"extraRateWindows"`
@@ -69,7 +75,7 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 		provider = "claude"
 	}
 	args := []string{"usage", "--provider", provider}
-	if provider == "claude" {
+	if provider == "claude" || provider == "antigravity" {
 		args = append(args, "--source", "cli")
 	}
 	args = append(args, "--format", "json")
@@ -91,11 +97,31 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 
 func (e codexBarEntry) snapshot() Snapshot {
 	snap := Snapshot{Plan: e.Usage.LoginMethod}
-	// Antigravity exposes all labeled 5-hour and weekly buckets in extraRateWindows
-	// (while primary/secondary mirror the first two without labels).
-	if e.Provider == "antigravity" && len(e.Usage.Extra) > 0 {
+	// Antigravity CLI exposes 4 summary buckets (Gemini 5h/weekly, Claude/GPT
+	// 5h/weekly) in extraRateWindows with windowMinutes > 0. The local IDE
+	// source instead dumps 20+ per-model entries with windowMinutes == 0, which
+	// we skip in favor of primary/secondary/tertiary summary windows.
+	if e.Provider == "antigravity" {
 		for _, x := range e.Usage.Extra {
-			snap.Windows = append(snap.Windows, x.Window.toWindow(cleanAntigravityLabel(x.Title)))
+			if x.Window.WindowMinutes > 0 || strings.HasPrefix(x.ID, "antigravity-quota-summary-") {
+				snap.Windows = append(snap.Windows, x.Window.toWindow(cleanAntigravityLabel(x.Title)))
+			}
+		}
+		if len(snap.Windows) > 0 {
+			return snap
+		}
+		labeled := []struct {
+			w     *codexBarWindow
+			label string
+		}{
+			{e.Usage.Primary, e.RateWindowLabels.Primary},
+			{e.Usage.Secondary, e.RateWindowLabels.Secondary},
+			{e.Usage.Tertiary, e.RateWindowLabels.Tertiary},
+		}
+		for _, item := range labeled {
+			if item.w != nil {
+				snap.Windows = append(snap.Windows, item.w.toWindow(cleanAntigravityLabel(item.label)))
+			}
 		}
 		return snap
 	}

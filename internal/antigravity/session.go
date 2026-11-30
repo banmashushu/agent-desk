@@ -341,6 +341,8 @@ func (s *acpSession) onUpdate(raw json.RawMessage) {
 		s.onToolCall(raw, true)
 	case "usage_update":
 		s.onUsageUpdate(raw)
+	case "plan":
+		s.onPlanUpdate(raw)
 	case "current_mode_update":
 		var m struct {
 			CurrentModeID string `json:"currentModeId"`
@@ -463,6 +465,67 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	}
 	if doneEv != nil {
 		s.emit(doneEv)
+	}
+	if isStepsTool(p.Name, p.Title) && len(p.RawInput) > 0 {
+		s.emitStepsFromToolInput(p.RawInput)
+	}
+}
+
+func (s *acpSession) onPlanUpdate(raw json.RawMessage) {
+	var p struct {
+		Entries []struct {
+			Content string `json:"content"`
+			Title   string `json:"title"`
+			Status  string `json:"status"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	steps := make([]agent.Step, 0, len(p.Entries))
+	for _, e := range p.Entries {
+		title := strings.TrimSpace(e.Content)
+		if title == "" {
+			title = strings.TrimSpace(e.Title)
+		}
+		if title == "" {
+			continue
+		}
+		steps = append(steps, agent.Step{
+			Title:  title,
+			Status: agent.NormalizeStepStatus(e.Status),
+		})
+	}
+	s.emit(agent.PlanUpdated{Steps: steps})
+}
+
+func isStepsTool(name, title string) bool {
+	return name == "update_steps" || strings.Contains(strings.ToLower(title), "update_steps")
+}
+
+func (s *acpSession) emitStepsFromToolInput(raw json.RawMessage) {
+	var p struct {
+		Steps []struct {
+			Title  string `json:"title"`
+			Status string `json:"status"`
+		} `json:"steps"`
+	}
+	if json.Unmarshal(raw, &p) != nil || len(p.Steps) == 0 {
+		return
+	}
+	steps := make([]agent.Step, 0, len(p.Steps))
+	for _, st := range p.Steps {
+		title := strings.TrimSpace(st.Title)
+		if title == "" {
+			continue
+		}
+		steps = append(steps, agent.Step{
+			Title:  title,
+			Status: agent.NormalizeStepStatus(st.Status),
+		})
+	}
+	if len(steps) > 0 {
+		s.emit(agent.PlanUpdated{Steps: steps})
 	}
 }
 

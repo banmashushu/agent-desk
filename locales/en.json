@@ -539,5 +539,11 @@
   "openInEditorFailed": "Could not open {editor}",
   "settingsEditor": "Preferred editor",
   "settingsEditorDesc": "Used when opening a session folder or changed file from agent-desk.",
-  "settingsEditorAuto": "Auto-detect"
+  "settingsEditorAuto": "Auto-detect",
+  "stepsProgress": "Task steps · {done}/{total}",
+  "stepsToggle": "Toggle task steps",
+  "diffSideBySide": "Side by side",
+  "diffUnified": "Unified",
+  "diffBefore": "Before",
+  "diffAfter": "After"
 }

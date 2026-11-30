@@ -5063,3 +5063,65 @@ func SettingsEditorAuto() string { return In(i18n.Locale()).SettingsEditorAuto()
 func (msgs Messages) SettingsEditorAuto() string {
 	return Catalog.Format(msgs.locale, "settingsEditorAuto", nil)
 }
+
+// StepsProgress says "Task steps · {done}/{total}"
+// in the language the app shows.
+func StepsProgress(done string, total string) string {
+	return In(i18n.Locale()).StepsProgress(done, total)
+}
+
+// StepsProgress says "Task steps · {done}/{total}"
+// in the language of msgs.
+func (msgs Messages) StepsProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "stepsProgress", map[string]any{"done": done, "total": total})
+}
+
+// StepsToggle says "Toggle task steps"
+// in the language the app shows.
+func StepsToggle() string { return In(i18n.Locale()).StepsToggle() }
+
+// StepsToggle says "Toggle task steps"
+// in the language of msgs.
+func (msgs Messages) StepsToggle() string {
+	return Catalog.Format(msgs.locale, "stepsToggle", nil)
+}
+
+// DiffSideBySide says "Side by side"
+// in the language the app shows.
+func DiffSideBySide() string { return In(i18n.Locale()).DiffSideBySide() }
+
+// DiffSideBySide says "Side by side"
+// in the language of msgs.
+func (msgs Messages) DiffSideBySide() string {
+	return Catalog.Format(msgs.locale, "diffSideBySide", nil)
+}
+
+// DiffUnified says "Unified"
+// in the language the app shows.
+func DiffUnified() string { return In(i18n.Locale()).DiffUnified() }
+
+// DiffUnified says "Unified"
+// in the language of msgs.
+func (msgs Messages) DiffUnified() string {
+	return Catalog.Format(msgs.locale, "diffUnified", nil)
+}
+
+// DiffBefore says "Before"
+// in the language the app shows.
+func DiffBefore() string { return In(i18n.Locale()).DiffBefore() }
+
+// DiffBefore says "Before"
+// in the language of msgs.
+func (msgs Messages) DiffBefore() string {
+	return Catalog.Format(msgs.locale, "diffBefore", nil)
+}
+
+// DiffAfter says "After"
+// in the language the app shows.
+func DiffAfter() string { return In(i18n.Locale()).DiffAfter() }
+
+// DiffAfter says "After"
+// in the language of msgs.
+func (msgs Messages) DiffAfter() string {
+	return Catalog.Format(msgs.locale, "diffAfter", nil)
+}

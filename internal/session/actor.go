@@ -99,6 +99,8 @@ type actor struct {
 	pendingQueue []queuedEntry
 	// mcpServers holds the latest MCP server statuses reported by the agent.
 	mcpServers []agent.MCPStatus
+	// steps holds the agent's latest live plan / task checklist.
+	steps []agent.Step
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -540,6 +542,9 @@ func (a *actor) snapshot() agent.Snapshot {
 	}
 	if len(a.mcpServers) > 0 {
 		s.MCPServers = append([]agent.MCPStatus(nil), a.mcpServers...)
+	}
+	if len(a.steps) > 0 {
+		s.Steps = append([]agent.Step(nil), a.steps...)
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

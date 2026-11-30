@@ -40,6 +40,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.transcriptView(c, tk, s)
 		m.approvalCards(c, tk, s)
 		m.childTasks(c, tk, s)
+		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)
 		m.slashHints(c, tk, s)
 		// Keyed, so the composer keeps the focus while the cards and

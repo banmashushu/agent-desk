@@ -39,4 +39,46 @@ func TestCodexBarAntigravityQuotaAndService(t *testing.T) {
 	if ag.Windows[0].Label != "Gemini" || ag.Windows[0].Kind != FiveHour || ag.Windows[2].Label != "Claude/GPT" || ag.Windows[3].Kind != Weekly {
 		t.Fatalf("windows = %+v", ag.Windows)
 	}
+	// Verify --source cli is passed for antigravity so CodexBar returns summary buckets.
+	hasCLISource := false
+	for i := 0; i+1 < len(gotArgs); i++ {
+		if gotArgs[i] == "--source" && gotArgs[i+1] == "cli" {
+			hasCLISource = true
+		}
+	}
+	if !hasCLISource {
+		t.Fatalf("expected --source cli in args, got %v", gotArgs)
+	}
+}
+
+func TestCodexBarAntigravitySkipsPerModelFloodFallback(t *testing.T) {
+	// Simulate the IDE-source payload that emits dozens of windowMinutes==0 model entries.
+	raw := `[{"provider":"antigravity","rateWindowLabels":{"primary":"Gemini Models","secondary":"Claude and GPT"},"usage":{
+		"loginMethod":"Google AI Ultra",
+		"primary":{"usedPercent":5,"windowMinutes":300,"resetsAt":"2026-11-30T12:34:52Z"},
+		"secondary":{"usedPercent":0,"windowMinutes":300},
+		"extraRateWindows":[
+			{"title":"Gemini 4 Argon (High)","window":{"usedPercent":5,"windowMinutes":0}},
+			{"title":"Gemini 4 Carbon (High)","window":{"usedPercent":5,"windowMinutes":0}},
+			{"title":"Gemini 4 Hydrogen (High)","window":{"usedPercent":5,"windowMinutes":0}},
+			{"title":"Orchestrator (Argon)","window":{"usedPercent":5,"windowMinutes":0}}
+		]
+	}}]`
+	cb := CodexBar{
+		Path:     "/fake/CodexBarCLI",
+		Provider: "antigravity",
+		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return []byte(raw), nil
+		},
+	}
+	snap, err := cb.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Windows) != 2 {
+		t.Fatalf("expected 2 summary windows, got %+v", snap.Windows)
+	}
+	if snap.Windows[0].Label != "Gemini Models" || snap.Windows[1].Label != "Claude and GPT" {
+		t.Fatalf("labels = %+v", snap.Windows)
+	}
 }

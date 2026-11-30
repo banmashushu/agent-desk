@@ -30,17 +30,23 @@ func humanDuration(d time.Duration) string {
 
 // windowName names a usage window, with its label when it has one.
 func windowName(w quota.Window) string {
-	name := locales.QuotaOther()
 	switch w.Kind {
 	case quota.FiveHour:
-		name = locales.QuotaFiveHour()
+		if w.Label != "" {
+			return locales.QuotaFiveHour() + " · " + w.Label
+		}
+		return locales.QuotaFiveHour()
 	case quota.Weekly:
-		name = locales.QuotaWeekly()
+		if w.Label != "" {
+			return locales.QuotaWeekly() + " · " + w.Label
+		}
+		return locales.QuotaWeekly()
+	default:
+		if w.Label != "" {
+			return w.Label
+		}
+		return locales.QuotaOther()
 	}
-	if w.Label != "" {
-		name += " · " + w.Label
-	}
-	return name
 }
 
 // usageSummary says a window's use and when it resets, in one line.

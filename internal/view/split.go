@@ -115,6 +115,7 @@ func (m *Model) splitCard(c *ui.Context, tk *theme.Tokens) {
 		m.splitHeader(c, tk, s)
 		m.transcriptView(c.Key(splitPaneKey("tx")), tk, s)
 		m.approvalCards(c, tk, s)
+		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)
 		ui.Box(c.Key(composerKey("split:"+s.ID))).Padding(0, 16, 16, 16).Children(func() {
 			m.composerInto(c, tk, s, &m.splitComposerInput, false)

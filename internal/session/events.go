@@ -88,6 +88,8 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		}
 	case agent.MCPStatusUpdated:
 		a.updateMCP(e)
+	case agent.PlanUpdated:
+		a.steps = slices.Clone(e.Steps)
 	}
 }
 

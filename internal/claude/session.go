@@ -62,7 +62,14 @@ type session struct {
 	blocks       map[string]int    // content blocks seen, by message
 	tools        map[string]string // titles of running tools, by tool_use ID
 	thinking     map[string]bool   // thinking blocks that emitted ItemStarted
+	tasks        []claudeTask      // TaskCreate/TaskUpdate steps
 	pending      map[string]waiting
+}
+
+type claudeTask struct {
+	id     string
+	title  string
+	status agent.StepStatus
 }
 
 type waiting struct {

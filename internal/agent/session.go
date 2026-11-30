@@ -134,6 +134,41 @@ type QueuedMessage struct {
 	Files []string
 }
 
+// StepStatus is the progress state of one item in an agent's live plan/checklist.
+type StepStatus string
+
+const (
+	StepPending    StepStatus = "pending"
+	StepInProgress StepStatus = "in_progress"
+	StepDone       StepStatus = "done"
+	StepSkipped    StepStatus = "skipped"
+	StepFailed     StepStatus = "failed"
+)
+
+// NormalizeStepStatus maps provider-specific plan/todo statuses (Codex
+// "inProgress"/"completed", Claude "in_progress"/"completed", Antigravity
+// "in_progress"/"done"/"skipped"/"failed") into a canonical StepStatus.
+func NormalizeStepStatus(raw string) StepStatus {
+	switch raw {
+	case "in_progress", "inProgress", "running", "active":
+		return StepInProgress
+	case "done", "completed", "complete":
+		return StepDone
+	case "skipped", "cancelled", "canceled":
+		return StepSkipped
+	case "failed", "error":
+		return StepFailed
+	default:
+		return StepPending
+	}
+}
+
+// Step is one entry in an agent's live task checklist.
+type Step struct {
+	Title  string
+	Status StepStatus
+}
+
 // Snapshot is a session as of one moment.
 //
 // Item IDs are unique within a session, including the live item's: the
@@ -157,6 +192,8 @@ type Snapshot struct {
 	Queued []QueuedMessage
 	// MCPServers are the MCP servers reported by the running agent session.
 	MCPServers []MCPStatus
+	// Steps is the agent's latest live plan / task checklist, if any.
+	Steps []Step
 	// Cwd is the session's working directory.
 	Cwd string
 	// ParentID is the session that created this one to work on a task, or

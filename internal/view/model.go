@@ -114,9 +114,11 @@ type Model struct {
 	fileIndex  map[string]*fileCache
 
 	// Completion popup state for /, $, @ in the composer.
-	completeIdx       int
-	completeToken     string
-	completeDismissed bool
+	completeIdx int
+	// completeShown is the highlighted item last scrolled into sight.
+	completeShown      int
+	completeToken      string
+	completeDismissed  bool
 	composerInput      ui.Handle
 	splitComposerInput ui.Handle
 	focusComposer      bool
@@ -141,9 +143,11 @@ type Model struct {
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
 	// drive the full-size diff review modal and inline review comments.
-	openFiles        map[string]bool
-	patches          map[string]parsed
-	diffOpen         bool
+	openFiles map[string]bool
+	patches   map[string]parsed
+	diffOpen  bool
+	// diffUnified shows the diff in one column, not side by side.
+	diffUnified      bool
 	diffFile         string
 	diffComments     map[string][]diffComment
 	diffCommentKey   string
@@ -164,10 +168,12 @@ type Model struct {
 	questions map[string]*questionDraft
 	// foldedChildren are the sessions whose strip of children is closed.
 	foldedChildren map[string]bool
+	// foldedSteps are the sessions whose live task checklist card is collapsed.
+	foldedSteps map[string]bool
 	// delegateOpen shows the hand-off menu; delegating are the sessions
 	// whose task is being handed on.
-	delegateOpen map[string]bool
-	delegating   map[string]bool
+	delegateOpen    map[string]bool
+	delegating      map[string]bool
 	workflowOpen    map[string]bool
 	snippetOpen     map[string]bool
 	sessionMenuOpen map[string]bool

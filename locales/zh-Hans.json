@@ -498,5 +498,11 @@
   "openInEditorFailed": "无法打开 {editor}",
   "settingsEditor": "默认 IDE / 编辑器",
   "settingsEditorDesc": "从会话菜单、改动列表或 Diff 弹窗中一键打开项目与文件。",
-  "settingsEditorAuto": "自动检测"
+  "settingsEditorAuto": "自动检测",
+  "stepsProgress": "任务进度 · {done}/{total}",
+  "stepsToggle": "展开或收起任务步骤",
+  "diffSideBySide": "并排对比",
+  "diffUnified": "统一视图",
+  "diffBefore": "修改前",
+  "diffAfter": "修改后"
 }
