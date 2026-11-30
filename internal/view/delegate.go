@@ -33,7 +33,11 @@ func (m *Model) delegateMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 		items = append(items, overlay.MenuItem{Key: string(p), Label: locales.DelegateTo(providerName(p))})
 	}
 	if len(providers) > 1 {
-		items = append(items, overlay.MenuItem{Key: bothAgents, Label: locales.DelegateBoth()})
+		label := locales.DelegateBoth()
+		if len(providers) > 2 {
+			label = locales.DelegateAll()
+		}
+		items = append(items, overlay.MenuItem{Key: bothAgents, Label: label})
 	}
 	busy := m.delegating[s.ID]
 	open := m.delegateOpen[s.ID]

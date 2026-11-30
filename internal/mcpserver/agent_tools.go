@@ -29,7 +29,7 @@ type sendPromptOutput struct {
 type agentInfo struct {
 	AgentID   string `json:"agent_id"`
 	Title     string `json:"title"`
-	Agent     string `json:"agent" jsonschema:"codex or claude"`
+	Agent     string `json:"agent" jsonschema:"codex, claude, or antigravity"`
 	Status    string `json:"status" jsonschema:"idle, working, waiting for the user's approval, done, failed or stopped"`
 	StartedBy string `json:"started_by" jsonschema:"the session that started it"`
 	Worktree  string `json:"worktree,omitempty" jsonschema:"its own git worktree, if it has one"`

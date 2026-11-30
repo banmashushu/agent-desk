@@ -3667,3 +3667,89 @@ func EnvDeleteFailed() string { return In(i18n.Locale()).EnvDeleteFailed() }
 func (msgs Messages) EnvDeleteFailed() string {
 	return Catalog.Format(msgs.locale, "envDeleteFailed", nil)
 }
+
+// DelegateAll says "Hand to all agents, to compare"
+// in the language the app shows.
+func DelegateAll() string { return In(i18n.Locale()).DelegateAll() }
+
+// DelegateAll says "Hand to all agents, to compare"
+// in the language of msgs.
+func (msgs Messages) DelegateAll() string {
+	return Catalog.Format(msgs.locale, "delegateAll", nil)
+}
+
+// SlashAll says "Hand a task to all available agents"
+// in the language the app shows.
+func SlashAll() string { return In(i18n.Locale()).SlashAll() }
+
+// SlashAll says "Hand a task to all available agents"
+// in the language of msgs.
+func (msgs Messages) SlashAll() string {
+	return Catalog.Format(msgs.locale, "slashAll", nil)
+}
+
+// WorkflowPlanBuildAgy says "Plan, then Antigravity builds"
+// in the language the app shows.
+func WorkflowPlanBuildAgy() string { return In(i18n.Locale()).WorkflowPlanBuildAgy() }
+
+// WorkflowPlanBuildAgy says "Plan, then Antigravity builds"
+// in the language of msgs.
+func (msgs Messages) WorkflowPlanBuildAgy() string {
+	return Catalog.Format(msgs.locale, "workflowPlanBuildAgy", nil)
+}
+
+// WorkflowPlanBuildAgyText says "Work through this task as follows:\n1. Read the relevant code and write an implementation plan. Change no code in this…"
+// in the language the app shows.
+func WorkflowPlanBuildAgyText(task string) string {
+	return In(i18n.Locale()).WorkflowPlanBuildAgyText(task)
+}
+
+// WorkflowPlanBuildAgyText says "Work through this task as follows:\n1. Read the relevant code and write an implementation plan. Change no code in this…"
+// in the language of msgs.
+func (msgs Messages) WorkflowPlanBuildAgyText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowPlanBuildAgyText", map[string]any{"task": task})
+}
+
+// WorkflowBuildReviewAgy says "Antigravity builds, Claude reviews"
+// in the language the app shows.
+func WorkflowBuildReviewAgy() string { return In(i18n.Locale()).WorkflowBuildReviewAgy() }
+
+// WorkflowBuildReviewAgy says "Antigravity builds, Claude reviews"
+// in the language of msgs.
+func (msgs Messages) WorkflowBuildReviewAgy() string {
+	return Catalog.Format(msgs.locale, "workflowBuildReviewAgy", nil)
+}
+
+// WorkflowBuildReviewAgyText says "Work through this task as follows:\n1. Hand the task to antigravity with agent_desk's create_agent tool.\n2. When its r…"
+// in the language the app shows.
+func WorkflowBuildReviewAgyText(task string) string {
+	return In(i18n.Locale()).WorkflowBuildReviewAgyText(task)
+}
+
+// WorkflowBuildReviewAgyText says "Work through this task as follows:\n1. Hand the task to antigravity with agent_desk's create_agent tool.\n2. When its r…"
+// in the language of msgs.
+func (msgs Messages) WorkflowBuildReviewAgyText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowBuildReviewAgyText", map[string]any{"task": task})
+}
+
+// WorkflowCompareAll says "Compare all three (Codex / Claude / Antigravity)"
+// in the language the app shows.
+func WorkflowCompareAll() string { return In(i18n.Locale()).WorkflowCompareAll() }
+
+// WorkflowCompareAll says "Compare all three (Codex / Claude / Antigravity)"
+// in the language of msgs.
+func (msgs Messages) WorkflowCompareAll() string {
+	return Catalog.Format(msgs.locale, "workflowCompareAll", nil)
+}
+
+// WorkflowCompareAllText says "With agent_desk's create_agent tool, hand the same task to codex, claude, and antigravity, each to do on its own. Onc…"
+// in the language the app shows.
+func WorkflowCompareAllText(task string) string {
+	return In(i18n.Locale()).WorkflowCompareAllText(task)
+}
+
+// WorkflowCompareAllText says "With agent_desk's create_agent tool, hand the same task to codex, claude, and antigravity, each to do on its own. Onc…"
+// in the language of msgs.
+func (msgs Messages) WorkflowCompareAllText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowCompareAllText", map[string]any{"task": task})
+}

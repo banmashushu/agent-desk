@@ -401,5 +401,13 @@
   "envSaved": "Saved environment “{name}”",
   "envSaveFailed": "Couldn't save this environment",
   "envDeleted": "Removed environment “{name}”",
-  "envDeleteFailed": "Couldn't remove this environment"
+  "envDeleteFailed": "Couldn't remove this environment",
+  "delegateAll": "Hand to all agents, to compare",
+  "slashAll": "Hand a task to all available agents",
+  "workflowPlanBuildAgy": "Plan, then Antigravity builds",
+  "workflowPlanBuildAgyText": "Work through this task as follows:\n1. Read the relevant code and write an implementation plan. Change no code in this step.\n2. Hand the plan to antigravity with agent_desk's create_agent tool: agent antigravity, and a prompt with the plan and how to tell it is done.\n3. When its result arrives, check its changes (the result names its worktree and branch); where something is wrong, have it fix that with send_agent_prompt.\n4. Finish with a summary of what was done and what was not.\n\nTask: {task}",
+  "workflowBuildReviewAgy": "Antigravity builds, Claude reviews",
+  "workflowBuildReviewAgyText": "Work through this task as follows:\n1. Hand the task to antigravity with agent_desk's create_agent tool.\n2. When its result arrives, have claude review antigravity's changes with create_agent: give it the worktree and branch, and ask for correctness problems and gaps.\n3. Send what the review says must change back to antigravity with send_agent_prompt, until nothing serious is left.\n4. Finish with a summary of the changes and the review.\n\nTask: {task}",
+  "workflowCompareAll": "Compare all three (Codex / Claude / Antigravity)",
+  "workflowCompareAllText": "With agent_desk's create_agent tool, hand the same task to codex, claude, and antigravity, each to do on its own. Once all three results are in, compare their approaches, how much each changed, and the risks; recommend one and say why. Do not build it a fourth time yourself.\n\nTask: {task}"
 }

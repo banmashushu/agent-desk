@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,18 +23,26 @@ type workflow struct {
 }
 
 // builtInWorkflows have the session's agent hand work on in set ways.
-func builtInWorkflows() []workflow {
-	return []workflow{
+func builtInWorkflows(providers []agent.Provider) []workflow {
+	out := []workflow{
 		{"plan-build", locales.WorkflowPlanBuild(), locales.WorkflowPlanBuildText},
 		{"build-review", locales.WorkflowBuildReview(), locales.WorkflowBuildReviewText},
 		{"compare", locales.WorkflowCompare(), locales.WorkflowCompareText},
 		{"split", locales.WorkflowSplit(), locales.WorkflowSplitText},
 	}
+	if slices.Contains(providers, agent.Antigravity) {
+		out = append(out,
+			workflow{"plan-build-agy", locales.WorkflowPlanBuildAgy(), locales.WorkflowPlanBuildAgyText},
+			workflow{"build-review-agy", locales.WorkflowBuildReviewAgy(), locales.WorkflowBuildReviewAgyText},
+			workflow{"compare-all", locales.WorkflowCompareAll(), locales.WorkflowCompareAllText},
+		)
+	}
+	return out
 }
 
 // workflows are the built-in templates, then the user's.
 func (m *Model) workflows() []workflow {
-	out := builtInWorkflows()
+	out := builtInWorkflows(m.core.Providers())
 	for i, t := range m.templates() {
 		text := t.Text
 		out = append(out, workflow{"mine-" + strconv.Itoa(i), t.Name, func(task string) string { return config.Fill(text, task) }})

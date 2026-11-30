@@ -360,5 +360,13 @@
   "envSaved": "已保存项目环境“{name}”",
   "envSaveFailed": "没能保存项目环境",
   "envDeleted": "已移除项目环境“{name}”",
-  "envDeleteFailed": "没能移除项目环境"
+  "envDeleteFailed": "没能移除项目环境",
+  "delegateAll": "全部派发（对比）",
+  "slashAll": "把任务同时派给所有可用 Agent",
+  "workflowPlanBuildAgy": "先规划，再让 Antigravity 实现",
+  "workflowPlanBuildAgyText": "请按这个流程完成任务：\n1. 先读相关代码，给出实现计划，这一步不要改代码。\n2. 用 agent_desk 的 create_agent 工具把计划交给 antigravity 实现：agent 填 antigravity，prompt 里写清计划和验收标准。\n3. 收到它的结果后，检查它的改动（结果里有工作树和分支），有问题就用 send_agent_prompt 让它修改。\n4. 最后汇总做了什么、还有什么没做。\n\n任务：{task}",
+  "workflowBuildReviewAgy": "Antigravity 实现，Claude 审查",
+  "workflowBuildReviewAgyText": "请按这个流程完成任务：\n1. 用 agent_desk 的 create_agent 工具把任务交给 antigravity 实现。\n2. 收到结果后，再用 create_agent 让 claude 审查 antigravity 的改动：告诉它工作树路径和分支，请它找出正确性问题和遗漏。\n3. 审查意见里需要改的，用 send_agent_prompt 发回给 antigravity 修改，直到没有严重问题。\n4. 最后汇总改动和审查结论。\n\n任务：{task}",
+  "workflowCompareAll": "三方方案对比（Codex / Claude / Antigravity）",
+  "workflowCompareAllText": "请用 agent_desk 的 create_agent 工具把同一个任务分别交给 codex、claude 和 antigravity，各自独立完成。三个结果都回来后，对比三者的做法、改动范围和风险，推荐一个并说明理由；不要自己再实现一遍。\n\n任务：{task}"
 }

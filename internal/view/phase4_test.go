@@ -89,4 +89,10 @@ func TestProjectEnvironmentsSidebarPrefillAndAntigravity(t *testing.T) {
 	if m.envDlg.open || len(envs.List()) != 0 {
 		t.Fatalf("expected environment removed; open=%v list=%+v", m.envDlg.open, envs.List())
 	}
+
+	// With Antigravity available, built-in workflows include Antigravity templates.
+	ws := m.workflows()
+	if len(ws) != 7 || ws[4].key != "plan-build-agy" || ws[5].key != "build-review-agy" || ws[6].key != "compare-all" {
+		t.Fatalf("workflows with Antigravity = %+v", ws)
+	}
 }

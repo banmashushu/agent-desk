@@ -43,6 +43,7 @@ func (m *Model) slashCommands(s agent.Snapshot) []slashCommand {
 		{"claude", task, locales.SlashClaude(), true, hand(agent.Claude)},
 		{"agy", task, locales.SlashAntigravity(), true, hand(agent.Antigravity)},
 		{"both", task, locales.SlashBoth(), true, hand(agent.Codex, agent.Claude)},
+		{"all", task, locales.SlashAll(), true, hand(m.core.Providers()...)},
 	}
 	for _, p := range agent.Permissions(s.Provider) {
 		out = append(out, slashCommand{name: string(p), desc: locales.SlashPermission() + " · " + permissionName(p), run: m.slashPermission(p)})

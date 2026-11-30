@@ -28,7 +28,7 @@ func (m *Model) workflowSettings(c *ui.Context, tk *theme.Tokens) {
 	settingsSection(c, tk, locales.WorkflowsTitle(), func() {
 		ui.Text(c, locales.WorkflowsDesc("{task}")).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		ui.Row(c).Gap(6).Wrap().Children(func() {
-			for _, w := range builtInWorkflows() {
+			for _, w := range builtInWorkflows(m.core.Providers()) {
 				display.Tag(c, w.name, display.TagProps{})
 			}
 		})
