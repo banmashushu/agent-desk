@@ -33,6 +33,9 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 		Worktrees: []gitx.RepoWorktree{
 			{Path: "/src/app", Branch: "main", Current: true},
 		},
+		Stashes: []gitx.StashEntry{
+			{Ref: "stash@{0}", Message: "WIP on main: quick save", RelDate: "5m ago"},
+		},
 		Graph: []gitx.GraphRow{
 			{Graph: "* ", Hash: "abc1234", Refs: []string{"HEAD -> main"}, Subject: "latest", Author: "Dev", RelDate: "2m ago"},
 			{Graph: "* ", Hash: "def5678", Refs: []string{"feat/ui"}, Subject: "wip ui", Author: "Dev", RelDate: "1h ago"},
@@ -66,6 +69,22 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 	tt.Frame()
 	if !m.gitTree.open || !tt.HasText("feat/ui") || !tt.HasText(locales.DiffBefore()) || !tt.HasText(locales.DiffAfter()) || !tt.HasText("hello.go") {
 		t.Fatalf("git tree modal side-by-side diff missing: open=%v texts=%q", m.gitTree.open, tt.Texts())
+	}
+
+	// Fetch, Pull, Push toolbar and Stashes panel actions work.
+	if !tt.HasText("WIP on main: quick save") {
+		t.Fatalf("stash row missing: %q", tt.Texts())
+	}
+	if err := tt.Click(locales.GitTreeFetch()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.GitTreeStashPop() + " stash@{0}"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) < 2 || core.gitOps[0] != "fetch:s-claude" || core.gitOps[1] != "stash-pop:s-claude:stash@{0}" {
+		t.Fatalf("gitOps = %v", core.gitOps)
 	}
 
 	// Click second commit in graph -> loads its side-by-side patch.

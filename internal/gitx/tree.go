@@ -65,6 +65,7 @@ type GitTree struct {
 	Behind    int
 	Branches  []BranchInfo
 	Worktrees []RepoWorktree
+	Stashes   []StashEntry
 	Graph     []GraphRow
 }
 
@@ -138,6 +139,7 @@ func (g Git) LoadTree(ctx context.Context, dir string, maxCommits int) (GitTree,
 			break
 		}
 	}
+	out.Stashes = g.listStashes(ctx, root)
 	out.Graph = g.commitGraph(ctx, root, maxCommits)
 	return out, nil
 }
@@ -448,18 +450,9 @@ func (g Git) MergeBranch(ctx context.Context, dir, branch string) error {
 	return err
 }
 
-// AbortMerge aborts an in-progress git merge (`git merge --abort`).
+// AbortMerge aborts an in-progress git merge, rebase, cherry-pick, or revert.
 func (g Git) AbortMerge(ctx context.Context, dir string) error {
-	root, err := g.Root(ctx, dir)
-	if err != nil {
-		return err
-	}
-	s, err := g.sealed(ctx, root)
-	if err != nil {
-		return err
-	}
-	_, err = s.run(ctx, root, "merge", "--abort")
-	return err
+	return g.AbortGitOp(ctx, dir)
 }
 
 // LoadTree delegates to w.Git.LoadTree.

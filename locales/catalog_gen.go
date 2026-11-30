@@ -5513,3 +5513,355 @@ func GitTreeMergeAborted() string { return In(i18n.Locale()).GitTreeMergeAborted
 func (msgs Messages) GitTreeMergeAborted() string {
 	return Catalog.Format(msgs.locale, "gitTreeMergeAborted", nil)
 }
+
+// GitTreeFetch says "Fetch"
+// in the language the app shows.
+func GitTreeFetch() string { return In(i18n.Locale()).GitTreeFetch() }
+
+// GitTreeFetch says "Fetch"
+// in the language of msgs.
+func (msgs Messages) GitTreeFetch() string {
+	return Catalog.Format(msgs.locale, "gitTreeFetch", nil)
+}
+
+// GitTreeFetched says "Fetched remote updates"
+// in the language the app shows.
+func GitTreeFetched() string { return In(i18n.Locale()).GitTreeFetched() }
+
+// GitTreeFetched says "Fetched remote updates"
+// in the language of msgs.
+func (msgs Messages) GitTreeFetched() string {
+	return Catalog.Format(msgs.locale, "gitTreeFetched", nil)
+}
+
+// GitTreePull says "Pull"
+// in the language the app shows.
+func GitTreePull() string { return In(i18n.Locale()).GitTreePull() }
+
+// GitTreePull says "Pull"
+// in the language of msgs.
+func (msgs Messages) GitTreePull() string {
+	return Catalog.Format(msgs.locale, "gitTreePull", nil)
+}
+
+// GitTreePulled says "Pulled latest changes"
+// in the language the app shows.
+func GitTreePulled() string { return In(i18n.Locale()).GitTreePulled() }
+
+// GitTreePulled says "Pulled latest changes"
+// in the language of msgs.
+func (msgs Messages) GitTreePulled() string {
+	return Catalog.Format(msgs.locale, "gitTreePulled", nil)
+}
+
+// GitTreePush says "Push"
+// in the language the app shows.
+func GitTreePush() string { return In(i18n.Locale()).GitTreePush() }
+
+// GitTreePush says "Push"
+// in the language of msgs.
+func (msgs Messages) GitTreePush() string {
+	return Catalog.Format(msgs.locale, "gitTreePush", nil)
+}
+
+// GitTreePushed says "Pushed branch to remote"
+// in the language the app shows.
+func GitTreePushed() string { return In(i18n.Locale()).GitTreePushed() }
+
+// GitTreePushed says "Pushed branch to remote"
+// in the language of msgs.
+func (msgs Messages) GitTreePushed() string {
+	return Catalog.Format(msgs.locale, "gitTreePushed", nil)
+}
+
+// GitTreeNewBranchFrom says "New branch from here…"
+// in the language the app shows.
+func GitTreeNewBranchFrom() string { return In(i18n.Locale()).GitTreeNewBranchFrom() }
+
+// GitTreeNewBranchFrom says "New branch from here…"
+// in the language of msgs.
+func (msgs Messages) GitTreeNewBranchFrom() string {
+	return Catalog.Format(msgs.locale, "gitTreeNewBranchFrom", nil)
+}
+
+// GitTreeNewBranchFromHint says "New branch from {target}…"
+// in the language the app shows.
+func GitTreeNewBranchFromHint(target string) string {
+	return In(i18n.Locale()).GitTreeNewBranchFromHint(target)
+}
+
+// GitTreeNewBranchFromHint says "New branch from {target}…"
+// in the language of msgs.
+func (msgs Messages) GitTreeNewBranchFromHint(target string) string {
+	return Catalog.Format(msgs.locale, "gitTreeNewBranchFromHint", map[string]any{"target": target})
+}
+
+// GitTreeRebase says "Rebase {current} onto {branch}"
+// in the language the app shows.
+func GitTreeRebase(current string, branch string) string {
+	return In(i18n.Locale()).GitTreeRebase(current, branch)
+}
+
+// GitTreeRebase says "Rebase {current} onto {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeRebase(current string, branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeRebase", map[string]any{"current": current, "branch": branch})
+}
+
+// GitTreeRebased says "Rebased {current} onto {branch}"
+// in the language the app shows.
+func GitTreeRebased(current string, branch string) string {
+	return In(i18n.Locale()).GitTreeRebased(current, branch)
+}
+
+// GitTreeRebased says "Rebased {current} onto {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeRebased(current string, branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeRebased", map[string]any{"current": current, "branch": branch})
+}
+
+// GitTreeForceDelete says "Force delete (-D)"
+// in the language the app shows.
+func GitTreeForceDelete() string { return In(i18n.Locale()).GitTreeForceDelete() }
+
+// GitTreeForceDelete says "Force delete (-D)"
+// in the language of msgs.
+func (msgs Messages) GitTreeForceDelete() string {
+	return Catalog.Format(msgs.locale, "gitTreeForceDelete", nil)
+}
+
+// GitTreeCherryPick says "Cherry-pick commit"
+// in the language the app shows.
+func GitTreeCherryPick() string { return In(i18n.Locale()).GitTreeCherryPick() }
+
+// GitTreeCherryPick says "Cherry-pick commit"
+// in the language of msgs.
+func (msgs Messages) GitTreeCherryPick() string {
+	return Catalog.Format(msgs.locale, "gitTreeCherryPick", nil)
+}
+
+// GitTreeCherryPicked says "Cherry-picked {hash}"
+// in the language the app shows.
+func GitTreeCherryPicked(hash string) string { return In(i18n.Locale()).GitTreeCherryPicked(hash) }
+
+// GitTreeCherryPicked says "Cherry-picked {hash}"
+// in the language of msgs.
+func (msgs Messages) GitTreeCherryPicked(hash string) string {
+	return Catalog.Format(msgs.locale, "gitTreeCherryPicked", map[string]any{"hash": hash})
+}
+
+// GitTreeRevertCommit says "Revert commit"
+// in the language the app shows.
+func GitTreeRevertCommit() string { return In(i18n.Locale()).GitTreeRevertCommit() }
+
+// GitTreeRevertCommit says "Revert commit"
+// in the language of msgs.
+func (msgs Messages) GitTreeRevertCommit() string {
+	return Catalog.Format(msgs.locale, "gitTreeRevertCommit", nil)
+}
+
+// GitTreeRevertedCommit says "Reverted {hash}"
+// in the language the app shows.
+func GitTreeRevertedCommit(hash string) string { return In(i18n.Locale()).GitTreeRevertedCommit(hash) }
+
+// GitTreeRevertedCommit says "Reverted {hash}"
+// in the language of msgs.
+func (msgs Messages) GitTreeRevertedCommit(hash string) string {
+	return Catalog.Format(msgs.locale, "gitTreeRevertedCommit", map[string]any{"hash": hash})
+}
+
+// GitTreeResetSoft says "Reset Soft (keep staged)"
+// in the language the app shows.
+func GitTreeResetSoft() string { return In(i18n.Locale()).GitTreeResetSoft() }
+
+// GitTreeResetSoft says "Reset Soft (keep staged)"
+// in the language of msgs.
+func (msgs Messages) GitTreeResetSoft() string {
+	return Catalog.Format(msgs.locale, "gitTreeResetSoft", nil)
+}
+
+// GitTreeResetMixed says "Reset Mixed (keep unstaged)"
+// in the language the app shows.
+func GitTreeResetMixed() string { return In(i18n.Locale()).GitTreeResetMixed() }
+
+// GitTreeResetMixed says "Reset Mixed (keep unstaged)"
+// in the language of msgs.
+func (msgs Messages) GitTreeResetMixed() string {
+	return Catalog.Format(msgs.locale, "gitTreeResetMixed", nil)
+}
+
+// GitTreeResetHard says "Reset Hard (discard all)…"
+// in the language the app shows.
+func GitTreeResetHard() string { return In(i18n.Locale()).GitTreeResetHard() }
+
+// GitTreeResetHard says "Reset Hard (discard all)…"
+// in the language of msgs.
+func (msgs Messages) GitTreeResetHard() string {
+	return Catalog.Format(msgs.locale, "gitTreeResetHard", nil)
+}
+
+// GitTreeResetDone says "Reset to {hash} ({mode})"
+// in the language the app shows.
+func GitTreeResetDone(hash string, mode string) string {
+	return In(i18n.Locale()).GitTreeResetDone(hash, mode)
+}
+
+// GitTreeResetDone says "Reset to {hash} ({mode})"
+// in the language of msgs.
+func (msgs Messages) GitTreeResetDone(hash string, mode string) string {
+	return Catalog.Format(msgs.locale, "gitTreeResetDone", map[string]any{"hash": hash, "mode": mode})
+}
+
+// GitTreeCopySha says "Copy SHA"
+// in the language the app shows.
+func GitTreeCopySha() string { return In(i18n.Locale()).GitTreeCopySha() }
+
+// GitTreeCopySha says "Copy SHA"
+// in the language of msgs.
+func (msgs Messages) GitTreeCopySha() string {
+	return Catalog.Format(msgs.locale, "gitTreeCopySha", nil)
+}
+
+// GitTreeCopyMsg says "Copy commit message"
+// in the language the app shows.
+func GitTreeCopyMsg() string { return In(i18n.Locale()).GitTreeCopyMsg() }
+
+// GitTreeCopyMsg says "Copy commit message"
+// in the language of msgs.
+func (msgs Messages) GitTreeCopyMsg() string {
+	return Catalog.Format(msgs.locale, "gitTreeCopyMsg", nil)
+}
+
+// GitTreeCopyPath says "Copy path"
+// in the language the app shows.
+func GitTreeCopyPath() string { return In(i18n.Locale()).GitTreeCopyPath() }
+
+// GitTreeCopyPath says "Copy path"
+// in the language of msgs.
+func (msgs Messages) GitTreeCopyPath() string {
+	return Catalog.Format(msgs.locale, "gitTreeCopyPath", nil)
+}
+
+// GitTreeStashes says "Stashes"
+// in the language the app shows.
+func GitTreeStashes() string { return In(i18n.Locale()).GitTreeStashes() }
+
+// GitTreeStashes says "Stashes"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashes() string {
+	return Catalog.Format(msgs.locale, "gitTreeStashes", nil)
+}
+
+// GitTreeStashApply says "Apply stash"
+// in the language the app shows.
+func GitTreeStashApply() string { return In(i18n.Locale()).GitTreeStashApply() }
+
+// GitTreeStashApply says "Apply stash"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashApply() string {
+	return Catalog.Format(msgs.locale, "gitTreeStashApply", nil)
+}
+
+// GitTreeStashApplied says "Applied {ref}"
+// in the language the app shows.
+func GitTreeStashApplied(ref string) string { return In(i18n.Locale()).GitTreeStashApplied(ref) }
+
+// GitTreeStashApplied says "Applied {ref}"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashApplied(ref string) string {
+	return Catalog.Format(msgs.locale, "gitTreeStashApplied", map[string]any{"ref": ref})
+}
+
+// GitTreeStashPop says "Pop stash"
+// in the language the app shows.
+func GitTreeStashPop() string { return In(i18n.Locale()).GitTreeStashPop() }
+
+// GitTreeStashPop says "Pop stash"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashPop() string {
+	return Catalog.Format(msgs.locale, "gitTreeStashPop", nil)
+}
+
+// GitTreeStashPopped says "Popped {ref}"
+// in the language the app shows.
+func GitTreeStashPopped(ref string) string { return In(i18n.Locale()).GitTreeStashPopped(ref) }
+
+// GitTreeStashPopped says "Popped {ref}"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashPopped(ref string) string {
+	return Catalog.Format(msgs.locale, "gitTreeStashPopped", map[string]any{"ref": ref})
+}
+
+// GitTreeStashDrop says "Drop stash"
+// in the language the app shows.
+func GitTreeStashDrop() string { return In(i18n.Locale()).GitTreeStashDrop() }
+
+// GitTreeStashDrop says "Drop stash"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashDrop() string {
+	return Catalog.Format(msgs.locale, "gitTreeStashDrop", nil)
+}
+
+// GitTreeStashDropped says "Dropped {ref}"
+// in the language the app shows.
+func GitTreeStashDropped(ref string) string { return In(i18n.Locale()).GitTreeStashDropped(ref) }
+
+// GitTreeStashDropped says "Dropped {ref}"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashDropped(ref string) string {
+	return Catalog.Format(msgs.locale, "gitTreeStashDropped", map[string]any{"ref": ref})
+}
+
+// GitTreeConfirmDangerTitle says "Confirm destructive Git action?"
+// in the language the app shows.
+func GitTreeConfirmDangerTitle() string { return In(i18n.Locale()).GitTreeConfirmDangerTitle() }
+
+// GitTreeConfirmDangerTitle says "Confirm destructive Git action?"
+// in the language of msgs.
+func (msgs Messages) GitTreeConfirmDangerTitle() string {
+	return Catalog.Format(msgs.locale, "gitTreeConfirmDangerTitle", nil)
+}
+
+// GitTreeConfirmHardReset says "Hard reset to {hash}? All uncommitted changes will be permanently discarded."
+// in the language the app shows.
+func GitTreeConfirmHardReset(hash string) string {
+	return In(i18n.Locale()).GitTreeConfirmHardReset(hash)
+}
+
+// GitTreeConfirmHardReset says "Hard reset to {hash}? All uncommitted changes will be permanently discarded."
+// in the language of msgs.
+func (msgs Messages) GitTreeConfirmHardReset(hash string) string {
+	return Catalog.Format(msgs.locale, "gitTreeConfirmHardReset", map[string]any{"hash": hash})
+}
+
+// GitTreeConfirmForceDelete says "Force delete unmerged branch {branch}? Commits only on this branch may be lost."
+// in the language the app shows.
+func GitTreeConfirmForceDelete(branch string) string {
+	return In(i18n.Locale()).GitTreeConfirmForceDelete(branch)
+}
+
+// GitTreeConfirmForceDelete says "Force delete unmerged branch {branch}? Commits only on this branch may be lost."
+// in the language of msgs.
+func (msgs Messages) GitTreeConfirmForceDelete(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeConfirmForceDelete", map[string]any{"branch": branch})
+}
+
+// GitTreeConfirmRun says "Confirm"
+// in the language the app shows.
+func GitTreeConfirmRun() string { return In(i18n.Locale()).GitTreeConfirmRun() }
+
+// GitTreeConfirmRun says "Confirm"
+// in the language of msgs.
+func (msgs Messages) GitTreeConfirmRun() string {
+	return Catalog.Format(msgs.locale, "gitTreeConfirmRun", nil)
+}
+
+// GitTreeAbortOp says "Abort operation"
+// in the language the app shows.
+func GitTreeAbortOp() string { return In(i18n.Locale()).GitTreeAbortOp() }
+
+// GitTreeAbortOp says "Abort operation"
+// in the language of msgs.
+func (msgs Messages) GitTreeAbortOp() string {
+	return Catalog.Format(msgs.locale, "gitTreeAbortOp", nil)
+}

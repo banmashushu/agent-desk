@@ -15,6 +15,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -25,8 +26,8 @@ import (
 
 const (
 	gitTreeModalWidth      = 1240
-	gitTreeModalHeight     = 600
-	gitTreeLeftWidth       = 300
+	gitTreeModalHeight     = 610
+	gitTreeLeftWidth       = 305
 	maxCommitPatchLines    = 500
 	commitSplitGutterWidth = 36
 )
@@ -34,9 +35,15 @@ const (
 type (
 	gitBranchKey     string
 	gitWorktreeKey   string
+	gitStashKey      string
 	gitCommitKey     string
 	gitCommitFileKey string
 )
+
+type gitDangerConfirm struct {
+	kind   string // "hard-reset" or "force-delete"
+	target string // commit SHA or branch name
+}
 
 type gitTreeState struct {
 	open           bool
@@ -46,11 +53,13 @@ type gitTreeState struct {
 	notRepo        bool
 	problem        string
 	dirtyBranch    string // non-empty when SwitchBranch hit ErrDirtyCheckout
-	conflictKind   string // "pop" or "merge"
-	conflictBranch string
+	conflictKind   string // "pop", "merge", "rebase", "cherry-pick", "revert"
+	conflictTarget string
+	danger         gitDangerConfirm
 	tree           gitx.GitTree
 	query          string
 	newBranch      string
+	branchBase     string // optional start point (branch or commit SHA) for new branch
 	selectedCommit string
 	selectedFile   string
 	detailLoading  bool
@@ -71,8 +80,8 @@ func (m *Model) liveBranchInfo(s agent.Snapshot) (branch string, ahead, behind i
 	return liveBranchOf(s, m.core.Changes(s))
 }
 
-// OpenGitTree opens the lazygit-style Git Branches, Worktrees & Commit Graph
-// modal for the selected session.
+// OpenGitTree opens the lazygit-style Git Branches, Worktrees, Stashes &
+// Commit Graph modal for the selected session.
 func (m *Model) OpenGitTree() {
 	s, ok := m.Selected()
 	if !ok {
@@ -164,6 +173,7 @@ func (m *Model) switchBranch(sessionID, branch string) {
 	m.gitTree.problem = ""
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
+	m.gitTree.danger = gitDangerConfirm{}
 	finish := func(err error) {
 		m.gitTree.busy = false
 		if errors.Is(err, gitx.ErrDirtyCheckout) {
@@ -203,6 +213,7 @@ func (m *Model) smartSwitchBranch(sessionID, branch string, restoreStash bool) {
 	m.gitTree.problem = ""
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
+	m.gitTree.danger = gitDangerConfirm{}
 	finish := func(res gitx.SmartSwitchResult, err error) {
 		m.gitTree.busy = false
 		if err != nil {
@@ -218,7 +229,7 @@ func (m *Model) smartSwitchBranch(sessionID, branch string, restoreStash bool) {
 		}
 		if res.PopConflict {
 			m.gitTree.conflictKind = "pop"
-			m.gitTree.conflictBranch = branch
+			m.gitTree.conflictTarget = branch
 			m.reloadGitTree(sessionID)
 			return
 		}
@@ -241,7 +252,7 @@ func (m *Model) smartSwitchBranch(sessionID, branch string, restoreStash bool) {
 	})
 }
 
-func (m *Model) mergeBranch(sessionID, branch, curBranch string) {
+func (m *Model) runConflictCapableOp(sessionID, kind, target, successMsg string, op func() error) {
 	if m.gitTree.busy {
 		return
 	}
@@ -249,11 +260,12 @@ func (m *Model) mergeBranch(sessionID, branch, curBranch string) {
 	m.gitTree.problem = ""
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
+	m.gitTree.danger = gitDangerConfirm{}
 	finish := func(err error) {
 		m.gitTree.busy = false
 		if errors.Is(err, gitx.ErrMergeConflict) {
-			m.gitTree.conflictKind = "merge"
-			m.gitTree.conflictBranch = branch
+			m.gitTree.conflictKind = kind
+			m.gitTree.conflictTarget = target
 			if s, ok := m.session(sessionID); ok {
 				m.core.RefreshChanges(s)
 			}
@@ -261,42 +273,7 @@ func (m *Model) mergeBranch(sessionID, branch, curBranch string) {
 			return
 		}
 		if err != nil {
-			slog.Warn("merging branch failed", "branch", branch, "error", err)
-			m.gitTree.problem = err.Error()
-			m.toast(feedback.ToastProps{Title: locales.GitTreeActionFailed(), Description: err.Error(), Type: feedback.ToastError})
-			return
-		}
-		m.gitTree.selectedCommit = ""
-		m.gitTree.detail = nil
-		m.toast(feedback.ToastProps{Title: locales.GitTreeMerged(branch, curBranch), Type: feedback.ToastSuccess})
-		if s, ok := m.session(sessionID); ok {
-			m.core.RefreshChanges(s)
-		}
-		m.reloadGitTree(sessionID)
-	}
-	if m.post == nil {
-		finish(m.core.MergeBranch(sessionID, branch))
-		return
-	}
-	core, post := m.core, m.post
-	m.background(func() {
-		err := core.MergeBranch(sessionID, branch)
-		post(func() { finish(err) })
-	})
-}
-
-func (m *Model) runGitBranchOp(sessionID, successMsg string, op func() error) {
-	if m.gitTree.busy {
-		return
-	}
-	m.gitTree.busy = true
-	m.gitTree.problem = ""
-	m.gitTree.dirtyBranch = ""
-	m.gitTree.conflictKind = ""
-	finish := func(err error) {
-		m.gitTree.busy = false
-		if err != nil {
-			slog.Warn("git branch operation failed", "error", err)
+			slog.Warn("git operation failed", "kind", kind, "target", target, "error", err)
 			m.gitTree.problem = err.Error()
 			m.toast(feedback.ToastProps{Title: locales.GitTreeActionFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
@@ -320,16 +297,27 @@ func (m *Model) runGitBranchOp(sessionID, successMsg string, op func() error) {
 	})
 }
 
+func (m *Model) runGitBranchOp(sessionID, successMsg string, op func() error) {
+	m.runConflictCapableOp(sessionID, "", "", successMsg, op)
+}
+
 func (m *Model) askAgentToResolveGitConflict(sessionID string) {
 	var prompt string
-	if m.gitTree.conflictKind == "merge" {
-		prompt = fmt.Sprintf("Merging branch `%s` produced Git merge conflicts in the working tree. Please inspect `git status` and the conflict markers, resolve the conflicts cleanly while preserving intent from both sides, and verify tests pass.", m.gitTree.conflictBranch)
-	} else {
-		prompt = fmt.Sprintf("Smart Checkout switched to branch `%s`, and restoring stashed local changes caused Git conflicts (the original stash is still kept). Please inspect `git status` and conflict markers, resolve the conflicts cleanly, and verify tests pass.", m.gitTree.conflictBranch)
+	switch m.gitTree.conflictKind {
+	case "merge":
+		prompt = fmt.Sprintf("Merging branch `%s` produced Git merge conflicts in the working tree. Please inspect `git status` and the conflict markers, resolve the conflicts cleanly while preserving intent from both sides, and verify tests pass.", m.gitTree.conflictTarget)
+	case "rebase":
+		prompt = fmt.Sprintf("Rebasing onto `%s` hit Git conflicts. Please inspect `git status` and the conflict markers, resolve them cleanly, and continue the rebase.", m.gitTree.conflictTarget)
+	case "cherry-pick":
+		prompt = fmt.Sprintf("Cherry-picking commit `%s` hit Git conflicts. Please inspect `git status` and the conflict markers, resolve them cleanly, and finish the cherry-pick.", m.gitTree.conflictTarget)
+	case "revert":
+		prompt = fmt.Sprintf("Reverting commit `%s` hit Git conflicts. Please inspect `git status` and the conflict markers, resolve them cleanly, and finish the revert.", m.gitTree.conflictTarget)
+	default:
+		prompt = fmt.Sprintf("Smart Checkout switched to branch `%s`, and restoring stashed local changes caused Git conflicts (the original stash is still kept). Please inspect `git status` and conflict markers, resolve the conflicts cleanly, and verify tests pass.", m.gitTree.conflictTarget)
 	}
 	m.gitTree.open = false
 	m.gitTree.conflictKind = ""
-	m.gitTree.conflictBranch = ""
+	m.gitTree.conflictTarget = ""
 	if err := m.core.Send(sessionID, prompt); err != nil {
 		slog.Warn("sending conflict resolution prompt failed", "error", err)
 		*m.draft(sessionID) = prompt
@@ -397,11 +385,43 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		})
 	}
 
-	// Conflict resolution banner for stash pop conflict or branch merge conflict.
+	// Destructive Git action confirmation banner (Reset --hard / Force Delete -D).
+	if m.gitTree.danger.kind != "" {
+		desc := locales.GitTreeConfirmHardReset(m.gitTree.danger.target)
+		if m.gitTree.danger.kind == "force-delete" {
+			desc = locales.GitTreeConfirmForceDelete(m.gitTree.danger.target)
+		}
+		ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(tk.BorderRadius).
+			Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
+			ui.Icon(c, lucide.TriangleAlert()).FontSize(16).TextColor(tk.ErrorText).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, locales.GitTreeConfirmDangerTitle()).FontSize(13).FontWeight(600).TextColor(tk.ErrorText)
+				ui.Text(c, desc).FontSize(12).TextColor(tk.TextSecondary)
+			})
+			if action.Button(c, locales.GitTreeConfirmRun(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Disabled(m.gitTree.busy).Shrink(0).Clicked() {
+				d := m.gitTree.danger
+				m.gitTree.danger = gitDangerConfirm{}
+				if d.kind == "hard-reset" {
+					m.runGitBranchOp(s.ID, locales.GitTreeResetDone(d.target, "hard"), func() error {
+						return m.core.ResetToCommit(s.ID, d.target, gitx.ResetHard)
+					})
+				} else if d.kind == "force-delete" {
+					m.runGitBranchOp(s.ID, locales.GitTreeDeleted(d.target), func() error {
+						return m.core.ForceDeleteBranch(s.ID, d.target)
+					})
+				}
+			}
+			if action.Button(c, locales.QuitCancel(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.gitTree.danger = gitDangerConfirm{}
+			}
+		})
+	}
+
+	// Conflict resolution banner for stash pop, merge, rebase, cherry-pick, or revert conflicts.
 	if m.gitTree.conflictKind != "" {
-		desc := locales.GitTreePopConflictDesc(m.gitTree.conflictBranch)
-		if m.gitTree.conflictKind == "merge" {
-			desc = locales.GitTreeMergeConflictDesc(m.gitTree.conflictBranch)
+		desc := locales.GitTreePopConflictDesc(m.gitTree.conflictTarget)
+		if m.gitTree.conflictKind != "pop" {
+			desc = locales.GitTreeMergeConflictDesc(m.gitTree.conflictTarget)
 		}
 		ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(tk.BorderRadius).
 			Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
@@ -413,8 +433,8 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			if action.Button(c, locales.GitTreeResolveWithAgent(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Shrink(0).Clicked() {
 				m.askAgentToResolveGitConflict(s.ID)
 			}
-			if m.gitTree.conflictKind == "merge" {
-				if action.Button(c, locales.GitTreeAbortMerge(), action.ButtonProps{Size: theme.Small}).Disabled(m.gitTree.busy).Shrink(0).Clicked() {
+			if m.gitTree.conflictKind != "pop" {
+				if action.Button(c, locales.GitTreeAbortOp(), action.ButtonProps{Size: theme.Small}).Disabled(m.gitTree.busy).Shrink(0).Clicked() {
 					m.runGitBranchOp(s.ID, locales.GitTreeMergeAborted(), func() error {
 						return m.core.AbortMerge(s.ID)
 					})
@@ -422,7 +442,7 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			}
 			if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
 				m.gitTree.conflictKind = ""
-				m.gitTree.conflictBranch = ""
+				m.gitTree.conflictTarget = ""
 			}
 		})
 	}
@@ -439,25 +459,41 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 }
 
 func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	ui.Column(c).Width(gitTreeLeftWidth).Shrink(0).Gap(10).Children(func() {
+	ui.Column(c).Width(gitTreeLeftWidth).Shrink(0).Gap(8).Children(func() {
+		// Create branch input (optionally from a right-clicked branch or commit).
+		placeholder := locales.GitTreeNewBranch()
+		if m.gitTree.branchBase != "" {
+			placeholder = locales.GitTreeNewBranchFromHint(m.gitTree.branchBase)
+		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 				field.Input(c, &m.gitTree.newBranch, field.InputProps{
-					Placeholder: locales.GitTreeNewBranch(),
+					Placeholder: placeholder,
 					Size:        theme.Small,
 					Variant:     field.InputFilled,
 				}).Label(locales.GitTreeNewBranch())
 			})
+			if m.gitTree.branchBase != "" {
+				if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
+					m.gitTree.branchBase = ""
+				}
+			}
 			name := strings.TrimSpace(m.gitTree.newBranch)
 			canCreate := name != "" && !m.gitTree.busy
 			if action.Button(c, locales.GitTreeCreateBranch(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Disabled(!canCreate).Clicked() {
+				base := m.gitTree.branchBase
 				m.gitTree.newBranch = ""
+				m.gitTree.branchBase = ""
 				m.runGitBranchOp(s.ID, locales.GitTreeCreated(name), func() error {
+					if base != "" {
+						return m.core.CreateBranchAt(s.ID, name, base)
+					}
 					return m.core.CreateBranch(s.ID, name)
 				})
 			}
 		})
 
+		// Local branches card.
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(8).Gap(6).
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -482,14 +518,31 @@ func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 			})
 		})
 
+		// Stashes card (when repository has stashes — right-click or click Apply/Pop/Drop).
+		if len(m.gitTree.tree.Stashes) > 0 {
+			ui.Column(c).Shrink(0).Padding(8).Gap(4).
+				Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.GitTreeStashes()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
+					ui.Text(c, strconv.Itoa(len(m.gitTree.tree.Stashes))).FontSize(11).TextColor(tk.TextDescription)
+				})
+				ui.Scroll(c).MaxHeight(96).Gap(3).Children(func() {
+					for _, st := range m.gitTree.tree.Stashes {
+						m.gitStashRow(c, tk, s.ID, st)
+					}
+				})
+			})
+		}
+
+		// Worktrees card (with right-click context menu).
 		if len(m.gitTree.tree.Worktrees) > 0 {
-			ui.Column(c).MaxHeight(140).Shrink(0).Padding(8).Gap(4).
+			ui.Column(c).Shrink(0).Padding(8).Gap(4).
 				Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, locales.GitTreeWorktrees()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
 					ui.Text(c, strconv.Itoa(len(m.gitTree.tree.Worktrees))).FontSize(11).TextColor(tk.TextDescription)
 				})
-				ui.Scroll(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				ui.Scroll(c).MaxHeight(96).Gap(4).Children(func() {
 					for _, wt := range m.gitTree.tree.Worktrees {
 						m.gitWorktreeRow(c, tk, wt)
 					}
@@ -500,7 +553,8 @@ func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 }
 
 func (m *Model) gitBranchRow(c *ui.Context, tk *theme.Tokens, sessionID, curBranch string, b gitx.BranchInfo) {
-	ui.Row(c.Key(gitBranchKey(b.Name))).Padding(4, 4).Gap(4).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Children(func() {
+	wrapper := ui.Row(c.Key(gitBranchKey(b.Name))).Padding(3, 4).Gap(4).AlignItems(ui.Center).Radius(tk.BorderRadiusSM)
+	wrapper.Children(func() {
 		row := ui.ButtonBase(c).Label(locales.GitTreeSwitch() + " " + b.Name).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		if b.Current {
 			row.Background(tk.FillSecondary).Padding(3, 6).Radius(tk.BorderRadiusSM)
@@ -548,29 +602,115 @@ func (m *Model) gitBranchRow(c *ui.Context, tk *theme.Tokens, sessionID, curBran
 		if row.Clicked() && !b.Current && b.WorktreePath == "" && !m.gitTree.busy {
 			m.switchBranch(sessionID, b.Name)
 		}
-		if !b.Current {
-			if curBranch != "" {
-				if action.ActionIcon(c, lucide.GitMerge(), small(locales.GitTreeMerge(curBranch))).
-					Label(locales.GitTreeMerge(curBranch) + " " + b.Name).Disabled(m.gitTree.busy).Clicked() {
-					m.mergeBranch(sessionID, b.Name, curBranch)
-				}
-			}
-			if b.WorktreePath == "" {
-				if action.ActionIcon(c, lucide.Trash2(), small(locales.GitTreeDelete(b.Name))).
-					Label(locales.GitTreeDelete(b.Name)).Disabled(m.gitTree.busy).Clicked() {
-					branch := b.Name
-					m.runGitBranchOp(sessionID, locales.GitTreeDeleted(branch), func() error {
-						return m.core.DeleteBranch(sessionID, branch)
-					})
-				}
-			}
+	})
+
+	// Right-click Context Menu on branch (IDEA / lazygit style).
+	var items []overlay.MenuItem
+	if !b.Current {
+		items = append(items,
+			overlay.MenuItem{Key: "switch", Label: locales.GitTreeSwitch(), Icon: lucide.GitBranch(), Disabled: b.WorktreePath != "" || m.gitTree.busy},
+			overlay.MenuItem{Key: "smart-switch", Label: locales.GitTreeSmartSwitch(), Icon: lucide.ArchiveRestore(), Disabled: b.WorktreePath != "" || m.gitTree.busy},
+		)
+	}
+	items = append(items, overlay.MenuItem{Key: "new-from", Label: locales.GitTreeNewBranchFrom(), Icon: lucide.GitBranchPlus()})
+	if !b.Current && curBranch != "" {
+		items = append(items,
+			overlay.MenuItem{Divider: true},
+			overlay.MenuItem{Key: "merge", Label: locales.GitTreeMerge(curBranch), Icon: lucide.GitMerge(), Disabled: m.gitTree.busy},
+			overlay.MenuItem{Key: "rebase", Label: locales.GitTreeRebase(curBranch, b.Name), Icon: lucide.GitCommitHorizontal(), Disabled: m.gitTree.busy},
+		)
+	}
+	if b.Current {
+		items = append(items,
+			overlay.MenuItem{Divider: true},
+			overlay.MenuItem{Key: "pull", Label: locales.GitTreePull(), Icon: lucide.ArrowDown(), Disabled: m.gitTree.busy},
+			overlay.MenuItem{Key: "push", Label: locales.GitTreePush(), Icon: lucide.ArrowUp(), Disabled: m.gitTree.busy},
+		)
+	}
+	items = append(items,
+		overlay.MenuItem{Divider: true},
+		overlay.MenuItem{Key: "copy", Label: locales.CopyBranch(b.Name), Icon: lucide.Copy()},
+	)
+	if !b.Current && b.WorktreePath == "" {
+		items = append(items,
+			overlay.MenuItem{Divider: true},
+			overlay.MenuItem{Key: "delete", Label: locales.GitTreeDelete(b.Name), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+			overlay.MenuItem{Key: "force-delete", Label: locales.GitTreeForceDelete(), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+		)
+	}
+	switch overlay.ContextMenu(c.Key(gitBranchKey("ctx:"+b.Name)), wrapper, overlay.DropdownMenuProps{Items: items}) {
+	case "switch":
+		m.switchBranch(sessionID, b.Name)
+	case "smart-switch":
+		m.smartSwitchBranch(sessionID, b.Name, true)
+	case "new-from":
+		m.gitTree.branchBase = b.Name
+	case "merge":
+		m.runConflictCapableOp(sessionID, "merge", b.Name, locales.GitTreeMerged(b.Name, curBranch), func() error {
+			return m.core.MergeBranch(sessionID, b.Name)
+		})
+	case "rebase":
+		m.runConflictCapableOp(sessionID, "rebase", b.Name, locales.GitTreeRebased(curBranch, b.Name), func() error {
+			return m.core.RebaseBranch(sessionID, b.Name)
+		})
+	case "pull":
+		m.runGitBranchOp(sessionID, locales.GitTreePulled(), func() error { return m.core.PullGit(sessionID) })
+	case "push":
+		m.runGitBranchOp(sessionID, locales.GitTreePushed(), func() error { return m.core.PushGit(sessionID) })
+	case "copy":
+		c.WriteClipboard(b.Name)
+	case "delete":
+		branch := b.Name
+		m.runGitBranchOp(sessionID, locales.GitTreeDeleted(branch), func() error {
+			return m.core.DeleteBranch(sessionID, branch)
+		})
+	case "force-delete":
+		m.gitTree.danger = gitDangerConfirm{kind: "force-delete", target: b.Name}
+	}
+}
+
+func (m *Model) gitStashRow(c *ui.Context, tk *theme.Tokens, sessionID string, st gitx.StashEntry) {
+	row := ui.Row(c.Key(gitStashKey(st.Ref))).Padding(4, 6).Gap(6).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Background(tk.BgElevated)
+	row.Children(func() {
+		ui.Icon(c, lucide.Package()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, st.Message).FontSize(11).TextColor(tk.Text).SingleLine()
+			ui.Text(c, st.Ref+" · "+st.RelDate).Font("monospace").FontSize(10).TextColor(tk.TextDescription).SingleLine()
+		})
+		if action.ActionIcon(c, lucide.ArchiveRestore(), small(locales.GitTreeStashPop())).Label(locales.GitTreeStashPop() + " " + st.Ref).Disabled(m.gitTree.busy).Clicked() {
+			ref := st.Ref
+			m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, ref) })
+		}
+		if action.ActionIcon(c, lucide.Trash2(), small(locales.GitTreeStashDrop())).Label(locales.GitTreeStashDrop() + " " + st.Ref).Disabled(m.gitTree.busy).Clicked() {
+			ref := st.Ref
+			m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, ref) })
 		}
 	})
+	items := []overlay.MenuItem{
+		{Key: "apply", Label: locales.GitTreeStashApply(), Icon: lucide.ArchiveRestore(), Disabled: m.gitTree.busy},
+		{Key: "pop", Label: locales.GitTreeStashPop(), Icon: lucide.ArchiveRestore(), Disabled: m.gitTree.busy},
+		{Divider: true},
+		{Key: "drop", Label: locales.GitTreeStashDrop(), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+	}
+	switch overlay.ContextMenu(c.Key(gitStashKey("ctx:"+st.Ref)), row, overlay.DropdownMenuProps{Items: items}) {
+	case "apply":
+		ref := st.Ref
+		m.runGitBranchOp(sessionID, locales.GitTreeStashApplied(ref), func() error { return m.core.StashApply(sessionID, ref) })
+	case "pop":
+		ref := st.Ref
+		m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, ref) })
+	case "drop":
+		ref := st.Ref
+		m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, ref) })
+	}
 }
 
 func (m *Model) gitWorktreeRow(c *ui.Context, tk *theme.Tokens, wt gitx.RepoWorktree) {
-	ui.Row(c.Key(gitWorktreeKey(wt.Path))).Padding(4, 6).Gap(6).AlignItems(ui.Center).
-		Radius(tk.BorderRadiusSM).Background(tk.BgElevated).Children(func() {
+	ed := m.activeEditor()
+	row := ui.Row(c.Key(gitWorktreeKey(wt.Path))).Padding(4, 6).Gap(6).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Background(tk.BgElevated)
+	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				label := wt.Branch
@@ -587,20 +727,45 @@ func (m *Model) gitWorktreeRow(c *ui.Context, tk *theme.Tokens, wt gitx.RepoWork
 		if action.ActionIcon(c, lucide.FolderOpen(), small(locales.RevealFolder())).Clicked() {
 			m.reveal(wt.Path)
 		}
-		ed := m.activeEditor()
 		if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Clicked() {
 			m.launchEditor(wt.Path)
 		}
 	})
+	items := []overlay.MenuItem{
+		{Key: "ide", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
+		{Key: "finder", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
+		{Key: "term", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
+		{Divider: true},
+		{Key: "copy", Label: locales.GitTreeCopyPath(), Icon: lucide.Copy()},
+	}
+	switch overlay.ContextMenu(c.Key(gitWorktreeKey("ctx:"+wt.Path)), row, overlay.DropdownMenuProps{Items: items}) {
+	case "ide":
+		m.launchEditor(wt.Path)
+	case "finder":
+		m.reveal(wt.Path)
+	case "term":
+		m.openExternalTerminal(wt.Path)
+	case "copy":
+		c.WriteClipboard(wt.Path)
+	}
 }
 
 func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
-		// Top pane (~40%): Commit Graph (lazygit Commits panel).
+		// Top pane: Commit Graph + Fetch/Pull/Push toolbar.
 		ui.Column(c).Height(210).Shrink(0).Padding(8).Gap(6).
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.GitTreeCommits()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
+				if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).Label(locales.GitTreeFetch()).Disabled(m.gitTree.busy).Clicked() {
+					m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error { return m.core.FetchGit(s.ID) })
+				}
+				if action.ActionIcon(c, lucide.ArrowDown(), small(locales.GitTreePull())).Label(locales.GitTreePull()).Disabled(m.gitTree.busy).Clicked() {
+					m.runGitBranchOp(s.ID, locales.GitTreePulled(), func() error { return m.core.PullGit(s.ID) })
+				}
+				if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreePush())).Label(locales.GitTreePush()).Disabled(m.gitTree.busy).Clicked() {
+					m.runGitBranchOp(s.ID, locales.GitTreePushed(), func() error { return m.core.PushGit(s.ID) })
+				}
 				if m.gitTree.tree.Branch != "" {
 					m.copyButton(c, "git-branch:"+s.ID+":"+m.gitTree.tree.Branch, m.gitTree.tree.Branch)
 				}
@@ -615,7 +780,7 @@ func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			})
 		})
 
-		// Bottom pane (~60%): Selected Commit IDEA-style Side-by-Side Diff Inspector.
+		// Bottom pane: Selected Commit IDEA-style Side-by-Side Diff Inspector.
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(8).Gap(6).
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 			m.gitCommitInspector(c, tk, s)
@@ -654,6 +819,56 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 	})
 	if btn.Clicked() {
 		m.selectGitCommit(sessionID, row.Hash)
+	}
+
+	// Right-click Context Menu on commit (IDEA / lazygit style).
+	items := []overlay.MenuItem{
+		{Key: "cherry-pick", Label: locales.GitTreeCherryPick(), Icon: lucide.GitCommitHorizontal(), Disabled: m.gitTree.busy},
+		{Key: "revert", Label: locales.GitTreeRevertCommit(), Icon: lucide.Undo2(), Disabled: m.gitTree.busy},
+		{Key: "new-branch", Label: locales.GitTreeNewBranchFrom(), Icon: lucide.GitBranchPlus()},
+		{Divider: true},
+		{Key: "reset-soft", Label: locales.GitTreeResetSoft(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
+		{Key: "reset-mixed", Label: locales.GitTreeResetMixed(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
+		{Key: "reset-hard", Label: locales.GitTreeResetHard(), Icon: lucide.RotateCcw(), Danger: true, Disabled: m.gitTree.busy},
+		{Divider: true},
+		{Key: "copy-sha", Label: locales.GitTreeCopySha(), Icon: lucide.Copy()},
+		{Key: "copy-msg", Label: locales.GitTreeCopyMsg(), Icon: lucide.Copy()},
+		{Key: "ask-agent", Label: locales.GitTreeAskAgent(), Icon: lucide.Sparkles()},
+	}
+	switch overlay.ContextMenu(c.Key(gitCommitKey("ctx:"+row.Hash)), btn, overlay.DropdownMenuProps{Items: items}) {
+	case "cherry-pick":
+		hash := row.Hash
+		m.runConflictCapableOp(sessionID, "cherry-pick", hash, locales.GitTreeCherryPicked(hash), func() error {
+			return m.core.CherryPick(sessionID, hash)
+		})
+	case "revert":
+		hash := row.Hash
+		m.runConflictCapableOp(sessionID, "revert", hash, locales.GitTreeRevertedCommit(hash), func() error {
+			return m.core.RevertCommit(sessionID, hash)
+		})
+	case "new-branch":
+		m.gitTree.branchBase = row.Hash
+	case "reset-soft":
+		hash := row.Hash
+		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "soft"), func() error {
+			return m.core.ResetToCommit(sessionID, hash, gitx.ResetSoft)
+		})
+	case "reset-mixed":
+		hash := row.Hash
+		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "mixed"), func() error {
+			return m.core.ResetToCommit(sessionID, hash, gitx.ResetMixed)
+		})
+	case "reset-hard":
+		m.gitTree.danger = gitDangerConfirm{kind: "hard-reset", target: row.Hash}
+	case "copy-sha":
+		c.WriteClipboard(row.Hash)
+	case "copy-msg":
+		c.WriteClipboard(row.Subject)
+	case "ask-agent":
+		draft := m.draft(sessionID)
+		*draft = fmt.Sprintf("Inspect commit `%s` (%s) and explain the key changes and any potential issues.", row.Hash, row.Subject)
+		m.gitTree.open = false
+		m.focusComposer = true
 	}
 }
 
@@ -771,9 +986,6 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 	})
 }
 
-// commitSplitDiffView renders an IntelliJ IDEA-style side-by-side diff (Before
-// on left, After on right, character-level highlight on modified pairs) for a
-// commit in the Git Tree inspector.
 func commitSplitDiffView(c *ui.Context, tk *theme.Tokens, keyPrefix string, lines []string) {
 	for i, r := range splitRows(lines) {
 		if r.banner != "" {

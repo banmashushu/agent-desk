@@ -150,8 +150,32 @@ type Core interface {
 	DeleteBranch(sessionID, branch string) error
 	// MergeBranch merges branch into the checked-out branch without an editor.
 	MergeBranch(sessionID, branch string) error
-	// AbortMerge aborts an in-progress git merge in sessionID's repository.
+	// AbortMerge aborts an in-progress git merge, rebase, cherry-pick, or revert.
 	AbortMerge(sessionID string) error
+	// FetchGit runs `git fetch --all --prune` in sessionID's repository.
+	FetchGit(sessionID string) error
+	// PullGit runs `git pull --ff-only` in sessionID's repository.
+	PullGit(sessionID string) error
+	// PushGit pushes the current branch in sessionID's repository.
+	PushGit(sessionID string) error
+	// CreateBranchAt creates and checks out a branch from startPoint (branch or SHA).
+	CreateBranchAt(sessionID, branch, startPoint string) error
+	// ForceDeleteBranch force-deletes a local branch (`git branch -D`).
+	ForceDeleteBranch(sessionID, branch string) error
+	// RebaseBranch rebases the current branch onto target branch.
+	RebaseBranch(sessionID, onto string) error
+	// CherryPick applies a single commit onto the current branch.
+	CherryPick(sessionID, hash string) error
+	// RevertCommit creates a commit reverting hash.
+	RevertCommit(sessionID, hash string) error
+	// ResetToCommit resets the current branch to hash (soft, mixed, or hard).
+	ResetToCommit(sessionID, hash string, mode gitx.ResetMode) error
+	// StashApply applies a stash entry without dropping it.
+	StashApply(sessionID, ref string) error
+	// StashPop applies and removes a stash entry.
+	StashPop(sessionID, ref string) error
+	// StashDrop permanently removes a stash entry.
+	StashDrop(sessionID, ref string) error
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

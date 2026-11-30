@@ -337,3 +337,28 @@ func (f *fakeCore) AbortMerge(sessionID string) error {
 	f.abortedMerge = append(f.abortedMerge, sessionID)
 	return nil
 }
+
+func (f *fakeCore) recordGitOp(op string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.gitOps = append(f.gitOps, op)
+	return nil
+}
+
+func (f *fakeCore) FetchGit(id string) error                  { return f.recordGitOp("fetch:" + id) }
+func (f *fakeCore) PullGit(id string) error                   { return f.recordGitOp("pull:" + id) }
+func (f *fakeCore) PushGit(id string) error                   { return f.recordGitOp("push:" + id) }
+func (f *fakeCore) CreateBranchAt(id, br, from string) error  { return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from) }
+func (f *fakeCore) ForceDeleteBranch(id, br string) error     { return f.recordGitOp("force-del:" + id + ":" + br) }
+func (f *fakeCore) RebaseBranch(id, onto string) error        { return f.recordGitOp("rebase:" + id + ":" + onto) }
+func (f *fakeCore) CherryPick(id, hash string) error          { return f.recordGitOp("cherry-pick:" + id + ":" + hash) }
+func (f *fakeCore) RevertCommit(id, hash string) error        { return f.recordGitOp("revert-commit:" + id + ":" + hash) }
+func (f *fakeCore) ResetToCommit(id, hash string, mode gitx.ResetMode) error {
+	return f.recordGitOp("reset:" + string(mode) + ":" + id + ":" + hash)
+}
+func (f *fakeCore) StashApply(id, ref string) error { return f.recordGitOp("stash-apply:" + id + ":" + ref) }
+func (f *fakeCore) StashPop(id, ref string) error   { return f.recordGitOp("stash-pop:" + id + ":" + ref) }
+func (f *fakeCore) StashDrop(id, ref string) error  { return f.recordGitOp("stash-drop:" + id + ":" + ref) }

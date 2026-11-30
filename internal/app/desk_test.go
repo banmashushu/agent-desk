@@ -204,7 +204,21 @@ func (f fakeWorktrees) SmartSwitchBranch(_ context.Context, _, _ string, _ bool)
 func (f fakeWorktrees) CreateBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) DeleteBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) MergeBranch(_ context.Context, _, _ string) error  { return f.err }
-func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error      { return f.err }
+func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error             { return f.err }
+func (f fakeWorktrees) Fetch(_ context.Context, _ string) error                  { return f.err }
+func (f fakeWorktrees) Pull(_ context.Context, _ string) error                   { return f.err }
+func (f fakeWorktrees) Push(_ context.Context, _ string) error                   { return f.err }
+func (f fakeWorktrees) CreateBranchAt(_ context.Context, _, _, _ string) error   { return f.err }
+func (f fakeWorktrees) ForceDeleteBranch(_ context.Context, _, _ string) error   { return f.err }
+func (f fakeWorktrees) RebaseBranch(_ context.Context, _, _ string) error        { return f.err }
+func (f fakeWorktrees) CherryPick(_ context.Context, _, _ string) error          { return f.err }
+func (f fakeWorktrees) RevertCommit(_ context.Context, _, _ string) error        { return f.err }
+func (f fakeWorktrees) ResetToCommit(_ context.Context, _, _ string, _ gitx.ResetMode) error {
+	return f.err
+}
+func (f fakeWorktrees) StashApply(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) StashPop(_ context.Context, _, _ string) error   { return f.err }
+func (f fakeWorktrees) StashDrop(_ context.Context, _, _ string) error  { return f.err }
 
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {

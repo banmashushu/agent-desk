@@ -438,6 +438,19 @@ func (d *Demo) MergeBranch(sessionID, _ string) error { return d.known(sessionID
 // AbortMerge is a no-op for demo sessions.
 func (d *Demo) AbortMerge(sessionID string) error { return d.known(sessionID) }
 
+func (d *Demo) FetchGit(sessionID string) error                         { return d.known(sessionID) }
+func (d *Demo) PullGit(sessionID string) error                          { return d.known(sessionID) }
+func (d *Demo) PushGit(sessionID string) error                          { return d.known(sessionID) }
+func (d *Demo) CreateBranchAt(sessionID, _, _ string) error             { return d.known(sessionID) }
+func (d *Demo) ForceDeleteBranch(sessionID, _ string) error             { return d.known(sessionID) }
+func (d *Demo) RebaseBranch(sessionID, _ string) error                  { return d.known(sessionID) }
+func (d *Demo) CherryPick(sessionID, _ string) error                    { return d.known(sessionID) }
+func (d *Demo) RevertCommit(sessionID, _ string) error                  { return d.known(sessionID) }
+func (d *Demo) ResetToCommit(sessionID, _ string, _ gitx.ResetMode) error { return d.known(sessionID) }
+func (d *Demo) StashApply(sessionID, _ string) error                    { return d.known(sessionID) }
+func (d *Demo) StashPop(sessionID, _ string) error                      { return d.known(sessionID) }
+func (d *Demo) StashDrop(sessionID, _ string) error                     { return d.known(sessionID) }
+
 // SetPinned pins or unpins a demo session.
 func (d *Demo) SetPinned(sessionID string, pinned bool) error {
 	d.mu.Lock()

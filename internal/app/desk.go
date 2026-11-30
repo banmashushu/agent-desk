@@ -82,6 +82,18 @@ type Worktrees interface {
 	DeleteBranch(ctx context.Context, dir, branch string) error
 	MergeBranch(ctx context.Context, dir, branch string) error
 	AbortMerge(ctx context.Context, dir string) error
+	Fetch(ctx context.Context, dir string) error
+	Pull(ctx context.Context, dir string) error
+	Push(ctx context.Context, dir string) error
+	CreateBranchAt(ctx context.Context, dir, branch, startPoint string) error
+	ForceDeleteBranch(ctx context.Context, dir, branch string) error
+	RebaseBranch(ctx context.Context, dir, onto string) error
+	CherryPick(ctx context.Context, dir, hash string) error
+	RevertCommit(ctx context.Context, dir, hash string) error
+	ResetToCommit(ctx context.Context, dir, hash string, mode gitx.ResetMode) error
+	StashApply(ctx context.Context, dir, ref string) error
+	StashPop(ctx context.Context, dir, ref string) error
+	StashDrop(ctx context.Context, dir, ref string) error
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.

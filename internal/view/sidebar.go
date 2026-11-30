@@ -7,6 +7,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/locales"
@@ -127,6 +128,71 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			}
 		}
 	})
+
+	// Right-click Context Menu on sidebar session row.
+	var items []overlay.MenuItem
+	if !active {
+		items = append(items, overlay.MenuItem{Key: "split", Label: locales.SplitOpenHere(), Icon: lucide.Columns2()})
+	}
+	if s.ParentID == "" {
+		pinIcon, pinLabel := lucide.Pin(), locales.PinSession()
+		if s.Pinned {
+			pinIcon, pinLabel = lucide.PinOff(), locales.UnpinSession()
+		}
+		items = append(items, overlay.MenuItem{Key: "pin", Label: pinLabel, Icon: pinIcon})
+	}
+	if len(s.Items) > 0 {
+		items = append(items,
+			overlay.MenuItem{Key: "fork", Label: locales.ForkSession(), Icon: lucide.GitFork()},
+			overlay.MenuItem{Key: "export", Label: locales.ExportMarkdown(), Icon: lucide.Download()},
+		)
+	}
+	if s.Cwd != "" {
+		if len(items) > 0 {
+			items = append(items, overlay.MenuItem{Divider: true})
+		}
+		ed := m.activeEditor()
+		items = append(items,
+			overlay.MenuItem{Key: "git-tree", Label: locales.GitTreeTitle(), Icon: lucide.GitBranch()},
+			overlay.MenuItem{Key: "ide", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
+			overlay.MenuItem{Key: "finder", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
+			overlay.MenuItem{Key: "term", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
+		)
+	}
+	if m.standsAlone(s) {
+		if len(items) > 0 {
+			items = append(items, overlay.MenuItem{Divider: true})
+		}
+		items = append(items, overlay.MenuItem{
+			Key:      "archive",
+			Label:    locales.ArchiveSession(),
+			Icon:     lucide.Archive(),
+			Danger:   true,
+			Disabled: treeBusy(m.sessions, s.ID),
+		})
+	}
+	switch overlay.ContextMenu(c.Key(menuKey{"sidebar-ctx", s.ID}), outer, overlay.DropdownMenuProps{Items: items}) {
+	case "split":
+		m.OpenSplit(s.ID)
+	case "pin":
+		m.togglePin(s)
+	case "fork":
+		m.forkSession(s)
+	case "export":
+		m.exportTranscript(s)
+	case "git-tree":
+		m.Select(s.ID)
+		m.showSession()
+		m.OpenGitTree()
+	case "ide":
+		m.launchEditor(s.Cwd)
+	case "finder":
+		m.reveal(s.Cwd)
+	case "term":
+		m.openExternalTerminal(s.Cwd)
+	case "archive":
+		m.archive(s)
+	}
 }
 
 // sidebarTools narrow the sessions: a search, and whose turn it is.
