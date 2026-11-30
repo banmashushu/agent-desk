@@ -25,6 +25,7 @@ type (
 	cmdReported  struct{}
 	cmdRename    struct{ title string }
 	cmdSetPinned struct{ pinned bool }
+	cmdHydrate   struct{ hist agent.SessionHistory }
 	// cmdSetPermission changes how freely the session's agent works.
 	cmdSetPermission struct {
 		permission agent.Permission
@@ -183,6 +184,25 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Title = m.title
 	case cmdSetPinned:
 		a.meta.Pinned = m.pinned
+	case cmdHydrate:
+		if len(a.items) == 0 && len(m.hist.Items) > 0 {
+			for _, it := range m.hist.Items {
+				a.appendItem(it)
+			}
+			a.syncLog()
+		}
+		if a.meta.Model == "" && m.hist.Model != "" {
+			a.meta.Model = m.hist.Model
+		}
+		if a.meta.Usage.ContextWindow == 0 && m.hist.Usage.ContextWindow > 0 {
+			a.meta.Usage.ContextUsed = m.hist.Usage.ContextUsed
+			a.meta.Usage.ContextWindow = m.hist.Usage.ContextWindow
+		}
+		if a.meta.Usage.Tokens() == 0 && m.hist.Usage.Tokens() > 0 {
+			a.meta.Usage.Input = m.hist.Usage.Input
+			a.meta.Usage.Cached = m.hist.Usage.Cached
+			a.meta.Usage.Output = m.hist.Usage.Output
+		}
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
 		a.permitSeq = m.seq

@@ -224,3 +224,17 @@ type ExternalSession struct {
 type SessionLister interface {
 	ListExternal(ctx context.Context) ([]ExternalSession, error)
 }
+
+// SessionHistory is the historical transcript and context usage loaded from an
+// external CLI session during import.
+type SessionHistory struct {
+	Items []Item
+	Usage Usage
+	Model string
+}
+
+// SessionHistoryLoader is a Driver that can load historical transcript items
+// and context usage for an external CLI session.
+type SessionHistoryLoader interface {
+	LoadExternalHistory(ctx context.Context, ext ExternalSession) (SessionHistory, error)
+}

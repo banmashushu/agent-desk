@@ -3,9 +3,9 @@ package quota
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"agent-desk/internal/proc"
@@ -14,12 +14,14 @@ import (
 // DefaultCodexBarPath is where the CodexBar app keeps its command-line tool.
 const DefaultCodexBarPath = "/Applications/CodexBar.app/Contents/Helpers/CodexBarCLI"
 
-// CodexBar reads Claude's quota through the CodexBar command-line tool,
-// which asks the user's own `claude` for its usage. Only the windows and the
-// plan name are kept; the account's email and organization are dropped.
+// CodexBar reads a provider's quota through the CodexBar command-line tool.
+// Only the windows and the plan name are kept; account email and organization
+// are dropped.
 type CodexBar struct {
 	// Path is the CodexBarCLI program.
 	Path string
+	// Provider names the CodexBar provider ("claude" when empty, or "antigravity").
+	Provider string
 	// Env is the tool's whole environment; when nil, the current one
 	// without API credentials.
 	Env []string
@@ -56,13 +58,22 @@ type codexBarEntry struct {
 	} `json:"usage"`
 }
 
-// Fetch reads Claude's windows.
+// Fetch reads the configured provider's usage windows from CodexBarCLI.
 func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 	run := c.Run
 	if run == nil {
 		run = c.runTool
 	}
-	out, err := run(ctx, c.Path, "usage", "--provider", "claude", "--source", "cli", "--format", "json")
+	provider := c.Provider
+	if provider == "" {
+		provider = "claude"
+	}
+	args := []string{"usage", "--provider", provider}
+	if provider == "claude" {
+		args = append(args, "--source", "cli")
+	}
+	args = append(args, "--format", "json")
+	out, err := run(ctx, c.Path, args...)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("quota: CodexBar: %w", err)
 	}
@@ -71,15 +82,23 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("quota: CodexBar printed something other than its JSON: %w", err)
 	}
 	for _, e := range entries {
-		if e.Provider == "claude" {
+		if e.Provider == provider {
 			return e.snapshot(), nil
 		}
 	}
-	return Snapshot{}, errors.New("quota: CodexBar reported no Claude usage")
+	return Snapshot{}, fmt.Errorf("quota: CodexBar reported no %s usage", provider)
 }
 
 func (e codexBarEntry) snapshot() Snapshot {
 	snap := Snapshot{Plan: e.Usage.LoginMethod}
+	// Antigravity exposes all labeled 5-hour and weekly buckets in extraRateWindows
+	// (while primary/secondary mirror the first two without labels).
+	if e.Provider == "antigravity" && len(e.Usage.Extra) > 0 {
+		for _, x := range e.Usage.Extra {
+			snap.Windows = append(snap.Windows, x.Window.toWindow(cleanAntigravityLabel(x.Title)))
+		}
+		return snap
+	}
 	for _, w := range []*codexBarWindow{e.Usage.Primary, e.Usage.Secondary, e.Usage.Tertiary} {
 		if w != nil {
 			snap.Windows = append(snap.Windows, w.toWindow(""))
@@ -89,6 +108,16 @@ func (e codexBarEntry) snapshot() Snapshot {
 		snap.Windows = append(snap.Windows, x.Window.toWindow(x.Title))
 	}
 	return snap
+}
+
+func cleanAntigravityLabel(title string) string {
+	t := strings.TrimSpace(title)
+	for _, suffix := range []string{" 5-hour", " weekly", " Weekly"} {
+		if strings.HasSuffix(t, suffix) {
+			return strings.TrimSpace(strings.TrimSuffix(t, suffix))
+		}
+	}
+	return t
 }
 
 func (w codexBarWindow) toWindow(label string) Window {

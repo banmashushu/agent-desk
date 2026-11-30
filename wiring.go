@@ -194,7 +194,10 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	}
 	drivers := e.findAgents(settings.Get().Tools, &opts)
 	if cli, ok := quota.FindCodexBar(quota.DefaultCodexBarPath); ok {
-		opts.Claude = quota.CodexBar{Path: cli, Env: e.env}
+		opts.Claude = quota.CodexBar{Path: cli, Env: e.env, Provider: "claude"}
+		if e.agyPath != "" {
+			opts.Antigravity = quota.CodexBar{Path: cli, Env: e.env, Provider: "antigravity"}
+		}
 	}
 	e.quotas = quota.NewService(opts)
 	sessions, err := openSessions(logger)
@@ -258,6 +261,7 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 // start starts the Codex app server and Antigravity ACP server, then keeps the
 // quota fresh. It runs on its own goroutine; the window is already open.
 func (e *engine) start() {
+	go e.sessions.HydrateImported(e.ctx, agent.Claude)
 	if e.agyPath != "" {
 		go e.startAntigravity()
 	}
@@ -299,6 +303,7 @@ func (e *engine) startCodex() {
 	e.server = srv
 	e.mu.Unlock()
 	e.lazy.set(srv.Client())
+	go e.sessions.HydrateImported(e.ctx, agent.Codex)
 	go e.watchCodex(srv)
 }
 
@@ -354,6 +359,7 @@ func (e *engine) startAntigravity() {
 	e.agyServer = srv
 	e.mu.Unlock()
 	e.lazyAgy.set(srv.Client())
+	go e.sessions.HydrateImported(e.ctx, agent.Antigravity)
 	go e.watchAntigravity(srv)
 }
 

@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
 )
+
+const importHistoryTimeout = 15 * time.Second
 
 // ListExternal lists existing external CLI sessions across every configured
 // provider that supports listing, excluding ones already tracked by agent-desk.
@@ -74,11 +77,37 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	if updated.IsZero() {
 		updated = now
 	}
+	var hist agent.SessionHistory
+	if loader, ok := m.opts.Drivers[ext.Provider].(agent.SessionHistoryLoader); ok {
+		ctx, cancel := context.WithTimeout(m.ctx, importHistoryTimeout)
+		h, err := loader.LoadExternalHistory(ctx, ext)
+		cancel()
+		if err != nil {
+			m.opts.Logger.Debug("session: loading external history failed", "provider", ext.Provider, "id", ext.ProviderID, "error", err)
+		} else {
+			hist = h
+		}
+	}
+	id := newID()
+	if len(hist.Items) > 0 {
+		log, err := m.opts.Store.OpenLog(id)
+		if err == nil {
+			for _, it := range hist.Items {
+				if err := log.Append(it); err != nil {
+					m.opts.Logger.Warn("session: writing imported transcript failed", "session", id, "error", err)
+					break
+				}
+			}
+			_ = log.Close()
+		}
+	}
 	meta := store.SessionMeta{
-		ID:         newID(),
+		ID:         id,
 		Title:      ext.Title,
 		Provider:   ext.Provider,
 		ProviderID: ext.ProviderID,
+		Model:      hist.Model,
+		Usage:      hist.Usage,
 		Cwd:        filepath.Clean(ext.Cwd),
 		Permission: agent.DefaultPermission(ext.Provider),
 		Status:     agent.StatusIdle,
@@ -88,10 +117,47 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	if err := m.opts.Store.Put(meta); err != nil {
 		return "", fmt.Errorf("session: import: %w", err)
 	}
-	if m.add(meta, meta, nil) == nil {
+	if m.add(meta, meta, hist.Items) == nil {
 		_ = m.opts.Store.Delete([]string{meta.ID})
 		return "", fmt.Errorf("session: import: %w", agent.ErrClosed)
 	}
 	m.changes.Notify()
 	return meta.ID, nil
+}
+
+// HydrateImported loads historical transcript and context usage for any active
+// imported session (ProviderID != "") whose local transcript is still empty.
+func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) {
+	loader, ok := m.opts.Drivers[provider].(agent.SessionHistoryLoader)
+	if !ok {
+		return
+	}
+	for _, sm := range m.opts.Store.List() {
+		if ctx.Err() != nil {
+			return
+		}
+		if sm.Archived || sm.Provider != provider || sm.ProviderID == "" {
+			continue
+		}
+		a, err := m.actor(sm.ID)
+		if err != nil {
+			continue
+		}
+		snap := *a.published.Load()
+		if len(snap.Items) > 0 && snap.Usage.ContextWindow > 0 {
+			continue
+		}
+		hctx, cancel := context.WithTimeout(ctx, importHistoryTimeout)
+		hist, err := loader.LoadExternalHistory(hctx, agent.ExternalSession{
+			Provider:   sm.Provider,
+			ProviderID: sm.ProviderID,
+			Title:      sm.Title,
+			Cwd:        sm.Cwd,
+		})
+		cancel()
+		if err != nil || (len(hist.Items) == 0 && hist.Usage.ContextWindow == 0) {
+			continue
+		}
+		_ = m.queue(sm.ID, cmdHydrate{hist: hist})
+	}
 }

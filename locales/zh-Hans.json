@@ -421,5 +421,7 @@
   "unpinSession": "取消置顶",
   "retryLast": "重试",
   "editPrompt": "编辑重发",
-  "resendPrompt": "重新发送"
+  "resendPrompt": "重新发送",
+  "contextEmpty": "上下文 0%",
+  "contextDetail": "上下文 {percent}% ({used}/{window})"
 }

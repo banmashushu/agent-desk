@@ -27,10 +27,11 @@ const (
 type importKey string
 
 type importDialogState struct {
-	open    bool
-	loading bool
-	query   string
-	items   []agent.ExternalSession
+	open      bool
+	loading   bool
+	importing bool
+	query     string
+	items     []agent.ExternalSession
 }
 
 func (m *Model) openImportDialog() {
@@ -120,17 +121,33 @@ func (m *Model) importRow(c *ui.Context, tk *theme.Tokens, ext agent.ExternalSes
 }
 
 func (m *Model) importExternal(ext agent.ExternalSession, title string) {
-	id, err := m.core.ImportSession(ext)
-	if err != nil {
-		slog.Warn("importing an external session failed", "error", err)
-		m.toast(feedback.ToastProps{Title: locales.ImportFailed(), Type: feedback.ToastError})
+	if m.importDlg.importing {
 		return
 	}
-	m.importDlg.open = false
-	m.Refresh()
-	m.Select(id)
-	m.showSession()
-	m.toast(feedback.ToastProps{Title: locales.Imported(title), Type: feedback.ToastSuccess})
+	done := func(id string, err error) {
+		m.importDlg.importing = false
+		if err != nil {
+			slog.Warn("importing an external session failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.ImportFailed(), Type: feedback.ToastError})
+			return
+		}
+		m.importDlg.open = false
+		m.Refresh()
+		m.Select(id)
+		m.showSession()
+		m.toast(feedback.ToastProps{Title: locales.Imported(title), Type: feedback.ToastSuccess})
+	}
+	if m.post == nil {
+		id, err := m.core.ImportSession(ext)
+		done(id, err)
+		return
+	}
+	m.importDlg.importing = true
+	core, post := m.core, m.post
+	m.background(func() {
+		id, err := core.ImportSession(ext)
+		post(func() { done(id, err) })
+	})
 }
 
 func filterExternal(items []agent.ExternalSession, query string) []agent.ExternalSession {

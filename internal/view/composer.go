@@ -2,6 +2,7 @@ package view
 
 import (
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -64,6 +65,7 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				}
 				m.permissionPicker(c, s)
 				m.modelPickers(c, s)
+				m.contextMeter(c, tk, s)
 				ui.Spacer(c)
 				m.workflowMenu(c, tk, s)
 				m.delegateMenu(c, tk, s)
@@ -182,6 +184,33 @@ func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
 	*m.draft(s.ID) = next
 	k.SetText(next)
 	return true
+}
+
+func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	pct, ok := s.Usage.ContextPercent()
+	if !ok {
+		ui.Text(c, locales.ContextEmpty()).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+		return
+	}
+	text := locales.ContextDetail(strconv.Itoa(pct), compactCount(s.Usage.ContextUsed), compactCount(s.Usage.ContextWindow))
+	color := tk.TextDescription
+	switch {
+	case pct >= 90:
+		color = tk.ErrorText
+	case pct >= 75:
+		color = tk.WarningText
+	}
+	btn := ui.ButtonBase(c).Label(locales.SlashCompact()).Row().Gap(4).Padding(0, 6).Height(22).
+		Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Disabled(s.Status.Busy()).Cursor(ui.CursorPointer)
+	if btn.Hovered() && !s.Status.Busy() {
+		btn.Background(tk.FillQuaternary)
+	}
+	btn.Children(func() {
+		ui.Text(c, text).Font("monospace").FontSize(11).TextColor(color).SingleLine()
+	})
+	if btn.Clicked() && !s.Status.Busy() {
+		m.slashCompact(s, "")
+	}
 }
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {

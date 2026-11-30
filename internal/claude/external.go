@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,11 +14,16 @@ import (
 	"agent-desk/internal/agent"
 )
 
-var _ agent.SessionLister = (*Driver)(nil)
+var (
+	_ agent.SessionLister        = (*Driver)(nil)
+	_ agent.SessionHistoryLoader = (*Driver)(nil)
+)
 
 const (
 	maxExternalClaude      = 30
 	maxClaudeHeaderScanLen = 128 << 10
+	maxClaudeLineLen       = 4 << 20
+	maxClaudeImportedItems = 400
 )
 
 // ListExternal scans ~/.claude/projects/*/*.jsonl for recent Claude Code
@@ -162,6 +168,199 @@ func cleanTitleLine(s string) string {
 			return string(r[:60]) + "…"
 		}
 		return t
+	}
+	return ""
+}
+
+// LoadExternalHistory reads historical messages and token usage from Claude
+// Code's ~/.claude/projects/*/<providerID>.jsonl log file.
+func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSession) (agent.SessionHistory, error) {
+	if !sessionIDRE.MatchString(ext.ProviderID) {
+		return agent.SessionHistory{}, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return agent.SessionHistory{}, nil
+	}
+	path := findClaudeSessionFile(filepath.Join(home, ".claude", "projects"), ext.ProviderID)
+	if path == "" {
+		return agent.SessionHistory{}, nil
+	}
+	return loadClaudeSessionHistory(path), nil
+}
+
+func findClaudeSessionFile(projectsDir, id string) string {
+	dirs, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return ""
+	}
+	name := id + ".jsonl"
+	for _, d := range dirs {
+		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+			continue
+		}
+		p := filepath.Join(projectsDir, d.Name(), name)
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+func loadClaudeSessionHistory(path string) agent.SessionHistory {
+	f, err := os.Open(path)
+	if err != nil {
+		return agent.SessionHistory{}
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 16<<10), maxClaudeLineLen)
+	var (
+		items   []agent.Item
+		toolIdx = map[string]int{}
+		seq     int
+		model   string
+		usage   agent.Usage
+	)
+	for sc.Scan() {
+		var rec struct {
+			Type        string `json:"type"`
+			IsMeta      bool   `json:"isMeta"`
+			IsSidechain bool   `json:"isSidechain"`
+			Message     struct {
+				Model   string          `json:"model"`
+				Content json.RawMessage `json:"content"`
+				Usage   *struct {
+					Input       int64 `json:"input_tokens"`
+					CacheCreate int64 `json:"cache_creation_input_tokens"`
+					CacheRead   int64 `json:"cache_read_input_tokens"`
+					Output      int64 `json:"output_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.IsMeta || rec.IsSidechain {
+			continue
+		}
+		switch rec.Type {
+		case "user":
+			var s string
+			if json.Unmarshal(rec.Message.Content, &s) == nil {
+				if t := strings.TrimSpace(s); t != "" && !strings.HasPrefix(t, "<command-") {
+					seq++
+					items = append(items, agent.Item{ID: fmt.Sprintf("cl-u-%d", seq), Kind: agent.ItemUser, Text: t})
+				}
+				continue
+			}
+			var blocks []struct {
+				Type      string          `json:"type"`
+				Text      string          `json:"text"`
+				ToolUseID string          `json:"tool_use_id"`
+				Content   json.RawMessage `json:"content"`
+				IsError   bool            `json:"is_error"`
+			}
+			if json.Unmarshal(rec.Message.Content, &blocks) == nil {
+				var userTexts []string
+				for _, b := range blocks {
+					switch b.Type {
+					case "text":
+						if t := strings.TrimSpace(b.Text); t != "" {
+							userTexts = append(userTexts, t)
+						}
+					case "tool_result":
+						if idx, ok := toolIdx[b.ToolUseID]; ok && idx < len(items) {
+							if out := extractClaudeToolResult(b.Content); out != "" {
+								items[idx].Text = out
+							}
+							if b.IsError {
+								items[idx].Failed = true
+							}
+						}
+					}
+				}
+				if len(userTexts) > 0 {
+					seq++
+					items = append(items, agent.Item{ID: fmt.Sprintf("cl-u-%d", seq), Kind: agent.ItemUser, Text: strings.Join(userTexts, "\n")})
+				}
+			}
+		case "assistant":
+			if rec.Message.Model != "" {
+				model = rec.Message.Model
+			}
+			if u := rec.Message.Usage; u != nil {
+				used := u.Input + u.CacheCreate + u.CacheRead
+				if used > 0 {
+					usage.ContextUsed = used
+					if usage.ContextWindow == 0 {
+						usage.ContextWindow = 200_000
+					}
+					if used > usage.ContextWindow {
+						usage.ContextWindow = 1_000_000
+					}
+				}
+				usage.Input += u.Input + u.CacheCreate
+				usage.Cached += u.CacheRead
+				usage.Output += u.Output
+			}
+			var blocks []struct {
+				Type     string          `json:"type"`
+				Text     string          `json:"text"`
+				Thinking string          `json:"thinking"`
+				ID       string          `json:"id"`
+				Name     string          `json:"name"`
+				Input    json.RawMessage `json:"input"`
+			}
+			if json.Unmarshal(rec.Message.Content, &blocks) != nil {
+				continue
+			}
+			for _, b := range blocks {
+				switch b.Type {
+				case "thinking":
+					if t := strings.TrimSpace(b.Thinking); t != "" {
+						seq++
+						items = append(items, agent.Item{ID: fmt.Sprintf("cl-t-%d", seq), Kind: agent.ItemThinking, Text: t})
+					}
+				case "tool_use":
+					seq++
+					title := strings.TrimSpace(b.Name)
+					if title == "" {
+						title = "Tool"
+					}
+					toolIdx[b.ID] = len(items)
+					items = append(items, agent.Item{ID: fmt.Sprintf("cl-tl-%d", seq), Kind: agent.ItemTool, Title: title})
+				case "text":
+					if t := strings.TrimSpace(b.Text); t != "" {
+						seq++
+						items = append(items, agent.Item{ID: fmt.Sprintf("cl-a-%d", seq), Kind: agent.ItemAgent, Text: t})
+					}
+				}
+			}
+		}
+	}
+	if len(items) > maxClaudeImportedItems {
+		items = items[len(items)-maxClaudeImportedItems:]
+	}
+	return agent.SessionHistory{Items: items, Usage: usage, Model: model}
+}
+
+func extractClaudeToolResult(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var out []string
+		for _, p := range parts {
+			if t := strings.TrimSpace(p.Text); t != "" {
+				out = append(out, t)
+			}
+		}
+		return strings.Join(out, "\n")
 	}
 	return ""
 }

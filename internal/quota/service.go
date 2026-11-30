@@ -46,27 +46,29 @@ type Ledger interface {
 	Pending() []store.Redemption
 }
 
-// Options configures a Service. Codex and Claude may be nil when that agent
-// is not set up; without a Ledger, reset credits cannot be used.
+// Options configures a Service. Sources may be nil when that agent is not
+// set up; without a Ledger, reset credits cannot be used.
 type Options struct {
-	Codex  CodexAccount
-	Claude ClaudeSource
-	Ledger Ledger
-	Now    func() time.Time
-	NewKey func() string
-	Logger *slog.Logger
+	Codex       CodexAccount
+	Claude      ClaudeSource
+	Antigravity ClaudeSource
+	Ledger      Ledger
+	Now         func() time.Time
+	NewKey      func() string
+	Logger      *slog.Logger
 }
 
-// Service holds both agents' quota. It is safe for concurrent use. Its lock
+// Service holds agents' quota. It is safe for concurrent use. Its lock
 // is never held across network calls or disk writes.
 type Service struct {
 	opts    Options
 	changes notify.Notifier
 
-	mu      sync.Mutex
-	codex   Snapshot
-	claude  Snapshot
-	limitID string
+	mu          sync.Mutex
+	codex       Snapshot
+	claude      Snapshot
+	antigravity Snapshot
+	limitID     string
 	credits []codex.ResetCredit
 	// redeeming is the credit being used, or "" when none is.
 	redeeming string
@@ -89,29 +91,35 @@ func NewService(opts Options) *Service {
 		opts.Logger = slog.Default()
 	}
 	return &Service{
-		opts:   opts,
-		codex:  Snapshot{Provider: agent.Codex, Configured: opts.Codex != nil},
-		claude: Snapshot{Provider: agent.Claude, Configured: opts.Claude != nil},
-		used:   map[string]bool{},
+		opts:        opts,
+		codex:       Snapshot{Provider: agent.Codex, Configured: opts.Codex != nil},
+		claude:      Snapshot{Provider: agent.Claude, Configured: opts.Claude != nil},
+		antigravity: Snapshot{Provider: agent.Antigravity, Configured: opts.Antigravity != nil},
+		used:        map[string]bool{},
 	}
 }
 
-// Snapshots returns Codex's quota, then Claude's.
+// Snapshots returns Codex's quota, then Claude's, then Antigravity's (when configured).
 func (s *Service) Snapshots() []Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return []Snapshot{s.codex.clone(), s.claude.clone()}
+	out := []Snapshot{s.codex.clone(), s.claude.clone()}
+	if s.opts.Antigravity != nil {
+		out = append(out, s.antigravity.clone())
+	}
+	return out
 }
 
 // Subscribe calls fn after the quota changes.
 func (s *Service) Subscribe(fn func()) (cancel func()) { return s.changes.Subscribe(fn) }
 
-// Refresh reads both agents' quota, side by side, then notifies.
+// Refresh reads every configured agent's quota, side by side, then notifies.
 func (s *Service) Refresh(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); s.refreshCodex(ctx) }()
 	go func() { defer wg.Done(); s.refreshClaude(ctx) }()
+	go func() { defer wg.Done(); s.refreshAntigravity(ctx) }()
 	wg.Wait()
 	s.changes.Notify()
 }
@@ -202,6 +210,24 @@ func (s *Service) refreshClaude(ctx context.Context) {
 	s.claude.Windows = snap.Windows
 	s.claude.Available, s.claude.Failed = true, false
 	s.claude.UpdatedAt = s.opts.Now()
+}
+
+func (s *Service) refreshAntigravity(ctx context.Context) {
+	if s.opts.Antigravity == nil {
+		return
+	}
+	snap, err := s.opts.Antigravity.Fetch(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.opts.Logger.Warn("quota: reading Antigravity usage failed", "error", err)
+		s.antigravity.Failed = true
+		return
+	}
+	s.antigravity.Plan = snap.Plan
+	s.antigravity.Windows = snap.Windows
+	s.antigravity.Available, s.antigravity.Failed = true, false
+	s.antigravity.UpdatedAt = s.opts.Now()
 }
 
 // cardState decides whether a credit shows, and how. A use under way or a

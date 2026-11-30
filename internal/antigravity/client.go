@@ -30,6 +30,7 @@ type Client struct {
 
 	mu       sync.Mutex
 	sessions map[string]*acpSession
+	loaders  map[string]*historyCollector
 	gone     bool
 	// commands caches slash commands reported by available_commands_update.
 	commands []agent.Skill
@@ -38,7 +39,11 @@ type Client struct {
 // NewClient wraps rwc as an Antigravity ACP client. Call Initialize before
 // opening sessions.
 func NewClient(rwc io.ReadWriteCloser, opts Options) *Client {
-	c := &Client{opts: opts, sessions: map[string]*acpSession{}}
+	c := &Client{
+		opts:     opts,
+		sessions: map[string]*acpSession{},
+		loaders:  map[string]*historyCollector{},
+	}
 	c.conn = jsonrpc.New(rwc, jsonrpc.Options{
 		OnNotification: c.onNotification,
 		OnRequest:      c.onRequest,
@@ -109,6 +114,9 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 	}
 	// Cache available slash commands server-wide for skill discovery.
 	c.maybeCacheCommands(p.Update)
+	if h := c.loader(p.SessionID); h != nil {
+		h.onUpdate(p.Update)
+	}
 	if s := c.session(p.SessionID); s != nil {
 		s.onUpdate(p.Update)
 	}

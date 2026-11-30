@@ -81,6 +81,8 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 				color = display.TagWarning
 			}
 			display.Tag(c, locales.ContextUsage(pct), display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
+			ui.Text(c, compactCount(s.Usage.ContextUsed)+"/"+compactCount(s.Usage.ContextWindow)).
+				Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
 		}
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
 		if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {

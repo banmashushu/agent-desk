@@ -462,5 +462,7 @@
   "unpinSession": "Unpin session",
   "retryLast": "Retry",
   "editPrompt": "Edit in composer",
-  "resendPrompt": "Resend"
+  "resendPrompt": "Resend",
+  "contextEmpty": "Context 0%",
+  "contextDetail": "Context {percent}% ({used}/{window})"
 }

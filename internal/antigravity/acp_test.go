@@ -339,4 +339,54 @@ approved:
 	if !foundPlan {
 		t.Fatalf("skills missing plan: %+v", skills)
 	}
+
+	// LoadExternalHistory replays historical updates and usage via session/load.
+	histCh := make(chan agent.SessionHistory, 1)
+	histErr := make(chan error, 1)
+	go func() {
+		h, err := drv.LoadExternalHistory(ctx, agent.ExternalSession{Provider: agent.Antigravity, ProviderID: "ext-1", Cwd: "/repo/app"})
+		if err != nil {
+			histErr <- err
+			return
+		}
+		histCh <- h
+	}()
+	loadReq := srv.read()
+	if loadReq["method"] != "session/load" {
+		t.Fatalf("method = %v, want session/load", loadReq["method"])
+	}
+	srv.notify("session/update", map[string]any{
+		"sessionId": "ext-1",
+		"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "Analyze repo"}},
+	})
+	srv.notify("session/update", map[string]any{
+		"sessionId": "ext-1",
+		"update":    map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Checking files"}},
+	})
+	srv.notify("session/update", map[string]any{
+		"sessionId": "ext-1",
+		"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Here is the plan."}},
+	})
+	srv.notify("session/update", map[string]any{
+		"sessionId": "ext-1",
+		"update":    map[string]any{"sessionUpdate": "usage_update", "used": 85000, "size": 1048576},
+	})
+	srv.reply(loadReq, map[string]any{"sessionId": "ext-1", "models": map[string]any{"currentModelId": "gemini-4-neon-high"}})
+	closeReq := srv.read()
+	if closeReq["method"] != "session/close" {
+		t.Fatalf("method = %v, want session/close", closeReq["method"])
+	}
+	srv.reply(closeReq, map[string]any{})
+
+	select {
+	case err := <-histErr:
+		t.Fatal(err)
+	case h := <-histCh:
+		if len(h.Items) != 3 || h.Items[0].Kind != agent.ItemUser || h.Items[1].Kind != agent.ItemThinking || h.Items[2].Kind != agent.ItemAgent {
+			t.Fatalf("history items = %+v", h.Items)
+		}
+		if h.Usage.ContextUsed != 85000 || h.Usage.ContextWindow != 1048576 || h.Model != "gemini-4-neon-high" {
+			t.Fatalf("history meta = %+v", h)
+		}
+	}
 }

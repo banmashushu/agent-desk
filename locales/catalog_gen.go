@@ -4285,3 +4285,25 @@ func ResendPrompt() string { return In(i18n.Locale()).ResendPrompt() }
 func (msgs Messages) ResendPrompt() string {
 	return Catalog.Format(msgs.locale, "resendPrompt", nil)
 }
+
+// ContextEmpty says "Context 0%"
+// in the language the app shows.
+func ContextEmpty() string { return In(i18n.Locale()).ContextEmpty() }
+
+// ContextEmpty says "Context 0%"
+// in the language of msgs.
+func (msgs Messages) ContextEmpty() string {
+	return Catalog.Format(msgs.locale, "contextEmpty", nil)
+}
+
+// ContextDetail says "Context {percent}% ({used}/{window})"
+// in the language the app shows.
+func ContextDetail(percent string, used string, window string) string {
+	return In(i18n.Locale()).ContextDetail(percent, used, window)
+}
+
+// ContextDetail says "Context {percent}% ({used}/{window})"
+// in the language of msgs.
+func (msgs Messages) ContextDetail(percent string, used string, window string) string {
+	return Catalog.Format(msgs.locale, "contextDetail", map[string]any{"percent": percent, "used": used, "window": window})
+}
