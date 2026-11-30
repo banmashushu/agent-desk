@@ -77,7 +77,7 @@ func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 			open.Background(tk.FillTertiary)
 		}
 		open.Children(func() {
-			display.AgentAvatar(c, display.AgentAvatarProps{Seed: k.ID, Name: providerName(k.Provider), Size: 22, State: avatarState(k.Status)})
+			providerAvatar(c, tk, k.Provider, k.Status, 22)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, sessionTitle(k)).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
 				ui.Text(c, providerName(k.Provider)+" · "+activity(k)).FontSize(12).TextColor(tk.TextDescription).SingleLine()

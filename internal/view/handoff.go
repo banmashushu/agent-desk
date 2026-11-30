@@ -13,7 +13,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -157,7 +156,7 @@ func (m *Model) handoffModal(c *ui.Context, tk *theme.Tokens) {
 						}
 					}
 					card.Children(func() {
-						ui.Icon(c, lucide.ArrowLeftRight()).FontSize(13).TextColor(tk.TextSecondary).Shrink(0)
+						providerAvatar(c, tk, p, agent.StatusIdle, 22)
 						ui.Text(c, providerName(p)).Grow(1).FontWeight(500).TextColor(tk.Text)
 						m.quotaHintTag(c, p, best, hasBest)
 					})

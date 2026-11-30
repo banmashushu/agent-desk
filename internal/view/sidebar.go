@@ -3,7 +3,6 @@ package view
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -79,12 +78,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
-			display.AgentAvatar(c, display.AgentAvatarProps{
-				Seed:  s.ID,
-				Name:  providerName(s.Provider),
-				Size:  28,
-				State: avatarState(s.Status),
-			})
+			providerAvatar(c, tk, s.Provider, s.Status, 28)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				text := tk.TextSecondary
 				if active {

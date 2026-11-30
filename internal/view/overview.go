@@ -178,7 +178,7 @@ func (m *Model) overviewRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			open.Background(tk.FillTertiary)
 		}
 		open.Children(func() {
-			display.AgentAvatar(c, display.AgentAvatarProps{Seed: s.ID, Name: providerName(s.Provider), Size: 26, State: avatarState(s.Status)})
+			providerAvatar(c, tk, s.Provider, s.Status, 26)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				weight := 500
 				if r.depth == 0 {
