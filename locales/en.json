@@ -572,5 +572,16 @@
   "gitTreeSelectCommit": "Click any commit to inspect its diff",
   "gitTreeAskAgent": "Ask agent",
   "gitTreeCurrent": "current",
-  "menuGitTree": "Git Tree & Branches"
+  "menuGitTree": "Git Tree & Branches",
+  "gitTreeDirtyTitle": "Uncommitted changes block switching to {branch}",
+  "gitTreeDirtyDesc": "Use Smart Checkout (stash → switch → pop) or stash your changes and switch cleanly.",
+  "gitTreeSmartSwitch": "Smart Checkout",
+  "gitTreeStashSwitch": "Stash & Switch",
+  "gitTreeStashedSwitched": "Stashed changes and switched to {branch}",
+  "gitTreeConflictTitle": "Conflicts need resolution",
+  "gitTreePopConflictDesc": "Switched to {branch}, but restoring your stashed changes caused conflicts. Your stash is kept safely.",
+  "gitTreeMergeConflictDesc": "Merging {branch} produced conflicts in the working tree.",
+  "gitTreeResolveWithAgent": "Ask Agent to resolve",
+  "gitTreeAbortMerge": "Abort merge",
+  "gitTreeMergeAborted": "Merge aborted"
 }

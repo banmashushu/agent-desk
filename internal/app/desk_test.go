@@ -198,9 +198,13 @@ func (f fakeWorktrees) CommitDetail(_ context.Context, _, hash string) (gitx.Com
 }
 
 func (f fakeWorktrees) SwitchBranch(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) SmartSwitchBranch(_ context.Context, _, _ string, _ bool) (gitx.SmartSwitchResult, error) {
+	return gitx.SmartSwitchResult{}, f.err
+}
 func (f fakeWorktrees) CreateBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) DeleteBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) MergeBranch(_ context.Context, _, _ string) error  { return f.err }
+func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error      { return f.err }
 
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {

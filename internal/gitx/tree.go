@@ -12,6 +12,16 @@ import (
 // ErrBadBranchName is returned when a branch name is empty or unsafe.
 var ErrBadBranchName = errors.New("gitx: invalid branch name")
 
+// ErrDirtyCheckout is returned when switching branches would overwrite
+// uncommitted local changes and requires Smart Checkout (stash/pop).
+var ErrDirtyCheckout = errors.New("gitx: uncommitted changes would be overwritten by checkout")
+
+// SmartSwitchResult reports what SmartSwitchBranch did with local changes.
+type SmartSwitchResult struct {
+	Stashed     bool
+	PopConflict bool
+}
+
 // BranchInfo describes one local branch in a repository, modeled after
 // lazygit's Local Branches panel.
 type BranchInfo struct {
@@ -324,6 +334,8 @@ func validBranchName(name string) bool {
 }
 
 // SwitchBranch checks out an existing local branch in dir's repository.
+// When uncommitted changes block the switch, it returns an error wrapping
+// ErrDirtyCheckout so the UI can offer Smart Checkout (auto-stash).
 func (g Git) SwitchBranch(ctx context.Context, dir, branch string) error {
 	if !validBranchName(branch) {
 		return ErrBadBranchName
@@ -337,7 +349,62 @@ func (g Git) SwitchBranch(ctx context.Context, dir, branch string) error {
 		return err
 	}
 	_, err = s.run(ctx, root, "checkout", branch, "--")
+	if err != nil && isDirtyCheckoutError(err) {
+		return fmt.Errorf("%w: %v", ErrDirtyCheckout, err)
+	}
 	return err
+}
+
+func isDirtyCheckoutError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "overwritten by checkout") ||
+		strings.Contains(msg, "overwritten by switching") ||
+		strings.Contains(msg, "commit your changes or stash them") ||
+		strings.Contains(msg, "local changes to the following files") ||
+		strings.Contains(msg, "untracked working tree files would be overwritten")
+}
+
+// SmartSwitchBranch stashes local (tracked + untracked) changes, switches to
+// branch, and optionally pops the stash back onto the target branch (like
+// IntelliJ IDEA Smart Checkout / lazygit Auto-Stash). If popping hits a merge
+// conflict, git keeps the stash entry and SmartSwitchResult.PopConflict is true.
+func (g Git) SmartSwitchBranch(ctx context.Context, dir, branch string, restoreStash bool) (SmartSwitchResult, error) {
+	if !validBranchName(branch) {
+		return SmartSwitchResult{}, ErrBadBranchName
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return SmartSwitchResult{}, err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return SmartSwitchResult{}, err
+	}
+	stashGit := s.withEnv(
+		"GIT_AUTHOR_NAME=agent-desk",
+		"GIT_AUTHOR_EMAIL=agent-desk@local",
+		"GIT_COMMITTER_NAME=agent-desk",
+		"GIT_COMMITTER_EMAIL=agent-desk@local",
+	)
+	out, err := stashGit.run(ctx, root, "stash", "push", "--include-untracked", "-m", "agent-desk smart-checkout -> "+branch)
+	if err != nil {
+		return SmartSwitchResult{}, err
+	}
+	stashed := !strings.Contains(strings.ToLower(out), "no local changes to save")
+
+	if _, err := s.run(ctx, root, "checkout", branch, "--"); err != nil {
+		if stashed {
+			_, _ = stashGit.run(ctx, root, "stash", "pop", "--quiet")
+		}
+		return SmartSwitchResult{}, err
+	}
+	res := SmartSwitchResult{Stashed: stashed}
+	if stashed && restoreStash {
+		if _, err := stashGit.run(ctx, root, "stash", "pop"); err != nil {
+			res.PopConflict = true
+		}
+	}
+	return res, nil
 }
 
 // CreateBranch creates a new local branch at HEAD and checks it out.
@@ -358,7 +425,8 @@ func (g Git) CreateBranch(ctx context.Context, dir, branch string) error {
 }
 
 // MergeBranch merges branch into the currently checked-out branch without
-// opening an editor.
+// opening an editor. Returns ErrMergeConflict when conflicts remain in the
+// working tree so the user can abort or ask the agent to resolve them.
 func (g Git) MergeBranch(ctx context.Context, dir, branch string) error {
 	if !validBranchName(branch) {
 		return ErrBadBranchName
@@ -372,6 +440,25 @@ func (g Git) MergeBranch(ctx context.Context, dir, branch string) error {
 		return err
 	}
 	_, err = s.run(ctx, root, "merge", "--no-edit", "--", branch)
+	if err != nil {
+		if _, mhErr := s.run(ctx, root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); mhErr == nil {
+			return ErrMergeConflict
+		}
+	}
+	return err
+}
+
+// AbortMerge aborts an in-progress git merge (`git merge --abort`).
+func (g Git) AbortMerge(ctx context.Context, dir string) error {
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(ctx, root, "merge", "--abort")
 	return err
 }
 
@@ -388,6 +475,11 @@ func (w *Worktrees) CommitDetail(ctx context.Context, dir, hash string) (CommitD
 // SwitchBranch delegates to w.Git.SwitchBranch.
 func (w *Worktrees) SwitchBranch(ctx context.Context, dir, branch string) error {
 	return w.Git.SwitchBranch(ctx, dir, branch)
+}
+
+// SmartSwitchBranch delegates to w.Git.SmartSwitchBranch.
+func (w *Worktrees) SmartSwitchBranch(ctx context.Context, dir, branch string, restoreStash bool) (SmartSwitchResult, error) {
+	return w.Git.SmartSwitchBranch(ctx, dir, branch, restoreStash)
 }
 
 // CreateBranch delegates to w.Git.CreateBranch.
@@ -407,4 +499,9 @@ func (w *Worktrees) DeleteBranch(ctx context.Context, dir, branch string) error 
 // MergeBranch delegates to w.Git.MergeBranch.
 func (w *Worktrees) MergeBranch(ctx context.Context, dir, branch string) error {
 	return w.Git.MergeBranch(ctx, dir, branch)
+}
+
+// AbortMerge delegates to w.Git.AbortMerge.
+func (w *Worktrees) AbortMerge(ctx context.Context, dir string) error {
+	return w.Git.AbortMerge(ctx, dir)
 }

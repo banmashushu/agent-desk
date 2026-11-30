@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,5 +91,85 @@ func TestGitTreeBranchesSwitchCreateMergeAndCommitDetail(t *testing.T) {
 	}
 	if _, err := g.CommitDetail(ctx, repo, "--exec=evil"); err == nil {
 		t.Fatal("expected error for bad commit hash")
+	}
+}
+
+func TestSmartSwitchBranchAndMergeConflictAbort(t *testing.T) {
+	g := testGit(t)
+	repo := newRepo(t)
+	ctx := ctxT(t)
+	if _, err := g.run(ctx, repo, "config", "user.name", "Test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run(ctx, repo, "config", "user.email", "test@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("shared.txt", "line1\n")
+	if _, err := g.CommitAll(ctx, repo, "base"); err != nil {
+		t.Fatal(err)
+	}
+	baseBranch, _, _, _ := g.CurrentBranch(ctx, repo)
+
+	if err := g.CreateBranch(ctx, repo, "feat/conflict"); err != nil {
+		t.Fatal(err)
+	}
+	write("shared.txt", "feat-version\n")
+	if _, err := g.CommitAll(ctx, repo, "feat edit"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := g.SwitchBranch(ctx, repo, baseBranch); err != nil {
+		t.Fatal(err)
+	}
+	// Make a dirty local edit to shared.txt on baseBranch.
+	write("shared.txt", "dirty-local-wip\n")
+
+	// Plain SwitchBranch should return ErrDirtyCheckout.
+	if err := g.SwitchBranch(ctx, repo, "feat/conflict"); !errors.Is(err, ErrDirtyCheckout) {
+		t.Fatalf("expected ErrDirtyCheckout, got %v", err)
+	}
+
+	// SmartSwitchBranch with restoreStash=false stashes WIP and lands cleanly on feat/conflict.
+	res, err := g.SmartSwitchBranch(ctx, repo, "feat/conflict", false)
+	if err != nil || !res.Stashed || res.PopConflict {
+		t.Fatalf("SmartSwitchBranch(stash only) = %+v, %v", res, err)
+	}
+	cur, _, _, _ := g.CurrentBranch(ctx, repo)
+	if cur != "feat/conflict" {
+		t.Fatalf("branch = %q, want feat/conflict", cur)
+	}
+	got, _ := os.ReadFile(filepath.Join(repo, "shared.txt"))
+	if string(got) != "feat-version\n" {
+		t.Fatalf("shared.txt = %q", string(got))
+	}
+
+	// Test SmartSwitchBranch with restoreStash=true hitting pop conflict.
+	write("shared.txt", "another-wip\n")
+	res2, err := g.SmartSwitchBranch(ctx, repo, baseBranch, true)
+	if err != nil || !res2.Stashed || !res2.PopConflict {
+		t.Fatalf("SmartSwitchBranch(pop conflict) = %+v, %v", res2, err)
+	}
+	// Clean working tree before testing MergeBranch conflict + AbortMerge.
+	_, _ = g.run(ctx, repo, "checkout", "--force", "HEAD", "--", "shared.txt")
+	write("shared.txt", "base-diverged\n")
+	if _, err := g.CommitAll(ctx, repo, "base diverged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.MergeBranch(ctx, repo, "feat/conflict"); !errors.Is(err, ErrMergeConflict) {
+		t.Fatalf("expected ErrMergeConflict, got %v", err)
+	}
+	if err := g.AbortMerge(ctx, repo); err != nil {
+		t.Fatalf("AbortMerge: %v", err)
+	}
+	gotAfterAbort, _ := os.ReadFile(filepath.Join(repo, "shared.txt"))
+	if string(gotAfterAbort) != "base-diverged\n" {
+		t.Fatalf("after abort shared.txt = %q", string(gotAfterAbort))
 	}
 }

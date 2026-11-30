@@ -5397,3 +5397,119 @@ func MenuGitTree() string { return In(i18n.Locale()).MenuGitTree() }
 func (msgs Messages) MenuGitTree() string {
 	return Catalog.Format(msgs.locale, "menuGitTree", nil)
 }
+
+// GitTreeDirtyTitle says "Uncommitted changes block switching to {branch}"
+// in the language the app shows.
+func GitTreeDirtyTitle(branch string) string { return In(i18n.Locale()).GitTreeDirtyTitle(branch) }
+
+// GitTreeDirtyTitle says "Uncommitted changes block switching to {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeDirtyTitle(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeDirtyTitle", map[string]any{"branch": branch})
+}
+
+// GitTreeDirtyDesc says "Use Smart Checkout (stash → switch → pop) or stash your changes and switch cleanly."
+// in the language the app shows.
+func GitTreeDirtyDesc() string { return In(i18n.Locale()).GitTreeDirtyDesc() }
+
+// GitTreeDirtyDesc says "Use Smart Checkout (stash → switch → pop) or stash your changes and switch cleanly."
+// in the language of msgs.
+func (msgs Messages) GitTreeDirtyDesc() string {
+	return Catalog.Format(msgs.locale, "gitTreeDirtyDesc", nil)
+}
+
+// GitTreeSmartSwitch says "Smart Checkout"
+// in the language the app shows.
+func GitTreeSmartSwitch() string { return In(i18n.Locale()).GitTreeSmartSwitch() }
+
+// GitTreeSmartSwitch says "Smart Checkout"
+// in the language of msgs.
+func (msgs Messages) GitTreeSmartSwitch() string {
+	return Catalog.Format(msgs.locale, "gitTreeSmartSwitch", nil)
+}
+
+// GitTreeStashSwitch says "Stash & Switch"
+// in the language the app shows.
+func GitTreeStashSwitch() string { return In(i18n.Locale()).GitTreeStashSwitch() }
+
+// GitTreeStashSwitch says "Stash & Switch"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashSwitch() string {
+	return Catalog.Format(msgs.locale, "gitTreeStashSwitch", nil)
+}
+
+// GitTreeStashedSwitched says "Stashed changes and switched to {branch}"
+// in the language the app shows.
+func GitTreeStashedSwitched(branch string) string {
+	return In(i18n.Locale()).GitTreeStashedSwitched(branch)
+}
+
+// GitTreeStashedSwitched says "Stashed changes and switched to {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeStashedSwitched(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeStashedSwitched", map[string]any{"branch": branch})
+}
+
+// GitTreeConflictTitle says "Conflicts need resolution"
+// in the language the app shows.
+func GitTreeConflictTitle() string { return In(i18n.Locale()).GitTreeConflictTitle() }
+
+// GitTreeConflictTitle says "Conflicts need resolution"
+// in the language of msgs.
+func (msgs Messages) GitTreeConflictTitle() string {
+	return Catalog.Format(msgs.locale, "gitTreeConflictTitle", nil)
+}
+
+// GitTreePopConflictDesc says "Switched to {branch}, but restoring your stashed changes caused conflicts. Your stash is kept safely."
+// in the language the app shows.
+func GitTreePopConflictDesc(branch string) string {
+	return In(i18n.Locale()).GitTreePopConflictDesc(branch)
+}
+
+// GitTreePopConflictDesc says "Switched to {branch}, but restoring your stashed changes caused conflicts. Your stash is kept safely."
+// in the language of msgs.
+func (msgs Messages) GitTreePopConflictDesc(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreePopConflictDesc", map[string]any{"branch": branch})
+}
+
+// GitTreeMergeConflictDesc says "Merging {branch} produced conflicts in the working tree."
+// in the language the app shows.
+func GitTreeMergeConflictDesc(branch string) string {
+	return In(i18n.Locale()).GitTreeMergeConflictDesc(branch)
+}
+
+// GitTreeMergeConflictDesc says "Merging {branch} produced conflicts in the working tree."
+// in the language of msgs.
+func (msgs Messages) GitTreeMergeConflictDesc(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeMergeConflictDesc", map[string]any{"branch": branch})
+}
+
+// GitTreeResolveWithAgent says "Ask Agent to resolve"
+// in the language the app shows.
+func GitTreeResolveWithAgent() string { return In(i18n.Locale()).GitTreeResolveWithAgent() }
+
+// GitTreeResolveWithAgent says "Ask Agent to resolve"
+// in the language of msgs.
+func (msgs Messages) GitTreeResolveWithAgent() string {
+	return Catalog.Format(msgs.locale, "gitTreeResolveWithAgent", nil)
+}
+
+// GitTreeAbortMerge says "Abort merge"
+// in the language the app shows.
+func GitTreeAbortMerge() string { return In(i18n.Locale()).GitTreeAbortMerge() }
+
+// GitTreeAbortMerge says "Abort merge"
+// in the language of msgs.
+func (msgs Messages) GitTreeAbortMerge() string {
+	return Catalog.Format(msgs.locale, "gitTreeAbortMerge", nil)
+}
+
+// GitTreeMergeAborted says "Merge aborted"
+// in the language the app shows.
+func GitTreeMergeAborted() string { return In(i18n.Locale()).GitTreeMergeAborted() }
+
+// GitTreeMergeAborted says "Merge aborted"
+// in the language of msgs.
+func (msgs Messages) GitTreeMergeAborted() string {
+	return Catalog.Format(msgs.locale, "gitTreeMergeAborted", nil)
+}

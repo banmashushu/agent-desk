@@ -261,6 +261,9 @@ func (f *fakeCore) CommitDetail(_, hash string) (gitx.CommitDetail, error) {
 func (f *fakeCore) SwitchBranch(sessionID, branch string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.switchErr != nil {
+		return f.switchErr
+	}
 	if f.gitErr != nil {
 		return f.gitErr
 	}
@@ -270,6 +273,24 @@ func (f *fakeCore) SwitchBranch(sessionID, branch string) error {
 		f.gitTree.Branches[i].Current = f.gitTree.Branches[i].Name == branch
 	}
 	return nil
+}
+
+func (f *fakeCore) SmartSwitchBranch(sessionID, branch string, restoreStash bool) (gitx.SmartSwitchResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return gitx.SmartSwitchResult{}, f.gitErr
+	}
+	mode := "stash"
+	if restoreStash {
+		mode = "smart"
+	}
+	f.smartSw = append(f.smartSw, sessionID+":"+branch+":"+mode)
+	f.gitTree.Branch = branch
+	for i := range f.gitTree.Branches {
+		f.gitTree.Branches[i].Current = f.gitTree.Branches[i].Name == branch
+	}
+	return f.smartRes, nil
 }
 
 func (f *fakeCore) CreateBranch(sessionID, branch string) error {
@@ -304,5 +325,15 @@ func (f *fakeCore) MergeBranch(sessionID, branch string) error {
 		return f.gitErr
 	}
 	f.mergedBr = append(f.mergedBr, sessionID+":"+branch)
+	return nil
+}
+
+func (f *fakeCore) AbortMerge(sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.abortedMerge = append(f.abortedMerge, sessionID)
 	return nil
 }

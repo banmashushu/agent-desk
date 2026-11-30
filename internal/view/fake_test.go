@@ -58,11 +58,15 @@ type fakeCore struct {
 	prs         []gitx.CreatePRRequest
 	gitTree     gitx.GitTree
 	commitInfo  map[string]gitx.CommitDetail
-	switched    []string
-	createdBr   []string
-	deletedBr   []string
-	mergedBr    []string
-	gitErr      error
+	switched     []string
+	smartSw      []string
+	createdBr    []string
+	deletedBr    []string
+	mergedBr     []string
+	abortedMerge []string
+	switchErr    error
+	smartRes     gitx.SmartSwitchResult
+	gitErr       error
 }
 
 func (f *fakeCore) Worktrees(context.Context) ([]app.WorktreeInfo, error) {

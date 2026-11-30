@@ -77,9 +77,11 @@ type Worktrees interface {
 	LoadTree(ctx context.Context, dir string, maxCommits int) (gitx.GitTree, error)
 	CommitDetail(ctx context.Context, dir, hash string) (gitx.CommitDetail, error)
 	SwitchBranch(ctx context.Context, dir, branch string) error
+	SmartSwitchBranch(ctx context.Context, dir, branch string, restoreStash bool) (gitx.SmartSwitchResult, error)
 	CreateBranch(ctx context.Context, dir, branch string) error
 	DeleteBranch(ctx context.Context, dir, branch string) error
 	MergeBranch(ctx context.Context, dir, branch string) error
+	AbortMerge(ctx context.Context, dir string) error
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -344,6 +346,24 @@ func (d *Desk) SwitchBranch(sessionID, branch string) error {
 	return nil
 }
 
+func (d *Desk) SmartSwitchBranch(sessionID, branch string, restoreStash bool) (gitx.SmartSwitchResult, error) {
+	if d.worktrees == nil {
+		return gitx.SmartSwitchResult{}, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return gitx.SmartSwitchResult{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	res, err := d.worktrees.SmartSwitchBranch(ctx, s.Cwd, branch, restoreStash)
+	if err != nil {
+		return gitx.SmartSwitchResult{}, err
+	}
+	d.RefreshChanges(s)
+	return res, nil
+}
+
 func (d *Desk) CreateBranch(sessionID, branch string) error {
 	if d.worktrees == nil {
 		return errors.New("app: git is not available")
@@ -384,7 +404,22 @@ func (d *Desk) MergeBranch(sessionID, branch string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
-	if err := d.worktrees.MergeBranch(ctx, s.Cwd, branch); err != nil {
+	err := d.worktrees.MergeBranch(ctx, s.Cwd, branch)
+	d.RefreshChanges(s)
+	return err
+}
+
+func (d *Desk) AbortMerge(sessionID string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.AbortMerge(ctx, s.Cwd); err != nil {
 		return err
 	}
 	d.RefreshChanges(s)

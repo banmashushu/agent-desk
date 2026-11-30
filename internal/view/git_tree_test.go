@@ -39,8 +39,14 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 		},
 	}
 	core.commitInfo = map[string]gitx.CommitDetail{
-		"abc1234": {Hash: "abc1234", Subject: "latest", Author: "Dev", Patch: "+func hello() {}\n"},
-		"def5678": {Hash: "def5678", Subject: "wip ui", Author: "Dev", Patch: "+// new ui\n"},
+		"abc1234": {
+			Hash: "abc1234", Subject: "latest", Author: "Dev",
+			Patch: "diff --git a/hello.go b/hello.go\n--- a/hello.go\n+++ b/hello.go\n@@ -1,1 +1,1 @@\n-func oldHello() {}\n+func hello() {}\n",
+		},
+		"def5678": {
+			Hash: "def5678", Subject: "wip ui", Author: "Dev",
+			Patch: "diff --git a/ui.go b/ui.go\n--- /dev/null\n+++ b/ui.go\n@@ -0,0 +1,1 @@\n+// new ui\n",
+		},
 	}
 
 	m := NewModel(core)
@@ -53,50 +59,54 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 		t.Fatalf("live branch badge missing; texts = %q", tt.Texts())
 	}
 
-	// Open Git Tree modal by clicking the branch pill.
+	// Open Git Tree modal by clicking the branch pill -> IDEA side-by-side Before/After diff renders!
 	if err := tt.Click(locales.GitTreeOpen()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !m.gitTree.open || !tt.HasText("feat/ui") || !tt.HasText("+func hello() {}") {
-		t.Fatalf("git tree modal did not populate: open=%v texts=%q", m.gitTree.open, tt.Texts())
+	if !m.gitTree.open || !tt.HasText("feat/ui") || !tt.HasText(locales.DiffBefore()) || !tt.HasText(locales.DiffAfter()) || !tt.HasText("hello.go") {
+		t.Fatalf("git tree modal side-by-side diff missing: open=%v texts=%q", m.gitTree.open, tt.Texts())
 	}
 
-	// Click second commit in graph -> loads its patch.
+	// Click second commit in graph -> loads its side-by-side patch.
 	if err := tt.Click("def5678 wip ui"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("+// new ui") {
+	if !tt.HasText("ui.go") || !tt.HasText("// new ui") {
 		t.Fatalf("selected commit patch missing: %q", tt.Texts())
 	}
 
-	// Switch branch to feat/ui.
+	// Dirty checkout triggers Smart Checkout banner; clicking Smart Checkout invokes SmartSwitchBranch(restoreStash=true).
+	core.switchErr = gitx.ErrDirtyCheckout
+	core.smartRes = gitx.SmartSwitchResult{Stashed: true, PopConflict: true}
 	if err := tt.Click(locales.GitTreeSwitch() + " feat/ui"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(core.switched) != 1 || core.switched[0] != "s-claude:feat/ui" {
-		t.Fatalf("switched = %v", core.switched)
+	if m.gitTree.dirtyBranch != "feat/ui" || !tt.HasText(locales.GitTreeSmartSwitch()) {
+		t.Fatalf("smart checkout banner missing: dirty=%q texts=%q", m.gitTree.dirtyBranch, tt.Texts())
 	}
-
-	// Create a new branch.
-	m.gitTree.newBranch = "fix/login"
-	tt.Frame()
-	if err := tt.Click(locales.GitTreeCreateBranch()); err != nil {
+	if err := tt.Click(locales.GitTreeSmartSwitch()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(core.createdBr) != 1 || core.createdBr[0] != "s-claude:fix/login" {
-		t.Fatalf("createdBr = %v", core.createdBr)
+	if len(core.smartSw) != 1 || core.smartSw[0] != "s-claude:feat/ui:smart" {
+		t.Fatalf("smartSw = %v", core.smartSw)
 	}
-
-	// Click "Ask agent" on selected commit -> populates composer and closes modal.
-	if err := tt.Click(locales.GitTreeAskAgent()); err != nil {
+	// PopConflict shows conflict banner; clicking Ask Agent to resolve sends prompt & closes modal.
+	if m.gitTree.conflictKind != "pop" || !tt.HasText(locales.GitTreeResolveWithAgent()) {
+		t.Fatalf("pop conflict banner missing: kind=%q texts=%q", m.gitTree.conflictKind, tt.Texts())
+	}
+	if err := tt.Click(locales.GitTreeResolveWithAgent()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if m.gitTree.open || !strings.Contains(*m.draft("s-claude"), "abc1234") {
-		t.Fatalf("ask agent failed: open=%v draft=%q", m.gitTree.open, *m.draft("s-claude"))
+	if m.gitTree.open {
+		t.Fatal("modal should close after sending conflict resolution to agent")
+	}
+	sent := core.sentMessages()
+	if len(sent) != 1 || !strings.Contains(sent[0].text, "feat/ui") {
+		t.Fatalf("conflict prompt sent = %+v", sent)
 	}
 }

@@ -141,12 +141,17 @@ type Core interface {
 	CommitDetail(sessionID, hash string) (gitx.CommitDetail, error)
 	// SwitchBranch checks out branch in sessionID's repository.
 	SwitchBranch(sessionID, branch string) error
+	// SmartSwitchBranch stashes dirty local changes, checks out branch, and
+	// optionally pops the stash onto the target branch.
+	SmartSwitchBranch(sessionID, branch string, restoreStash bool) (gitx.SmartSwitchResult, error)
 	// CreateBranch creates and checks out a new local branch at HEAD.
 	CreateBranch(sessionID, branch string) error
 	// DeleteBranch safely deletes a merged local branch.
 	DeleteBranch(sessionID, branch string) error
 	// MergeBranch merges branch into the checked-out branch without an editor.
 	MergeBranch(sessionID, branch string) error
+	// AbortMerge aborts an in-progress git merge in sessionID's repository.
+	AbortMerge(sessionID string) error
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

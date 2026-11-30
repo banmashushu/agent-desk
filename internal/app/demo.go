@@ -421,6 +421,11 @@ func (d *Demo) CommitDetail(sessionID, hash string) (gitx.CommitDetail, error) {
 // SwitchBranch is a no-op for demo sessions.
 func (d *Demo) SwitchBranch(sessionID, _ string) error { return d.known(sessionID) }
 
+// SmartSwitchBranch is a no-op for demo sessions.
+func (d *Demo) SmartSwitchBranch(sessionID, _ string, _ bool) (gitx.SmartSwitchResult, error) {
+	return gitx.SmartSwitchResult{}, d.known(sessionID)
+}
+
 // CreateBranch is a no-op for demo sessions.
 func (d *Demo) CreateBranch(sessionID, _ string) error { return d.known(sessionID) }
 
@@ -429,6 +434,9 @@ func (d *Demo) DeleteBranch(sessionID, _ string) error { return d.known(sessionI
 
 // MergeBranch is a no-op for demo sessions.
 func (d *Demo) MergeBranch(sessionID, _ string) error { return d.known(sessionID) }
+
+// AbortMerge is a no-op for demo sessions.
+func (d *Demo) AbortMerge(sessionID string) error { return d.known(sessionID) }
 
 // SetPinned pins or unpins a demo session.
 func (d *Demo) SetPinned(sessionID string, pinned bool) error {
