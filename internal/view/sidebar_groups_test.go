@@ -47,10 +47,14 @@ func TestTheSidebarGroupsSessionsByProject(t *testing.T) {
 		t.Fatalf("after the last of a project comes the next project's first, as shown: %q", m.selected)
 	}
 	single := NewModel(newFakeCore())
+	var singleHeadings int
 	for _, it := range single.sidebarItems() {
 		if it.row.ID == "" {
-			t.Fatal("one project has a heading")
+			singleHeadings++
 		}
+	}
+	if singleHeadings != 1 {
+		t.Fatalf("single project headings = %d, want 1", singleHeadings)
 	}
 }
 

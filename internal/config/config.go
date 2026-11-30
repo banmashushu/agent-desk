@@ -29,10 +29,11 @@ type Settings struct {
 	// Worktree is the new-session dialog's default: a session in its own
 	// git worktree.
 	Worktree bool `json:"worktree"`
-	// CodexPermission and ClaudePermission are how freely the sessions the
-	// user starts work at first.
-	CodexPermission  agent.Permission `json:"codexPermission"`
-	ClaudePermission agent.Permission `json:"claudePermission"`
+	// CodexPermission, ClaudePermission and AntigravityPermission are how freely
+	// the sessions the user starts work at first.
+	CodexPermission       agent.Permission `json:"codexPermission"`
+	ClaudePermission      agent.Permission `json:"claudePermission"`
+	AntigravityPermission agent.Permission `json:"antigravityPermission"`
 	// Notify chooses the system notifications shown while agent-desk is
 	// in the background.
 	Notify Notify `json:"notify"`
@@ -40,9 +41,10 @@ type Settings struct {
 
 // Tools are the absolute paths of the programs agent-desk runs.
 type Tools struct {
-	Claude string `json:"claude"`
-	Codex  string `json:"codex"`
-	Git    string `json:"git"`
+	Claude      string `json:"claude"`
+	Codex       string `json:"codex"`
+	Antigravity string `json:"antigravity"`
+	Git         string `json:"git"`
 }
 
 // Notify chooses what is worth a notification.
@@ -59,16 +61,22 @@ type Notify struct {
 func Defaults() Settings {
 	return Settings{
 		Version: Version, Notify: Notify{Approvals: true, Finished: true, Quota: true},
-		CodexPermission: agent.DefaultPermission(agent.Codex), ClaudePermission: agent.DefaultPermission(agent.Claude),
+		CodexPermission:       agent.DefaultPermission(agent.Codex),
+		ClaudePermission:      agent.DefaultPermission(agent.Claude),
+		AntigravityPermission: agent.DefaultPermission(agent.Antigravity),
 	}
 }
 
 // Permission is how freely a new session of provider p works at first.
 func (s Settings) Permission(p agent.Provider) agent.Permission {
-	if p == agent.Claude {
+	switch p {
+	case agent.Claude:
 		return agent.FitPermission(p, s.ClaudePermission)
+	case agent.Antigravity:
+		return agent.FitPermission(p, s.AntigravityPermission)
+	default:
+		return agent.FitPermission(p, s.CodexPermission)
 	}
-	return agent.FitPermission(p, s.CodexPermission)
 }
 
 // ErrBadPermission is returned for a permission an agent does not offer.
@@ -76,7 +84,8 @@ var ErrBadPermission = errors.New("config: the agent does not offer that permiss
 
 func (s Settings) checkPermissions() error {
 	if !slices.Contains(agent.Permissions(agent.Codex), s.CodexPermission) ||
-		!slices.Contains(agent.Permissions(agent.Claude), s.ClaudePermission) {
+		!slices.Contains(agent.Permissions(agent.Claude), s.ClaudePermission) ||
+		(s.AntigravityPermission != "" && !slices.Contains(agent.Permissions(agent.Antigravity), s.AntigravityPermission)) {
 		return ErrBadPermission
 	}
 	return nil
@@ -124,7 +133,10 @@ func CheckProgram(path string) error {
 // block saving other settings.
 func (t Tools) CheckChanged(before Tools) error {
 	tools := []struct{ name, path, was string }{
-		{"claude", t.Claude, before.Claude}, {"codex", t.Codex, before.Codex}, {"git", t.Git, before.Git},
+		{"claude", t.Claude, before.Claude},
+		{"codex", t.Codex, before.Codex},
+		{"antigravity", t.Antigravity, before.Antigravity},
+		{"git", t.Git, before.Git},
 	}
 	for _, tool := range tools {
 		if tool.path == tool.was {
@@ -171,6 +183,7 @@ func Open(path string) (*Store, error) {
 	}
 	read.CodexPermission = agent.FitPermission(agent.Codex, read.CodexPermission)
 	read.ClaudePermission = agent.FitPermission(agent.Claude, read.ClaudePermission)
+	read.AntigravityPermission = agent.FitPermission(agent.Antigravity, read.AntigravityPermission)
 	read.Version = Version
 	s.cur = read
 	return s, nil

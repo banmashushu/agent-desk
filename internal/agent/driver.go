@@ -125,6 +125,9 @@ type StartOptions struct {
 	Effort string
 	// Permission is how freely the agent works; one the agent offers.
 	Permission Permission
+	// Env are optional extra KEY=VALUE environment variables from the
+	// session's project environment.
+	Env []string
 }
 
 // Model is a model an agent can run.

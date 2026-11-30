@@ -126,7 +126,11 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	if spawn == nil {
 		spawn = d.spawnProcess
 	}
-	p, err := spawn(proc.Spec{Path: d.Path, Args: args, Dir: opts.Cwd, Env: d.Env})
+	env := d.Env
+	if len(opts.Env) > 0 {
+		env = append(slices.Clone(d.Env), opts.Env...)
+	}
+	p, err := spawn(proc.Spec{Path: d.Path, Args: args, Dir: opts.Cwd, Env: env})
 	if err != nil {
 		cleanup()
 		return nil, fmt.Errorf("claude: start: %w", err)

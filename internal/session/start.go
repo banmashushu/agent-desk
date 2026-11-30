@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"agent-desk/internal/agent"
 )
@@ -12,8 +13,12 @@ import (
 func (a *actor) beginStart(ctx context.Context) {
 	a.gen++
 	gen := a.gen
+	var env []string
+	if a.meta.EnvText != "" {
+		env = strings.Split(a.meta.EnvText, "\n")
+	}
 	opts := agent.StartOptions{
-		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Permission: a.meta.Permission,
+		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Permission: a.meta.Permission, Env: env,
 		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
 	}
 	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom

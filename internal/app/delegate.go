@@ -47,10 +47,14 @@ func (d *Desk) Delegate(sessionID string, agents []agent.Provider, task string) 
 }
 
 func providerTitle(p agent.Provider) string {
-	if p == agent.Claude {
+	switch p {
+	case agent.Claude:
 		return "Claude"
+	case agent.Antigravity:
+		return "Antigravity"
+	default:
+		return "Codex"
 	}
-	return "Codex"
 }
 
 // firstLine is the start of a task, short enough for a title.

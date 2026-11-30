@@ -34,6 +34,8 @@ type Settings struct {
 	SetLocale func(string)
 	// Templates are the user's workflow templates, if they can be kept.
 	Templates *config.Templates
+	// Environments are the user's saved project environments.
+	Environments *config.Environments
 }
 
 // settingsState is the settings page's own state.

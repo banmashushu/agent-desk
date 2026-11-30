@@ -151,7 +151,7 @@ func (m *Model) skillCompletions(s agent.Snapshot, start int, query string) []co
 	out := make([]completionItem, 0, len(skills))
 	for _, sk := range skills {
 		prefix := "$"
-		if s.Provider == agent.Claude && start == 0 {
+		if (s.Provider == agent.Claude || s.Provider == agent.Antigravity) && start == 0 {
 			prefix = "/"
 		}
 		usage := "$" + sk.Name

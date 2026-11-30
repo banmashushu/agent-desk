@@ -1,0 +1,708 @@
+package antigravity
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+const (
+	maxInlineImageBytes = 15 << 20
+	closeRPCTimeout     = 2 * time.Second
+)
+
+var (
+	acpTurnSeq     atomic.Int64
+	acpApprovalSeq atomic.Int64
+)
+
+type acpSession struct {
+	client  *Client
+	id      string
+	onEvent func(agent.Event)
+
+	mu         sync.Mutex
+	closed     bool
+	turnActive bool
+	turnCancel context.CancelFunc
+	turnID     string
+
+	// Live streaming item state for the current turn.
+	itemSeq  int
+	liveID   string
+	liveKind agent.ItemKind
+	liveText strings.Builder
+	// tools tracks started tool call titles so updates keep their heading.
+	tools map[string]toolState
+
+	approvals map[string]chan agent.Decision
+}
+
+type toolState struct {
+	title   string
+	started bool
+}
+
+var (
+	_ agent.Session          = (*acpSession)(nil)
+	_ agent.FileSender       = (*acpSession)(nil)
+	_ agent.ModelSwitcher    = (*acpSession)(nil)
+	_ agent.PermissionSetter = (*acpSession)(nil)
+	_ agent.Compacter        = (*acpSession)(nil)
+)
+
+func newACPSession(c *Client, id string, onEvent func(agent.Event)) *acpSession {
+	return &acpSession{
+		client:    c,
+		id:        id,
+		onEvent:   onEvent,
+		tools:     map[string]toolState{},
+		approvals: map[string]chan agent.Decision{},
+	}
+}
+
+func (s *acpSession) emit(ev agent.Event) {
+	if s.onEvent != nil {
+		s.onEvent(ev)
+	}
+}
+
+// Send sends text as a new ACP turn.
+func (s *acpSession) Send(ctx context.Context, text string) error {
+	return s.SendFiles(ctx, text, nil)
+}
+
+// SendFiles sends text and attached files (images as ACP image blocks, other
+// files referenced by path) as a new ACP turn.
+func (s *acpSession) SendFiles(ctx context.Context, text string, files []string) error {
+	blocks, err := buildPromptBlocks(text, files)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return agent.ErrClosed
+	}
+	if s.turnActive {
+		s.mu.Unlock()
+		return errors.New("antigravity: a turn is already running")
+	}
+	turnCtx, cancel := context.WithCancel(context.Background())
+	turnID := fmt.Sprintf("acp-turn-%d", acpTurnSeq.Add(1))
+	s.turnActive = true
+	s.turnCancel = cancel
+	s.turnID = turnID
+	s.liveID = ""
+	s.liveText.Reset()
+	clear(s.tools)
+	s.mu.Unlock()
+
+	s.emit(agent.TurnStarted{TurnID: turnID})
+
+	go s.runTurn(turnCtx, blocks)
+	return nil
+}
+
+func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
+	var res struct {
+		StopReason string `json:"stopReason"`
+		Usage      *struct {
+			InputTokens      int64 `json:"inputTokens"`
+			OutputTokens     int64 `json:"outputTokens"`
+			CachedReadTokens int64 `json:"cachedReadTokens"`
+			TotalTokens      int64 `json:"totalTokens"`
+		} `json:"usage"`
+	}
+	err := s.client.call(ctx, "session/prompt", map[string]any{
+		"sessionId": s.id,
+		"prompt":    blocks,
+	}, &res)
+
+	s.mu.Lock()
+	liveItem, hasLive := s.takeLiveLocked()
+	closed := s.closed
+	s.turnActive = false
+	if s.turnCancel != nil {
+		s.turnCancel()
+		s.turnCancel = nil
+	}
+	s.mu.Unlock()
+
+	if closed {
+		return
+	}
+	if hasLive {
+		s.emit(agent.ItemCompleted{Item: liveItem})
+	}
+	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0) {
+		s.emit(agent.UsageReported{
+			Usage: agent.Usage{
+				Input:  res.Usage.InputTokens,
+				Cached: res.Usage.CachedReadTokens,
+				Output: res.Usage.OutputTokens,
+			},
+		})
+	}
+	switch {
+	case err != nil:
+		if errors.Is(err, context.Canceled) {
+			s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+			return
+		}
+		if errors.Is(err, agent.ErrClosed) {
+			return
+		}
+		s.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: err.Error()})
+	case res.StopReason == "cancelled":
+		s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+	default:
+		s.emit(agent.TurnEnded{Status: agent.StatusDone})
+	}
+}
+
+// Interrupt cancels the running turn via ACP session/cancel.
+func (s *acpSession) Interrupt(ctx context.Context) error {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return agent.ErrClosed
+	}
+	return s.client.notify("session/cancel", map[string]any{"sessionId": s.id})
+}
+
+// Compact asks Antigravity to compact conversation context.
+func (s *acpSession) Compact(ctx context.Context) error {
+	return s.Send(ctx, "/compact")
+}
+
+// SetModel updates model and/or thinking level via ACP session/set_config_option.
+func (s *acpSession) SetModel(ctx context.Context, model, effort string) error {
+	if model != "" {
+		if err := s.client.call(ctx, "session/set_config_option", map[string]any{
+			"sessionId": s.id,
+			"configId":  "model",
+			"value":     model,
+		}, nil); err != nil {
+			// Fall back to session/set_model if the server prefers it.
+			if fallbackErr := s.client.call(ctx, "session/set_model", map[string]any{
+				"sessionId": s.id,
+				"modelId":   model,
+			}, nil); fallbackErr != nil {
+				return err
+			}
+		}
+	}
+	if effort != "" {
+		if err := s.client.call(ctx, "session/set_config_option", map[string]any{
+			"sessionId": s.id,
+			"configId":  "thought_level",
+			"value":     effort,
+		}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetPermission updates the ACP session mode.
+func (s *acpSession) SetPermission(ctx context.Context, p agent.Permission) error {
+	mode := permissionToMode(p)
+	return s.client.call(ctx, "session/set_mode", map[string]any{
+		"sessionId": s.id,
+		"modeId":    mode,
+	}, nil)
+}
+
+func permissionToMode(p agent.Permission) string {
+	switch p {
+	case agent.PermissionPlan:
+		return "plan"
+	case agent.PermissionEdit:
+		return "accept-edits"
+	case agent.PermissionAuto:
+		return "auto"
+	default:
+		return "default"
+	}
+}
+
+func modeToPermission(mode string) (agent.Permission, bool) {
+	switch mode {
+	case "plan":
+		return agent.PermissionPlan, true
+	case "default":
+		return agent.PermissionAsk, true
+	case "accept-edits":
+		return agent.PermissionEdit, true
+	case "auto":
+		return agent.PermissionAuto, true
+	default:
+		return "", false
+	}
+}
+
+// Respond resolves a pending session/request_permission approval.
+func (s *acpSession) Respond(approvalID string, d agent.Decision) error {
+	s.mu.Lock()
+	ch, ok := s.approvals[approvalID]
+	if ok {
+		delete(s.approvals, approvalID)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return agent.ErrNoApproval
+	}
+	select {
+	case ch <- d:
+	default:
+	}
+	return nil
+}
+
+// Close closes the session and cancels any pending approvals or running turn.
+func (s *acpSession) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	cancel := s.turnCancel
+	s.turnCancel = nil
+	pending := s.approvals
+	s.approvals = map[string]chan agent.Decision{}
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	for id, ch := range pending {
+		close(ch)
+		s.emit(agent.ApprovalResolved{ID: id})
+	}
+	s.client.unregister(s)
+
+	ctx, stop := context.WithTimeout(context.Background(), closeRPCTimeout)
+	defer stop()
+	_ = s.client.call(ctx, "session/close", map[string]any{"sessionId": s.id}, nil)
+	return nil
+}
+
+func (s *acpSession) disconnected(cause error) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	cancel := s.turnCancel
+	s.turnCancel = nil
+	pending := s.approvals
+	s.approvals = map[string]chan agent.Decision{}
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	for id, ch := range pending {
+		close(ch)
+		s.emit(agent.ApprovalResolved{ID: id})
+	}
+	s.emit(agent.Disconnected{Err: cause})
+}
+
+func (s *acpSession) onUpdate(raw json.RawMessage) {
+	var head struct {
+		SessionUpdate string `json:"sessionUpdate"`
+	}
+	if json.Unmarshal(raw, &head) != nil {
+		return
+	}
+	switch head.SessionUpdate {
+	case "agent_message_chunk":
+		s.onChunk(raw, agent.ItemAgent)
+	case "agent_thought_chunk":
+		s.onChunk(raw, agent.ItemThinking)
+	case "tool_call":
+		s.onToolCall(raw, false)
+	case "tool_call_update":
+		s.onToolCall(raw, true)
+	case "usage_update":
+		s.onUsageUpdate(raw)
+	case "current_mode_update":
+		var m struct {
+			CurrentModeID string `json:"currentModeId"`
+		}
+		if json.Unmarshal(raw, &m) == nil {
+			if perm, ok := modeToPermission(m.CurrentModeID); ok {
+				s.emit(agent.PermissionChanged{Permission: perm, Allowed: true})
+			}
+		}
+	}
+}
+
+func (s *acpSession) onChunk(raw json.RawMessage, kind agent.ItemKind) {
+	var p struct {
+		Content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Content.Text == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	var events []agent.Event
+	if s.liveID != "" && s.liveKind != kind {
+		events = append(events, agent.ItemCompleted{Item: agent.Item{
+			ID:   s.liveID,
+			Kind: s.liveKind,
+			Text: s.liveText.String(),
+		}})
+		s.liveID = ""
+		s.liveText.Reset()
+	}
+	if s.liveID == "" {
+		s.itemSeq++
+		prefix := "msg"
+		if kind == agent.ItemThinking {
+			prefix = "think"
+		}
+		s.liveID = fmt.Sprintf("%s-%s-%d", prefix, s.turnID, s.itemSeq)
+		s.liveKind = kind
+		events = append(events, agent.ItemStarted{Item: agent.Item{ID: s.liveID, Kind: kind}})
+	}
+	s.liveText.WriteString(p.Content.Text)
+	events = append(events, agent.ItemDelta{ID: s.liveID, Delta: p.Content.Text})
+	s.mu.Unlock()
+
+	for _, ev := range events {
+		s.emit(ev)
+	}
+}
+
+func (s *acpSession) takeLiveLocked() (agent.Item, bool) {
+	if s.liveID == "" {
+		return agent.Item{}, false
+	}
+	item := agent.Item{
+		ID:   s.liveID,
+		Kind: s.liveKind,
+		Text: s.liveText.String(),
+	}
+	s.liveID = ""
+	s.liveText.Reset()
+	return item, true
+}
+
+func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
+	var p struct {
+		ToolCallID string          `json:"toolCallId"`
+		Name       string          `json:"name"`
+		Title      string          `json:"title"`
+		Status     string          `json:"status"`
+		RawInput   json.RawMessage `json:"rawInput"`
+		RawOutput  json.RawMessage `json:"rawOutput"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.ToolCallID == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	liveItem, hasLive := s.takeLiveLocked()
+	st := s.tools[p.ToolCallID]
+	if title := formatToolTitle(p.Name, p.Title, p.RawInput); title != "" {
+		st.title = title
+	}
+	var startEv, doneEv agent.Event
+	if !st.started {
+		st.started = true
+		startEv = agent.ItemStarted{Item: agent.Item{
+			ID:    p.ToolCallID,
+			Kind:  agent.ItemTool,
+			Title: st.title,
+		}}
+	}
+	s.tools[p.ToolCallID] = st
+	if p.Status == "completed" || p.Status == "failed" {
+		doneEv = agent.ItemCompleted{Item: agent.Item{
+			ID:     p.ToolCallID,
+			Kind:   agent.ItemTool,
+			Title:  st.title,
+			Text:   extractToolOutput(p.RawOutput),
+			Failed: p.Status == "failed",
+		}}
+		delete(s.tools, p.ToolCallID)
+	}
+	s.mu.Unlock()
+
+	if hasLive {
+		s.emit(agent.ItemCompleted{Item: liveItem})
+	}
+	if startEv != nil {
+		s.emit(startEv)
+	}
+	if doneEv != nil {
+		s.emit(doneEv)
+	}
+}
+
+func (s *acpSession) onUsageUpdate(raw json.RawMessage) {
+	var p struct {
+		Used int64 `json:"used"`
+		Size int64 `json:"size"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Size <= 0 {
+		return
+	}
+	s.emit(agent.UsageReported{
+		Usage: agent.Usage{
+			ContextUsed:   p.Used,
+			ContextWindow: p.Size,
+		},
+		Total: true,
+	})
+}
+
+type permissionRequest struct {
+	SessionID string `json:"sessionId"`
+	ToolCall  struct {
+		ToolCallID string          `json:"toolCallId"`
+		Name       string          `json:"name"`
+		Title      string          `json:"title"`
+		Kind       string          `json:"kind"`
+		RawInput   json.RawMessage `json:"rawInput"`
+	} `json:"toolCall"`
+	Options []permissionOption `json:"options"`
+}
+
+type permissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+}
+
+func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest) (any, error) {
+	aid := fmt.Sprintf("acp-perm-%d", acpApprovalSeq.Add(1))
+	ch := make(chan agent.Decision, 1)
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+	}
+	s.approvals[aid] = ch
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		_, still := s.approvals[aid]
+		delete(s.approvals, aid)
+		s.mu.Unlock()
+		if still {
+			s.emit(agent.ApprovalResolved{ID: aid})
+		}
+	}()
+
+	kind := agent.ApprovalCommand
+	switch req.ToolCall.Kind {
+	case "edit", "delete":
+		kind = agent.ApprovalFileChange
+	case "read", "search", "fetch", "other":
+		kind = agent.ApprovalTool
+	}
+	title := formatToolTitle(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput)
+	s.emit(agent.ApprovalRequested{Approval: agent.Approval{
+		ID:      aid,
+		Kind:    kind,
+		Title:   title,
+		Detail:  req.ToolCall.Name,
+		Options: approvalDecisions(req.Options),
+	}})
+
+	select {
+	case d, ok := <-ch:
+		if !ok {
+			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		s.emit(agent.ApprovalResolved{ID: aid})
+		optID := choosePermissionOption(req.Options, d)
+		if optID == "" {
+			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}, nil
+	case <-ctx.Done():
+		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+	}
+}
+
+func approvalDecisions(opts []permissionOption) []agent.Decision {
+	var hasOnce, hasAlways, hasReject bool
+	for _, o := range opts {
+		switch o.Kind {
+		case "allow_once":
+			hasOnce = true
+		case "allow_always":
+			hasAlways = true
+		case "reject_once", "reject_always":
+			hasReject = true
+		}
+	}
+	var out []agent.Decision
+	if hasOnce || (!hasAlways && len(opts) > 0) {
+		out = append(out, agent.Allow)
+	}
+	if hasAlways {
+		out = append(out, agent.AllowForSession)
+	}
+	if hasReject || len(out) == 0 {
+		out = append(out, agent.Deny)
+	}
+	return out
+}
+
+func choosePermissionOption(opts []permissionOption, d agent.Decision) string {
+	findKind := func(kinds ...string) string {
+		for _, k := range kinds {
+			for _, o := range opts {
+				if o.Kind == k {
+					return o.OptionID
+				}
+			}
+		}
+		return ""
+	}
+	switch d {
+	case agent.AllowForSession:
+		if id := findKind("allow_always", "allow_once"); id != "" {
+			return id
+		}
+	case agent.Allow:
+		if id := findKind("allow_once", "allow_always"); id != "" {
+			return id
+		}
+	case agent.Deny, agent.DenyAndStop:
+		if id := findKind("reject_once", "reject_always"); id != "" {
+			return id
+		}
+	}
+	if len(opts) > 0 && d != agent.Deny && d != agent.DenyAndStop {
+		return opts[0].OptionID
+	}
+	return ""
+}
+
+func formatToolTitle(name, title string, rawInput json.RawMessage) string {
+	title = strings.TrimSpace(title)
+	if title != "" {
+		return title
+	}
+	if len(rawInput) > 0 {
+		var m map[string]any
+		if json.Unmarshal(rawInput, &m) == nil {
+			for _, k := range []string{"CommandLine", "command", "Path", "TargetFile", "path"} {
+				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+					if name != "" {
+						return name + ": " + strings.TrimSpace(v)
+					}
+					return strings.TrimSpace(v)
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(name)
+}
+
+func extractToolOutput(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) == nil {
+		for _, k := range []string{"output", "stdout", "text", "content", "error"} {
+			if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return ""
+}
+
+func buildPromptBlocks(text string, files []string) ([]map[string]any, error) {
+	var blocks []map[string]any
+	var extraPaths []string
+	for _, f := range files {
+		if mime := imageMIME(f); mime != "" {
+			data, err := os.ReadFile(f)
+			if err == nil && len(data) > 0 && len(data) <= maxInlineImageBytes {
+				blocks = append(blocks, map[string]any{
+					"type":     "image",
+					"mimeType": mime,
+					"data":     base64.StdEncoding.EncodeToString(data),
+				})
+				continue
+			}
+		}
+		extraPaths = append(extraPaths, f)
+	}
+	body := strings.TrimSpace(text)
+	if len(extraPaths) > 0 {
+		var b strings.Builder
+		if body != "" {
+			b.WriteString(body)
+			b.WriteString("\n\n")
+		}
+		b.WriteString("Attached files:\n")
+		for _, p := range extraPaths {
+			b.WriteString("- ")
+			b.WriteString(p)
+			b.WriteByte('\n')
+		}
+		body = strings.TrimSpace(b.String())
+	}
+	if body != "" {
+		blocks = append([]map[string]any{{"type": "text", "text": body}}, blocks...)
+	}
+	if len(blocks) == 0 {
+		return nil, agent.ErrEmptyMessage
+	}
+	return blocks, nil
+}
+
+func imageMIME(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return ""
+	}
+}

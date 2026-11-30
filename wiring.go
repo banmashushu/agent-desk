@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/antigravity"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
 	"agent-desk/internal/claude"
@@ -29,7 +30,59 @@ const (
 	maxCodexRestarts = 3
 )
 
-var errCodexStarting = errors.New("the Codex app server is not running")
+var (
+	errCodexStarting       = errors.New("the Codex app server is not running")
+	errAntigravityStarting = errors.New("the Antigravity ACP server is not running")
+)
+
+type lazyAntigravity struct {
+	client atomic.Pointer[antigravity.Client]
+
+	mu    sync.Mutex
+	ready chan struct{}
+	gone  chan struct{}
+	once  sync.Once
+}
+
+func newLazyAntigravity() *lazyAntigravity {
+	return &lazyAntigravity{ready: make(chan struct{}), gone: make(chan struct{})}
+}
+
+func (l *lazyAntigravity) set(c *antigravity.Client) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.client.Store(c)
+	select {
+	case <-l.ready:
+		if c == nil {
+			l.ready = make(chan struct{})
+		}
+	default:
+		if c != nil {
+			close(l.ready)
+		}
+	}
+}
+
+func (l *lazyAntigravity) giveUp() { l.once.Do(func() { close(l.gone) }) }
+
+func (l *lazyAntigravity) Client(ctx context.Context) (*antigravity.Client, error) {
+	for {
+		if c := l.client.Load(); c != nil {
+			return c, nil
+		}
+		l.mu.Lock()
+		ready := l.ready
+		l.mu.Unlock()
+		select {
+		case <-ready:
+		case <-l.gone:
+			return nil, errAntigravityStarting
+		case <-ctx.Done():
+			return nil, errAntigravityStarting
+		}
+	}
+}
 
 // lazyCodex is the Codex app server's client before, between and after its
 // runs. Account calls fail at once while no server runs; sessions wait for
@@ -108,6 +161,8 @@ type engine struct {
 	env       []string
 	codexPath string
 	lazy      *lazyCodex
+	agyPath   string
+	lazyAgy   *lazyAntigravity
 	quotas    *quota.Service
 	sessions  *session.Manager
 	agents    *orchestration
@@ -120,9 +175,11 @@ type engine struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu       sync.Mutex
-	server   *codex.Server
-	restarts int
+	mu          sync.Mutex
+	server      *codex.Server
+	restarts    int
+	agyServer   *antigravity.Server
+	agyRestarts int
 }
 
 // newEngine sets up what the window needs without waiting on any agent:
@@ -189,12 +246,21 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 	} else {
 		e.logger.Warn("claude not found; Claude sessions are off", "error", err)
 	}
+	if path, err := findTool("agy", chosen.Antigravity, e.env, e.logger); err == nil {
+		e.agyPath, e.tools.Antigravity, e.lazyAgy = path, path, newLazyAntigravity()
+		drivers[agent.Antigravity] = antigravity.NewDriver(e.lazyAgy.Client)
+	} else {
+		e.logger.Info("agy not found; Antigravity sessions are off", "error", err)
+	}
 	return drivers
 }
 
-// start starts the Codex app server, then keeps the quota fresh. It runs on
-// its own goroutine; the window is already open.
+// start starts the Codex app server and Antigravity ACP server, then keeps the
+// quota fresh. It runs on its own goroutine; the window is already open.
 func (e *engine) start() {
+	if e.agyPath != "" {
+		go e.startAntigravity()
+	}
 	if e.codexPath != "" {
 		e.startCodex()
 	}
@@ -266,8 +332,60 @@ func (e *engine) watchCodex(srv *codex.Server) {
 	}
 }
 
-// shutdown ends the sessions, then stops the refreshes and the Codex app
-// server.
+func (e *engine) startAntigravity() {
+	ctx, cancel := context.WithTimeout(e.ctx, startTimeout)
+	defer cancel()
+	home, _ := os.UserHomeDir()
+	srv, err := antigravity.StartServer(ctx, antigravity.ServerOptions{
+		Path: e.agyPath, Env: e.env, Dir: home, Version: appVersion,
+		Client: antigravity.Options{Logger: e.logger},
+	})
+	if err != nil {
+		e.logger.Warn("antigravity acp server did not start; Antigravity sessions are off", "error", err)
+		e.lazyAgy.giveUp()
+		return
+	}
+	e.mu.Lock()
+	if e.ctx.Err() != nil {
+		e.mu.Unlock()
+		srv.Stop()
+		return
+	}
+	e.agyServer = srv
+	e.mu.Unlock()
+	e.lazyAgy.set(srv.Client())
+	go e.watchAntigravity(srv)
+}
+
+func (e *engine) watchAntigravity(srv *antigravity.Server) {
+	select {
+	case <-srv.Done():
+	case <-e.ctx.Done():
+		return
+	}
+	if e.ctx.Err() != nil {
+		return
+	}
+	e.lazyAgy.set(nil)
+	e.mu.Lock()
+	e.agyRestarts++
+	n := e.agyRestarts
+	e.mu.Unlock()
+	if n > maxCodexRestarts {
+		e.logger.Warn("the Antigravity ACP server keeps stopping; Antigravity is off until agent-desk restarts")
+		e.lazyAgy.giveUp()
+		return
+	}
+	e.logger.Warn("the Antigravity ACP server stopped; starting it again", "attempt", n)
+	select {
+	case <-time.After(time.Duration(n) * 2 * time.Second):
+		e.startAntigravity()
+	case <-e.ctx.Done():
+	}
+}
+
+// shutdown ends the sessions, then stops the refreshes and the Codex &
+// Antigravity servers.
 func (e *engine) shutdown() {
 	e.sessions.Close()
 	e.agents.close(e.logger)
@@ -275,8 +393,13 @@ func (e *engine) shutdown() {
 	e.mu.Lock()
 	srv := e.server
 	e.server = nil
+	agySrv := e.agyServer
+	e.agyServer = nil
 	e.mu.Unlock()
 	if srv != nil {
 		srv.Stop()
+	}
+	if agySrv != nil {
+		agySrv.Stop()
 	}
 }

@@ -64,8 +64,30 @@ func (m *Model) openNewSessionAt(dir string) {
 		cwd = m.home
 	}
 	m.newSession = newSessionForm{open: true, cwd: cwd}
-	if h := m.settings.hooks; h != nil {
+	if h := m.settings.hooks; h != nil && h.Store != nil {
 		m.newSession.worktree = h.Store.Get().Worktree
+	}
+	if env, ok := m.environmentFor(cwd); ok {
+		m.newSession.worktree = env.Worktree
+		if env.Provider != "" {
+			for i, p := range m.core.Providers() {
+				if p == env.Provider {
+					m.newSession.provider = i
+					break
+				}
+			}
+		}
+		if env.Model != "" {
+			m.newSession.model = env.Model
+		}
+		if env.Permission != "" {
+			providers := m.core.Providers()
+			if len(providers) > 0 {
+				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+				m.newSession.permission = string(agent.FitPermission(p, env.Permission))
+				m.newSession.permissionOf = p
+			}
+		}
 	}
 }
 
@@ -109,10 +131,16 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 		m.newSession.problem = locales.NewSessionFolderInvalid()
 		return app.NewSessionRequest{}, false
 	}
-	return app.NewSessionRequest{
-		Provider: p, Cwd: filepath.Clean(cwd), Model: m.newSession.model, Worktree: m.newSession.worktree,
+	clean := filepath.Clean(cwd)
+	req := app.NewSessionRequest{
+		Provider: p, Cwd: clean, Model: m.newSession.model, Worktree: m.newSession.worktree,
 		Permission: m.newSessionPermission(p),
-	}, true
+	}
+	if env, ok := m.environmentFor(clean); ok {
+		req.Env = env.EnvList()
+		req.SetupScript = env.SetupScript
+	}
+	return req, true
 }
 
 // sessionCreated selects the new session and closes the dialog, or says in

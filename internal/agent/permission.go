@@ -31,16 +31,16 @@ var rank = map[Permission]int{PermissionPlan: 0, PermissionAsk: 1, PermissionEdi
 
 // Permissions are the permissions an agent offers, most careful first.
 func Permissions(p Provider) []Permission {
-	if p == Claude {
+	if p == Claude || p == Antigravity {
 		return []Permission{PermissionPlan, PermissionAsk, PermissionEdit, PermissionAuto}
 	}
 	return []Permission{PermissionAsk, PermissionEdit, PermissionAuto}
 }
 
-// DefaultPermission is how an agent works unless told otherwise: Claude
-// asks, Codex edits in its folder.
+// DefaultPermission is how an agent works unless told otherwise: Claude and
+// Antigravity ask, Codex edits in its folder.
 func DefaultPermission(p Provider) Permission {
-	if p == Claude {
+	if p == Claude || p == Antigravity {
 		return PermissionAsk
 	}
 	return PermissionEdit
@@ -63,7 +63,7 @@ func Freedom(p Provider, perm Permission) int {
 	case PermissionAuto:
 		return 4
 	}
-	if p == Claude {
+	if p == Claude || p == Antigravity {
 		return 2
 	}
 	return 3

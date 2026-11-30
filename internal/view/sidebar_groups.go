@@ -44,7 +44,8 @@ func (m *Model) shownRows() []sessionRow {
 
 // sidebarItems groups the sidebar's rows by project, each tree under the
 // project of the session it started from, projects in the order of their
-// latest activity. With one project there are no headings.
+// latest activity, followed by any saved project environments that have no
+// active sessions yet.
 func (m *Model) sidebarItems() []sidebarItem {
 	rows := m.sidebarRows()
 	var order []string
@@ -60,9 +61,19 @@ func (m *Model) sidebarItems() []sidebarItem {
 		groups[project] = append(groups[project], r)
 	}
 	searching := strings.TrimSpace(m.sidebarQuery) != ""
+	if !searching && m.sidebarFilter == 0 {
+		if envs := m.environments(); envs != nil {
+			for _, env := range envs.List() {
+				if _, ok := groups[env.Path]; !ok {
+					order = append(order, env.Path)
+					groups[env.Path] = nil
+				}
+			}
+		}
+	}
 	out := make([]sidebarItem, 0, len(rows)+len(order))
 	for _, p := range order {
-		if len(order) > 1 {
+		if p != "" {
 			out = append(out, sidebarItem{project: p})
 			if !searching && m.foldedProjects[p] {
 				continue
@@ -83,11 +94,14 @@ func (it sidebarItem) key() any {
 }
 
 // projectHeading names a project above its sessions, collapses/expands the
-// group on click, and offers a quick + button to start a session in it.
+// group on click, and offers environment settings and quick + buttons.
 func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) {
 	name := filepath.Base(project)
+	if env, ok := m.environmentFor(project); ok {
+		name = env.DisplayName()
+	}
 	folded := m.foldedProjects[project]
-	ui.Row(c).Padding(8, 4, 2, 4).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(8, 4, 2, 4).Gap(2).AlignItems(ui.Center).Children(func() {
 		toggle := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Gap(4).Padding(2, 4).
 			AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 		toggle.Children(func() {
@@ -100,6 +114,12 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) 
 		})
 		if toggle.Clicked() {
 			m.foldedProjects[project] = !folded
+		}
+		if m.environments() != nil {
+			cfgLabel := locales.EnvConfigure(name)
+			if action.ActionIcon(c, lucide.SlidersHorizontal(), small(cfgLabel)).Label(cfgLabel).Clicked() {
+				m.openEnvironmentFor(project)
+			}
 		}
 		addLabel := locales.SidebarNewInProject(name)
 		if action.ActionIcon(c, lucide.Plus(), small(addLabel)).Label(addLabel).Clicked() {

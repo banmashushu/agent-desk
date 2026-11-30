@@ -45,6 +45,15 @@ func openTemplates(dir string, logger *slog.Logger) *config.Templates {
 	return t
 }
 
+// openEnvironments opens the user's saved project environments in dir.
+func openEnvironments(dir string, logger *slog.Logger) *config.Environments {
+	e, err := config.OpenEnvironments(filepath.Join(dir, "environments.json"))
+	if err != nil {
+		logger.Warn("project environments unreadable", "error", err)
+	}
+	return e
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

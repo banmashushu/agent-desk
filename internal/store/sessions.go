@@ -49,6 +49,9 @@ type SessionMeta struct {
 	// branch, and the commit it was cut from; Repo is the checkout it was
 	// cut from, to make it again.
 	Worktree, Branch, Base, Repo string
+	// EnvText holds optional newline-separated KEY=VALUE project environment
+	// variables for this session (kept as a string so SessionMeta stays comparable).
+	EnvText string `json:"envText,omitempty"`
 	// Archived sessions are put away: kept, but not run or listed.
 	Archived bool
 	// Usage is what the session used so far.

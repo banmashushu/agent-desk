@@ -73,6 +73,8 @@ type Spec struct {
 	// it works in one; Cwd is then inside Worktree. Repo is the checkout it
 	// was cut from.
 	Worktree, Branch, Base, Repo string
+	// Env are optional extra KEY=VALUE variables from a project environment.
+	Env []string
 }
 
 // Manager runs every session. Its methods only queue work for a session's
@@ -148,7 +150,7 @@ func (m *Manager) load(saved store.SessionMeta) *actor {
 // Providers returns the agents with a driver, Codex first.
 func (m *Manager) Providers() []agent.Provider {
 	out := make([]agent.Provider, 0, len(m.opts.Drivers))
-	for _, p := range []agent.Provider{agent.Codex, agent.Claude} {
+	for _, p := range []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity} {
 		if m.opts.Drivers[p] != nil {
 			out = append(out, p)
 		}
@@ -179,7 +181,7 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	meta := store.SessionMeta{
 		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
 		ParentID: spec.ParentID, Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
-		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo,
+		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo, EnvText: strings.Join(spec.Env, "\n"),
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, nil) == nil {

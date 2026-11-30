@@ -24,7 +24,7 @@ type shell struct {
 	unfollow func()
 }
 
-func newShell(eng *engine, settings *config.Store, templates *config.Templates) *shell {
+func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -33,9 +33,10 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates) 
 		relaunch: func() { mygo.App.Relaunch() },
 	}
 	s.model.UseSettings(view.Settings{
-		Store:     settings,
-		Templates: templates,
-		InUse:     eng.tools,
+		Store:        settings,
+		Templates:    templates,
+		Environments: envs,
+		InUse:        eng.tools,
 		Relaunch:  s.guard.restart,
 		Locale:    mygo.App.ChosenLocale,
 		SetLocale: func(tag string) {

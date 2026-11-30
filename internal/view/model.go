@@ -75,6 +75,8 @@ type Model struct {
 	newSession newSessionForm
 	// importDlg is the external CLI session import modal.
 	importDlg importDialogState
+	// envDlg is the project environment add/edit modal.
+	envDlg envForm
 	// home is where a new session works when no folder was used yet.
 	home string
 	// lastCwd is the folder the last new session works in.

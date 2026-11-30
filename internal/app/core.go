@@ -57,6 +57,12 @@ type NewSessionRequest struct {
 	// Permission is how freely the session's agent works; its default
 	// when empty.
 	Permission agent.Permission
+	// Env are optional extra KEY=VALUE environment variables from the
+	// session's project environment.
+	Env []string
+	// SetupScript is an optional shell command run in a newly created
+	// worktree before starting the session.
+	SetupScript string
 }
 
 // Core runs agent sessions and tracks quota for the interface.

@@ -79,6 +79,7 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 		ui.Text(c, locales.SettingsPermissionDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		permissionRow(c, tk, &next.CodexPermission, agent.Codex, locales.SettingsCodexPermission())
 		permissionRow(c, tk, &next.ClaudePermission, agent.Claude, locales.SettingsClaudePermission())
+		permissionRow(c, tk, &next.AntigravityPermission, agent.Antigravity, locales.SettingsAntigravityPermission())
 	})
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
@@ -97,6 +98,7 @@ func (m *Model) toolSettings(c *ui.Context, tk *theme.Tokens) {
 		ui.Text(c, locales.SettingsToolsDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		m.toolRow(c, tk, "claude", "Claude", &m.settings.tools.Claude, h.InUse.Claude)
 		m.toolRow(c, tk, "codex", "Codex", &m.settings.tools.Codex, h.InUse.Codex)
+		m.toolRow(c, tk, "antigravity", "Antigravity (agy)", &m.settings.tools.Antigravity, h.InUse.Antigravity)
 		m.toolRow(c, tk, "git", "Git", &m.settings.tools.Git, h.InUse.Git)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if action.Button(c, locales.SettingsToolSave(), action.ButtonProps{}).Clicked() {

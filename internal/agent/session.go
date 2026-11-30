@@ -16,13 +16,14 @@ import (
 type Provider string
 
 const (
-	Claude Provider = "claude"
-	Codex  Provider = "codex"
+	Claude      Provider = "claude"
+	Codex       Provider = "codex"
+	Antigravity Provider = "antigravity"
 )
 
 // Valid reports whether p is a provider agent-desk can drive.
 func (p Provider) Valid() bool {
-	return p == Claude || p == Codex
+	return p == Claude || p == Codex || p == Antigravity
 }
 
 // Status is what a session is doing.

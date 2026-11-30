@@ -3467,3 +3467,203 @@ func SettingsDeleteFailed() string { return In(i18n.Locale()).SettingsDeleteFail
 func (msgs Messages) SettingsDeleteFailed() string {
 	return Catalog.Format(msgs.locale, "settingsDeleteFailed", nil)
 }
+
+// SettingsAntigravityPermission says "Antigravity sessions start in"
+// in the language the app shows.
+func SettingsAntigravityPermission() string { return In(i18n.Locale()).SettingsAntigravityPermission() }
+
+// SettingsAntigravityPermission says "Antigravity sessions start in"
+// in the language of msgs.
+func (msgs Messages) SettingsAntigravityPermission() string {
+	return Catalog.Format(msgs.locale, "settingsAntigravityPermission", nil)
+}
+
+// SlashAntigravity says "Hand a task to Antigravity"
+// in the language the app shows.
+func SlashAntigravity() string { return In(i18n.Locale()).SlashAntigravity() }
+
+// SlashAntigravity says "Hand a task to Antigravity"
+// in the language of msgs.
+func (msgs Messages) SlashAntigravity() string {
+	return Catalog.Format(msgs.locale, "slashAntigravity", nil)
+}
+
+// EnvAddTitle says "Add project environment"
+// in the language the app shows.
+func EnvAddTitle() string { return In(i18n.Locale()).EnvAddTitle() }
+
+// EnvAddTitle says "Add project environment"
+// in the language of msgs.
+func (msgs Messages) EnvAddTitle() string {
+	return Catalog.Format(msgs.locale, "envAddTitle", nil)
+}
+
+// EnvEditTitle says "Edit project environment"
+// in the language the app shows.
+func EnvEditTitle() string { return In(i18n.Locale()).EnvEditTitle() }
+
+// EnvEditTitle says "Edit project environment"
+// in the language of msgs.
+func (msgs Messages) EnvEditTitle() string {
+	return Catalog.Format(msgs.locale, "envEditTitle", nil)
+}
+
+// EnvConfigure says "Configure {project} environment"
+// in the language the app shows.
+func EnvConfigure(project string) string { return In(i18n.Locale()).EnvConfigure(project) }
+
+// EnvConfigure says "Configure {project} environment"
+// in the language of msgs.
+func (msgs Messages) EnvConfigure(project string) string {
+	return Catalog.Format(msgs.locale, "envConfigure", map[string]any{"project": project})
+}
+
+// EnvName says "Display name"
+// in the language the app shows.
+func EnvName() string { return In(i18n.Locale()).EnvName() }
+
+// EnvName says "Display name"
+// in the language of msgs.
+func (msgs Messages) EnvName() string {
+	return Catalog.Format(msgs.locale, "envName", nil)
+}
+
+// EnvNamePlaceholder says "Optional custom name"
+// in the language the app shows.
+func EnvNamePlaceholder() string { return In(i18n.Locale()).EnvNamePlaceholder() }
+
+// EnvNamePlaceholder says "Optional custom name"
+// in the language of msgs.
+func (msgs Messages) EnvNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "envNamePlaceholder", nil)
+}
+
+// EnvDefault says "App default"
+// in the language the app shows.
+func EnvDefault() string { return In(i18n.Locale()).EnvDefault() }
+
+// EnvDefault says "App default"
+// in the language of msgs.
+func (msgs Messages) EnvDefault() string {
+	return Catalog.Format(msgs.locale, "envDefault", nil)
+}
+
+// EnvProvider says "Default agent"
+// in the language the app shows.
+func EnvProvider() string { return In(i18n.Locale()).EnvProvider() }
+
+// EnvProvider says "Default agent"
+// in the language of msgs.
+func (msgs Messages) EnvProvider() string {
+	return Catalog.Format(msgs.locale, "envProvider", nil)
+}
+
+// EnvPermission says "Default permission"
+// in the language the app shows.
+func EnvPermission() string { return In(i18n.Locale()).EnvPermission() }
+
+// EnvPermission says "Default permission"
+// in the language of msgs.
+func (msgs Messages) EnvPermission() string {
+	return Catalog.Format(msgs.locale, "envPermission", nil)
+}
+
+// EnvModel says "Default model"
+// in the language the app shows.
+func EnvModel() string { return In(i18n.Locale()).EnvModel() }
+
+// EnvModel says "Default model"
+// in the language of msgs.
+func (msgs Messages) EnvModel() string {
+	return Catalog.Format(msgs.locale, "envModel", nil)
+}
+
+// EnvSetupScript says "Worktree setup script"
+// in the language the app shows.
+func EnvSetupScript() string { return In(i18n.Locale()).EnvSetupScript() }
+
+// EnvSetupScript says "Worktree setup script"
+// in the language of msgs.
+func (msgs Messages) EnvSetupScript() string {
+	return Catalog.Format(msgs.locale, "envSetupScript", nil)
+}
+
+// EnvSetupPlaceholder says "e.g. cp ../.env . && pnpm install"
+// in the language the app shows.
+func EnvSetupPlaceholder() string { return In(i18n.Locale()).EnvSetupPlaceholder() }
+
+// EnvSetupPlaceholder says "e.g. cp ../.env . && pnpm install"
+// in the language of msgs.
+func (msgs Messages) EnvSetupPlaceholder() string {
+	return Catalog.Format(msgs.locale, "envSetupPlaceholder", nil)
+}
+
+// EnvVars says "Environment variables"
+// in the language the app shows.
+func EnvVars() string { return In(i18n.Locale()).EnvVars() }
+
+// EnvVars says "Environment variables"
+// in the language of msgs.
+func (msgs Messages) EnvVars() string {
+	return Catalog.Format(msgs.locale, "envVars", nil)
+}
+
+// EnvSave says "Save"
+// in the language the app shows.
+func EnvSave() string { return In(i18n.Locale()).EnvSave() }
+
+// EnvSave says "Save"
+// in the language of msgs.
+func (msgs Messages) EnvSave() string {
+	return Catalog.Format(msgs.locale, "envSave", nil)
+}
+
+// EnvDelete says "Remove"
+// in the language the app shows.
+func EnvDelete() string { return In(i18n.Locale()).EnvDelete() }
+
+// EnvDelete says "Remove"
+// in the language of msgs.
+func (msgs Messages) EnvDelete() string {
+	return Catalog.Format(msgs.locale, "envDelete", nil)
+}
+
+// EnvSaved says "Saved environment “{name}”"
+// in the language the app shows.
+func EnvSaved(name string) string { return In(i18n.Locale()).EnvSaved(name) }
+
+// EnvSaved says "Saved environment “{name}”"
+// in the language of msgs.
+func (msgs Messages) EnvSaved(name string) string {
+	return Catalog.Format(msgs.locale, "envSaved", map[string]any{"name": name})
+}
+
+// EnvSaveFailed says "Couldn't save this environment"
+// in the language the app shows.
+func EnvSaveFailed() string { return In(i18n.Locale()).EnvSaveFailed() }
+
+// EnvSaveFailed says "Couldn't save this environment"
+// in the language of msgs.
+func (msgs Messages) EnvSaveFailed() string {
+	return Catalog.Format(msgs.locale, "envSaveFailed", nil)
+}
+
+// EnvDeleted says "Removed environment “{name}”"
+// in the language the app shows.
+func EnvDeleted(name string) string { return In(i18n.Locale()).EnvDeleted(name) }
+
+// EnvDeleted says "Removed environment “{name}”"
+// in the language of msgs.
+func (msgs Messages) EnvDeleted(name string) string {
+	return Catalog.Format(msgs.locale, "envDeleted", map[string]any{"name": name})
+}
+
+// EnvDeleteFailed says "Couldn't remove this environment"
+// in the language the app shows.
+func EnvDeleteFailed() string { return In(i18n.Locale()).EnvDeleteFailed() }
+
+// EnvDeleteFailed says "Couldn't remove this environment"
+// in the language of msgs.
+func (msgs Messages) EnvDeleteFailed() string {
+	return Catalog.Format(msgs.locale, "envDeleteFailed", nil)
+}

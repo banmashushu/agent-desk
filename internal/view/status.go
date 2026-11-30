@@ -64,6 +64,8 @@ func providerName(p agent.Provider) string {
 		return "Claude"
 	case agent.Codex:
 		return "Codex"
+	case agent.Antigravity:
+		return "Antigravity"
 	default:
 		return string(p)
 	}

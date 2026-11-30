@@ -3,7 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,7 +144,10 @@ func (d *Desk) WithWorktrees(w Worktrees) *Desk {
 // runs git, which may take a while: callers on the main thread run such a
 // request in the background.
 func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
-	spec := session.Spec{Provider: req.Provider, Cwd: req.Cwd, Model: req.Model, Permission: req.Permission}
+	spec := session.Spec{
+		Provider: req.Provider, Cwd: req.Cwd, Model: req.Model,
+		Permission: req.Permission, Env: req.Env,
+	}
 	if !req.Worktree {
 		return d.sessions.Create(spec)
 	}
@@ -152,6 +159,24 @@ func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 	wt, err := d.worktrees.Create(ctx, req.Cwd, "")
 	if err != nil {
 		return "", err
+	}
+	if script := strings.TrimSpace(req.SetupScript); script != "" {
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		cmd.Dir = wt.Path
+		cmd.Env = append(os.Environ(), req.Env...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			if rmErr := d.worktrees.Remove(ctx, wt); rmErr != nil {
+				slog.Warn("app: an unused worktree stays", "worktree", wt.Path, "error", rmErr)
+			}
+			msg := strings.TrimSpace(string(out))
+			if len(msg) > 200 {
+				msg = msg[len(msg)-200:]
+			}
+			if msg != "" {
+				return "", fmt.Errorf("app: worktree setup failed: %w: %s", err, msg)
+			}
+			return "", fmt.Errorf("app: worktree setup failed: %w", err)
+		}
 	}
 	spec.Cwd, spec.Worktree, spec.Branch, spec.Base, spec.Repo = wt.Cwd, wt.Path, wt.Branch, wt.Base, wt.Repo
 	id, err := d.sessions.Create(spec)
