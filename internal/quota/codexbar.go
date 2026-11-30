@@ -79,6 +79,29 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 		args = append(args, "--source", "cli")
 	}
 	args = append(args, "--format", "json")
+	snap, err := c.fetchOnce(ctx, run, provider, args)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	// CodexBar's Antigravity CLI probe occasionally returns a degraded 5-hour-only
+	// fallback before the local agy daemon finishes warming up its weekly summary
+	// endpoint. Retry once briefly so weekly windows populate reliably on startup.
+	if provider == "antigravity" && c.Run == nil && !hasWeeklyWindow(snap.Windows) {
+		timer := time.NewTimer(1500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return snap, nil
+		case <-timer.C:
+		}
+		if retry, rerr := c.fetchOnce(ctx, run, provider, args); rerr == nil && hasWeeklyWindow(retry.Windows) {
+			return retry, nil
+		}
+	}
+	return snap, nil
+}
+
+func (c CodexBar) fetchOnce(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), provider string, args []string) (Snapshot, error) {
 	out, err := run(ctx, c.Path, args...)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("quota: CodexBar: %w", err)
@@ -93,6 +116,15 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 		}
 	}
 	return Snapshot{}, fmt.Errorf("quota: CodexBar reported no %s usage", provider)
+}
+
+func hasWeeklyWindow(windows []Window) bool {
+	for _, w := range windows {
+		if w.Kind == Weekly {
+			return true
+		}
+	}
+	return false
 }
 
 func (e codexBarEntry) snapshot() Snapshot {

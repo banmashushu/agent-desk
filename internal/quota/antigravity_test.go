@@ -82,3 +82,41 @@ func TestCodexBarAntigravitySkipsPerModelFloodFallback(t *testing.T) {
 		t.Fatalf("labels = %+v", snap.Windows)
 	}
 }
+
+func TestServicePreservesAntigravityWeeklyOnDegradedPoll(t *testing.T) {
+	full := `[{"provider":"antigravity","usage":{"loginMethod":"Google AI Ultra","extraRateWindows":[
+		{"title":"Gemini 5-hour","id":"antigravity-quota-summary-gemini-5h","window":{"usedPercent":10,"windowMinutes":300}},
+		{"title":"Gemini weekly","id":"antigravity-quota-summary-gemini-weekly","window":{"usedPercent":4,"windowMinutes":10080}},
+		{"title":"Claude/GPT 5-hour","id":"antigravity-quota-summary-3p-5h","window":{"usedPercent":0,"windowMinutes":300}},
+		{"title":"Claude/GPT weekly","id":"antigravity-quota-summary-3p-weekly","window":{"usedPercent":2,"windowMinutes":10080}}
+	]}}]`
+	degraded := `[{"provider":"antigravity","rateWindowLabels":{"primary":"Gemini Models","secondary":"Claude and GPT"},"usage":{
+		"loginMethod":"Google AI Ultra",
+		"primary":{"usedPercent":12,"windowMinutes":0},
+		"secondary":{"usedPercent":1,"windowMinutes":0},
+		"extraRateWindows":[{"title":"Gemini 4 Argon (High)","id":"MODEL_PLACEHOLDER_M417","window":{"usedPercent":12,"windowMinutes":0}}]
+	}}]`
+	calls := 0
+	cb := CodexBar{
+		Path:     "/fake/CodexBarCLI",
+		Provider: "antigravity",
+		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return []byte(full), nil
+			}
+			return []byte(degraded), nil
+		},
+	}
+	svc := NewService(Options{Antigravity: cb})
+	svc.Refresh(context.Background())
+	svc.Refresh(context.Background())
+
+	ag := svc.Snapshots()[2]
+	if !hasWeeklyWindow(ag.Windows) {
+		t.Fatalf("expected weekly windows to be preserved across degraded poll, got %+v", ag.Windows)
+	}
+	if len(ag.Windows) != 4 {
+		t.Fatalf("expected 4 windows (2 fresh 5h + 2 preserved weekly), got %+v", ag.Windows)
+	}
+}
