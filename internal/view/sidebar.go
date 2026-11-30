@@ -89,6 +89,9 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 				FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})
 		waitingTag(c, s)
+		if s.Pinned {
+			ui.Icon(c, lucide.Pin()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+		}
 		if m.unread(s) {
 			ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
 		}

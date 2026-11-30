@@ -79,11 +79,32 @@ func (m *Model) sidebarItems() []sidebarItem {
 				continue
 			}
 		}
-		for _, r := range groups[p] {
+		for _, r := range sortPinnedTrees(groups[p]) {
 			out = append(out, sidebarItem{row: r})
 		}
 	}
 	return out
+}
+
+// sortPinnedTrees places pinned top-level sessions (together with their child
+// subtrees) before unpinned ones while preserving activity order within each.
+func sortPinnedTrees(rows []sessionRow) []sessionRow {
+	var pinned, rest []sessionRow
+	inPinned := false
+	for _, r := range rows {
+		if r.depth == 0 {
+			inPinned = r.Pinned
+		}
+		if inPinned {
+			pinned = append(pinned, r)
+		} else {
+			rest = append(rest, r)
+		}
+	}
+	if len(pinned) == 0 || len(rest) == 0 {
+		return rows
+	}
+	return append(pinned, rest...)
 }
 
 func (it sidebarItem) key() any {

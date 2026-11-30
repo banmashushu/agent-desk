@@ -85,6 +85,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 	view := []*mygo.MenuItem{
 		{Label: locales.MenuToggleSidebar(), Accelerator: "CmdOrCtrl+B", Click: run(m.ToggleSidebar)},
 		{Label: locales.MenuTogglePanel(), Accelerator: "Alt+CmdOrCtrl+B", Click: run(m.TogglePanel)},
+		{Label: locales.MenuToggleTerminal(), Accelerator: "CmdOrCtrl+J", Click: run(m.ToggleTerminal)},
 		mygo.Separator(),
 		{Role: mygo.RoleToggleFullScreen},
 		mygo.Separator(),

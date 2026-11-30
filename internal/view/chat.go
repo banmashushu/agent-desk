@@ -44,6 +44,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		// Keyed, so the composer keeps the focus while the cards and
 		// hints above it come and go.
 		ui.Box(c.Key(composerKey(s.ID))).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
+		m.terminalDrawer(c, tk, s)
 	})
 }
 
@@ -82,7 +83,24 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 			display.Tag(c, locales.ContextUsage(pct), display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
 		}
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
+		if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {
+			if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Clicked() {
+				m.retryLastUserMessage(s)
+			}
+		}
 		m.folderActions(c, s)
+		if action.ActionIcon(c, lucide.SquareTerminal(), small(locales.TerminalTitle())).Label(locales.TerminalTitle()).Clicked() {
+			m.ToggleTerminal()
+		}
+		if s.ParentID == "" {
+			pinIcon, pinLabel := lucide.Pin(), locales.PinSession()
+			if s.Pinned {
+				pinIcon, pinLabel = lucide.PinOff(), locales.UnpinSession()
+			}
+			if action.ActionIcon(c, pinIcon, small(pinLabel)).Label(pinLabel).Clicked() {
+				m.togglePin(s)
+			}
+		}
 		if len(s.Items) > 0 {
 			if action.ActionIcon(c, lucide.Download(), small(locales.ExportMarkdown())).Label(locales.ExportMarkdown()).Clicked() {
 				m.exportTranscript(s)
@@ -98,6 +116,41 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 			}
 		}
 	})
+}
+
+func (m *Model) togglePin(s agent.Snapshot) {
+	if err := m.core.SetPinned(s.ID, !s.Pinned); err != nil {
+		slog.Warn("pinning a session failed", "error", err)
+		return
+	}
+	m.Refresh()
+}
+
+func lastUserItem(s agent.Snapshot) (agent.Item, bool) {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemUser && (s.Items[i].Text != "" || len(s.Items[i].Files) > 0) {
+			return s.Items[i], true
+		}
+	}
+	return agent.Item{}, false
+}
+
+func hasLastUserMessage(s agent.Snapshot) bool {
+	_, ok := lastUserItem(s)
+	return ok
+}
+
+func (m *Model) retryLastUserMessage(s agent.Snapshot) {
+	it, ok := lastUserItem(s)
+	if !ok {
+		return
+	}
+	if err := m.core.SendFiles(s.ID, it.Text, it.Files); err != nil {
+		slog.Warn("retrying last message failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.Refresh()
 }
 
 func (m *Model) forkSession(s agent.Snapshot) {
@@ -128,7 +181,7 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	}
 	list.Key = func(i int) any { return itemKey(rows[i].ID) }
 	ui.List(c.Key(sessionKey(s.ID)), list, len(rows), func(i int) {
-		m.item(c, tk, rows[i], rowKey(s.ID, rows[i].ID), i == streaming)
+		m.item(c, tk, s, rows[i], rowKey(s.ID, rows[i].ID), i == streaming)
 	}).Grow(1).Basis(0).Padding(16, 24).Gap(16).Justify(ui.End).Children(func() {
 		if len(rows) == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
@@ -138,16 +191,32 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 
 // item builds one transcript row. streaming marks the item still being
 // written, whose text fades in as it comes.
-func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming bool) {
+func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
-		ui.Column(c).AlignItems(ui.End).Gap(6).Children(func() {
+		ui.Column(c).AlignItems(ui.End).Gap(4).Children(func() {
 			if it.Text != "" {
 				ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).
 					Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
 			}
 			if len(it.Files) > 0 {
 				m.sentFiles(c, tk, it)
+			}
+			if it.Text != "" {
+				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+					if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt()+" "+it.ID).Clicked() {
+						*m.draft(s.ID) = it.Text
+						m.focusComposer = true
+					}
+					if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
+						if err := m.core.SendFiles(s.ID, it.Text, it.Files); err != nil {
+							slog.Warn("resending message failed", "error", err)
+							m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
+						} else {
+							m.Refresh()
+						}
+					}
+				})
 			}
 		})
 	case agent.ItemAgent:

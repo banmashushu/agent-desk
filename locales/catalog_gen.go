@@ -4145,3 +4145,143 @@ func ExportFailed() string { return In(i18n.Locale()).ExportFailed() }
 func (msgs Messages) ExportFailed() string {
 	return Catalog.Format(msgs.locale, "exportFailed", nil)
 }
+
+// MenuToggleTerminal says "Toggle Terminal"
+// in the language the app shows.
+func MenuToggleTerminal() string { return In(i18n.Locale()).MenuToggleTerminal() }
+
+// MenuToggleTerminal says "Toggle Terminal"
+// in the language of msgs.
+func (msgs Messages) MenuToggleTerminal() string {
+	return Catalog.Format(msgs.locale, "menuToggleTerminal", nil)
+}
+
+// TerminalTitle says "Terminal"
+// in the language the app shows.
+func TerminalTitle() string { return In(i18n.Locale()).TerminalTitle() }
+
+// TerminalTitle says "Terminal"
+// in the language of msgs.
+func (msgs Messages) TerminalTitle() string {
+	return Catalog.Format(msgs.locale, "terminalTitle", nil)
+}
+
+// TerminalHint says "Run commands in this session's folder (Cmd+J to toggle)."
+// in the language the app shows.
+func TerminalHint() string { return In(i18n.Locale()).TerminalHint() }
+
+// TerminalHint says "Run commands in this session's folder (Cmd+J to toggle)."
+// in the language of msgs.
+func (msgs Messages) TerminalHint() string {
+	return Catalog.Format(msgs.locale, "terminalHint", nil)
+}
+
+// TerminalPlaceholder says "Enter shell command…"
+// in the language the app shows.
+func TerminalPlaceholder() string { return In(i18n.Locale()).TerminalPlaceholder() }
+
+// TerminalPlaceholder says "Enter shell command…"
+// in the language of msgs.
+func (msgs Messages) TerminalPlaceholder() string {
+	return Catalog.Format(msgs.locale, "terminalPlaceholder", nil)
+}
+
+// TerminalRun says "Run"
+// in the language the app shows.
+func TerminalRun() string { return In(i18n.Locale()).TerminalRun() }
+
+// TerminalRun says "Run"
+// in the language of msgs.
+func (msgs Messages) TerminalRun() string {
+	return Catalog.Format(msgs.locale, "terminalRun", nil)
+}
+
+// TerminalStop says "Stop command"
+// in the language the app shows.
+func TerminalStop() string { return In(i18n.Locale()).TerminalStop() }
+
+// TerminalStop says "Stop command"
+// in the language of msgs.
+func (msgs Messages) TerminalStop() string {
+	return Catalog.Format(msgs.locale, "terminalStop", nil)
+}
+
+// TerminalClear says "Clear output"
+// in the language the app shows.
+func TerminalClear() string { return In(i18n.Locale()).TerminalClear() }
+
+// TerminalClear says "Clear output"
+// in the language of msgs.
+func (msgs Messages) TerminalClear() string {
+	return Catalog.Format(msgs.locale, "terminalClear", nil)
+}
+
+// TerminalClose says "Close terminal"
+// in the language the app shows.
+func TerminalClose() string { return In(i18n.Locale()).TerminalClose() }
+
+// TerminalClose says "Close terminal"
+// in the language of msgs.
+func (msgs Messages) TerminalClose() string {
+	return Catalog.Format(msgs.locale, "terminalClose", nil)
+}
+
+// TerminalSendToAgent says "Quote last output to agent"
+// in the language the app shows.
+func TerminalSendToAgent() string { return In(i18n.Locale()).TerminalSendToAgent() }
+
+// TerminalSendToAgent says "Quote last output to agent"
+// in the language of msgs.
+func (msgs Messages) TerminalSendToAgent() string {
+	return Catalog.Format(msgs.locale, "terminalSendToAgent", nil)
+}
+
+// PinSession says "Pin session"
+// in the language the app shows.
+func PinSession() string { return In(i18n.Locale()).PinSession() }
+
+// PinSession says "Pin session"
+// in the language of msgs.
+func (msgs Messages) PinSession() string {
+	return Catalog.Format(msgs.locale, "pinSession", nil)
+}
+
+// UnpinSession says "Unpin session"
+// in the language the app shows.
+func UnpinSession() string { return In(i18n.Locale()).UnpinSession() }
+
+// UnpinSession says "Unpin session"
+// in the language of msgs.
+func (msgs Messages) UnpinSession() string {
+	return Catalog.Format(msgs.locale, "unpinSession", nil)
+}
+
+// RetryLast says "Retry"
+// in the language the app shows.
+func RetryLast() string { return In(i18n.Locale()).RetryLast() }
+
+// RetryLast says "Retry"
+// in the language of msgs.
+func (msgs Messages) RetryLast() string {
+	return Catalog.Format(msgs.locale, "retryLast", nil)
+}
+
+// EditPrompt says "Edit in composer"
+// in the language the app shows.
+func EditPrompt() string { return In(i18n.Locale()).EditPrompt() }
+
+// EditPrompt says "Edit in composer"
+// in the language of msgs.
+func (msgs Messages) EditPrompt() string {
+	return Catalog.Format(msgs.locale, "editPrompt", nil)
+}
+
+// ResendPrompt says "Resend"
+// in the language the app shows.
+func ResendPrompt() string { return In(i18n.Locale()).ResendPrompt() }
+
+// ResendPrompt says "Resend"
+// in the language of msgs.
+func (msgs Messages) ResendPrompt() string {
+	return Catalog.Format(msgs.locale, "resendPrompt", nil)
+}

@@ -236,6 +236,11 @@ func (m *Manager) Rename(sessionID, title string) error {
 	return m.queue(sessionID, cmdRename{title: title})
 }
 
+// SetPinned pins or unpins a session at the top of its project group.
+func (m *Manager) SetPinned(sessionID string, pinned bool) error {
+	return m.queue(sessionID, cmdSetPinned{pinned: pinned})
+}
+
 // metaSnapshot is a stored session as a snapshot without its transcript.
 func metaSnapshot(meta store.SessionMeta) agent.Snapshot {
 	return agent.Snapshot{

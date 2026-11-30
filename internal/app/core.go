@@ -144,6 +144,8 @@ type Core interface {
 	Fork(sessionID string) (string, error)
 	// Rename gives a session the user's title; a blank one is refused.
 	Rename(sessionID, title string) error
+	// SetPinned pins or unpins a session at the top of its project group.
+	SetPinned(sessionID string, pinned bool) error
 	// SetPermission changes how freely a session's agent works, from its
 	// next step or turn.
 	SetPermission(sessionID string, p agent.Permission) error

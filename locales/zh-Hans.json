@@ -407,5 +407,19 @@
   "prAICreatePrompt": "请检查当前分支的提交记录与 git diff，将分支推送到 origin，并用 `gh pr create` 创建一个清晰完整的 GitHub Pull Request。",
   "exportMarkdown": "导出 Markdown",
   "exported": "已导出 {file}",
-  "exportFailed": "没能导出对话记录"
+  "exportFailed": "没能导出对话记录",
+  "menuToggleTerminal": "切换内置终端",
+  "terminalTitle": "终端",
+  "terminalHint": "在当前会话目录执行命令（按 Cmd+J 展开/收起）。",
+  "terminalPlaceholder": "输入 Shell 命令…",
+  "terminalRun": "运行",
+  "terminalStop": "停止命令",
+  "terminalClear": "清空输出",
+  "terminalClose": "关闭终端",
+  "terminalSendToAgent": "将上次输出引用给 Agent",
+  "pinSession": "置顶会话",
+  "unpinSession": "取消置顶",
+  "retryLast": "重试",
+  "editPrompt": "编辑重发",
+  "resendPrompt": "重新发送"
 }

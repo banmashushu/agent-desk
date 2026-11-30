@@ -54,6 +54,8 @@ type SessionMeta struct {
 	EnvText string `json:"envText,omitempty"`
 	// Archived sessions are put away: kept, but not run or listed.
 	Archived bool
+	// Pinned keeps a session at the top of its project group in the sidebar.
+	Pinned bool `json:"pinned,omitempty"`
 	// Usage is what the session used so far.
 	Usage     agent.Usage
 	Status    agent.Status

@@ -448,5 +448,19 @@
   "prAICreatePrompt": "Review the commits and git diff on this branch, push the branch to origin, and create a clear GitHub pull request using `gh pr create`.",
   "exportMarkdown": "Export Markdown",
   "exported": "Exported {file}",
-  "exportFailed": "Couldn't export transcript"
+  "exportFailed": "Couldn't export transcript",
+  "menuToggleTerminal": "Toggle Terminal",
+  "terminalTitle": "Terminal",
+  "terminalHint": "Run commands in this session's folder (Cmd+J to toggle).",
+  "terminalPlaceholder": "Enter shell command…",
+  "terminalRun": "Run",
+  "terminalStop": "Stop command",
+  "terminalClear": "Clear output",
+  "terminalClose": "Close terminal",
+  "terminalSendToAgent": "Quote last output to agent",
+  "pinSession": "Pin session",
+  "unpinSession": "Unpin session",
+  "retryLast": "Retry",
+  "editPrompt": "Edit in composer",
+  "resendPrompt": "Resend"
 }

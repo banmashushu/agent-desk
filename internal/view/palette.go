@@ -87,6 +87,18 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 	if hasSel {
+		addAction("terminal", locales.TerminalTitle(), "terminal shell command runner drawer", lucide.SquareTerminal(), func(*ui.Context) {
+			m.ToggleTerminal()
+		})
+		if sel.ParentID == "" {
+			pinTitle := locales.PinSession()
+			if sel.Pinned {
+				pinTitle = locales.UnpinSession()
+			}
+			addAction("pin", pinTitle, "pin unpin star favorite", lucide.Pin(), func(*ui.Context) {
+				m.togglePin(sel)
+			})
+		}
 		addAction("compact", locales.SlashCompact(), "compact context summarize", lucide.Minimize2(), func(*ui.Context) {
 			m.slashCompact(sel, "")
 		})

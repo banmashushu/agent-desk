@@ -47,6 +47,7 @@ type SessionSource interface {
 	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
 	Import(ext agent.ExternalSession) (string, error)
 	Rename(sessionID, title string) error
+	SetPinned(sessionID string, pinned bool) error
 	SetPermission(sessionID string, p agent.Permission) error
 	Record(sessionID string, notes []agent.Item) error
 }
@@ -281,6 +282,10 @@ func (d *Desk) findSession(id string) (agent.Snapshot, bool) {
 }
 
 func (d *Desk) Rename(sessionID, title string) error { return d.sessions.Rename(sessionID, title) }
+
+func (d *Desk) SetPinned(sessionID string, pinned bool) error {
+	return d.sessions.SetPinned(sessionID, pinned)
+}
 
 func (d *Desk) SetPermission(sessionID string, p agent.Permission) error {
 	return d.sessions.SetPermission(sessionID, p)

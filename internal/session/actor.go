@@ -22,8 +22,9 @@ const (
 type (
 	cmdSend     outgoing
 	cmdSetModel struct{ model, effort string }
-	cmdReported struct{}
-	cmdRename   struct{ title string }
+	cmdReported  struct{}
+	cmdRename    struct{ title string }
+	cmdSetPinned struct{ pinned bool }
 	// cmdSetPermission changes how freely the session's agent works.
 	cmdSetPermission struct {
 		permission agent.Permission
@@ -180,6 +181,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Reporting = false
 	case cmdRename:
 		a.meta.Title = m.title
+	case cmdSetPinned:
+		a.meta.Pinned = m.pinned
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
 		a.permitSeq = m.seq
@@ -490,7 +493,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
-		Permission: a.meta.Permission, Reporting: a.meta.Reporting,
+		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Usage: a.meta.Usage,
 	}

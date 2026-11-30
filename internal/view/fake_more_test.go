@@ -118,6 +118,20 @@ func (f *fakeCore) Rename(id, title string) error {
 	return nil
 }
 
+func (f *fakeCore) SetPinned(id string, pinned bool) error {
+	f.mu.Lock()
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == id {
+			next[i].Pinned = pinned
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
 func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()

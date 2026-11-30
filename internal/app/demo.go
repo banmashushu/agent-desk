@@ -387,3 +387,19 @@ func (d *Demo) CreatePR(sessionID string, req gitx.CreatePRRequest) (string, err
 	}
 	return "https://github.com/example/repo/pull/1", nil
 }
+
+// SetPinned pins or unpins a demo session.
+func (d *Demo) SetPinned(sessionID string, pinned bool) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	next := slices.Clone(d.sessions)
+	next[i].Pinned = pinned
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}

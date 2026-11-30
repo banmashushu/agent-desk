@@ -168,6 +168,8 @@ type Snapshot struct {
 	Permission Permission
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
+	// Pinned keeps a session at the top of its project group in the sidebar.
+	Pinned bool
 	// Worktree is the session's own git worktree, if it has one, on Branch;
 	// Base is the commit its changes are measured against, "" for HEAD.
 	Worktree, Branch, Base string
