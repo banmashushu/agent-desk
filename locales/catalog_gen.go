@@ -6239,3 +6239,317 @@ func QuotaHighest(name string, percent string) string {
 func (msgs Messages) QuotaHighest(name string, percent string) string {
 	return Catalog.Format(msgs.locale, "quotaHighest", map[string]any{"name": name, "percent": percent})
 }
+
+// GhTitle says "GitHub Issues & PR Review"
+// in the language the app shows.
+func GhTitle() string { return In(i18n.Locale()).GhTitle() }
+
+// GhTitle says "GitHub Issues & PR Review"
+// in the language of msgs.
+func (msgs Messages) GhTitle() string {
+	return Catalog.Format(msgs.locale, "ghTitle", nil)
+}
+
+// GhOpen says "Open GitHub Issues & PRs"
+// in the language the app shows.
+func GhOpen() string { return In(i18n.Locale()).GhOpen() }
+
+// GhOpen says "Open GitHub Issues & PRs"
+// in the language of msgs.
+func (msgs Messages) GhOpen() string {
+	return Catalog.Format(msgs.locale, "ghOpen", nil)
+}
+
+// GhTabIssues says "Issues"
+// in the language the app shows.
+func GhTabIssues() string { return In(i18n.Locale()).GhTabIssues() }
+
+// GhTabIssues says "Issues"
+// in the language of msgs.
+func (msgs Messages) GhTabIssues() string {
+	return Catalog.Format(msgs.locale, "ghTabIssues", nil)
+}
+
+// GhTabPRComments says "PR Review Comments"
+// in the language the app shows.
+func GhTabPRComments() string { return In(i18n.Locale()).GhTabPRComments() }
+
+// GhTabPRComments says "PR Review Comments"
+// in the language of msgs.
+func (msgs Messages) GhTabPRComments() string {
+	return Catalog.Format(msgs.locale, "ghTabPRComments", nil)
+}
+
+// GhLoading says "Loading from GitHub via gh…"
+// in the language the app shows.
+func GhLoading() string { return In(i18n.Locale()).GhLoading() }
+
+// GhLoading says "Loading from GitHub via gh…"
+// in the language of msgs.
+func (msgs Messages) GhLoading() string {
+	return Catalog.Format(msgs.locale, "ghLoading", nil)
+}
+
+// GhNoGH says "GitHub CLI (gh) is not installed or not authenticated."
+// in the language the app shows.
+func GhNoGH() string { return In(i18n.Locale()).GhNoGH() }
+
+// GhNoGH says "GitHub CLI (gh) is not installed or not authenticated."
+// in the language of msgs.
+func (msgs Messages) GhNoGH() string {
+	return Catalog.Format(msgs.locale, "ghNoGH", nil)
+}
+
+// GhNoIssues says "No open issues found in this repository."
+// in the language the app shows.
+func GhNoIssues() string { return In(i18n.Locale()).GhNoIssues() }
+
+// GhNoIssues says "No open issues found in this repository."
+// in the language of msgs.
+func (msgs Messages) GhNoIssues() string {
+	return Catalog.Format(msgs.locale, "ghNoIssues", nil)
+}
+
+// GhNoPR says "No open pull request found for the current branch."
+// in the language the app shows.
+func GhNoPR() string { return In(i18n.Locale()).GhNoPR() }
+
+// GhNoPR says "No open pull request found for the current branch."
+// in the language of msgs.
+func (msgs Messages) GhNoPR() string {
+	return Catalog.Format(msgs.locale, "ghNoPR", nil)
+}
+
+// GhNoPRComments says "No inline review comments on this pull request yet."
+// in the language the app shows.
+func GhNoPRComments() string { return In(i18n.Locale()).GhNoPRComments() }
+
+// GhNoPRComments says "No inline review comments on this pull request yet."
+// in the language of msgs.
+func (msgs Messages) GhNoPRComments() string {
+	return Catalog.Format(msgs.locale, "ghNoPRComments", nil)
+}
+
+// GhFilterIssues says "Filter issues…"
+// in the language the app shows.
+func GhFilterIssues() string { return In(i18n.Locale()).GhFilterIssues() }
+
+// GhFilterIssues says "Filter issues…"
+// in the language of msgs.
+func (msgs Messages) GhFilterIssues() string {
+	return Catalog.Format(msgs.locale, "ghFilterIssues", nil)
+}
+
+// GhFixInWorktree says "Fix in Worktree"
+// in the language the app shows.
+func GhFixInWorktree() string { return In(i18n.Locale()).GhFixInWorktree() }
+
+// GhFixInWorktree says "Fix in Worktree"
+// in the language of msgs.
+func (msgs Messages) GhFixInWorktree() string {
+	return Catalog.Format(msgs.locale, "ghFixInWorktree", nil)
+}
+
+// GhSendToCurrent says "Send to current"
+// in the language the app shows.
+func GhSendToCurrent() string { return In(i18n.Locale()).GhSendToCurrent() }
+
+// GhSendToCurrent says "Send to current"
+// in the language of msgs.
+func (msgs Messages) GhSendToCurrent() string {
+	return Catalog.Format(msgs.locale, "ghSendToCurrent", nil)
+}
+
+// GhFixSelectedComments says "Ask Agent to address {count} comments"
+// in the language the app shows.
+func GhFixSelectedComments(count string) string {
+	return In(i18n.Locale()).GhFixSelectedComments(count)
+}
+
+// GhFixSelectedComments says "Ask Agent to address {count} comments"
+// in the language of msgs.
+func (msgs Messages) GhFixSelectedComments(count string) string {
+	return Catalog.Format(msgs.locale, "ghFixSelectedComments", map[string]any{"count": count})
+}
+
+// GhIssueStarted says "Started session for Issue #{number}"
+// in the language the app shows.
+func GhIssueStarted(number string) string { return In(i18n.Locale()).GhIssueStarted(number) }
+
+// GhIssueStarted says "Started session for Issue #{number}"
+// in the language of msgs.
+func (msgs Messages) GhIssueStarted(number string) string {
+	return Catalog.Format(msgs.locale, "ghIssueStarted", map[string]any{"number": number})
+}
+
+// GhCommentsSent says "Sent {count} PR review comments to agent"
+// in the language the app shows.
+func GhCommentsSent(count string) string { return In(i18n.Locale()).GhCommentsSent(count) }
+
+// GhCommentsSent says "Sent {count} PR review comments to agent"
+// in the language of msgs.
+func (msgs Messages) GhCommentsSent(count string) string {
+	return Catalog.Format(msgs.locale, "ghCommentsSent", map[string]any{"count": count})
+}
+
+// ArenaTitle says "Arena · Multi-Engine Compare"
+// in the language the app shows.
+func ArenaTitle() string { return In(i18n.Locale()).ArenaTitle() }
+
+// ArenaTitle says "Arena · Multi-Engine Compare"
+// in the language of msgs.
+func (msgs Messages) ArenaTitle() string {
+	return Catalog.Format(msgs.locale, "arenaTitle", nil)
+}
+
+// ArenaOpen says "Open Arena Compare"
+// in the language the app shows.
+func ArenaOpen() string { return In(i18n.Locale()).ArenaOpen() }
+
+// ArenaOpen says "Open Arena Compare"
+// in the language of msgs.
+func (msgs Messages) ArenaOpen() string {
+	return Catalog.Format(msgs.locale, "arenaOpen", nil)
+}
+
+// ArenaDesc says "Run the same task simultaneously across multiple coding agents in isolated Git worktrees, compare their diffs side by…"
+// in the language the app shows.
+func ArenaDesc() string { return In(i18n.Locale()).ArenaDesc() }
+
+// ArenaDesc says "Run the same task simultaneously across multiple coding agents in isolated Git worktrees, compare their diffs side by…"
+// in the language of msgs.
+func (msgs Messages) ArenaDesc() string {
+	return Catalog.Format(msgs.locale, "arenaDesc", nil)
+}
+
+// ArenaEngines says "Competing engines (pick 2+)"
+// in the language the app shows.
+func ArenaEngines() string { return In(i18n.Locale()).ArenaEngines() }
+
+// ArenaEngines says "Competing engines (pick 2+)"
+// in the language of msgs.
+func (msgs Messages) ArenaEngines() string {
+	return Catalog.Format(msgs.locale, "arenaEngines", nil)
+}
+
+// ArenaPrompt says "Challenge prompt"
+// in the language the app shows.
+func ArenaPrompt() string { return In(i18n.Locale()).ArenaPrompt() }
+
+// ArenaPrompt says "Challenge prompt"
+// in the language of msgs.
+func (msgs Messages) ArenaPrompt() string {
+	return Catalog.Format(msgs.locale, "arenaPrompt", nil)
+}
+
+// ArenaPromptPlaceholder says "Describe the feature, refactor, or bug fix to race across engines…"
+// in the language the app shows.
+func ArenaPromptPlaceholder() string { return In(i18n.Locale()).ArenaPromptPlaceholder() }
+
+// ArenaPromptPlaceholder says "Describe the feature, refactor, or bug fix to race across engines…"
+// in the language of msgs.
+func (msgs Messages) ArenaPromptPlaceholder() string {
+	return Catalog.Format(msgs.locale, "arenaPromptPlaceholder", nil)
+}
+
+// ArenaIsolateWorktree says "Isolate each agent in its own Git worktree"
+// in the language the app shows.
+func ArenaIsolateWorktree() string { return In(i18n.Locale()).ArenaIsolateWorktree() }
+
+// ArenaIsolateWorktree says "Isolate each agent in its own Git worktree"
+// in the language of msgs.
+func (msgs Messages) ArenaIsolateWorktree() string {
+	return Catalog.Format(msgs.locale, "arenaIsolateWorktree", nil)
+}
+
+// ArenaStart says "Start Arena Race"
+// in the language the app shows.
+func ArenaStart() string { return In(i18n.Locale()).ArenaStart() }
+
+// ArenaStart says "Start Arena Race"
+// in the language of msgs.
+func (msgs Messages) ArenaStart() string {
+	return Catalog.Format(msgs.locale, "arenaStart", nil)
+}
+
+// ArenaStarting says "Spinning up worktrees and launching agents…"
+// in the language the app shows.
+func ArenaStarting() string { return In(i18n.Locale()).ArenaStarting() }
+
+// ArenaStarting says "Spinning up worktrees and launching agents…"
+// in the language of msgs.
+func (msgs Messages) ArenaStarting() string {
+	return Catalog.Format(msgs.locale, "arenaStarting", nil)
+}
+
+// ArenaNewRace says "New race"
+// in the language the app shows.
+func ArenaNewRace() string { return In(i18n.Locale()).ArenaNewRace() }
+
+// ArenaNewRace says "New race"
+// in the language of msgs.
+func (msgs Messages) ArenaNewRace() string {
+	return Catalog.Format(msgs.locale, "arenaNewRace", nil)
+}
+
+// ArenaOpenSession says "Open session"
+// in the language the app shows.
+func ArenaOpenSession() string { return In(i18n.Locale()).ArenaOpenSession() }
+
+// ArenaOpenSession says "Open session"
+// in the language of msgs.
+func (msgs Messages) ArenaOpenSession() string {
+	return Catalog.Format(msgs.locale, "arenaOpenSession", nil)
+}
+
+// ArenaPickWinner says "Pick Winner"
+// in the language the app shows.
+func ArenaPickWinner() string { return In(i18n.Locale()).ArenaPickWinner() }
+
+// ArenaPickWinner says "Pick Winner"
+// in the language of msgs.
+func (msgs Messages) ArenaPickWinner() string {
+	return Catalog.Format(msgs.locale, "arenaPickWinner", nil)
+}
+
+// ArenaWinnerPicked says "Picked {agent} as winner and archived {archived} other runs"
+// in the language the app shows.
+func ArenaWinnerPicked(agent string, archived string) string {
+	return In(i18n.Locale()).ArenaWinnerPicked(agent, archived)
+}
+
+// ArenaWinnerPicked says "Picked {agent} as winner and archived {archived} other runs"
+// in the language of msgs.
+func (msgs Messages) ArenaWinnerPicked(agent string, archived string) string {
+	return Catalog.Format(msgs.locale, "arenaWinnerPicked", map[string]any{"agent": agent, "archived": archived})
+}
+
+// ArenaWinnerBadge says "Winner"
+// in the language the app shows.
+func ArenaWinnerBadge() string { return In(i18n.Locale()).ArenaWinnerBadge() }
+
+// ArenaWinnerBadge says "Winner"
+// in the language of msgs.
+func (msgs Messages) ArenaWinnerBadge() string {
+	return Catalog.Format(msgs.locale, "arenaWinnerBadge", nil)
+}
+
+// ArenaNeedTwo says "Select at least 2 engines and enter a prompt."
+// in the language the app shows.
+func ArenaNeedTwo() string { return In(i18n.Locale()).ArenaNeedTwo() }
+
+// ArenaNeedTwo says "Select at least 2 engines and enter a prompt."
+// in the language of msgs.
+func (msgs Messages) ArenaNeedTwo() string {
+	return Catalog.Format(msgs.locale, "arenaNeedTwo", nil)
+}
+
+// ArenaFilesChanged says "{count} files changed"
+// in the language the app shows.
+func ArenaFilesChanged(count string) string { return In(i18n.Locale()).ArenaFilesChanged(count) }
+
+// ArenaFilesChanged says "{count} files changed"
+// in the language of msgs.
+func (msgs Messages) ArenaFilesChanged(count string) string {
+	return Catalog.Format(msgs.locale, "arenaFilesChanged", map[string]any{"count": count})
+}

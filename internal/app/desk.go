@@ -94,6 +94,8 @@ type Worktrees interface {
 	StashApply(ctx context.Context, dir, ref string) error
 	StashPop(ctx context.Context, dir, ref string) error
 	StashDrop(ctx context.Context, dir, ref string) error
+	ListIssues(ctx context.Context, dir string, limit int) ([]gitx.GitHubIssue, error)
+	CurrentPRReview(ctx context.Context, dir string) (gitx.PRContext, error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.

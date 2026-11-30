@@ -65,6 +65,8 @@ type fakeCore struct {
 	mergedBr     []string
 	abortedMerge []string
 	gitOps       []string
+	ghIssues     []gitx.GitHubIssue
+	ghPR         gitx.PRContext
 	switchErr    error
 	smartRes     gitx.SmartSwitchResult
 	gitErr       error

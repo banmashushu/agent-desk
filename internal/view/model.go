@@ -88,6 +88,11 @@ type Model struct {
 	palette paletteState
 	// prDlg is the GitHub Pull Request creation modal.
 	prDlg prDialogState
+	// github is the GitHub Issues & PR Review Comments modal.
+	github githubDialogState
+	// arena is the multi-engine parallel compare race modal.
+	arena    arenaState
+	arenaBox modalBoxSize
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
 	gitTree       gitTreeState
 	gitTreeBox    modalBoxSize

@@ -96,3 +96,29 @@ func (d *Desk) StashDrop(sessionID, ref string) error {
 		return d.worktrees.StashDrop(ctx, dir, ref)
 	})
 }
+
+func (d *Desk) ListGitHubIssues(sessionID string) ([]gitx.GitHubIssue, error) {
+	if d.worktrees == nil {
+		return nil, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.ListIssues(ctx, s.Cwd, 30)
+}
+
+func (d *Desk) CurrentPRReview(sessionID string) (gitx.PRContext, error) {
+	if d.worktrees == nil {
+		return gitx.PRContext{}, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return gitx.PRContext{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.CurrentPRReview(ctx, s.Cwd)
+}

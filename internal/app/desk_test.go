@@ -219,6 +219,12 @@ func (f fakeWorktrees) ResetToCommit(_ context.Context, _, _ string, _ gitx.Rese
 func (f fakeWorktrees) StashApply(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) StashPop(_ context.Context, _, _ string) error   { return f.err }
 func (f fakeWorktrees) StashDrop(_ context.Context, _, _ string) error  { return f.err }
+func (f fakeWorktrees) ListIssues(_ context.Context, _ string, _ int) ([]gitx.GitHubIssue, error) {
+	return nil, f.err
+}
+func (f fakeWorktrees) CurrentPRReview(_ context.Context, _ string) (gitx.PRContext, error) {
+	return gitx.PRContext{}, f.err
+}
 
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {

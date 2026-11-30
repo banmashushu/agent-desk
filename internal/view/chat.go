@@ -144,6 +144,7 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		ed := m.activeEditor()
 		items = append(items,
 			overlay.MenuItem{Key: "git-tree", Label: locales.GitTreeTitle(), Icon: lucide.GitBranch(), Hotkey: "shift+mod+g"},
+			overlay.MenuItem{Key: "github", Label: locales.GhTitle(), Icon: lucide.GitPullRequest()},
 			overlay.MenuItem{Key: "editor", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
 			overlay.MenuItem{Key: "reveal", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
 			overlay.MenuItem{Key: "terminal-app", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
@@ -191,6 +192,8 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		m.exportTranscript(s)
 	case "git-tree":
 		m.OpenGitTree()
+	case "github":
+		m.OpenGitHub()
 	case "editor":
 		m.launchEditor(s.Cwd)
 	case "reveal":

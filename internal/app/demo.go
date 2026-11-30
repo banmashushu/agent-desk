@@ -450,6 +450,12 @@ func (d *Demo) ResetToCommit(sessionID, _ string, _ gitx.ResetMode) error { retu
 func (d *Demo) StashApply(sessionID, _ string) error                    { return d.known(sessionID) }
 func (d *Demo) StashPop(sessionID, _ string) error                      { return d.known(sessionID) }
 func (d *Demo) StashDrop(sessionID, _ string) error                     { return d.known(sessionID) }
+func (d *Demo) ListGitHubIssues(sessionID string) ([]gitx.GitHubIssue, error) {
+	return nil, d.known(sessionID)
+}
+func (d *Demo) CurrentPRReview(sessionID string) (gitx.PRContext, error) {
+	return gitx.PRContext{}, d.known(sessionID)
+}
 
 // SetPinned pins or unpins a demo session.
 func (d *Demo) SetPinned(sessionID string, pinned bool) error {

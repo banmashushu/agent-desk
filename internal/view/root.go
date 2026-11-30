@@ -78,6 +78,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.checkpointConfirmDialog(c, tk)
 		m.paletteModal(c, tk)
 		m.prModal(c, tk)
+		m.githubModal(c, tk)
+		m.arenaModal(c, tk)
 		m.gitTreeModal(c, tk)
 		m.handoffModal(c, tk)
 		m.rulesModal(c, tk)
@@ -138,6 +140,11 @@ func (m *Model) pageButtons(c *ui.Context) {
 	}
 	if action.ActionIcon(c, lucide.Columns2(), small(locales.MenuToggleSplit())).Label(locales.MenuToggleSplit()).Clicked() {
 		m.ToggleSplit()
+	}
+	if len(m.core.Providers()) >= 2 {
+		if action.ActionIcon(c, lucide.Swords(), small(locales.ArenaOpen())).Label(locales.ArenaOpen()).Clicked() {
+			m.OpenArena()
+		}
 	}
 	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
 		if m.overviewOpen {

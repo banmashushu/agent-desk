@@ -129,6 +129,14 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("git-tree", locales.GitTreeTitle(), "git tree branch checkout switch merge commit graph lazygit", lucide.GitBranch(), func(*ui.Context) {
 			m.OpenGitTree()
 		})
+		addAction("github", locales.GhTitle(), "github issue pr review comments gh", lucide.GitPullRequest(), func(*ui.Context) {
+			m.OpenGitHub()
+		})
+		if len(m.core.Providers()) >= 2 {
+			addAction("arena", locales.ArenaTitle(), "arena race compare multi engine parallel worktree", lucide.Swords(), func(*ui.Context) {
+				m.OpenArena()
+			})
+		}
 		addAction("pr", locales.PrCreateTitle(), "pull request github pr", lucide.GitPullRequest(), func(*ui.Context) {
 			m.openPRDialog(sel)
 		})

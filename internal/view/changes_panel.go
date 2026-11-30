@@ -36,6 +36,9 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 				if action.ActionIcon(c, lucide.GitBranch(), small(locales.GitTreeOpen())).Label(locales.GitTreeOpen()).Clicked() {
 					m.OpenGitTree()
 				}
+				if action.ActionIcon(c, lucide.GitPullRequest(), small(locales.GhOpen())).Label(locales.GhOpen()).Clicked() {
+					m.OpenGitHub()
+				}
 			}
 			if ok && res.State == changes.Ready && len(res.Changes.Files) > 0 {
 				m.byFolderToggle(c)

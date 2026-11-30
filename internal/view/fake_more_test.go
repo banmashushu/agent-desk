@@ -362,3 +362,21 @@ func (f *fakeCore) ResetToCommit(id, hash string, mode gitx.ResetMode) error {
 func (f *fakeCore) StashApply(id, ref string) error { return f.recordGitOp("stash-apply:" + id + ":" + ref) }
 func (f *fakeCore) StashPop(id, ref string) error   { return f.recordGitOp("stash-pop:" + id + ":" + ref) }
 func (f *fakeCore) StashDrop(id, ref string) error  { return f.recordGitOp("stash-drop:" + id + ":" + ref) }
+
+func (f *fakeCore) ListGitHubIssues(_ string) ([]gitx.GitHubIssue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return nil, f.gitErr
+	}
+	return f.ghIssues, nil
+}
+
+func (f *fakeCore) CurrentPRReview(_ string) (gitx.PRContext, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return gitx.PRContext{}, f.gitErr
+	}
+	return f.ghPR, nil
+}

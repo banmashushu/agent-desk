@@ -176,6 +176,10 @@ type Core interface {
 	StashPop(sessionID, ref string) error
 	// StashDrop permanently removes a stash entry.
 	StashDrop(sessionID, ref string) error
+	// ListGitHubIssues lists open issues for sessionID's repository via gh.
+	ListGitHubIssues(sessionID string) ([]gitx.GitHubIssue, error)
+	// CurrentPRReview fetches the current branch's PR and inline review comments via gh.
+	CurrentPRReview(sessionID string) (gitx.PRContext, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by
