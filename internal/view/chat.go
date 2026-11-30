@@ -8,6 +8,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -61,12 +62,9 @@ func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
 func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
 		m.titleEditor(c, tk, s)
-		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small})
+		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
 		if s.ParentID != "" {
-			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
-		}
-		if s.Model != "" {
-			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
+			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 		}
 		if s.Branch != "" {
 			copyKey := "branch:" + s.ID + ":" + s.Branch
@@ -75,7 +73,8 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 				icon = lucide.Check()
 			}
 			btn := ui.ButtonBase(c).Label(locales.CopyBranch(s.Branch)).Row().Gap(4).Padding(0, 6).Height(22).
-				Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+				MaxWidth(150).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
 			btn.Children(func() {
 				ui.Icon(c, icon).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
 				ui.Text(c, s.Branch).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
@@ -85,56 +84,106 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 				m.copied = copyKey
 			}
 		}
-		ui.Spacer(c)
-		if text := usageText(s.Usage); text != "" {
-			ui.Text(c, text).FontSize(12).TextColor(tk.TextDescription).SingleLine().Shrink(1).MinWidth(0)
-		}
-		if pct, ok := s.Usage.ContextPercent(); ok {
-			var color display.TagColor
-			switch {
-			case pct >= 90:
-				color = display.TagError
-			case pct >= 75:
-				color = display.TagWarning
-			}
-			display.Tag(c, locales.ContextUsage(pct), display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
-			ui.Text(c, compactCount(s.Usage.ContextUsed)+"/"+compactCount(s.Usage.ContextWindow)).
-				Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
-		}
-		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
+		ui.Spacer(c).MinWidth(8)
+		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)}).Shrink(0)
 		if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {
-			if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Clicked() {
+			if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
 				m.retryLastUserMessage(s)
 			}
 		}
-		m.folderActions(c, s)
-		if action.ActionIcon(c, lucide.SquareTerminal(), small(locales.TerminalTitle())).Label(locales.TerminalTitle()).Clicked() {
+		termIcon := lucide.PanelBottom()
+		if m.termOpen {
+			termIcon = lucide.PanelBottomClose()
+		}
+		if action.ActionIcon(c, termIcon, small(locales.TerminalTitle())).Label(locales.TerminalTitle()).Shrink(0).Clicked() {
 			m.ToggleTerminal()
 		}
-		if s.ParentID == "" {
-			pinIcon, pinLabel := lucide.Pin(), locales.PinSession()
-			if s.Pinned {
-				pinIcon, pinLabel = lucide.PinOff(), locales.UnpinSession()
-			}
-			if action.ActionIcon(c, pinIcon, small(pinLabel)).Label(pinLabel).Clicked() {
-				m.togglePin(s)
-			}
-		}
-		if len(s.Items) > 0 {
-			if action.ActionIcon(c, lucide.Download(), small(locales.ExportMarkdown())).Label(locales.ExportMarkdown()).Clicked() {
-				m.exportTranscript(s)
-			}
-			if action.ActionIcon(c, lucide.GitFork(), small(locales.ForkSession())).Label(locales.ForkSession()).Clicked() {
-				m.forkSession(s)
-			}
-		}
-		if m.standsAlone(s) {
-			archive := action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Disabled(treeBusy(m.sessions, s.ID))
-			if archive.Clicked() {
-				m.archive(s)
-			}
-		}
+		m.sessionMoreMenu(c, tk, s)
 	})
+}
+
+func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	var items []overlay.MenuItem
+	if text := usageText(s.Usage); text != "" {
+		extra := ""
+		if cost := agent.EstimateCostUSD(s.Provider, s.Model, s.Usage); cost > 0 {
+			extra = "~" + agent.FormatCostUSD(cost)
+		}
+		items = append(items,
+			overlay.MenuItem{Key: "usage-info", Label: text, Extra: extra, Disabled: true},
+			overlay.MenuItem{Divider: true},
+		)
+	}
+	hasSessionOps := false
+	if s.ParentID == "" {
+		pinIcon, pinLabel := lucide.Pin(), locales.PinSession()
+		if s.Pinned {
+			pinIcon, pinLabel = lucide.PinOff(), locales.UnpinSession()
+		}
+		items = append(items, overlay.MenuItem{Key: "pin", Label: pinLabel, Icon: pinIcon})
+		hasSessionOps = true
+	}
+	if len(s.Items) > 0 {
+		items = append(items,
+			overlay.MenuItem{Key: "fork", Label: locales.ForkSession(), Icon: lucide.GitFork()},
+			overlay.MenuItem{Key: "export", Label: locales.ExportMarkdown(), Icon: lucide.Download()},
+		)
+		hasSessionOps = true
+	}
+	if s.Cwd != "" {
+		if hasSessionOps {
+			items = append(items, overlay.MenuItem{Divider: true})
+		}
+		items = append(items,
+			overlay.MenuItem{Key: "reveal", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
+			overlay.MenuItem{Key: "terminal-app", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
+		)
+		hasSessionOps = true
+	}
+	if m.standsAlone(s) {
+		if hasSessionOps {
+			items = append(items, overlay.MenuItem{Divider: true})
+		}
+		items = append(items, overlay.MenuItem{
+			Key:      "archive",
+			Label:    locales.ArchiveSession(),
+			Icon:     lucide.Archive(),
+			Danger:   true,
+			Disabled: treeBusy(m.sessions, s.ID),
+		})
+	}
+	if len(items) == 0 {
+		return
+	}
+	if m.sessionMenuOpen == nil {
+		m.sessionMenuOpen = map[string]bool{}
+	}
+	open := m.sessionMenuOpen[s.ID]
+	chosen := overlay.DropdownMenu(c.Key(menuKey{"session-more", s.ID}), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+		t.Label(locales.SessionMoreActions()).Row().Size(28, 28).Radius(tk.BorderRadiusSM).
+			AlignItems(ui.Center).Justify(ui.Center).TextColor(tk.TextSecondary).Cursor(ui.CursorPointer).Shrink(0)
+		if t.Hovered() || open {
+			t.Background(tk.FillQuaternary)
+		}
+		t.Children(func() {
+			ui.Icon(c, lucide.Ellipsis()).FontSize(15)
+		})
+	})
+	m.sessionMenuOpen[s.ID] = open
+	switch chosen {
+	case "pin":
+		m.togglePin(s)
+	case "fork":
+		m.forkSession(s)
+	case "export":
+		m.exportTranscript(s)
+	case "reveal":
+		m.reveal(s.Cwd)
+	case "terminal-app":
+		m.openExternalTerminal(s.Cwd)
+	case "archive":
+		m.archive(s)
+	}
 }
 
 func (m *Model) togglePin(s agent.Snapshot) {

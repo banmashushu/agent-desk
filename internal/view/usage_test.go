@@ -19,6 +19,9 @@ func TestCompactCounts(t *testing.T) {
 	if usageText(agent.Usage{}) != "" {
 		t.Fatal("nothing used still says something")
 	}
+	if usageText(agent.Usage{Work: 10 * time.Second}) != "" {
+		t.Fatal("zero tokens with work duration should not show 0/0 noise")
+	}
 	if got := usageText(agent.Usage{Input: 1500, Output: 20, Work: 30 * time.Second}); got != locales.TokenUsage("1.5k", "20", locales.WorkLessThanMinute()) {
 		t.Fatalf("got %q", got)
 	}
@@ -38,8 +41,12 @@ func TestUsageShowsForTheSessionAndItsTree(t *testing.T) {
 	core.replace(sessions)
 	m := NewModel(core)
 	tt := ui.NewTester(m.Root, 1280, 900)
+	if err := tt.Click(locales.SessionMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if !tt.HasText(usageText(agent.Usage{Input: 10_000, Output: 500, Work: 2 * time.Minute})) {
-		t.Fatalf("the header lacks the session's usage: %q", tt.Texts())
+		t.Fatalf("the session menu lacks the session's usage: %q", tt.Texts())
 	}
 	m.OpenOverview()
 	tt.Frame()

@@ -70,12 +70,9 @@ func TestTheHeaderOpensTheSessionsFolder(t *testing.T) {
 	m.reveal = func(p string) { revealed = append(revealed, p) }
 	m.openTerminal = func(p string) error { opened = append(opened, p); return errors.New("no terminal") }
 	tt := newTester(t, m)
-	if err := tt.Click(locales.RevealFolder()); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click(locales.OpenTerminal()); err != nil {
-		t.Fatal(err)
-	}
+	clickSessionMenu(t, tt, locales.RevealFolder())
+	tt.Frame()
+	clickSessionMenu(t, tt, locales.OpenTerminal())
 	tt.Frame()
 	if len(revealed) != 1 || revealed[0] != "/src/shop" || len(opened) != 1 || opened[0] != "/src/shop" {
 		t.Fatalf("revealed %v, opened %v", revealed, opened)

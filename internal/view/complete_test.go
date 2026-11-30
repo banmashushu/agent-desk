@@ -69,8 +69,9 @@ func TestSkillAutocompleteAndCompactAndContextBadge(t *testing.T) {
 
 	m := NewModel(core)
 	tt := newTester(t, m)
-	if !tt.HasText(locales.ContextUsage(40)) {
-		t.Fatalf("expected context usage badge %q; texts = %q", locales.ContextUsage(40), tt.Texts())
+	wantCtx := locales.ContextDetail("40", "80k", "200k")
+	if !tt.HasText(wantCtx) {
+		t.Fatalf("expected context meter %q; texts = %q", wantCtx, tt.Texts())
 	}
 
 	// Typing '$' shows skills; Tab accepts. For Claude at start of message, inserts '/mygo-maintenance '.

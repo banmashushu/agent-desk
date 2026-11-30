@@ -4861,3 +4861,13 @@ func DiffNextFile() string { return In(i18n.Locale()).DiffNextFile() }
 func (msgs Messages) DiffNextFile() string {
 	return Catalog.Format(msgs.locale, "diffNextFile", nil)
 }
+
+// SessionMoreActions says "More actions"
+// in the language the app shows.
+func SessionMoreActions() string { return In(i18n.Locale()).SessionMoreActions() }
+
+// SessionMoreActions says "More actions"
+// in the language of msgs.
+func (msgs Messages) SessionMoreActions() string {
+	return Catalog.Format(msgs.locale, "sessionMoreActions", nil)
+}

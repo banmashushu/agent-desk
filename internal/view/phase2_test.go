@@ -53,9 +53,7 @@ func TestForkButtonAndSlashFork(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 
-	if err := tt.Click(locales.ForkSession()); err != nil {
-		t.Fatal(err)
-	}
+	clickSessionMenu(t, tt, locales.ForkSession())
 	tt.Frame()
 	if !slices.Equal(core.control().forked, []string{"s-claude"}) {
 		t.Fatalf("forked = %v", core.control().forked)

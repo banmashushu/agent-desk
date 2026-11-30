@@ -13,14 +13,23 @@ import (
 	"agent-desk/locales"
 )
 
+func clickSessionMenu(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	if err := tt.Click(locales.SessionMoreActions()); err != nil {
+		t.Fatalf("open session menu: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(item); err != nil {
+		t.Fatalf("click session menu item %q: %v (texts=%q)", item, err, tt.Texts())
+	}
+}
+
 func TestTheHeaderArchivesAUserSession(t *testing.T) {
 	core := newFakeCore()
 	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid", Status: agent.StatusDone}))
 	m := NewModel(core)
 	tt := newTester(t, m)
-	if err := tt.Click(locales.ArchiveSession()); err != nil {
-		t.Fatal(err)
-	}
+	clickSessionMenu(t, tt, locales.ArchiveSession())
 	tt.Frame()
 	if inSnapshotList(core.Sessions(), "s-claude") || inSnapshotList(core.Sessions(), "kid") || len(core.ArchivedSessions()) != 2 {
 		t.Fatalf("sessions %+v archived %+v", core.Sessions(), core.ArchivedSessions())

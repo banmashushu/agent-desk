@@ -32,9 +32,7 @@ func TestPinSortingTerminalDrawerAndRetryPrompt(t *testing.T) {
 	// Pin the second session and verify it sorts above the first within /src/app.
 	m.Select(sessions[1].ID)
 	tt.Frame()
-	if err := tt.Click(locales.PinSession()); err != nil {
-		t.Fatal(err)
-	}
+	clickSessionMenu(t, tt, locales.PinSession())
 	tt.Frame()
 	rows := m.shownRows()
 	if len(rows) < 2 || rows[0].ID != sessions[1].ID || !rows[0].Pinned {

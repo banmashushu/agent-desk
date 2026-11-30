@@ -162,9 +162,10 @@ type Model struct {
 	// whose task is being handed on.
 	delegateOpen map[string]bool
 	delegating   map[string]bool
-	workflowOpen map[string]bool
-	snippetOpen  map[string]bool
-	snippetsDlg  snippetsDialogState
+	workflowOpen    map[string]bool
+	snippetOpen     map[string]bool
+	sessionMenuOpen map[string]bool
+	snippetsDlg     snippetsDialogState
 	// confirmMerge is the agent whose changes wait for the user's yes to
 	// merge; merging the one being merged; mergeConflict the one whose merge
 	// hit conflicts and can be handed to the parent agent.

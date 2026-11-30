@@ -23,10 +23,10 @@ func compactCount(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// usageText says what a session, or a tree, used; "" before it used
-// anything.
+// usageText says what a session, or a tree, used; "" before any tokens were
+// recorded so zero-token counters never clutter the UI.
 func usageText(u agent.Usage) string {
-	if u.Tokens() == 0 && u.Work == 0 {
+	if u.Tokens() == 0 {
 		return ""
 	}
 	work := locales.WorkLessThanMinute()

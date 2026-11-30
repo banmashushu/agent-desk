@@ -519,5 +519,6 @@
   "snippetExplainText": "Summarize what changed, why each change was made, and any risks or follow-ups.",
   "copyBranch": "Copy branch {branch}",
   "diffPrevFile": "Previous file",
-  "diffNextFile": "Next file"
+  "diffNextFile": "Next file",
+  "sessionMoreActions": "More actions"
 }

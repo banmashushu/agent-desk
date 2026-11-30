@@ -62,7 +62,7 @@ func (m *Model) archived(s agent.Snapshot, err error) {
 // has the focus, edits it.
 func (m *Model) titleEditor(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	title := sessionTitle(s)
-	if !ui.EditableText(c, &title).FontWeight(600).TextColor(tk.Text).Changed() {
+	if !ui.EditableText(c, &title).FontWeight(600).TextColor(tk.Text).SingleLine().MinWidth(60).Shrink(1).Changed() {
 		return
 	}
 	if strings.TrimSpace(title) == "" || title == sessionTitle(s) {

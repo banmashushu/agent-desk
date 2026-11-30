@@ -56,9 +56,7 @@ func TestCommandPalettePRModalAndMarkdownExport(t *testing.T) {
 	// Switch back and export transcript to Markdown.
 	m.Select(sessions[0].ID)
 	tt.Frame()
-	if err := tt.Click(locales.ExportMarkdown()); err != nil {
-		t.Fatal(err)
-	}
+	clickSessionMenu(t, tt, locales.ExportMarkdown())
 	tt.Frame()
 	raw, err := os.ReadFile(exportPath)
 	if err != nil {

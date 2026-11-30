@@ -478,5 +478,6 @@
   "snippetExplainText": "请简明总结本次改动做了什么、为什么这样改，以及需要注意的风险或后续事项。",
   "copyBranch": "复制分支名 {branch}",
   "diffPrevFile": "上一个文件",
-  "diffNextFile": "下一个文件"
+  "diffNextFile": "下一个文件",
+  "sessionMoreActions": "更多操作"
 }
