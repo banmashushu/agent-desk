@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
 	"agent-desk/locales"
@@ -175,5 +177,63 @@ func TestWorkflowCanvasRoundtableEndToEndWithGateAndShell(t *testing.T) {
 	}
 	if m.wfCanvas.running {
 		t.Fatal("expected workflow running flag to turn false once all nodes complete")
+	}
+}
+
+func TestWorkflowCanvasDeleteShortcutAndUndoRedo(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.OpenWorkflowCanvas()
+	tt := newTester(t, m)
+
+	origNodes := len(m.wfCanvas.graph.Nodes)
+	origEdges := len(m.wfCanvas.graph.Edges)
+
+	// 1. Add a Shell node -> 1 undo step removes both node & auto-edge.
+	m.wfCanvas.selectedNode = "exec"
+	m.addWorkflowNode(config.NodeShell)
+	addedID := m.wfCanvas.selectedNode
+	if len(m.wfCanvas.graph.Nodes) != origNodes+1 {
+		t.Fatalf("expected %d nodes after add, got %d", origNodes+1, len(m.wfCanvas.graph.Nodes))
+	}
+
+	// 2. Press Backspace to delete the newly selected node.
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if len(m.wfCanvas.graph.Nodes) != origNodes {
+		t.Fatalf("expected Backspace to delete node %s, got %d nodes", addedID, len(m.wfCanvas.graph.Nodes))
+	}
+
+	// 3. Press Cmd+Z to undo deletion -> node comes back.
+	tt.Key(ui.Super, ui.KeyZ)
+	tt.Frame()
+	if len(m.wfCanvas.graph.Nodes) != origNodes+1 {
+		t.Fatalf("expected Cmd+Z to restore deleted node, got %d nodes", len(m.wfCanvas.graph.Nodes))
+	}
+
+	// 4. Press Shift+Cmd+Z to redo deletion -> node removed again.
+	tt.Key(ui.Super|ui.Shift, ui.KeyZ)
+	tt.Frame()
+	if len(m.wfCanvas.graph.Nodes) != origNodes {
+		t.Fatalf("expected Shift+Cmd+Z to redo delete, got %d nodes", len(m.wfCanvas.graph.Nodes))
+	}
+
+	// 5. Select an edge and press Delete -> edge removed; click toolbar Undo -> edge restored.
+	e := m.wfCanvas.graph.Edges[0]
+	m.wfCanvas.selectedEdge = wfEdgeKey(e.From, e.To)
+	tt.Frame()
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	if len(m.wfCanvas.graph.Edges) != origEdges-1 {
+		t.Fatalf("expected Delete key to disconnect selected edge, got %d edges (want %d)", len(m.wfCanvas.graph.Edges), origEdges-1)
+	}
+	if err := tt.Click(locales.WfCanvasUndo()); err != nil {
+		t.Fatalf("clicking toolbar Undo button failed: %v", err)
+	}
+	tt.Frame()
+	if len(m.wfCanvas.graph.Edges) != origEdges {
+		t.Fatalf("expected toolbar Undo to restore edge, got %d edges (want %d)", len(m.wfCanvas.graph.Edges), origEdges)
 	}
 }

@@ -7255,3 +7255,33 @@ func WfCanvasTaskPlaceholder() string { return In(i18n.Locale()).WfCanvasTaskPla
 func (msgs Messages) WfCanvasTaskPlaceholder() string {
 	return Catalog.Format(msgs.locale, "wfCanvasTaskPlaceholder", nil)
 }
+
+// WfCanvasUndo says "Undo (⌘Z)"
+// in the language the app shows.
+func WfCanvasUndo() string { return In(i18n.Locale()).WfCanvasUndo() }
+
+// WfCanvasUndo says "Undo (⌘Z)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasUndo() string {
+	return Catalog.Format(msgs.locale, "wfCanvasUndo", nil)
+}
+
+// WfCanvasRedo says "Redo (⇧⌘Z)"
+// in the language the app shows.
+func WfCanvasRedo() string { return In(i18n.Locale()).WfCanvasRedo() }
+
+// WfCanvasRedo says "Redo (⇧⌘Z)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasRedo() string {
+	return Catalog.Format(msgs.locale, "wfCanvasRedo", nil)
+}
+
+// WfCanvasDeleteSelected says "Delete selected (⌫)"
+// in the language the app shows.
+func WfCanvasDeleteSelected() string { return In(i18n.Locale()).WfCanvasDeleteSelected() }
+
+// WfCanvasDeleteSelected says "Delete selected (⌫)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasDeleteSelected() string {
+	return Catalog.Format(msgs.locale, "wfCanvasDeleteSelected", nil)
+}

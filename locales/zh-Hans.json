@@ -714,5 +714,8 @@
   "wfCanvasStatusFailed": "失败",
   "wfCanvasStatusSkipped": "已跳过",
   "wfCanvasProgress": "已完成 {done}/{total}",
-  "wfCanvasTaskPlaceholder": "输入本次要跑过整条工作流的需求、架构议题或重构目标…"
+  "wfCanvasTaskPlaceholder": "输入本次要跑过整条工作流的需求、架构议题或重构目标…",
+  "wfCanvasUndo": "撤回 (⌘Z)",
+  "wfCanvasRedo": "重做 (⇧⌘Z)",
+  "wfCanvasDeleteSelected": "删除选中 (⌫)"
 }

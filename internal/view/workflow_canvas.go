@@ -31,6 +31,8 @@ type wfCanvasKey string
 // workflowCanvasPage renders the full-workspace 2D GPU-accelerated multi-agent
 // workflow editor and live DAG runner.
 func (m *Model) workflowCanvasPage(c *ui.Context, tk *theme.Tokens) {
+	m.handleWorkflowShortcuts(c)
+
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Padding(0, 8, 8, 0).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadiusLG).
 			Background(tk.BgContainer).Border(1, tk.BorderSecondary).Clip().Children(func() {
@@ -142,9 +144,23 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 			m.addWorkflowNode(config.NodeGate)
 		}
 
+		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
+		// Undo, Redo, and Delete Selected controls.
+		if action.ActionIcon(c, lucide.Undo2(), small(locales.WfCanvasUndo())).Label(locales.WfCanvasUndo()).Disabled(!m.canWorkflowUndo()).Clicked() {
+			m.undoWorkflow()
+		}
+		if action.ActionIcon(c, lucide.Redo2(), small(locales.WfCanvasRedo())).Label(locales.WfCanvasRedo()).Disabled(!m.canWorkflowRedo()).Clicked() {
+			m.redoWorkflow()
+		}
+		if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDeleteSelected())).Label(locales.WfCanvasDeleteSelected()).Disabled(!m.canDeleteSelectedWorkflowItem()).Clicked() {
+			m.deleteSelectedWorkflowItem()
+		}
+
+		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
 		if action.ActionIcon(c, lucide.LayoutGrid(), small(locales.WfCanvasAutoLayout())).Label(locales.WfCanvasAutoLayout()).Clicked() {
-			config.AutoLayoutWorkflow(&m.wfCanvas.graph)
-			m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
+			m.autoLayoutWorkflowCanvas()
 		}
 		if action.ActionIcon(c, lucide.LocateFixed(), small(locales.WfCanvasResetView())).Label(locales.WfCanvasResetView()).Clicked() {
 			m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
@@ -186,6 +202,37 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+func (m *Model) handleWorkflowShortcuts(c *ui.Context) {
+	if m.newSession.open || m.inboxOpen || m.palette.open {
+		return
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		if m.wfCanvas.connectingFrom != "" {
+			m.wfCanvas.connectingFrom = ""
+			return
+		}
+		if m.wfCanvas.selectedEdge != "" {
+			m.wfCanvas.selectedEdge = ""
+			return
+		}
+	}
+	// Never steal Backspace/Delete or Cmd+Z while the user is editing text in the Inspector.
+	if c.FocusTakesText() {
+		return
+	}
+	if c.Shortcut(ui.Super|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Ctrl, ui.KeyY) {
+		m.redoWorkflow()
+		return
+	}
+	if c.Shortcut(ui.Super, ui.KeyZ) || c.Shortcut(ui.Ctrl, ui.KeyZ) {
+		m.undoWorkflow()
+		return
+	}
+	if c.Shortcut(0, ui.KeyBackspace) || c.Shortcut(0, ui.KeyDelete) {
+		m.deleteSelectedWorkflowItem()
+	}
+}
+
 func (m *Model) wfCanvasViewport(c *ui.Context, tk *theme.Tokens) {
 	// Snapshot layout geometry for GPU painter callback.
 	nodes := make([]config.WorkflowNode, len(m.wfCanvas.graph.Nodes))
@@ -194,6 +241,7 @@ func (m *Model) wfCanvasViewport(c *ui.Context, tk *theme.Tokens) {
 	copy(edges, m.wfCanvas.graph.Edges)
 	panX, panY := m.wfCanvas.panX, m.wfCanvas.panY
 	selectedID := m.wfCanvas.selectedNode
+	selectedEdge := m.wfCanvas.selectedEdge
 	connectingFrom := m.wfCanvas.connectingFrom
 	statuses := make(map[string]wfNodeStatus, len(nodes))
 	for _, n := range nodes {
@@ -205,20 +253,86 @@ func (m *Model) wfCanvasViewport(c *ui.Context, tk *theme.Tokens) {
 	viewport := ui.Box(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Clip().Background(tk.BgLayout).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			drawWorkflowGrid(p, r, panX, panY, tk.BorderSecondary)
-			drawWorkflowEdges(p, r, nodes, edges, statuses, panX, panY, selectedID, connectingFrom, tk)
+			drawWorkflowEdges(p, r, nodes, edges, statuses, panX, panY, selectedID, selectedEdge, connectingFrom, tk)
 		})
 
 	viewport.Children(func() {
 		// Invisible background drag pan catcher behind all node cards.
-		bg := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Cursor(ui.CursorGrab)
+		bg := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Cursor(ui.CursorGrab).Focusable()
 		if dx, dy, ok := bg.Dragged(); ok {
 			m.wfCanvas.panX += dx
 			m.wfCanvas.panY += dy
 		}
+		if bg.Clicked() {
+			bg.Focus()
+			m.wfCanvas.selectedEdge = ""
+			m.wfCanvas.connectingFrom = ""
+		}
+
+		// Interactive edge midpoint handles so users can select or 1-click delete edges right on the canvas.
+		byID := make(map[string]config.WorkflowNode, len(nodes))
+		for _, n := range nodes {
+			byID[n.ID] = n
+		}
+		var removeEdgeFrom, removeEdgeTo string
+		for _, e := range edges {
+			from, ok1 := byID[e.From]
+			to, ok2 := byID[e.To]
+			if !ok1 || !ok2 {
+				continue
+			}
+			mx := (from.X + wfNodeW + to.X)/2 + panX
+			my := (from.Y + to.Y)/2 + wfPortY + panY
+			ek := wfEdgeKey(e.From, e.To)
+			edgeSel := m.wfCanvas.selectedEdge == ek
+			pill := ui.ButtonBase(c.Key(wfCanvasKey("emid:"+e.From+":"+e.To))).
+				Label(locales.WfCanvasEdgeRemove() + " " + e.From + " " + e.To).
+				Absolute().Left(mx - 10).Top(my - 10).Width(20).Height(20).
+				Radius(10).Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable()
+			hovered := pill.Hovered()
+			if edgeSel || hovered {
+				pill.Background(tk.ErrorBg).Border(1, tk.ErrorBorder)
+				pill.Children(func() {
+					ui.Icon(c, lucide.X()).FontSize(10).TextColor(tk.ErrorText)
+				})
+			} else {
+				pill.Background(tk.BgElevated).Border(1, tk.BorderSecondary).Opacity(0.55)
+			}
+			if pill.Clicked() {
+				pill.Focus()
+				if edgeSel {
+					removeEdgeFrom, removeEdgeTo = e.From, e.To
+				} else {
+					m.wfCanvas.selectedEdge = ek
+				}
+			}
+		}
 
 		// Render each node as a draggable card with left input & right output ports.
+		var deleteNodeID string
+		var anyNodeDragged bool
 		for i := range m.wfCanvas.graph.Nodes {
-			m.wfNodeCard(c, tk, i)
+			del, dragged := m.wfNodeCard(c, tk, i)
+			if del != "" {
+				deleteNodeID = del
+			}
+			if dragged {
+				anyNodeDragged = true
+			}
+		}
+		// Commit drag undo snapshot once the user releases a dragged node.
+		if !anyNodeDragged && m.wfCanvas.draggingNode != "" {
+			if m.wfCanvas.dragStartSnap != nil {
+				m.pushWorkflowUndoSnap(*m.wfCanvas.dragStartSnap)
+			}
+			m.wfCanvas.draggingNode = ""
+			m.wfCanvas.dragStartSnap = nil
+		}
+		if removeEdgeFrom != "" && removeEdgeTo != "" {
+			m.disconnectWorkflowEdge(removeEdgeFrom, removeEdgeTo)
+		}
+		if deleteNodeID != "" {
+			m.deleteWorkflowNode(deleteNodeID)
 		}
 	})
 }
@@ -247,7 +361,7 @@ func drawWorkflowEdges(
 	edges []config.WorkflowEdge,
 	statuses map[string]wfNodeStatus,
 	panX, panY float32,
-	selectedID, connectingFrom string,
+	selectedID, selectedEdge, connectingFrom string,
 	tk *theme.Tokens,
 ) {
 	byID := make(map[string]config.WorkflowNode, len(nodes))
@@ -284,6 +398,9 @@ func drawWorkflowEdges(
 		width := float32(1.8)
 		animated := false
 		switch {
+		case wfEdgeKey(e.From, e.To) == selectedEdge:
+			color = tk.ErrorText
+			width = 2.6
 		case toSt == wfNodeRunning || fromSt == wfNodeRunning:
 			color = tk.Primary
 			width = 2.4
@@ -325,7 +442,7 @@ func drawWorkflowEdges(
 	}
 }
 
-func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
+func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) (deleteID string, dragged bool) {
 	n := &m.wfCanvas.graph.Nodes[idx]
 	rt := m.wfRuntimeOf(n.ID)
 	st := wfNodeIdle
@@ -367,14 +484,25 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
 	top := n.Y + m.wfCanvas.panY
 
 	card := ui.Box(c.Key(wfCanvasKey("node:"+n.ID))).Absolute().Left(left).Top(top).Width(wfNodeW).Height(wfNodeH).
-		Radius(tk.BorderRadiusLG).Border(1.5, borderColor).Background(tk.BgElevated).Cursor(ui.CursorGrab)
+		Radius(tk.BorderRadiusLG).Border(1.5, borderColor).Background(tk.BgElevated).Cursor(ui.CursorGrab).Focusable()
+	cardHovered := card.Hovered()
 	if dx, dy, ok := card.Dragged(); ok {
+		dragged = true
+		if m.wfCanvas.draggingNode != n.ID {
+			snap := m.wfCurrentSnapshot()
+			m.wfCanvas.draggingNode = n.ID
+			m.wfCanvas.dragStartSnap = &snap
+		}
 		n.X += dx
 		n.Y += dy
 		m.wfCanvas.selectedNode = n.ID
+		m.wfCanvas.selectedEdge = ""
+		card.Focus()
 	}
 	if card.Clicked() {
 		m.wfCanvas.selectedNode = n.ID
+		m.wfCanvas.selectedEdge = ""
+		card.Focus()
 	}
 
 	card.Children(func() {
@@ -382,7 +510,7 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
 		ui.Box(c).Height(3).Shrink(0).Background(accentColor).Radius(tk.BorderRadiusLG)
 
 		ui.Column(c).Grow(1).Basis(0).Padding(8, 12).Gap(6).Children(func() {
-			// Node header: icon/avatar + title + status tag.
+			// Node header: icon/avatar + title + status tag + quick delete X on hover/selected.
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				switch n.Kind {
 				case config.NodeInput:
@@ -406,6 +534,10 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
 				if rt != nil && st != wfNodeIdle {
 					label, kind := wfStatusTag(st, rt.hasExit, rt.exitCode)
 					display.Tag(c, label, display.TagProps{Size: theme.Small, Color: wfTagColor(kind)}).Shrink(0)
+				} else if n.Kind != config.NodeInput && (selected || cardHovered) {
+					if action.ActionIcon(c, lucide.X(), small(locales.WfCanvasNodeDelete())).Label(locales.WfCanvasNodeDelete()+" "+n.ID).Clicked() {
+						deleteID = n.ID
+					}
 				}
 			})
 
@@ -485,6 +617,7 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
 			}
 		}
 	})
+	return deleteID, dragged
 }
 
 func wfNodeSnippet(n config.WorkflowNode, task string, rt *wfNodeRuntime) string {

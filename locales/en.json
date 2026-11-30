@@ -755,5 +755,8 @@
   "wfCanvasStatusFailed": "Failed",
   "wfCanvasStatusSkipped": "Skipped",
   "wfCanvasProgress": "{done}/{total} done",
-  "wfCanvasTaskPlaceholder": "Describe the goal, architecture question, or feature to run through this workflow…"
+  "wfCanvasTaskPlaceholder": "Describe the goal, architecture question, or feature to run through this workflow…",
+  "wfCanvasUndo": "Undo (⌘Z)",
+  "wfCanvasRedo": "Redo (⇧⌘Z)",
+  "wfCanvasDeleteSelected": "Delete selected (⌫)"
 }

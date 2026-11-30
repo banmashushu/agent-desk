@@ -39,6 +39,14 @@ type wfNodeRuntime struct {
 	cancel    context.CancelFunc
 }
 
+const maxWorkflowUndo = 50
+
+type wfSnapshot struct {
+	graph        config.WorkflowGraph
+	selectedNode string
+	selectedEdge string
+}
+
 type wfCanvasState struct {
 	open           bool
 	initialized    bool
@@ -46,15 +54,108 @@ type wfCanvasState struct {
 	cwd            string
 	task           string
 	selectedNode   string
+	selectedEdge   string // "from\x00to"
 	connectingFrom string
 	panX           float32
 	panY           float32
 	menuOpen       bool
 
+	undoStack     []wfSnapshot
+	redoStack     []wfSnapshot
+	draggingNode  string
+	dragStartSnap *wfSnapshot
+
 	running   bool
 	advancing bool
 	nextSeq   int
 	runtime   map[string]*wfNodeRuntime
+}
+
+func wfEdgeKey(from, to string) string { return from + "\x00" + to }
+
+func splitWfEdgeKey(key string) (from, to string, ok bool) {
+	from, to, ok = strings.Cut(key, "\x00")
+	return from, to, ok && from != "" && to != ""
+}
+
+func (m *Model) wfCurrentSnapshot() wfSnapshot {
+	return wfSnapshot{
+		graph:        m.wfCanvas.graph.Clone(),
+		selectedNode: m.wfCanvas.selectedNode,
+		selectedEdge: m.wfCanvas.selectedEdge,
+	}
+}
+
+func (m *Model) pushWorkflowUndoSnap(snap wfSnapshot) {
+	m.wfCanvas.undoStack = append(m.wfCanvas.undoStack, snap)
+	if len(m.wfCanvas.undoStack) > maxWorkflowUndo {
+		m.wfCanvas.undoStack = m.wfCanvas.undoStack[len(m.wfCanvas.undoStack)-maxWorkflowUndo:]
+	}
+	m.wfCanvas.redoStack = nil
+}
+
+func (m *Model) pushWorkflowUndo() {
+	m.pushWorkflowUndoSnap(m.wfCurrentSnapshot())
+}
+
+func (m *Model) canWorkflowUndo() bool { return len(m.wfCanvas.undoStack) > 0 }
+func (m *Model) canWorkflowRedo() bool { return len(m.wfCanvas.redoStack) > 0 }
+
+func (m *Model) undoWorkflow() bool {
+	if len(m.wfCanvas.undoStack) == 0 {
+		return false
+	}
+	m.wfCanvas.redoStack = append(m.wfCanvas.redoStack, m.wfCurrentSnapshot())
+	last := m.wfCanvas.undoStack[len(m.wfCanvas.undoStack)-1]
+	m.wfCanvas.undoStack = m.wfCanvas.undoStack[:len(m.wfCanvas.undoStack)-1]
+	m.wfCanvas.graph = last.graph.Clone()
+	m.wfCanvas.selectedNode = last.selectedNode
+	m.wfCanvas.selectedEdge = last.selectedEdge
+	m.wfCanvas.connectingFrom = ""
+	return true
+}
+
+func (m *Model) redoWorkflow() bool {
+	if len(m.wfCanvas.redoStack) == 0 {
+		return false
+	}
+	m.wfCanvas.undoStack = append(m.wfCanvas.undoStack, m.wfCurrentSnapshot())
+	last := m.wfCanvas.redoStack[len(m.wfCanvas.redoStack)-1]
+	m.wfCanvas.redoStack = m.wfCanvas.redoStack[:len(m.wfCanvas.redoStack)-1]
+	m.wfCanvas.graph = last.graph.Clone()
+	m.wfCanvas.selectedNode = last.selectedNode
+	m.wfCanvas.selectedEdge = last.selectedEdge
+	m.wfCanvas.connectingFrom = ""
+	return true
+}
+
+func (m *Model) autoLayoutWorkflowCanvas() {
+	m.pushWorkflowUndo()
+	config.AutoLayoutWorkflow(&m.wfCanvas.graph)
+	m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
+}
+
+func (m *Model) canDeleteSelectedWorkflowItem() bool {
+	if _, _, ok := splitWfEdgeKey(m.wfCanvas.selectedEdge); ok {
+		return true
+	}
+	if n, _ := m.wfNodeByID(m.wfCanvas.selectedNode); n != nil && n.Kind != config.NodeInput {
+		return true
+	}
+	return false
+}
+
+func (m *Model) deleteSelectedWorkflowItem() bool {
+	if from, to, ok := splitWfEdgeKey(m.wfCanvas.selectedEdge); ok {
+		m.disconnectWorkflowEdge(from, to)
+		m.wfCanvas.selectedEdge = ""
+		return true
+	}
+	if n, _ := m.wfNodeByID(m.wfCanvas.selectedNode); n != nil && n.Kind != config.NodeInput {
+		m.deleteWorkflowNode(n.ID)
+		return true
+	}
+	return false
 }
 
 // OpenWorkflowCanvas opens the 2D multi-agent workflow canvas page, loading the
@@ -101,6 +202,11 @@ func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {
 	m.stopWorkflowCanvas()
 	m.wfCanvas.graph = g.Clone()
 	m.wfCanvas.connectingFrom = ""
+	m.wfCanvas.selectedEdge = ""
+	m.wfCanvas.undoStack = nil
+	m.wfCanvas.redoStack = nil
+	m.wfCanvas.draggingNode = ""
+	m.wfCanvas.dragStartSnap = nil
 	m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
 	m.wfCanvas.runtime = nil
 	if len(g.Nodes) > 0 {
@@ -180,12 +286,14 @@ func (m *Model) addWorkflowNode(kind string) {
 			Y:          y,
 		}
 	}
+	m.pushWorkflowUndo()
 	m.wfCanvas.graph.Nodes = append(m.wfCanvas.graph.Nodes, node)
 	// Auto-connect from currently selected node if convenient.
 	if m.wfCanvas.selectedNode != "" {
-		_ = m.connectWorkflowNodes(m.wfCanvas.selectedNode, node.ID)
+		_ = m.connectWorkflowNodesRaw(m.wfCanvas.selectedNode, node.ID, false)
 	}
 	m.wfCanvas.selectedNode = node.ID
+	m.wfCanvas.selectedEdge = ""
 }
 
 func (m *Model) deleteWorkflowNode(id string) {
@@ -193,6 +301,7 @@ func (m *Model) deleteWorkflowNode(id string) {
 	if n == nil || n.Kind == config.NodeInput {
 		return
 	}
+	m.pushWorkflowUndo()
 	m.wfCanvas.graph.Nodes = append(m.wfCanvas.graph.Nodes[:idx], m.wfCanvas.graph.Nodes[idx+1:]...)
 	edges := m.wfCanvas.graph.Edges[:0]
 	for _, e := range m.wfCanvas.graph.Edges {
@@ -208,12 +317,19 @@ func (m *Model) deleteWorkflowNode(id string) {
 			m.wfCanvas.selectedNode = ""
 		}
 	}
+	if from, to, ok := splitWfEdgeKey(m.wfCanvas.selectedEdge); ok && (from == id || to == id) {
+		m.wfCanvas.selectedEdge = ""
+	}
 	if m.wfCanvas.connectingFrom == id {
 		m.wfCanvas.connectingFrom = ""
 	}
 }
 
 func (m *Model) connectWorkflowNodes(from, to string) bool {
+	return m.connectWorkflowNodesRaw(from, to, true)
+}
+
+func (m *Model) connectWorkflowNodesRaw(from, to string, recordUndo bool) bool {
 	if from == "" || to == "" || from == to {
 		return false
 	}
@@ -235,11 +351,25 @@ func (m *Model) connectWorkflowNodes(from, to string) bool {
 		m.toast(feedback.ToastProps{Title: locales.WfCanvasCycleError(), Type: feedback.ToastError})
 		return false
 	}
+	if recordUndo {
+		m.pushWorkflowUndo()
+	}
 	m.wfCanvas.graph = candidate
 	return true
 }
 
 func (m *Model) disconnectWorkflowEdge(from, to string) {
+	exists := false
+	for _, e := range m.wfCanvas.graph.Edges {
+		if e.From == from && e.To == to {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		return
+	}
+	m.pushWorkflowUndo()
 	edges := m.wfCanvas.graph.Edges[:0]
 	for _, e := range m.wfCanvas.graph.Edges {
 		if e.From == from && e.To == to {
@@ -248,6 +378,9 @@ func (m *Model) disconnectWorkflowEdge(from, to string) {
 		edges = append(edges, e)
 	}
 	m.wfCanvas.graph.Edges = edges
+	if m.wfCanvas.selectedEdge == wfEdgeKey(from, to) {
+		m.wfCanvas.selectedEdge = ""
+	}
 }
 
 func (m *Model) saveCurrentWorkflow() {
