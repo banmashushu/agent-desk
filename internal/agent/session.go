@@ -194,6 +194,9 @@ type Snapshot struct {
 	MCPServers []MCPStatus
 	// Steps is the agent's latest live plan / task checklist, if any.
 	Steps []Step
+	// Suggestion is an optional predicted next user follow-up prompt emitted
+	// natively by the agent (e.g. Claude Code --prompt-suggestions).
+	Suggestion string
 	// Cwd is the session's working directory.
 	Cwd string
 	// ParentID is the session that created this one to work on a task, or

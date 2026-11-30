@@ -758,5 +758,6 @@
   "wfCanvasTaskPlaceholder": "Describe the goal, architecture question, or feature to run through this workflow…",
   "wfCanvasUndo": "Undo (⌘Z)",
   "wfCanvasRedo": "Redo (⇧⌘Z)",
-  "wfCanvasDeleteSelected": "Delete selected (⌫)"
+  "wfCanvasDeleteSelected": "Delete selected (⌫)",
+  "composerTabAccept": "Tab to accept"
 }

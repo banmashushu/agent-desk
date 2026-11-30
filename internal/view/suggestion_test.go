@@ -1,0 +1,104 @@
+package view
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
+	"agent-desk/locales"
+)
+
+func TestGhostTextSuggestionTabAcceptAndEscDismiss(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusDone
+	sessions[0].Suggestion = "再 review 一下最新代码，重点看 Workflow 编译和检查点恢复。"
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	// Ghost text appears as placeholder & Tab-accept pill renders.
+	if !tt.HasText(locales.ComposerTabAccept()) {
+		t.Fatalf("expected Tab accept pill when ghost suggestion is active: %q", tt.Texts())
+	}
+
+	// Focus composer and press Tab -> fills draft with ghost suggestion.
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatalf("focus composer: %v", err)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if got := *m.draft(sessions[0].ID); got != sessions[0].Suggestion {
+		t.Fatalf("draft after Tab = %q, want %q", got, sessions[0].Suggestion)
+	}
+
+	// Clear draft and press Escape -> dismisses suggestion for this turn.
+	*m.draft(sessions[0].ID) = ""
+	tt.Frame()
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatalf("re-focus composer: %v", err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText(locales.ComposerTabAccept()) {
+		t.Fatalf("expected Esc to dismiss ghost suggestion")
+	}
+}
+
+func TestGhostTextBackgroundAISuggesterAndFallback(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusDone
+	sessions[0].Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "帮我修一下 Antigravity 权限"},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "已经修好了权限映射，并补了单测。"},
+	}
+	core.replace(sessions)
+	core.changes = map[string]changes.Result{
+		sessions[0].ID: {
+			State: changes.Ready,
+			Changes: gitx.Changes{
+				Files: []gitx.FileChange{{Path: "internal/antigravity/session.go"}},
+			},
+		},
+	}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	var seenPrompt string
+	m.SetSuggester(func(_ context.Context, prompt string) (string, error) {
+		seenPrompt = prompt
+		return "「帮我把 Antigravity 权限改动跑一遍全量测试并提交」", nil
+	})
+	tt := newTester(t, m)
+
+	if !strings.Contains(seenPrompt, "internal/antigravity/session.go") {
+		t.Fatalf("expected suggester prompt to include modified file, got:\n%s", seenPrompt)
+	}
+	got := m.activeSuggestion(sessions[0])
+	if got != "帮我把 Antigravity 权限改动跑一遍全量测试并提交" {
+		t.Fatalf("cleaned AI suggestion = %q", got)
+	}
+	// Clicking the Tab-accept pill also populates the composer.
+	if err := tt.Click(locales.ComposerTabAccept()); err != nil {
+		t.Fatalf("click Tab accept pill: %v", err)
+	}
+	if *m.draft(sessions[0].ID) != got {
+		t.Fatalf("draft = %q, want %q", *m.draft(sessions[0].ID), got)
+	}
+
+	// Verify local contextual fallback when no AI suggester is configured.
+	m2 := NewModel(core)
+	fb := m2.activeSuggestion(sessions[0])
+	if !strings.Contains(fb, "session.go") {
+		t.Fatalf("expected Chinese contextual fallback mentioning session.go, got %q", fb)
+	}
+}

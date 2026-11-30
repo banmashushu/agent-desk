@@ -39,13 +39,21 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.04)).
 		Children(func() {
 			placeholder := locales.ComposerPlaceholder()
+			ghostSug := ""
+			if primary && *text == "" {
+				ghostSug = m.activeSuggestion(s)
+			}
+			displayPlaceholder := placeholder
+			if ghostSug != "" {
+				displayPlaceholder = ghostSug
+			}
 			m.attachedChips(c, tk, id)
 			// Keyed, so the text keeps the focus as files come and go.
 			svc := c.Services()
 			ui.Box(c.Key(composerKey("text"))).Margin(-1, -1, 0, -1).Children(func() {
 				area := field.TextArea(c, text, field.TextAreaProps{
 					Variant:     field.InputBorderless,
-					Placeholder: placeholder,
+					Placeholder: displayPlaceholder,
 					MinRows:     2,
 					MaxRows:     10,
 				}).Bind(handle).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
@@ -77,6 +85,21 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					m.contextMeter(c, tk, s)
 				})
 				ui.Row(c).Shrink(1).MinWidth(0).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
+					if ghostSug != "" {
+						chip := ui.ButtonBase(c).Label(locales.ComposerTabAccept()).Row().Gap(4).Padding(2, 8).Height(22).
+							Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+						if chip.Hovered() {
+							chip.Background(tk.FillTertiary)
+						}
+						chip.Children(func() {
+							ui.Text(c, locales.ComposerTabAccept()).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+						})
+						if chip.Clicked() {
+							*text = ghostSug
+							handle.Focus(c)
+						}
+					}
 					m.workflowMenu(c, tk, s)
 					m.delegateMenu(c, tk, s)
 					if s.Status.Busy() {
@@ -131,6 +154,20 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 		if (k.Key == ui.KeyUp || k.Key == ui.KeyDown) && !strings.Contains(cur, "\n") {
 			if m.stepHistory(s, cur, k) {
 				return true
+			}
+		}
+		// Ghost-text follow-up suggestion: Tab / Right accepts into the draft, Esc dismisses.
+		if cur == "" {
+			if sug := m.activeSuggestion(s); sug != "" {
+				switch k.Key {
+				case ui.KeyTab, ui.KeyRight:
+					*m.draft(id) = sug
+					k.SetText(sug)
+					return true
+				case ui.KeyEscape:
+					m.dismissSuggestion(s)
+					return true
+				}
 			}
 		}
 	}

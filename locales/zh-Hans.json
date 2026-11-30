@@ -717,5 +717,6 @@
   "wfCanvasTaskPlaceholder": "输入本次要跑过整条工作流的需求、架构议题或重构目标…",
   "wfCanvasUndo": "撤回 (⌘Z)",
   "wfCanvasRedo": "重做 (⇧⌘Z)",
-  "wfCanvasDeleteSelected": "删除选中 (⌫)"
+  "wfCanvasDeleteSelected": "删除选中 (⌫)",
+  "composerTabAccept": "Tab 采纳"
 }

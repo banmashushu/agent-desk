@@ -101,6 +101,8 @@ type actor struct {
 	mcpServers []agent.MCPStatus
 	// steps holds the agent's latest live plan / task checklist.
 	steps []agent.Step
+	// suggestion is the predicted next user follow-up prompt, if any.
+	suggestion string
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -534,6 +536,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Usage: a.meta.Usage,
+		Suggestion: a.suggestion,
 	}
 	if n := len(a.pendingQueue); n > 0 {
 		s.Queued = make([]agent.QueuedMessage, n)

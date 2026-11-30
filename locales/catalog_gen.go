@@ -7285,3 +7285,13 @@ func WfCanvasDeleteSelected() string { return In(i18n.Locale()).WfCanvasDeleteSe
 func (msgs Messages) WfCanvasDeleteSelected() string {
 	return Catalog.Format(msgs.locale, "wfCanvasDeleteSelected", nil)
 }
+
+// ComposerTabAccept says "Tab to accept"
+// in the language the app shows.
+func ComposerTabAccept() string { return In(i18n.Locale()).ComposerTabAccept() }
+
+// ComposerTabAccept says "Tab to accept"
+// in the language of msgs.
+func (msgs Messages) ComposerTabAccept() string {
+	return Catalog.Format(msgs.locale, "composerTabAccept", nil)
+}

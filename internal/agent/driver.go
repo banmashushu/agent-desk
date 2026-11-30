@@ -100,6 +100,12 @@ type PlanUpdated struct {
 	Steps []Step
 }
 
+// PromptSuggestion carries a predicted next user follow-up prompt (ghost text)
+// emitted by the agent after a turn finishes.
+type PromptSuggestion struct {
+	Text string
+}
+
 func (SessionStarted) isEvent()    {}
 func (PermissionChanged) isEvent() {}
 func (UsageReported) isEvent()     {}
@@ -115,6 +121,7 @@ func (Disconnected) isEvent()      {}
 func (Dropped) isEvent()           {}
 func (MCPStatusUpdated) isEvent()  {}
 func (PlanUpdated) isEvent()       {}
+func (PromptSuggestion) isEvent()  {}
 
 // StartOptions configures a new or resumed session.
 type StartOptions struct {

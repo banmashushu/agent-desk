@@ -30,6 +30,7 @@ const stopGrace = 2 * time.Second
 var baseArgs = []string{
 	"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 	"--include-partial-messages", "--permission-prompt-tool", "stdio",
+	"--prompt-suggestions", "true",
 }
 
 var (

@@ -230,6 +230,9 @@ type Model struct {
 	// onSelect notifies the desktop shell whenever the active session changes
 	// (e.g. to retarget the real-time workspace file watcher).
 	onSelect func(agent.Snapshot, bool)
+	// suggestions stores per-session ghost-text follow-up predictions.
+	suggestions map[string]*sugState
+	suggester   func(ctx context.Context, prompt string) (string, error)
 }
 
 // NewModel returns the model of a window showing core's sessions, with the

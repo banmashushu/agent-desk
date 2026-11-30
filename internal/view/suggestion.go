@@ -1,0 +1,294 @@
+package view
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"path"
+	"strings"
+	"unicode"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/changes"
+)
+
+type sugState struct {
+	turnKey   string
+	text      string
+	loading   bool
+	dismissed bool
+	cancel    context.CancelFunc
+}
+
+// SetSuggester installs a background next-prompt predictor for composer ghost
+// text (used for Codex, Antigravity, and Claude turns without a native
+// prompt_suggestion event).
+func (m *Model) SetSuggester(fn func(ctx context.Context, prompt string) (string, error)) {
+	m.suggester = fn
+}
+
+func suggestionTurnKey(s agent.Snapshot) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(s.Items[i].Text) != "" {
+			if s.Items[i].ID != "" {
+				return s.Items[i].ID
+			}
+			return fmt.Sprintf("idx-%d-%d", i, len(s.Items[i].Text))
+		}
+	}
+	return ""
+}
+
+func (m *Model) sugOf(sessionID string) *sugState {
+	if m.suggestions == nil {
+		m.suggestions = map[string]*sugState{}
+	}
+	st, ok := m.suggestions[sessionID]
+	if !ok {
+		st = &sugState{}
+		m.suggestions[sessionID] = st
+	}
+	return st
+}
+
+// activeSuggestion returns the ghost-text follow-up prompt to display inside
+// s's empty composer, or "" when busy, dismissed, or unavailable. When s has no
+// native Suggestion yet, it kicks off one background AI prediction for the
+// completed turn.
+func (m *Model) activeSuggestion(s agent.Snapshot) string {
+	if s.Status.Busy() {
+		return ""
+	}
+	tk := suggestionTurnKey(s)
+	if tk == "" {
+		return ""
+	}
+	st := m.sugOf(s.ID)
+	if st.turnKey != tk {
+		if st.cancel != nil {
+			st.cancel()
+			st.cancel = nil
+		}
+		st.turnKey = tk
+		st.text = ""
+		st.loading = false
+		st.dismissed = false
+	}
+	if st.dismissed {
+		return ""
+	}
+	if native := cleanSuggestion(s.Suggestion); native != "" {
+		st.text = native
+		return native
+	}
+	if st.text != "" {
+		return st.text
+	}
+	if !st.loading {
+		m.startSuggestion(s, st, tk)
+	}
+	return st.text
+}
+
+func (m *Model) dismissSuggestion(s agent.Snapshot) {
+	tk := suggestionTurnKey(s)
+	if tk == "" {
+		return
+	}
+	st := m.sugOf(s.ID)
+	if st.cancel != nil {
+		st.cancel()
+		st.cancel = nil
+	}
+	st.turnKey = tk
+	st.dismissed = true
+	st.loading = false
+}
+
+func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
+	ch := m.core.Changes(s)
+	if m.suggester == nil {
+		st.text = localFallbackSuggestion(s, ch)
+		return
+	}
+	prompt := buildSuggestionPrompt(s, ch)
+	if prompt == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	st.cancel = cancel
+	st.loading = true
+	suggester := m.suggester
+	fallback := localFallbackSuggestion(s, ch)
+
+	finish := func(raw string, err error) {
+		if st.turnKey != tk || st.dismissed {
+			return
+		}
+		st.loading = false
+		st.cancel = nil
+		if err != nil {
+			slog.Debug("prompt suggestion failed", "session", s.ID, "error", err)
+			if st.text == "" {
+				st.text = fallback
+			}
+			return
+		}
+		if cleaned := cleanSuggestion(raw); cleaned != "" {
+			st.text = cleaned
+		} else if st.text == "" {
+			st.text = fallback
+		}
+	}
+
+	if m.post == nil {
+		raw, err := suggester(ctx, prompt)
+		finish(raw, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		raw, err := suggester(ctx, prompt)
+		post(func() { finish(raw, err) })
+	})
+}
+
+func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
+	var turns []string
+	for i := len(s.Items) - 1; i >= 0 && len(turns) < 4; i-- {
+		it := s.Items[i]
+		switch it.Kind {
+		case agent.ItemUser:
+			if t := strings.TrimSpace(it.Text); t != "" {
+				turns = append(turns, "User: "+truncateRunes(t, 400))
+			}
+		case agent.ItemAgent:
+			if t := strings.TrimSpace(it.Text); t != "" {
+				turns = append(turns, "Assistant: "+truncateRunes(t, 800))
+			}
+		case agent.ItemTool:
+			if it.Failed && it.Title != "" {
+				turns = append(turns, "Failed tool: "+truncateRunes(it.Title, 160))
+			}
+		}
+	}
+	if len(turns) == 0 {
+		return ""
+	}
+	// Reverse to chronological order.
+	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
+		turns[i], turns[j] = turns[j], turns[i]
+	}
+
+	var b strings.Builder
+	b.WriteString("You predict the user's single most likely next message in a coding assistant chat.\n")
+	b.WriteString("Rules:\n")
+	b.WriteString("- Match the exact language of the user's messages (Chinese if Chinese, English if English).\n")
+	b.WriteString("- Output ONLY the predicted prompt text: 1 natural, specific, actionable sentence referencing concrete files/modules/issues just discussed.\n")
+	b.WriteString("- No quotes, no bullet points, no markdown, no preamble, max 70 words.\n\n")
+	b.WriteString("Recent conversation:\n")
+	b.WriteString(strings.Join(turns, "\n\n"))
+	if ch.State == changes.Ready && len(ch.Changes.Files) > 0 {
+		b.WriteString("\n\nModified files in workspace: ")
+		limit := min(len(ch.Changes.Files), 8)
+		names := make([]string, limit)
+		for i := range limit {
+			names[i] = ch.Changes.Files[i].Path
+		}
+		b.WriteString(strings.Join(names, ", "))
+	}
+	for _, step := range s.Steps {
+		if step.Status == agent.StepPending || step.Status == agent.StepInProgress {
+			b.WriteString("\nNext pending step: " + step.Title)
+			break
+		}
+	}
+	b.WriteString("\n\nPredicted next user message:")
+	return b.String()
+}
+
+// localFallbackSuggestion builds a sensible context-aware suggestion without
+// network calls (used when no fast CLI predictor is configured or offline).
+func localFallbackSuggestion(s agent.Snapshot, ch changes.Result) string {
+	zh := prefersChinese(s)
+	// 1. Failed tool call -> offer to diagnose & fix.
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		if it.Kind == agent.ItemUser {
+			break
+		}
+		if it.Kind == agent.ItemTool && it.Failed && strings.TrimSpace(it.Title) != "" {
+			if zh {
+				return fmt.Sprintf("排查并修复刚才失败的操作：%s", truncateRunes(it.Title, 40))
+			}
+			return fmt.Sprintf("Investigate and fix the failed step: %s", truncateRunes(it.Title, 48))
+		}
+	}
+	// 2. Pending checklist step -> continue to next step.
+	for _, st := range s.Steps {
+		if st.Status == agent.StepPending && strings.TrimSpace(st.Title) != "" {
+			if zh {
+				return fmt.Sprintf("继续完成下一步：%s", truncateRunes(st.Title, 45))
+			}
+			return fmt.Sprintf("Continue with the next step: %s", truncateRunes(st.Title, 55))
+		}
+	}
+	// 3. Uncommitted changed files -> review & run tests.
+	if ch.State == changes.Ready && len(ch.Changes.Files) > 0 {
+		first := path.Base(ch.Changes.Files[0].Path)
+		if zh {
+			if len(ch.Changes.Files) == 1 {
+				return fmt.Sprintf("检查一下 %s 的改动有没有边界问题，并跑一遍相关测试。", first)
+			}
+			return fmt.Sprintf("再 review 一下这 %d 个改动文件（重点看 %s），确认没有遗漏并跑全量测试。", len(ch.Changes.Files), first)
+		}
+		if len(ch.Changes.Files) == 1 {
+			return fmt.Sprintf("Review the changes in %s for edge cases and run the tests.", first)
+		}
+		return fmt.Sprintf("Review all %d modified files (especially %s) and run the test suite.", len(ch.Changes.Files), first)
+	}
+	return ""
+}
+
+func prefersChinese(s agent.Snapshot) bool {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemUser || s.Items[i].Kind == agent.ItemAgent {
+			for _, r := range s.Items[i].Text {
+				if unicode.Is(unicode.Han, r) {
+					return true
+				}
+			}
+			if strings.TrimSpace(s.Items[i].Text) != "" {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func cleanSuggestion(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Keep only the first non-empty line so the ghost text stays crisp.
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			s = line
+			break
+		}
+	}
+	s = strings.Trim(s, "\"'`「」“”")
+	s = strings.TrimLeft(s, "-*•> ")
+	s = strings.TrimSpace(s)
+	return truncateRunes(s, 140)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(r[:maxRunes])) + "…"
+}

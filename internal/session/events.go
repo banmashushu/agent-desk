@@ -57,6 +57,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.addUsage(e)
 	case agent.TurnStarted:
 		a.turnError = ""
+		a.suggestion = ""
 		if a.meta.Status == agent.StatusWaiting {
 			a.beforeWaiting = agent.StatusWorking
 		} else {
@@ -90,6 +91,8 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.updateMCP(e)
 	case agent.PlanUpdated:
 		a.steps = slices.Clone(e.Steps)
+	case agent.PromptSuggestion:
+		a.suggestion = strings.TrimSpace(e.Text)
 	}
 }
 

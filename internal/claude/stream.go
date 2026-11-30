@@ -32,6 +32,27 @@ func (s *session) onMessage(m Message) {
 		s.onControlRequest(m)
 	case "control_cancel_request":
 		s.onCancel(m.Raw)
+	case "prompt_suggestion":
+		s.onPromptSuggestion(m.Raw)
+	}
+}
+
+func (s *session) onPromptSuggestion(raw json.RawMessage) {
+	var p struct {
+		Suggestion string `json:"suggestion"`
+		Text       string `json:"text"`
+	}
+	if !s.decode(raw, &p) {
+		return
+	}
+	text := strings.TrimSpace(p.Suggestion)
+	if text == "" {
+		text = strings.TrimSpace(p.Text)
+	}
+	if text != "" {
+		s.mu.Lock()
+		s.emitLocked(agent.PromptSuggestion{Text: text})
+		s.mu.Unlock()
 	}
 }
 
