@@ -73,9 +73,9 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	if s.Branch != "" {
 		title += " · " + s.Branch
 	}
-	width := float32(diffSplitWidth)
-	if m.diffUnified {
-		width = diffModalWidth
+	width, height := responsiveModalSize(c, diffSplitWidth, diffModalHeight)
+	if m.diffUnified && width > 1180 {
+		width = 1180
 	}
 	feedback.Modal(c, &m.diffOpen, feedback.ModalProps{
 		Title:    title,
@@ -97,7 +97,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 		numbered := numberDiffLines(lines)
 		comments := m.diffComments[s.ID]
 
-		ui.Row(c).Height(diffModalHeight).Gap(12).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).Height(height).Gap(12).AlignItems(ui.Stretch).Children(func() {
 			m.diffFileList(c, tk, s.ID, files, comments)
 
 			// Right patch pane.

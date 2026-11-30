@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
 	"agent-desk/locales"
@@ -127,5 +129,38 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 	sent := core.sentMessages()
 	if len(sent) != 1 || !strings.Contains(sent[0].text, "feat/ui") {
 		t.Fatalf("conflict prompt sent = %+v", sent)
+	}
+}
+
+func TestGitTreeModalScalesWithWindowSize(t *testing.T) {
+	core := newFakeCore()
+	core.gitTree = gitx.GitTree{
+		Root:   "/src/app",
+		Branch: "main",
+		Branches: []gitx.BranchInfo{
+			{Name: "main", Current: true, Commit: "abc1234", Subject: "latest"},
+		},
+		Graph: []gitx.GraphRow{
+			{Graph: "* ", Hash: "abc1234", Refs: []string{"HEAD -> main"}, Subject: "latest"},
+		},
+	}
+
+	makeModal := func(w, h int) float32 {
+		m := NewModel(core)
+		m.background = func(f func()) { f() }
+		m.post = func(f func()) { f() }
+		m.OpenGitTree()
+		tt := ui.NewTester(m.Root, w, h)
+		box, ok := tt.Find(locales.GitTreeFetch())
+		if !ok {
+			t.Fatalf("width %d: fetch button not found", w)
+		}
+		return box.X
+	}
+
+	smallX := makeModal(1100, 760)
+	largeX := makeModal(1920, 1200)
+	if largeX <= smallX+400 {
+		t.Fatalf("expected Git Tree modal to expand with larger window: smallX=%v largeX=%v", smallX, largeX)
 	}
 }

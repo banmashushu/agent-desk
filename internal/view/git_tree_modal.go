@@ -327,6 +327,31 @@ func (m *Model) askAgentToResolveGitConflict(sessionID string) {
 	m.Refresh()
 }
 
+func responsiveModalSize(c *ui.Context, fallbackW, fallbackH float32) (w, h float32) {
+	winW, winH := c.Size()
+	if winW <= 0 {
+		w = fallbackW
+	} else {
+		w = max(float32(680), winW-48)
+	}
+	if winH <= 0 {
+		h = fallbackH
+	} else {
+		h = max(float32(380), winH-140)
+	}
+	return w, h
+}
+
+func clampF32(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
 func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.gitTree.open {
 		return
@@ -340,9 +365,14 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 	if m.gitTree.tree.Branch != "" {
 		title += " · " + m.gitTree.tree.Branch
 	}
+	modalW, modalH := responsiveModalSize(c, gitTreeModalWidth, gitTreeModalHeight)
+	leftW := clampF32(modalW*0.24, 280, 380)
+	graphH := clampF32(modalH*0.35, 180, 340)
+	subListMaxH := clampF32(modalH*0.16, 92, 160)
+
 	feedback.Modal(c, &m.gitTree.open, feedback.ModalProps{
 		Title:    title,
-		Width:    gitTreeModalWidth,
+		Width:    modalW,
 		NoFooter: true,
 	}, func() {
 		if m.gitTree.notRepo {
@@ -353,11 +383,11 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 			ui.Text(c, locales.GitTreeLoading()).TextColor(tk.TextDescription)
 			return
 		}
-		ui.Column(c).Height(gitTreeModalHeight).Gap(10).Children(func() {
+		ui.Column(c).Height(modalH).Gap(10).Children(func() {
 			m.gitTreeBanners(c, tk, s)
 			ui.Row(c).Grow(1).Basis(0).MinHeight(0).Gap(12).AlignItems(ui.Stretch).Children(func() {
-				m.gitTreeLeftColumn(c, tk, s)
-				m.gitTreeRightColumn(c, tk, s)
+				m.gitTreeLeftColumn(c, tk, s, leftW, subListMaxH)
+				m.gitTreeRightColumn(c, tk, s, graphH)
 			})
 		})
 	})
@@ -458,8 +488,8 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	}
 }
 
-func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	ui.Column(c).Width(gitTreeLeftWidth).Shrink(0).Gap(8).Children(func() {
+func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, leftW, subListMaxH float32) {
+	ui.Column(c).Width(leftW).Shrink(0).Gap(8).Children(func() {
 		// Create branch input (optionally from a right-clicked branch or commit).
 		placeholder := locales.GitTreeNewBranch()
 		if m.gitTree.branchBase != "" {
@@ -526,7 +556,7 @@ func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 					ui.Text(c, locales.GitTreeStashes()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
 					ui.Text(c, strconv.Itoa(len(m.gitTree.tree.Stashes))).FontSize(11).TextColor(tk.TextDescription)
 				})
-				ui.Scroll(c).MaxHeight(96).Gap(3).Children(func() {
+				ui.Scroll(c).MaxHeight(subListMaxH).Gap(3).Children(func() {
 					for _, st := range m.gitTree.tree.Stashes {
 						m.gitStashRow(c, tk, s.ID, st)
 					}
@@ -542,7 +572,7 @@ func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 					ui.Text(c, locales.GitTreeWorktrees()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
 					ui.Text(c, strconv.Itoa(len(m.gitTree.tree.Worktrees))).FontSize(11).TextColor(tk.TextDescription)
 				})
-				ui.Scroll(c).MaxHeight(96).Gap(4).Children(func() {
+				ui.Scroll(c).MaxHeight(subListMaxH).Gap(4).Children(func() {
 					for _, wt := range m.gitTree.tree.Worktrees {
 						m.gitWorktreeRow(c, tk, wt)
 					}
@@ -750,10 +780,10 @@ func (m *Model) gitWorktreeRow(c *ui.Context, tk *theme.Tokens, wt gitx.RepoWork
 	}
 }
 
-func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, graphH float32) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
 		// Top pane: Commit Graph + Fetch/Pull/Push toolbar.
-		ui.Column(c).Height(210).Shrink(0).Padding(8).Gap(6).
+		ui.Column(c).Height(graphH).Shrink(0).Padding(8).Gap(6).
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.GitTreeCommits()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
