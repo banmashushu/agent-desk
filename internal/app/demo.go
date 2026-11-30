@@ -65,11 +65,17 @@ func (d *Demo) Sessions() []agent.Snapshot {
 
 // Send records the user's text and a canned reply, then notifies.
 func (d *Demo) Send(sessionID, text string) error {
+	return d.SendFiles(sessionID, text, nil)
+}
+
+// SendFiles records the user's text and files and a canned reply, then
+// notifies.
+func (d *Demo) SendFiles(sessionID, text string, files []string) error {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(files) == 0 {
 		return ErrEmptyMessage
 	}
-	if err := d.record(sessionID, text); err != nil {
+	if err := d.record(sessionID, text, files); err != nil {
 		return err
 	}
 	d.changes.Notify()
@@ -81,7 +87,7 @@ func (d *Demo) Subscribe(fn func()) (cancel func()) {
 	return d.changes.Subscribe(fn)
 }
 
-func (d *Demo) record(sessionID, text string) error {
+func (d *Demo) record(sessionID, text string, files []string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
@@ -89,7 +95,7 @@ func (d *Demo) record(sessionID, text string) error {
 		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
 	}
 	d.next++
-	user := agent.Item{ID: fmt.Sprintf("demo-%d-user", d.next), Kind: agent.ItemUser, Text: text}
+	user := agent.Item{ID: fmt.Sprintf("demo-%d-user", d.next), Kind: agent.ItemUser, Text: text, Files: slices.Clone(files)}
 	reply := agent.Item{
 		ID:   fmt.Sprintf("demo-%d-reply", d.next),
 		Kind: agent.ItemAgent,
@@ -248,6 +254,26 @@ func (d *Demo) SetPermission(sessionID string, p agent.Permission) error {
 	}
 	next := slices.Clone(d.sessions)
 	next[i].Permission = p
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
+// Record adds notes to a session.
+func (d *Demo) Record(sessionID string, notes []agent.Item) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	next := slices.Clone(d.sessions)
+	for _, n := range notes {
+		d.next++
+		n.ID = fmt.Sprintf("demo-note-%d", d.next)
+		next[i] = next[i].WithItem(n)
+	}
 	d.sessions = next
 	d.mu.Unlock()
 	d.changes.Notify()

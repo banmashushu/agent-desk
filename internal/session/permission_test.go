@@ -180,3 +180,41 @@ func TestALateReportOfTheStartModeDoesNotUndoTheUsersChoice(t *testing.T) {
 		t.Fatalf("the late report undid the choice: %q", s.Permission)
 	}
 }
+
+func TestAnAutoTheUserDidNotChooseIsSwitchedOutOf(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession() // auto-edit
+	agentSide := h.sendAndStart(id, "hello")
+	agentSide.emit(agent.PermissionChanged{Permission: agent.PermissionAuto, Allowed: true})
+	waitUntil(t, func() bool {
+		agentSide.mu.Lock()
+		defer agentSide.mu.Unlock()
+		return len(agentSide.permissions) == 1 && agentSide.permissions[0] == agent.PermissionEdit
+	})
+	if s := h.session(id, status(agent.StatusWorking)); s.Permission != agent.PermissionEdit {
+		t.Fatalf("permission = %q", s.Permission)
+	}
+}
+
+func TestAChildCannotRisePastAParentThatJustCameDown(t *testing.T) {
+	h := newHarness(t)
+	root := h.newSession()
+	kid := h.child(root)
+	if err := h.m.SetPermission(kid, agent.PermissionEdit); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SetPermission(root, agent.PermissionAsk); err != nil {
+		t.Fatal(err)
+	}
+	// No wait: the root's actor may not have taken the change up yet.
+	if err := h.m.SetPermission(kid, agent.PermissionEdit); !errors.Is(err, ErrFreerThanParent) {
+		t.Fatalf("the kid rose past its parent = %v", err)
+	}
+	h.session(root, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionAsk })
+	h.session(kid, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionAsk })
+	waitUntil(t, func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return len(h.m.permits) == 0
+	})
+}

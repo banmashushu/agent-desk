@@ -19,6 +19,11 @@ var (
 	ErrUnknownSession = agent.ErrUnknownSession
 	// ErrEmptyMessage is returned when the text to send is blank.
 	ErrEmptyMessage = agent.ErrEmptyMessage
+	// ErrBadAttachment is returned for attached files that are not
+	// absolute paths, or too many of them.
+	ErrBadAttachment = session.ErrBadAttachment
+	// MaxAttachments caps the files one message carries.
+	MaxAttachments = session.MaxAttachments
 	// ErrNotRepo is returned for a worktree asked for outside a repository,
 	// and ErrNoCommits for one asked for in a repository with no commit.
 	ErrNotRepo   = gitx.ErrNotRepo
@@ -31,6 +36,10 @@ var (
 	ErrTooDeep   = orchestrator.ErrTooDeep
 	ErrTooMany   = orchestrator.ErrTooMany
 	ErrOutOfTime = orchestrator.ErrOutOfTime
+	// ErrMergeConflict and ErrNothingToMerge say why an agent's changes
+	// were not merged.
+	ErrMergeConflict  = gitx.ErrMergeConflict
+	ErrNothingToMerge = gitx.ErrNothingToMerge
 	// ErrWorktreeNotRestored is returned when archived sessions came back
 	// but one's cleaned worktree could not be made again.
 	ErrWorktreeNotRestored = errors.New("app: a worktree could not be made again")
@@ -90,8 +99,16 @@ type Core interface {
 	Unarchive(sessionID string) error
 	// ArchivedSessions returns the archived sessions, without transcripts.
 	ArchivedSessions() []agent.Snapshot
+	// MergeChild brings an agent's changes, from its own worktree, into its
+	// parent's folder as changes not yet committed; all of them or none,
+	// ErrMergeConflict when they clash. It runs git, so callers on the main
+	// thread run it in the background. It returns how many files changed.
+	MergeChild(childID string) (int, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
+	// SendFiles sends the user's text with the files they attached, by
+	// absolute path; files alone make a message too.
+	SendFiles(sessionID, text string, files []string) error
 	// Interrupt stops a session's running turn.
 	Interrupt(sessionID string) error
 	// Rename gives a session the user's title; a blank one is refused.

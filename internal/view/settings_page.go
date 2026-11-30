@@ -40,6 +40,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 				ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
 					m.generalSettings(c, tk)
 					m.choiceSettings(c, tk)
+					m.workflowSettings(c, tk)
 					m.toolSettings(c, tk)
 					m.archivedSettings(c, tk)
 					m.worktreeSettings(c, tk)
@@ -83,6 +84,7 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		switchRow(c, tk, &next.Notify.Approvals, locales.SettingsNotifyApprovals(), "")
 		switchRow(c, tk, &next.Notify.Finished, locales.SettingsNotifyFinished(), "")
+		switchRow(c, tk, &next.Notify.Quota, locales.SettingsNotifyQuota(), "")
 	})
 	if next != cur {
 		m.saveChoices(next)

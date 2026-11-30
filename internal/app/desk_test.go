@@ -168,6 +168,15 @@ type fakeWorktrees struct {
 	restored  *[]gitx.Worktree
 }
 
+func (f fakeWorktrees) Merge(_ context.Context, from gitx.Worktree, into string) (int, error) {
+	switch from.Path {
+	case "/wt/clash":
+		return 0, gitx.ErrMergeConflict
+	}
+	*f.discarded = append(*f.discarded, "merged "+from.Path+" into "+into)
+	return 3, nil
+}
+
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {
 		return errors.New("no repository")

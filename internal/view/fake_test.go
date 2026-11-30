@@ -43,6 +43,9 @@ type fakeCore struct {
 	// handed are the tasks handed on; delegateErr what Delegate says.
 	handed      []handOff
 	delegateErr error
+	// mergedIDs are the agents merged; mergeErr what MergeChild says.
+	mergedIDs []string
+	mergeErr  error
 }
 
 func (f *fakeCore) Worktrees(context.Context) ([]app.WorktreeInfo, error) {
@@ -99,7 +102,10 @@ func (f *fakeCore) redeemCalls() []string {
 	return append([]string(nil), f.redeemed...)
 }
 
-type sentMessage struct{ sessionID, text string }
+type sentMessage struct {
+	sessionID, text string
+	files           []string
+}
 
 func newFakeCore() *fakeCore {
 	live := agent.Item{ID: "5", Kind: agent.ItemAgent, Text: "Looking at the export code"}
@@ -126,22 +132,24 @@ func (f *fakeCore) Sessions() []agent.Snapshot {
 	return append([]agent.Snapshot(nil), f.sessions...)
 }
 
-func (f *fakeCore) Send(sessionID, text string) error {
+func (f *fakeCore) Send(sessionID, text string) error { return f.SendFiles(sessionID, text, nil) }
+
+func (f *fakeCore) SendFiles(sessionID, text string, files []string) error {
 	f.mu.Lock()
 	if f.err != nil {
 		f.mu.Unlock()
 		return f.err
 	}
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(files) == 0 {
 		f.mu.Unlock()
 		return app.ErrEmptyMessage
 	}
-	f.sent = append(f.sent, sentMessage{sessionID, text})
+	f.sent = append(f.sent, sentMessage{sessionID, text, files})
 	f.next++
 	for i, s := range f.sessions {
 		if s.ID == sessionID {
-			f.sessions[i] = s.WithItem(agent.Item{ID: fmt.Sprintf("sent-%d", f.next), Kind: agent.ItemUser, Text: text})
+			f.sessions[i] = s.WithItem(agent.Item{ID: fmt.Sprintf("sent-%d", f.next), Kind: agent.ItemUser, Text: text, Files: files})
 		}
 	}
 	f.mu.Unlock()

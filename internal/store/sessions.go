@@ -47,7 +47,9 @@ type SessionMeta struct {
 	// cut from, to make it again.
 	Worktree, Branch, Base, Repo string
 	// Archived sessions are put away: kept, but not run or listed.
-	Archived  bool
+	Archived bool
+	// Usage is what the session used so far.
+	Usage     agent.Usage
 	Status    agent.Status
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -175,6 +177,29 @@ type indexMeta struct {
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	Usage      *usage    `json:"usage,omitempty"`
+}
+
+// usage is a session's usage as the index keeps it.
+type usage struct {
+	Input  int64 `json:"input"`
+	Cached int64 `json:"cached"`
+	Output int64 `json:"output"`
+	WorkMS int64 `json:"workMs"`
+}
+
+func writeUsage(u agent.Usage) *usage {
+	if u == (agent.Usage{}) {
+		return nil
+	}
+	return &usage{Input: u.Input, Cached: u.Cached, Output: u.Output, WorkMS: u.Work.Milliseconds()}
+}
+
+func readUsage(u *usage) agent.Usage {
+	if u == nil {
+		return agent.Usage{}
+	}
+	return agent.Usage{Input: u.Input, Cached: u.Cached, Output: u.Output, Work: time.Duration(u.WorkMS) * time.Millisecond}
 }
 
 func readIndex(path string) ([]SessionMeta, error) {
@@ -202,7 +227,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
 			Permission: readPermission(m), Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status),
+			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
@@ -217,7 +242,7 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 			ProviderID: m.ProviderID, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
 			Permission: string(m.Permission), Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
 			Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status),
+			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status), Usage: writeUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}

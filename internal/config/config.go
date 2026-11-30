@@ -51,12 +51,14 @@ type Notify struct {
 	Approvals bool `json:"approvals"`
 	// Finished: a session the user started finished its turn.
 	Finished bool `json:"finished"`
+	// Quota: a quota window is nearly used up.
+	Quota bool `json:"quota"`
 }
 
 // Defaults are the settings before the user changes any.
 func Defaults() Settings {
 	return Settings{
-		Version: Version, Notify: Notify{Approvals: true, Finished: true},
+		Version: Version, Notify: Notify{Approvals: true, Finished: true, Quota: true},
 		CodexPermission: agent.DefaultPermission(agent.Codex), ClaudePermission: agent.DefaultPermission(agent.Claude),
 	}
 }

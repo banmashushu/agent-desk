@@ -9,6 +9,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
+	"agent-desk/internal/quota"
 	"agent-desk/locales"
 )
 
@@ -123,5 +124,32 @@ func TestNoticeSessionReadsTheID(t *testing.T) {
 	}
 	if !strings.Contains(locales.NotifyFinished("X"), "X") {
 		t.Fatal("the title names the session")
+	}
+}
+
+func TestAQuotaNearlyUsedUpWarnsEvenInFront(t *testing.T) {
+	r, a := newAlertRig()
+	var snaps []quota.Snapshot
+	a.quotas = func() []quota.Snapshot { return snaps }
+	resets := time.Now().Add(26 * time.Hour)
+	snaps = []quota.Snapshot{
+		{Provider: agent.Codex, Available: true, Windows: []quota.Window{{Kind: quota.Weekly, UsedPercent: 70, ResetsAt: resets}}},
+		{Provider: agent.Claude, Available: true}, // read, so its next window is news
+	}
+	a.look()
+	r.active = true
+	snaps = []quota.Snapshot{{Provider: agent.Codex, Available: true, Windows: []quota.Window{{Kind: quota.Weekly, UsedPercent: 93, ResetsAt: resets}}}}
+	a.look()
+	if len(r.shown) != 1 || r.shown[0].Title != locales.NotifyQuota("Codex", locales.QuotaWeekly(), "93") || !strings.Contains(r.shown[0].Body, "1") {
+		t.Fatalf("shown = %+v", r.shown)
+	}
+	r.settings.Notify.Quota = false
+	snaps = []quota.Snapshot{{Provider: agent.Claude, Available: true, Windows: []quota.Window{{Kind: quota.FiveHour, UsedPercent: 95, Label: "Opus"}}}}
+	a.look()
+	if len(r.shown) != 1 {
+		t.Fatalf("warned with the warning off: %+v", r.shown)
+	}
+	if quotaWindowName(quota.Window{Kind: quota.FiveHour, Label: "Opus"}) != locales.QuotaFiveHour()+" · Opus" {
+		t.Fatal("a labelled window is misnamed")
 	}
 }

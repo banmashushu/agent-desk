@@ -2150,11 +2150,11 @@ func (msgs Messages) SettingsClaudePermission() string {
 	return Catalog.Format(msgs.locale, "settingsClaudePermission", nil)
 }
 
-// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has."
+// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has, except that under Approve for me they approve fo…"
 // in the language the app shows.
 func SettingsPermissionDesc() string { return In(i18n.Locale()).SettingsPermissionDesc() }
 
-// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has."
+// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has, except that under Approve for me they approve fo…"
 // in the language of msgs.
 func (msgs Messages) SettingsPermissionDesc() string {
 	return Catalog.Format(msgs.locale, "settingsPermissionDesc", nil)
@@ -2438,4 +2438,630 @@ func SessionUnread() string { return In(i18n.Locale()).SessionUnread() }
 // in the language of msgs.
 func (msgs Messages) SessionUnread() string {
 	return Catalog.Format(msgs.locale, "sessionUnread", nil)
+}
+
+// PermissionAuto says "Approve for me"
+// in the language the app shows.
+func PermissionAuto() string { return In(i18n.Locale()).PermissionAuto() }
+
+// PermissionAuto says "Approve for me"
+// in the language of msgs.
+func (msgs Messages) PermissionAuto() string {
+	return Catalog.Format(msgs.locale, "permissionAuto", nil)
+}
+
+// PermissionAutoClaude says "Claude's safety classifier lets actions through or stops them for you; Claude is told what was stopped"
+// in the language the app shows.
+func PermissionAutoClaude() string { return In(i18n.Locale()).PermissionAutoClaude() }
+
+// PermissionAutoClaude says "Claude's safety classifier lets actions through or stops them for you; Claude is told what was stopped"
+// in the language of msgs.
+func (msgs Messages) PermissionAutoClaude() string {
+	return Catalog.Format(msgs.locale, "permissionAutoClaude", nil)
+}
+
+// PermissionAutoCodex says "Codex's reviewing agent approves or declines its requests for you; Codex is told what was declined"
+// in the language the app shows.
+func PermissionAutoCodex() string { return In(i18n.Locale()).PermissionAutoCodex() }
+
+// PermissionAutoCodex says "Codex's reviewing agent approves or declines its requests for you; Codex is told what was declined"
+// in the language of msgs.
+func (msgs Messages) PermissionAutoCodex() string {
+	return Catalog.Format(msgs.locale, "permissionAutoCodex", nil)
+}
+
+// WorkflowPlanBuild says "Plan, then Codex builds"
+// in the language the app shows.
+func WorkflowPlanBuild() string { return In(i18n.Locale()).WorkflowPlanBuild() }
+
+// WorkflowPlanBuild says "Plan, then Codex builds"
+// in the language of msgs.
+func (msgs Messages) WorkflowPlanBuild() string {
+	return Catalog.Format(msgs.locale, "workflowPlanBuild", nil)
+}
+
+// WorkflowPlanBuildText says "Work through this task as follows:\n1. Read the relevant code and write an implementation plan. Change no code in this…"
+// in the language the app shows.
+func WorkflowPlanBuildText(task string) string { return In(i18n.Locale()).WorkflowPlanBuildText(task) }
+
+// WorkflowPlanBuildText says "Work through this task as follows:\n1. Read the relevant code and write an implementation plan. Change no code in this…"
+// in the language of msgs.
+func (msgs Messages) WorkflowPlanBuildText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowPlanBuildText", map[string]any{"task": task})
+}
+
+// WorkflowBuildReview says "Codex builds, Claude reviews"
+// in the language the app shows.
+func WorkflowBuildReview() string { return In(i18n.Locale()).WorkflowBuildReview() }
+
+// WorkflowBuildReview says "Codex builds, Claude reviews"
+// in the language of msgs.
+func (msgs Messages) WorkflowBuildReview() string {
+	return Catalog.Format(msgs.locale, "workflowBuildReview", nil)
+}
+
+// WorkflowBuildReviewText says "Work through this task as follows:\n1. Hand the task to codex with agent_desk's create_agent tool.\n2. When its result …"
+// in the language the app shows.
+func WorkflowBuildReviewText(task string) string {
+	return In(i18n.Locale()).WorkflowBuildReviewText(task)
+}
+
+// WorkflowBuildReviewText says "Work through this task as follows:\n1. Hand the task to codex with agent_desk's create_agent tool.\n2. When its result …"
+// in the language of msgs.
+func (msgs Messages) WorkflowBuildReviewText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowBuildReviewText", map[string]any{"task": task})
+}
+
+// WorkflowCompare says "Compare two takes"
+// in the language the app shows.
+func WorkflowCompare() string { return In(i18n.Locale()).WorkflowCompare() }
+
+// WorkflowCompare says "Compare two takes"
+// in the language of msgs.
+func (msgs Messages) WorkflowCompare() string {
+	return Catalog.Format(msgs.locale, "workflowCompare", nil)
+}
+
+// WorkflowCompareText says "With agent_desk's create_agent tool, hand the same task to codex and to claude, each to do on its own. Once both resu…"
+// in the language the app shows.
+func WorkflowCompareText(task string) string { return In(i18n.Locale()).WorkflowCompareText(task) }
+
+// WorkflowCompareText says "With agent_desk's create_agent tool, hand the same task to codex and to claude, each to do on its own. Once both resu…"
+// in the language of msgs.
+func (msgs Messages) WorkflowCompareText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowCompareText", map[string]any{"task": task})
+}
+
+// WorkflowSplit says "Split and run in parallel"
+// in the language the app shows.
+func WorkflowSplit() string { return In(i18n.Locale()).WorkflowSplit() }
+
+// WorkflowSplit says "Split and run in parallel"
+// in the language of msgs.
+func (msgs Messages) WorkflowSplit() string {
+	return Catalog.Format(msgs.locale, "workflowSplit", nil)
+}
+
+// WorkflowSplitText says "First split the task into 2 to 4 parts that do not depend on each other, then hand each to the agent that suits it wi…"
+// in the language the app shows.
+func WorkflowSplitText(task string) string { return In(i18n.Locale()).WorkflowSplitText(task) }
+
+// WorkflowSplitText says "First split the task into 2 to 4 parts that do not depend on each other, then hand each to the agent that suits it wi…"
+// in the language of msgs.
+func (msgs Messages) WorkflowSplitText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowSplitText", map[string]any{"task": task})
+}
+
+// WorkflowMenu says "Workflow"
+// in the language the app shows.
+func WorkflowMenu() string { return In(i18n.Locale()).WorkflowMenu() }
+
+// WorkflowMenu says "Workflow"
+// in the language of msgs.
+func (msgs Messages) WorkflowMenu() string {
+	return Catalog.Format(msgs.locale, "workflowMenu", nil)
+}
+
+// WorkflowsTitle says "Workflow templates"
+// in the language the app shows.
+func WorkflowsTitle() string { return In(i18n.Locale()).WorkflowsTitle() }
+
+// WorkflowsTitle says "Workflow templates"
+// in the language of msgs.
+func (msgs Messages) WorkflowsTitle() string {
+	return Catalog.Format(msgs.locale, "workflowsTitle", nil)
+}
+
+// WorkflowsDesc says "Write a task in the composer, then pick a template from the Workflow menu: {task} in it becomes your task, and the wh…"
+// in the language the app shows.
+func WorkflowsDesc(task string) string { return In(i18n.Locale()).WorkflowsDesc(task) }
+
+// WorkflowsDesc says "Write a task in the composer, then pick a template from the Workflow menu: {task} in it becomes your task, and the wh…"
+// in the language of msgs.
+func (msgs Messages) WorkflowsDesc(task string) string {
+	return Catalog.Format(msgs.locale, "workflowsDesc", map[string]any{"task": task})
+}
+
+// WorkflowsMine says "My templates"
+// in the language the app shows.
+func WorkflowsMine() string { return In(i18n.Locale()).WorkflowsMine() }
+
+// WorkflowsMine says "My templates"
+// in the language of msgs.
+func (msgs Messages) WorkflowsMine() string {
+	return Catalog.Format(msgs.locale, "workflowsMine", nil)
+}
+
+// WorkflowsEmpty says "No templates of your own yet."
+// in the language the app shows.
+func WorkflowsEmpty() string { return In(i18n.Locale()).WorkflowsEmpty() }
+
+// WorkflowsEmpty says "No templates of your own yet."
+// in the language of msgs.
+func (msgs Messages) WorkflowsEmpty() string {
+	return Catalog.Format(msgs.locale, "workflowsEmpty", nil)
+}
+
+// WorkflowName says "Name"
+// in the language the app shows.
+func WorkflowName() string { return In(i18n.Locale()).WorkflowName() }
+
+// WorkflowName says "Name"
+// in the language of msgs.
+func (msgs Messages) WorkflowName() string {
+	return Catalog.Format(msgs.locale, "workflowName", nil)
+}
+
+// WorkflowText says "Text ({task} stands for the task)"
+// in the language the app shows.
+func WorkflowText(task string) string { return In(i18n.Locale()).WorkflowText(task) }
+
+// WorkflowText says "Text ({task} stands for the task)"
+// in the language of msgs.
+func (msgs Messages) WorkflowText(task string) string {
+	return Catalog.Format(msgs.locale, "workflowText", map[string]any{"task": task})
+}
+
+// WorkflowAdd says "Add template"
+// in the language the app shows.
+func WorkflowAdd() string { return In(i18n.Locale()).WorkflowAdd() }
+
+// WorkflowAdd says "Add template"
+// in the language of msgs.
+func (msgs Messages) WorkflowAdd() string {
+	return Catalog.Format(msgs.locale, "workflowAdd", nil)
+}
+
+// WorkflowDelete says "Delete template"
+// in the language the app shows.
+func WorkflowDelete() string { return In(i18n.Locale()).WorkflowDelete() }
+
+// WorkflowDelete says "Delete template"
+// in the language of msgs.
+func (msgs Messages) WorkflowDelete() string {
+	return Catalog.Format(msgs.locale, "workflowDelete", nil)
+}
+
+// WorkflowSaveFailed says "The template was not saved"
+// in the language the app shows.
+func WorkflowSaveFailed() string { return In(i18n.Locale()).WorkflowSaveFailed() }
+
+// WorkflowSaveFailed says "The template was not saved"
+// in the language of msgs.
+func (msgs Messages) WorkflowSaveFailed() string {
+	return Catalog.Format(msgs.locale, "workflowSaveFailed", nil)
+}
+
+// MergeChild says "Merge into this session"
+// in the language the app shows.
+func MergeChild() string { return In(i18n.Locale()).MergeChild() }
+
+// MergeChild says "Merge into this session"
+// in the language of msgs.
+func (msgs Messages) MergeChild() string {
+	return Catalog.Format(msgs.locale, "mergeChild", nil)
+}
+
+// MergeTitle says "Merge “{title}” into this session?"
+// in the language the app shows.
+func MergeTitle(title string) string { return In(i18n.Locale()).MergeTitle(title) }
+
+// MergeTitle says "Merge “{title}” into this session?"
+// in the language of msgs.
+func (msgs Messages) MergeTitle(title string) string {
+	return Catalog.Format(msgs.locale, "mergeTitle", map[string]any{"title": title})
+}
+
+// MergeBody says "Everything it changed in its worktree since it started, committed or not, goes into this session's folder as changes …"
+// in the language the app shows.
+func MergeBody() string { return In(i18n.Locale()).MergeBody() }
+
+// MergeBody says "Everything it changed in its worktree since it started, committed or not, goes into this session's folder as changes …"
+// in the language of msgs.
+func (msgs Messages) MergeBody() string {
+	return Catalog.Format(msgs.locale, "mergeBody", nil)
+}
+
+// MergeConfirm says "Merge"
+// in the language the app shows.
+func MergeConfirm() string { return In(i18n.Locale()).MergeConfirm() }
+
+// MergeConfirm says "Merge"
+// in the language of msgs.
+func (msgs Messages) MergeConfirm() string {
+	return Catalog.Format(msgs.locale, "mergeConfirm", nil)
+}
+
+// Merged says "Merged changes to {count} files"
+// in the language the app shows.
+func Merged(count string) string { return In(i18n.Locale()).Merged(count) }
+
+// Merged says "Merged changes to {count} files"
+// in the language of msgs.
+func (msgs Messages) Merged(count string) string {
+	return Catalog.Format(msgs.locale, "merged", map[string]any{"count": count})
+}
+
+// MergeConflict says "Its changes clash with this session's files, so nothing was merged."
+// in the language the app shows.
+func MergeConflict() string { return In(i18n.Locale()).MergeConflict() }
+
+// MergeConflict says "Its changes clash with this session's files, so nothing was merged."
+// in the language of msgs.
+func (msgs Messages) MergeConflict() string {
+	return Catalog.Format(msgs.locale, "mergeConflict", nil)
+}
+
+// MergeNothing says "It has no changes to merge."
+// in the language the app shows.
+func MergeNothing() string { return In(i18n.Locale()).MergeNothing() }
+
+// MergeNothing says "It has no changes to merge."
+// in the language of msgs.
+func (msgs Messages) MergeNothing() string {
+	return Catalog.Format(msgs.locale, "mergeNothing", nil)
+}
+
+// MergeFailed says "The changes were not merged"
+// in the language the app shows.
+func MergeFailed() string { return In(i18n.Locale()).MergeFailed() }
+
+// MergeFailed says "The changes were not merged"
+// in the language of msgs.
+func (msgs Messages) MergeFailed() string {
+	return Catalog.Format(msgs.locale, "mergeFailed", nil)
+}
+
+// NoteMerged says "Merged"
+// in the language the app shows.
+func NoteMerged() string { return In(i18n.Locale()).NoteMerged() }
+
+// NoteMerged says "Merged"
+// in the language of msgs.
+func (msgs Messages) NoteMerged() string {
+	return Catalog.Format(msgs.locale, "noteMerged", nil)
+}
+
+// NoteMergedFiles says "Changes to {count} files, not yet committed."
+// in the language the app shows.
+func NoteMergedFiles(count string) string { return In(i18n.Locale()).NoteMergedFiles(count) }
+
+// NoteMergedFiles says "Changes to {count} files, not yet committed."
+// in the language of msgs.
+func (msgs Messages) NoteMergedFiles(count string) string {
+	return Catalog.Format(msgs.locale, "noteMergedFiles", map[string]any{"count": count})
+}
+
+// RevealFolder says "Show in Finder"
+// in the language the app shows.
+func RevealFolder() string { return In(i18n.Locale()).RevealFolder() }
+
+// RevealFolder says "Show in Finder"
+// in the language of msgs.
+func (msgs Messages) RevealFolder() string {
+	return Catalog.Format(msgs.locale, "revealFolder", nil)
+}
+
+// OpenTerminal says "Open in Terminal"
+// in the language the app shows.
+func OpenTerminal() string { return In(i18n.Locale()).OpenTerminal() }
+
+// OpenTerminal says "Open in Terminal"
+// in the language of msgs.
+func (msgs Messages) OpenTerminal() string {
+	return Catalog.Format(msgs.locale, "openTerminal", nil)
+}
+
+// OpenTerminalFailed says "Terminal did not open"
+// in the language the app shows.
+func OpenTerminalFailed() string { return In(i18n.Locale()).OpenTerminalFailed() }
+
+// OpenTerminalFailed says "Terminal did not open"
+// in the language of msgs.
+func (msgs Messages) OpenTerminalFailed() string {
+	return Catalog.Format(msgs.locale, "openTerminalFailed", nil)
+}
+
+// MenuFind says "Find in Session"
+// in the language the app shows.
+func MenuFind() string { return In(i18n.Locale()).MenuFind() }
+
+// MenuFind says "Find in Session"
+// in the language of msgs.
+func (msgs Messages) MenuFind() string {
+	return Catalog.Format(msgs.locale, "menuFind", nil)
+}
+
+// TokenUsage says "{input} in · {output} out · {work} at work"
+// in the language the app shows.
+func TokenUsage(input string, output string, work string) string {
+	return In(i18n.Locale()).TokenUsage(input, output, work)
+}
+
+// TokenUsage says "{input} in · {output} out · {work} at work"
+// in the language of msgs.
+func (msgs Messages) TokenUsage(input string, output string, work string) string {
+	return Catalog.Format(msgs.locale, "tokenUsage", map[string]any{"input": input, "output": output, "work": work})
+}
+
+// TreeUsage says "This tree: {usage}"
+// in the language the app shows.
+func TreeUsage(usage string) string { return In(i18n.Locale()).TreeUsage(usage) }
+
+// TreeUsage says "This tree: {usage}"
+// in the language of msgs.
+func (msgs Messages) TreeUsage(usage string) string {
+	return Catalog.Format(msgs.locale, "treeUsage", map[string]any{"usage": usage})
+}
+
+// WorkLessThanMinute says "under a minute"
+// in the language the app shows.
+func WorkLessThanMinute() string { return In(i18n.Locale()).WorkLessThanMinute() }
+
+// WorkLessThanMinute says "under a minute"
+// in the language of msgs.
+func (msgs Messages) WorkLessThanMinute() string {
+	return Catalog.Format(msgs.locale, "workLessThanMinute", nil)
+}
+
+// WorkflowsCorrupt says "Your templates file could not be read, so it is left as it is; fix or remove ~/.agent-desk/templates.json."
+// in the language the app shows.
+func WorkflowsCorrupt() string { return In(i18n.Locale()).WorkflowsCorrupt() }
+
+// WorkflowsCorrupt says "Your templates file could not be read, so it is left as it is; fix or remove ~/.agent-desk/templates.json."
+// in the language of msgs.
+func (msgs Messages) WorkflowsCorrupt() string {
+	return Catalog.Format(msgs.locale, "workflowsCorrupt", nil)
+}
+
+// NotifyQuota says "{agent} {window} quota is {percent}% used"
+// in the language the app shows.
+func NotifyQuota(agent string, window string, percent string) string {
+	return In(i18n.Locale()).NotifyQuota(agent, window, percent)
+}
+
+// NotifyQuota says "{agent} {window} quota is {percent}% used"
+// in the language of msgs.
+func (msgs Messages) NotifyQuota(agent string, window string, percent string) string {
+	return Catalog.Format(msgs.locale, "notifyQuota", map[string]any{"agent": agent, "window": window, "percent": percent})
+}
+
+// NotifyQuotaResets says "It starts over in {time}."
+// in the language the app shows.
+func NotifyQuotaResets(time_ string) string { return In(i18n.Locale()).NotifyQuotaResets(time_) }
+
+// NotifyQuotaResets says "It starts over in {time}."
+// in the language of msgs.
+func (msgs Messages) NotifyQuotaResets(time_ string) string {
+	return Catalog.Format(msgs.locale, "notifyQuotaResets", map[string]any{"time": time_})
+}
+
+// SettingsNotifyQuota says "When a quota window is 90% used"
+// in the language the app shows.
+func SettingsNotifyQuota() string { return In(i18n.Locale()).SettingsNotifyQuota() }
+
+// SettingsNotifyQuota says "When a quota window is 90% used"
+// in the language of msgs.
+func (msgs Messages) SettingsNotifyQuota() string {
+	return Catalog.Format(msgs.locale, "settingsNotifyQuota", nil)
+}
+
+// SlashCodex says "Hand a task to Codex"
+// in the language the app shows.
+func SlashCodex() string { return In(i18n.Locale()).SlashCodex() }
+
+// SlashCodex says "Hand a task to Codex"
+// in the language of msgs.
+func (msgs Messages) SlashCodex() string {
+	return Catalog.Format(msgs.locale, "slashCodex", nil)
+}
+
+// SlashClaude says "Hand a task to Claude"
+// in the language the app shows.
+func SlashClaude() string { return In(i18n.Locale()).SlashClaude() }
+
+// SlashClaude says "Hand a task to Claude"
+// in the language of msgs.
+func (msgs Messages) SlashClaude() string {
+	return Catalog.Format(msgs.locale, "slashClaude", nil)
+}
+
+// SlashBoth says "Hand a task to both, to compare"
+// in the language the app shows.
+func SlashBoth() string { return In(i18n.Locale()).SlashBoth() }
+
+// SlashBoth says "Hand a task to both, to compare"
+// in the language of msgs.
+func (msgs Messages) SlashBoth() string {
+	return Catalog.Format(msgs.locale, "slashBoth", nil)
+}
+
+// SlashPermission says "Work with this permission"
+// in the language the app shows.
+func SlashPermission() string { return In(i18n.Locale()).SlashPermission() }
+
+// SlashPermission says "Work with this permission"
+// in the language of msgs.
+func (msgs Messages) SlashPermission() string {
+	return Catalog.Format(msgs.locale, "slashPermission", nil)
+}
+
+// SlashEffort says "Think at this effort"
+// in the language the app shows.
+func SlashEffort() string { return In(i18n.Locale()).SlashEffort() }
+
+// SlashEffort says "Think at this effort"
+// in the language of msgs.
+func (msgs Messages) SlashEffort() string {
+	return Catalog.Format(msgs.locale, "slashEffort", nil)
+}
+
+// SlashRename says "Rename this session"
+// in the language the app shows.
+func SlashRename() string { return In(i18n.Locale()).SlashRename() }
+
+// SlashRename says "Rename this session"
+// in the language of msgs.
+func (msgs Messages) SlashRename() string {
+	return Catalog.Format(msgs.locale, "slashRename", nil)
+}
+
+// SlashArchive says "Archive this session"
+// in the language the app shows.
+func SlashArchive() string { return In(i18n.Locale()).SlashArchive() }
+
+// SlashArchive says "Archive this session"
+// in the language of msgs.
+func (msgs Messages) SlashArchive() string {
+	return Catalog.Format(msgs.locale, "slashArchive", nil)
+}
+
+// SlashStop says "Stop the turn"
+// in the language the app shows.
+func SlashStop() string { return In(i18n.Locale()).SlashStop() }
+
+// SlashStop says "Stop the turn"
+// in the language of msgs.
+func (msgs Messages) SlashStop() string {
+	return Catalog.Format(msgs.locale, "slashStop", nil)
+}
+
+// SlashArgTask says "task"
+// in the language the app shows.
+func SlashArgTask() string { return In(i18n.Locale()).SlashArgTask() }
+
+// SlashArgTask says "task"
+// in the language of msgs.
+func (msgs Messages) SlashArgTask() string {
+	return Catalog.Format(msgs.locale, "slashArgTask", nil)
+}
+
+// SlashArgTitle says "title"
+// in the language the app shows.
+func SlashArgTitle() string { return In(i18n.Locale()).SlashArgTitle() }
+
+// SlashArgTitle says "title"
+// in the language of msgs.
+func (msgs Messages) SlashArgTitle() string {
+	return Catalog.Format(msgs.locale, "slashArgTitle", nil)
+}
+
+// SlashArgLevel says "level"
+// in the language the app shows.
+func SlashArgLevel() string { return In(i18n.Locale()).SlashArgLevel() }
+
+// SlashArgLevel says "level"
+// in the language of msgs.
+func (msgs Messages) SlashArgLevel() string {
+	return Catalog.Format(msgs.locale, "slashArgLevel", nil)
+}
+
+// SlashUnknownLevel says "This agent has no effort “{level}”."
+// in the language the app shows.
+func SlashUnknownLevel(level string) string { return In(i18n.Locale()).SlashUnknownLevel(level) }
+
+// SlashUnknownLevel says "This agent has no effort “{level}”."
+// in the language of msgs.
+func (msgs Messages) SlashUnknownLevel(level string) string {
+	return Catalog.Format(msgs.locale, "slashUnknownLevel", map[string]any{"level": level})
+}
+
+// SlashStopFailed says "The turn did not stop."
+// in the language the app shows.
+func SlashStopFailed() string { return In(i18n.Locale()).SlashStopFailed() }
+
+// SlashStopFailed says "The turn did not stop."
+// in the language of msgs.
+func (msgs Messages) SlashStopFailed() string {
+	return Catalog.Format(msgs.locale, "slashStopFailed", nil)
+}
+
+// SlashNeedsArg says "Type it as {usage}."
+// in the language the app shows.
+func SlashNeedsArg(usage string) string { return In(i18n.Locale()).SlashNeedsArg(usage) }
+
+// SlashNeedsArg says "Type it as {usage}."
+// in the language of msgs.
+func (msgs Messages) SlashNeedsArg(usage string) string {
+	return Catalog.Format(msgs.locale, "slashNeedsArg", map[string]any{"usage": usage})
+}
+
+// AttachFiles says "Attach files"
+// in the language the app shows.
+func AttachFiles() string { return In(i18n.Locale()).AttachFiles() }
+
+// AttachFiles says "Attach files"
+// in the language of msgs.
+func (msgs Messages) AttachFiles() string {
+	return Catalog.Format(msgs.locale, "attachFiles", nil)
+}
+
+// AttachRemove says "Remove {name}"
+// in the language the app shows.
+func AttachRemove(name string) string { return In(i18n.Locale()).AttachRemove(name) }
+
+// AttachRemove says "Remove {name}"
+// in the language of msgs.
+func (msgs Messages) AttachRemove(name string) string {
+	return Catalog.Format(msgs.locale, "attachRemove", map[string]any{"name": name})
+}
+
+// AttachTooMany says "A message takes at most {count} files."
+// in the language the app shows.
+func AttachTooMany(count string) string { return In(i18n.Locale()).AttachTooMany(count) }
+
+// AttachTooMany says "A message takes at most {count} files."
+// in the language of msgs.
+func (msgs Messages) AttachTooMany(count string) string {
+	return Catalog.Format(msgs.locale, "attachTooMany", map[string]any{"count": count})
+}
+
+// AttachDrop says "Drop to attach"
+// in the language the app shows.
+func AttachDrop() string { return In(i18n.Locale()).AttachDrop() }
+
+// AttachDrop says "Drop to attach"
+// in the language of msgs.
+func (msgs Messages) AttachDrop() string {
+	return Catalog.Format(msgs.locale, "attachDrop", nil)
+}
+
+// AttachPickFailed says "The file picker did not open."
+// in the language the app shows.
+func AttachPickFailed() string { return In(i18n.Locale()).AttachPickFailed() }
+
+// AttachPickFailed says "The file picker did not open."
+// in the language of msgs.
+func (msgs Messages) AttachPickFailed() string {
+	return Catalog.Format(msgs.locale, "attachPickFailed", nil)
+}
+
+// AttachReveal says "Show {name} in the Finder"
+// in the language the app shows.
+func AttachReveal(name string) string { return In(i18n.Locale()).AttachReveal(name) }
+
+// AttachReveal says "Show {name} in the Finder"
+// in the language of msgs.
+func (msgs Messages) AttachReveal(name string) string {
+	return Catalog.Format(msgs.locale, "attachReveal", map[string]any{"name": name})
 }

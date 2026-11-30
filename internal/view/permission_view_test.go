@@ -17,7 +17,7 @@ func TestTheComposerChangesTheSessionsPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	for _, want := range []string{locales.PermissionPlan(), locales.PermissionPlanDetail(), locales.PermissionEditClaude()} {
+	for _, want := range []string{locales.PermissionPlan(), locales.PermissionPlanDetail(), locales.PermissionEditClaude(), locales.PermissionAutoClaude()} {
 		if !tt.HasText(want) {
 			t.Errorf("the picker lacks %q", want)
 		}
@@ -33,7 +33,8 @@ func TestTheComposerChangesTheSessionsPermission(t *testing.T) {
 
 func TestACodexSessionOffersNoPlan(t *testing.T) {
 	opts := permissionOptions(agent.Codex)
-	if len(opts) != 2 || opts[0].Value != string(agent.PermissionAsk) || opts[1].Detail != locales.PermissionEditCodex() {
+	if len(opts) != 3 || opts[0].Value != string(agent.PermissionAsk) || opts[1].Detail != locales.PermissionEditCodex() ||
+		opts[2].Label != locales.PermissionAuto() || opts[2].Detail != locales.PermissionAutoCodex() {
 		t.Fatalf("options = %+v", opts)
 	}
 }

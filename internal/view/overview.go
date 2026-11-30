@@ -122,6 +122,9 @@ func (m *Model) overviewHeader(c *ui.Context, tk *theme.Tokens) {
 // treeCard is one tree: its root, then each agent under it, indented.
 func (m *Model) treeCard(c *ui.Context, tk *theme.Tokens, t tree) {
 	ui.Column(c).Gap(2).Padding(8).Radius(tk.BorderRadiusLG).Border(1, tk.BorderSecondary).Children(func() {
+		if text := usageText(treeUsage(t)); text != "" {
+			ui.Text(c, locales.TreeUsage(text)).Padding(0, 8, 4, 8).FontSize(12).TextColor(tk.TextDescription)
+		}
 		for _, r := range t.rows {
 			m.overviewRow(c.Key(sessionKey(r.ID)), tk, r)
 		}

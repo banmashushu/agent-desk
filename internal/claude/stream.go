@@ -63,6 +63,19 @@ func (s *session) onInit(raw json.RawMessage) {
 	s.emitLocked(agent.SessionStarted{ProviderID: id, Model: m.Model})
 }
 
+// wireUsage is a turn's tokens as Claude Code reports them: input not read
+// from the cache, input written to it, input read from it, and output.
+type wireUsage struct {
+	Input      int64 `json:"input_tokens"`
+	CacheWrite int64 `json:"cache_creation_input_tokens"`
+	CacheRead  int64 `json:"cache_read_input_tokens"`
+	Output     int64 `json:"output_tokens"`
+}
+
+func (u wireUsage) usage() agent.Usage {
+	return agent.Usage{Input: u.Input + u.CacheWrite + u.CacheRead, Cached: u.CacheRead, Output: u.Output}
+}
+
 func blockID(messageID string, index int) string { return messageID + "#" + strconv.Itoa(index) }
 
 func (s *session) onStream(raw json.RawMessage) {
@@ -177,10 +190,11 @@ func (s *session) onToolResults(raw json.RawMessage) {
 
 func (s *session) onResult(raw json.RawMessage) {
 	var m struct {
-		Subtype string   `json:"subtype"`
-		IsError bool     `json:"is_error"`
-		Result  string   `json:"result"`
-		Errors  []string `json:"errors"`
+		Subtype string     `json:"subtype"`
+		IsError bool       `json:"is_error"`
+		Result  string     `json:"result"`
+		Errors  []string   `json:"errors"`
+		Usage   *wireUsage `json:"usage"`
 	}
 	if !s.decode(raw, &m) {
 		return
@@ -190,13 +204,17 @@ func (s *session) onResult(raw json.RawMessage) {
 		s.mu.Unlock()
 		return // no turn to end
 	}
+	if m.Usage != nil {
+		s.emitLocked(agent.UsageReported{Usage: m.Usage.usage()})
+	}
 	end := turnEnd(m.Subtype, m.IsError, m.Result, m.Errors, s.interrupting)
 	s.busy, s.interrupting = false, false
 	clear(s.blocks)
 	clear(s.tools)
 	left := s.takePendingLocked()
 	s.emitLocked(end)
-	next, more := "", len(s.queue) > 0 && !s.closed
+	var next any
+	more := len(s.queue) > 0 && !s.closed
 	var written chan struct{}
 	if more {
 		next, s.queue = s.queue[0], s.queue[1:]

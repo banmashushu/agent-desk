@@ -2,7 +2,6 @@ package view
 
 import (
 	"log/slog"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
@@ -32,7 +31,9 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.04)).
 		Children(func() {
 			placeholder := locales.ComposerPlaceholder()
-			ui.Box(c).Margin(-1, -1, 0, -1).Children(func() {
+			m.attachedChips(c, tk, id)
+			// Keyed, so the text keeps the focus as files come and go.
+			ui.Box(c.Key(composerKey("text"))).Margin(-1, -1, 0, -1).Children(func() {
 				field.TextArea(c, text, field.TextAreaProps{
 					Variant:     field.InputBorderless,
 					Placeholder: placeholder,
@@ -42,9 +43,11 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) })
 			})
 			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				m.attachButton(c, id)
 				m.permissionPicker(c, s)
 				m.modelPickers(c, s)
 				ui.Spacer(c)
+				m.workflowMenu(c, tk, s)
 				m.delegateMenu(c, tk, s)
 				if s.Status.Busy() {
 					m.stopButton(c, tk, id)
@@ -61,19 +64,20 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 		return false
 	}
 	*m.draft(id) = k.Text()
-	if strings.TrimSpace(k.Text()) == "" {
+	if !m.canSend(id) {
 		return true
 	}
 	if err := m.sendFrom(id); err != nil {
 		m.sendFailure = sendFailureMessage(err)
 		return true
 	}
-	k.SetText("")
+	// Empty once sent; a command short of its argument stays.
+	k.SetText(*m.draft(id))
 	return true
 }
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
-	empty := strings.TrimSpace(*m.draft(id)) == ""
+	empty := !m.canSend(id)
 	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(32, 32).Radius(16).Center().
 		Disabled(empty).Cursor(ui.CursorPointer)
 	b.Background(tk.Primary).TextColor(tk.BgLayout)

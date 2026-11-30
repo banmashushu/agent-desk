@@ -70,6 +70,8 @@ type Item struct {
 	// Ref is the session a note is about, as the child whose result it
 	// carries.
 	Ref string
+	// Files are the files the user attached to a message, by path.
+	Files []string
 }
 
 // NoteCode names a note agent-desk adds to a transcript.
@@ -87,6 +89,10 @@ const (
 	NoteNotSent NoteCode = "notSent"
 	// NoteModelFailed means the agent would not switch to the chosen model.
 	NoteModelFailed NoteCode = "modelFailed"
+	// NoteMerged records that the user merged a child's changes into the
+	// session's folder: Title is the child, Text how many files, Ref the
+	// child.
+	NoteMerged NoteCode = "merged"
 	// NoteDelegated records a task the user handed to another agent: Title
 	// is the agent, Text the task, Ref the session doing it.
 	NoteDelegated NoteCode = "delegated"
@@ -143,7 +149,9 @@ type Snapshot struct {
 	// Base is the commit its changes are measured against, "" for HEAD.
 	Worktree, Branch, Base string
 	// Repo is the checkout the worktree was cut from.
-	Repo      string
+	Repo string
+	// Usage is what the session used so far.
+	Usage     Usage
 	UpdatedAt time.Time
 }
 

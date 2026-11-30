@@ -27,6 +27,7 @@ type SessionSource interface {
 	SetModel(sessionID, model, effort string) error
 	Create(spec session.Spec) (string, error)
 	Send(sessionID, text string) error
+	SendFiles(sessionID, text string, files []string) error
 	Interrupt(sessionID string) error
 	Respond(sessionID, approvalID string, d agent.Decision) error
 	Subscribe(fn func()) (cancel func())
@@ -35,6 +36,7 @@ type SessionSource interface {
 	Archived() []agent.Snapshot
 	Rename(sessionID, title string) error
 	SetPermission(sessionID string, p agent.Permission) error
+	Record(sessionID string, notes []agent.Item) error
 }
 
 // QuotaSource tracks quota; see quota.Service.
@@ -53,6 +55,7 @@ type Worktrees interface {
 	List(ctx context.Context) ([]gitx.Entry, error)
 	Discard(ctx context.Context, wt gitx.Worktree, keepBranch bool) (kept bool, err error)
 	Restore(ctx context.Context, wt gitx.Worktree) error
+	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -150,6 +153,11 @@ func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 }
 
 func (d *Desk) Send(sessionID, text string) error { return d.sessions.Send(sessionID, text) }
+
+// SendFiles sends the user's text with the files they attached.
+func (d *Desk) SendFiles(sessionID, text string, files []string) error {
+	return d.sessions.SendFiles(sessionID, text, files)
+}
 
 func (d *Desk) Interrupt(sessionID string) error { return d.sessions.Interrupt(sessionID) }
 

@@ -45,6 +45,12 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionEdit, agent.PermissionEdit},
 		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionAsk, agent.PermissionAsk}, // the user starts Codex asking
 		{agent.Codex, "", agent.Codex, agent.PermissionEdit, agent.PermissionEdit},
+		// Under a session the user lets its reviewer answer for, agents
+		// follow it, whatever their agent's start.
+		{agent.Claude, agent.PermissionAuto, agent.Codex, agent.PermissionAsk, agent.PermissionAuto},
+		{agent.Codex, agent.PermissionAuto, agent.Claude, agent.PermissionPlan, agent.PermissionAuto},
+		// Otherwise no child gets there on its own.
+		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionAuto, agent.PermissionEdit},
 	}
 	for _, c := range cases {
 		got := childPermission(agent.Snapshot{Provider: c.parent, Permission: c.parentPerm}, c.child, c.start)

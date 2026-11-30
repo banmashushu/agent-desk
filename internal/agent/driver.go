@@ -37,6 +37,13 @@ type PermissionChanged struct {
 	Allowed    bool
 }
 
+// UsageReported reports tokens the agent used: a turn's, to add up, or
+// with Total set, the session's whole so far.
+type UsageReported struct {
+	Usage Usage
+	Total bool
+}
+
 // TurnStarted reports that the agent began working on a turn.
 type TurnStarted struct{ TurnID string }
 
@@ -82,6 +89,7 @@ type Dropped struct{ Count int }
 
 func (SessionStarted) isEvent()    {}
 func (PermissionChanged) isEvent() {}
+func (UsageReported) isEvent()     {}
 func (TurnStarted) isEvent()       {}
 func (TurnEnded) isEvent()         {}
 func (ItemStarted) isEvent()       {}
@@ -119,7 +127,15 @@ type Model struct {
 	// Efforts are the reasoning efforts it takes, for agents that have them.
 	Efforts       []string
 	DefaultEffort string
+	// Runs is the full model it stands for, as the agent reports it while
+	// it runs; IsDefault marks the one the agent runs by default.
+	Runs      string
+	IsDefault bool
 }
+
+// ErrNeedsRestart is returned for a change that holds once the agent
+// starts again, as it cannot take it while it runs.
+var ErrNeedsRestart = errors.New("agent: the change holds once the agent starts again")
 
 // ModelLister is a Driver that can list the models it runs.
 type ModelLister interface {

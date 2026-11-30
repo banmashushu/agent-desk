@@ -41,7 +41,7 @@ func TestAChangedPermissionGoesWithTheNextTurns(t *testing.T) {
 }
 
 func TestNoPermissionLiftsTheSandbox(t *testing.T) {
-	for _, p := range []agent.Permission{"", agent.PermissionPlan, agent.PermissionAsk, agent.PermissionEdit, "bypassPermissions"} {
+	for _, p := range []agent.Permission{"", agent.PermissionPlan, agent.PermissionAsk, agent.PermissionEdit, agent.PermissionAuto, "bypassPermissions"} {
 		approval, sandbox := turnPolicy(p)
 		if approval == "never" || sandbox["type"] == "dangerFullAccess" {
 			t.Errorf("%q gives %s / %v", p, approval, sandbox)
@@ -63,5 +63,26 @@ func TestARunningTurnKeepsItsPermission(t *testing.T) {
 	}
 	if err := th.SetPermission(testCtx(t), agent.PermissionAsk); !errors.Is(err, agent.ErrPermissionNextTurn) {
 		t.Fatalf("switching in a turn = %v", err)
+	}
+}
+
+func TestOnlyAutoHasCodexReviewItsQuestions(t *testing.T) {
+	for _, p := range []agent.Permission{"", agent.PermissionAsk, agent.PermissionEdit, "bypassPermissions"} {
+		if got := threadParams(agent.StartOptions{Permission: p})["approvalsReviewer"]; got != "user" {
+			t.Errorf("%q: questions go to %v", p, got)
+		}
+	}
+	params := threadParams(agent.StartOptions{Permission: agent.PermissionAuto})
+	if params["approvalsReviewer"] != "auto_review" || params["approvalPolicy"] != "on-request" || params["sandbox"] != "workspace-write" {
+		t.Fatalf("auto = %v", params)
+	}
+	th, _, _ := openThread(t)
+	th.SetPermission(testCtx(t), agent.PermissionAuto)
+	if got := th.turnParams(nil)["approvalsReviewer"]; got != "auto_review" {
+		t.Fatalf("a switch to auto: %v", got)
+	}
+	th.SetPermission(testCtx(t), agent.PermissionAsk)
+	if got := th.turnParams(nil)["approvalsReviewer"]; got != "user" {
+		t.Fatalf("a switch back: %v", got)
 	}
 }

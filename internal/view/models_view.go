@@ -96,15 +96,23 @@ func effortOptions(efforts []string) []field.SelectOption {
 }
 
 // effortsFor are the efforts of the session's model: the chosen one, or,
-// with the default chosen, the one the agent says it runs.
+// with the default chosen, the one the agent says it runs, or else the one
+// it runs by default.
 func effortsFor(models []agent.Model, s agent.Snapshot) []string {
 	name := s.ModelChoice
 	if name == "" {
 		name = s.Model
 	}
 	for _, md := range models {
-		if md.ID == name {
+		if name != "" && (md.ID == name || md.Runs == name) {
 			return md.Efforts
+		}
+	}
+	if s.ModelChoice == "" {
+		for _, md := range models {
+			if md.IsDefault {
+				return md.Efforts
+			}
 		}
 	}
 	return nil

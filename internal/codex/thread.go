@@ -8,13 +8,12 @@ import (
 	"sync"
 
 	"agent-desk/internal/agent"
-	"agent-desk/internal/jsonrpc"
 )
 
 // Sessions run with Codex's defaults for a supervised agent: it asks before
 // leaving the workspace or the sandbox, and may write inside the workspace.
-// Its questions always come to the user, never to a reviewing subagent,
-// whatever the user's Codex configuration says.
+// Its questions come to the user, whatever the user's Codex configuration
+// says, unless the user chose auto for the session.
 const (
 	approvalPolicy    = "on-request"
 	sandboxMode       = "workspace-write"
@@ -78,6 +77,7 @@ func threadParams(opts agent.StartOptions) map[string]any {
 	if asksForEverything(opts.Permission) {
 		params["approvalPolicy"], params["sandbox"] = restrictedPolicy, restrictedSandbox
 	}
+	params["approvalsReviewer"] = reviewer(opts.Permission)
 	if opts.Cwd != "" {
 		params["cwd"] = opts.Cwd
 	}
@@ -187,42 +187,6 @@ func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
 	}
 }
 
-// Send starts a turn, or steers the running one: Codex adds the text to the
-// turn in progress.
-func (t *thread) Send(ctx context.Context, text string) error {
-	t.mu.Lock()
-	closed, running := t.closed, t.turnID
-	t.mu.Unlock()
-	if closed {
-		return agent.ErrClosed
-	}
-	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
-	if running != "" {
-		err := t.client.call(ctx, "turn/steer", map[string]any{
-			"threadId": t.id, "expectedTurnId": running, "input": input,
-		}, nil)
-		var rpcErr *jsonrpc.Error
-		if err == nil || !errors.As(err, &rpcErr) {
-			return err
-		}
-		// The turn ended before the steer arrived: start a new one.
-	}
-	var res struct {
-		Turn struct {
-			ID string `json:"id"`
-		} `json:"turn"`
-	}
-	if err := t.client.call(ctx, "turn/start", t.turnParams(input), &res); err != nil {
-		return err
-	}
-	t.mu.Lock()
-	if res.Turn.ID != "" && res.Turn.ID != t.endedTurn {
-		t.turnID = res.Turn.ID
-	}
-	t.mu.Unlock()
-	return nil
-}
-
 // turnParams starts a turn with the chosen model and effort, which hold for
 // the turns after it as well.
 func (t *thread) turnParams(input []map[string]any) map[string]any {
@@ -237,6 +201,7 @@ func (t *thread) turnParams(input []map[string]any) map[string]any {
 	}
 	if t.permission != "" {
 		params["approvalPolicy"], params["sandboxPolicy"] = turnPolicy(t.permission)
+		params["approvalsReviewer"] = reviewer(t.permission)
 	}
 	return params
 }

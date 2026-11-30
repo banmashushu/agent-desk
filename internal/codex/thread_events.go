@@ -31,7 +31,30 @@ func (t *thread) notify(method string, params json.RawMessage) {
 		t.errorNotice(params)
 	case "serverRequest/resolved":
 		t.requestResolved(params)
+	case "thread/tokenUsage/updated":
+		t.tokenUsage(params)
 	}
+}
+
+// tokenUsage reports the thread's tokens so far, as Codex counts them.
+func (t *thread) tokenUsage(params json.RawMessage) {
+	var p struct {
+		TokenUsage struct {
+			Total struct {
+				Input  int64 `json:"inputTokens"`
+				Cached int64 `json:"cachedInputTokens"`
+				Output int64 `json:"outputTokens"`
+			} `json:"total"`
+		} `json:"tokenUsage"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		t.client.logger().Debug("codex: bad token usage", "thread", t.id, "error", err)
+		return
+	}
+	total := p.TokenUsage.Total
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.emitLocked(agent.UsageReported{Usage: agent.Usage{Input: total.Input, Cached: total.Cached, Output: total.Output}, Total: true})
 }
 
 type wireTurn struct {

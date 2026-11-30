@@ -87,6 +87,9 @@ type Manager struct {
 	models     map[agent.Provider][]agent.Model
 	fetching   map[agent.Provider]bool
 	modelTried map[agent.Provider]time.Time
+	// permits are the permissions set that snapshots may not show yet.
+	permits   map[string]permit
+	permitSeq uint64
 }
 
 // NewManager loads the stored sessions. Turns that were running when
@@ -100,7 +103,7 @@ func NewManager(opts Options) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}, leaving: map[string]*actor{},
+		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
 	for _, saved := range opts.Store.List() {
@@ -208,11 +211,17 @@ func (m *Manager) Sessions() []agent.Snapshot {
 // Send sends the user's text to a session, starting or resuming its agent
 // when needed. Failures show in the session as notes.
 func (m *Manager) Send(sessionID, text string) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return agent.ErrEmptyMessage
+	return m.SendFiles(sessionID, text, nil)
+}
+
+// SendFiles sends the user's text with the files they attached, by
+// absolute path; files alone make a message too.
+func (m *Manager) SendFiles(sessionID, text string, files []string) error {
+	out, err := newOutgoing(text, files)
+	if err != nil {
+		return err
 	}
-	if err := m.queue(sessionID, cmdSend{text: text}); err != nil {
+	if err := m.queue(sessionID, cmdSend(out)); err != nil {
 		return err
 	}
 	if m.opts.OnSend != nil {

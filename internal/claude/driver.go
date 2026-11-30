@@ -92,6 +92,9 @@ func (d *Driver) Resume(ctx context.Context, id string, opts agent.StartOptions)
 
 func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent.StartOptions) (agent.Session, error) {
 	args := append(append(slices.Clone(baseArgs), modeArgs(opts.Permission)...), extra...)
+	if e := effortOf(opts.Effort); e != "" {
+		args = append(args, "--effort", e)
+	}
 	if opts.Model != "" {
 		if !modelRE.MatchString(opts.Model) {
 			return nil, fmt.Errorf("claude: %q is not a model name", opts.Model)
@@ -124,7 +127,7 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	}
 	s := newSession(p.stdio, sessionOptions{
 		ID: id, Cwd: opts.Cwd, OnEvent: opts.OnEvent, OnRateLimits: d.OnRateLimits,
-		Stop: p.stop, Logger: d.logger(), Starting: true,
+		Stop: p.stop, Logger: d.logger(), Starting: true, Effort: effortOf(opts.Effort),
 	})
 	if err := s.initialize(ctx); err != nil {
 		return nil, startFailed(ctx, s, p, err)

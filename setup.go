@@ -35,6 +35,16 @@ func openSettings(dir string, logger *slog.Logger) *config.Store {
 	return s
 }
 
+// openTemplates opens the user's workflow templates in dir; unreadable
+// ones are logged, and none kept until the user adds one.
+func openTemplates(dir string, logger *slog.Logger) *config.Templates {
+	t, err := config.OpenTemplates(filepath.Join(dir, "templates.json"))
+	if err != nil {
+		logger.Warn("workflow templates unreadable", "error", err)
+	}
+	return t
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

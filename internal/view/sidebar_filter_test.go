@@ -113,3 +113,36 @@ func TestNextSessionStaysInTheList(t *testing.T) {
 		t.Fatalf("next = %q", m.selected)
 	}
 }
+
+func TestSearchFindsSessionsByWhatWasSaid(t *testing.T) {
+	m := NewModel(newFakeCore()) // the Claude session says "Refactored and tested."
+	m.sidebarQuery = "REFACTORED"
+	if got := ids(m.sidebarRows()); len(got) != 1 || got[0] != "s-claude" {
+		t.Fatalf("search by a reply = %v", got)
+	}
+	long := agent.Snapshot{}
+	for i := 0; i < searchedItems+5; i++ {
+		long.Items = append(long.Items, agent.Item{Kind: agent.ItemAgent, Text: "x"})
+	}
+	long.Items[0].Text = "ancient"
+	if transcriptHolds(long, "ancient") {
+		t.Fatal("a search read past its bound")
+	}
+}
+
+func TestASearchIsReadAgainOnlyWhenSomethingChanged(t *testing.T) {
+	m := NewModel(newFakeCore())
+	s := agent.Snapshot{ID: "a", Items: []agent.Item{{Kind: agent.ItemAgent, Text: "alpha"}}}
+	if !m.searchTranscript(s, "alpha") || m.searchTranscript(s, "beta") {
+		t.Fatal("the first searches are wrong")
+	}
+	stale := s
+	stale.Items = []agent.Item{{Kind: agent.ItemAgent, Text: "beta"}} // same count: still the kept result
+	if m.searchTranscript(stale, "beta") {
+		t.Fatal("the kept result was not used")
+	}
+	grown := s.WithItem(agent.Item{Kind: agent.ItemAgent, Text: "beta"})
+	if !m.searchTranscript(grown, "beta") {
+		t.Fatal("a grown transcript was not read again")
+	}
+}

@@ -3,10 +3,10 @@ package agent
 import "testing"
 
 func TestPermissionsFitTheAgent(t *testing.T) {
-	if got := Permissions(Claude); len(got) != 3 || got[0] != PermissionPlan {
+	if got := Permissions(Claude); len(got) != 4 || got[0] != PermissionPlan || got[3] != PermissionAuto {
 		t.Fatalf("claude = %v", got)
 	}
-	if got := Permissions(Codex); len(got) != 2 || got[0] != PermissionAsk {
+	if got := Permissions(Codex); len(got) != 3 || got[0] != PermissionAsk || got[2] != PermissionAuto {
 		t.Fatalf("codex = %v", got)
 	}
 	cases := []struct {
@@ -35,6 +35,9 @@ func TestFreedomComparesAcrossAgents(t *testing.T) {
 	if Freedom(Codex, PermissionAsk) != Freedom(Claude, PermissionAsk) || Freedom(Claude, PermissionPlan) != 0 {
 		t.Fatal("asking is asking")
 	}
+	if Freedom(Claude, PermissionAuto) <= Freedom(Codex, PermissionEdit) || Freedom(Codex, PermissionAuto) != Freedom(Claude, PermissionAuto) {
+		t.Fatal("a reviewer answering for the user is the freest")
+	}
 	cases := []struct {
 		p     Provider
 		limit int
@@ -46,6 +49,7 @@ func TestFreedomComparesAcrossAgents(t *testing.T) {
 		{Claude, 3, PermissionEdit},
 		{Claude, 1, PermissionAsk},
 		{Claude, 0, PermissionPlan},
+		{Codex, 4, PermissionAuto},
 	}
 	for _, c := range cases {
 		if got := Within(c.p, c.limit); got != c.want {
@@ -58,7 +62,7 @@ func TestStricter(t *testing.T) {
 	if PermissionEdit.Stricter(PermissionAsk) != PermissionAsk || PermissionPlan.Stricter(PermissionEdit) != PermissionPlan {
 		t.Fatal("Stricter picked the looser one")
 	}
-	if !PermissionAsk.Valid() || Permission("auto").Valid() || Permission("").Valid() {
+	if !PermissionAsk.Valid() || Permission("bypassPermissions").Valid() || Permission("").Valid() {
 		t.Fatal("Valid misjudges")
 	}
 }

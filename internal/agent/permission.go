@@ -7,8 +7,9 @@ import (
 )
 
 // Permission is how freely an agent works: what it does on its own, and
-// what it asks the user first. No permission lets an agent skip asking
-// for everything: approvals come from the user's click alone.
+// what it asks the user first. No permission skips the questions: under
+// PermissionAuto, which only the user chooses, the agent's own reviewer
+// answers them in the user's place, and tells the agent what it refused.
 type Permission string
 
 const (
@@ -19,17 +20,21 @@ const (
 	// PermissionEdit edits files in the session's folder on its own, and
 	// asks before anything else.
 	PermissionEdit Permission = "edit"
+	// PermissionAuto has the agent's own reviewer answer its questions in
+	// the user's place: Claude's safety classifier, or Codex's reviewing
+	// subagent, which approves or refuses them.
+	PermissionAuto Permission = "auto"
 )
 
 // rank orders permissions from the most careful.
-var rank = map[Permission]int{PermissionPlan: 0, PermissionAsk: 1, PermissionEdit: 2}
+var rank = map[Permission]int{PermissionPlan: 0, PermissionAsk: 1, PermissionEdit: 2, PermissionAuto: 3}
 
 // Permissions are the permissions an agent offers, most careful first.
 func Permissions(p Provider) []Permission {
 	if p == Claude {
-		return []Permission{PermissionPlan, PermissionAsk, PermissionEdit}
+		return []Permission{PermissionPlan, PermissionAsk, PermissionEdit, PermissionAuto}
 	}
-	return []Permission{PermissionAsk, PermissionEdit}
+	return []Permission{PermissionAsk, PermissionEdit, PermissionAuto}
 }
 
 // DefaultPermission is how an agent works unless told otherwise: Claude
@@ -48,13 +53,15 @@ func (p Permission) Valid() bool { _, ok := rank[p]; return ok }
 // comparable across agents: Claude's plan changes nothing (0); asking
 // asks before every change (1); Claude's auto-edit edits files but asks
 // before commands (2); Codex's auto-edit also runs commands in its sandbox
-// unasked (3).
+// unasked (3); and a reviewer answering in the user's place (4).
 func Freedom(p Provider, perm Permission) int {
 	switch FitPermission(p, perm) {
 	case PermissionPlan:
 		return 0
 	case PermissionAsk:
 		return 1
+	case PermissionAuto:
+		return 4
 	}
 	if p == Claude {
 		return 2

@@ -1,0 +1,64 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"agent-desk/internal/agent"
+)
+
+// MaxAttachments caps the files one message carries.
+const MaxAttachments = 20
+
+// ErrBadAttachment is returned for an attached file not named by an
+// absolute path, or for too many of them.
+var ErrBadAttachment = errors.New("session: attached files must be at most 20 absolute paths")
+
+// outgoing is a message for the agent: text, and files the user attached.
+type outgoing struct {
+	text  string
+	files []string
+}
+
+func newOutgoing(text string, files []string) (outgoing, error) {
+	text = strings.TrimSpace(text)
+	if text == "" && len(files) == 0 {
+		return outgoing{}, agent.ErrEmptyMessage
+	}
+	if len(files) > MaxAttachments {
+		return outgoing{}, ErrBadAttachment
+	}
+	for _, f := range files {
+		if !filepath.IsAbs(f) || strings.ContainsAny(f, "\x00\n\r") {
+			return outgoing{}, fmt.Errorf("%w: %q", ErrBadAttachment, filepath.Base(f))
+		}
+	}
+	return outgoing{text: text, files: slices.Clone(files)}, nil
+}
+
+func (o outgoing) empty() bool { return o.text == "" && len(o.files) == 0 }
+
+// title is what names a session first sent this: its text, or else the
+// first file's name.
+func (o outgoing) title() string {
+	if o.text == "" && len(o.files) > 0 {
+		return filepath.Base(o.files[0])
+	}
+	return o.text
+}
+
+// sendTo hands the message to sess: the files as files to an agent that
+// takes them, or else listed in the text.
+func (o outgoing) sendTo(ctx context.Context, sess agent.Session) error {
+	if len(o.files) == 0 {
+		return sess.Send(ctx, o.text)
+	}
+	if fs, ok := sess.(agent.FileSender); ok {
+		return fs.SendFiles(ctx, o.text, o.files)
+	}
+	return sess.Send(ctx, agent.WithFiles(o.text, o.files))
+}

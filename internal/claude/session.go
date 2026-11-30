@@ -30,6 +30,8 @@ type sessionOptions struct {
 	// Starting holds back the report of Claude Code going away until the
 	// driver hands the session out: a failed start is an error, not an event.
 	Starting bool
+	// Effort is the effort Claude Code was started with, "" for its own.
+	Effort string
 }
 
 // session is one Claude Code process in stream-json mode. Claude Code works
@@ -51,8 +53,9 @@ type session struct {
 	busy         bool
 	turn         int
 	interrupting bool
-	queue        []string
+	queue        []any // the content of messages waiting for the turn to end
 	model        string
+	effort       string            // the effort in force, "" for the default
 	models       []agent.Model     // offered at start
 	streamMsg    string            // the message stream events belong to
 	blocks       map[string]int    // content blocks seen, by message
@@ -78,7 +81,8 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, blocks: map[string]int{}, tools: map[string]string{}, pending: map[string]waiting{}}
+	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, effort: o.Effort,
+		blocks: map[string]int{}, tools: map[string]string{}, pending: map[string]waiting{}}
 	ready := make(chan struct{})
 	s.conn = NewConn(rwc, ConnOptions{Logger: o.Logger, OnMessage: func(m Message) { <-ready; s.onMessage(m) }})
 	close(ready)
@@ -89,21 +93,12 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 // initialize opens the control protocol, as Claude Code expects first.
 func (s *session) initialize(ctx context.Context) error {
 	var res struct {
-		Models []struct {
-			Value       string `json:"value"`
-			DisplayName string `json:"displayName"`
-		} `json:"models"`
+		Models []wireModel `json:"models"`
 	}
 	if err := s.conn.Control(ctx, map[string]any{"subtype": "initialize", "hooks": nil}, &res); err != nil {
 		return fmt.Errorf("claude: initialize: %w", err)
 	}
-	var models []agent.Model
-	for _, m := range res.Models {
-		// The default has its own place in agent-desk's pickers.
-		if m.Value != "" && m.Value != "default" {
-			models = append(models, agent.Model{ID: m.Value, Name: firstNonEmpty(m.DisplayName, m.Value)})
-		}
-	}
+	models := listModels(res.Models)
 	s.mu.Lock()
 	s.models = models
 	s.mu.Unlock()
@@ -118,8 +113,16 @@ func (s *session) listedModels() []agent.Model {
 }
 
 // SetModel switches the model from the next turn on; an empty model is
-// Claude Code's default. Claude Code has no reasoning effort to set here.
-func (s *session) SetModel(ctx context.Context, model, _ string) error {
+// Claude Code's default. A new effort follows; one Claude Code takes only
+// at its start returns agent.ErrNeedsRestart.
+func (s *session) SetModel(ctx context.Context, model, effort string) error {
+	if err := s.setModel(ctx, model); err != nil {
+		return err
+	}
+	return s.setEffort(ctx, effortOf(effort))
+}
+
+func (s *session) setModel(ctx context.Context, model string) error {
 	if model != "" && !modelRE.MatchString(model) {
 		return fmt.Errorf("claude: %q is not a model name", model)
 	}
@@ -158,20 +161,30 @@ func (s *session) markReady() error {
 }
 
 // Send starts a turn with text, or queues it behind the running turn.
-func (s *session) Send(_ context.Context, text string) error {
+func (s *session) Send(ctx context.Context, text string) error {
+	return s.SendFiles(ctx, text, nil)
+}
+
+// SendFiles sends text with attached files: Claude sees the images and
+// reads the other files itself.
+func (s *session) SendFiles(_ context.Context, text string, files []string) error {
+	content, err := userContent(text, files)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return agent.ErrClosed
 	}
 	if s.busy {
-		s.queue = append(s.queue, text)
+		s.queue = append(s.queue, content)
 		s.mu.Unlock()
 		return nil
 	}
 	s.startTurnLocked()
 	s.mu.Unlock()
-	return s.writeUser(text)
+	return s.writeUser(content)
 }
 
 func (s *session) startTurnLocked() {
@@ -180,10 +193,11 @@ func (s *session) startTurnLocked() {
 	s.emitLocked(agent.TurnStarted{TurnID: fmt.Sprintf("turn-%d", s.turn)})
 }
 
-// writeUser sends a user message; a failure ends the turn it started.
-func (s *session) writeUser(text string) error {
+// writeUser sends a user message, text or content blocks; a failure ends
+// the turn it started.
+func (s *session) writeUser(content any) error {
 	err := s.conn.Send(map[string]any{
-		"type": "user", "message": map[string]any{"role": "user", "content": text},
+		"type": "user", "message": map[string]any{"role": "user", "content": content},
 		"parent_tool_use_id": nil, "session_id": "",
 	})
 	if err == nil {

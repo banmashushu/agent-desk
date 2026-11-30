@@ -20,14 +20,17 @@ const (
 )
 
 type (
-	cmdSend     struct{ text string }
+	cmdSend     outgoing
 	cmdSetModel struct{ model, effort string }
 	cmdReported struct{}
 	cmdRename   struct{ title string }
 	// cmdSetPermission changes how freely the session's agent works.
-	cmdSetPermission struct{ permission agent.Permission }
-	cmdAssigned      struct{}
-	cmdDeliver       struct {
+	cmdSetPermission struct {
+		permission agent.Permission
+		seq        uint64
+	}
+	cmdAssigned struct{}
+	cmdDeliver  struct {
 		notes []agent.Item
 		text  string
 	}
@@ -78,7 +81,7 @@ type actor struct {
 	// cancelStart stops the agent's session from starting; nil unless one
 	// is starting. queued holds the messages that wait for it.
 	cancelStart context.CancelFunc
-	queued      []string
+	queued      []outgoing
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -92,11 +95,17 @@ type actor struct {
 	// archiving is set once the session is being archived: however the
 	// actor stops, it writes the session down as archived.
 	archiving atomic.Bool
-	// stalePermission is set when the running agent kept its old
-	// permission: it starts again, with the new one, before its next turn.
+	// staleStart is set when the running agent kept old settings, as a
+	// permission or effort it cannot take while it runs: it starts again,
+	// with the new ones, before its next turn.
 	// startedPermission is what the agent was started with.
-	stalePermission   bool
+	staleStart        bool
 	startedPermission agent.Permission
+	// permitSeq is the last permission change taken up since the last
+	// publish, which the manager may forget once it shows.
+	permitSeq uint64
+	// workingSince is when the agent began the turn it is on.
+	workingSince time.Time
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -142,9 +151,9 @@ func (a *actor) run(ctx context.Context) {
 func (a *actor) handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case cmdSend:
-		a.send(ctx, m.text)
+		a.send(ctx, outgoing(m))
 	case cmdDeliver:
-		a.post(ctx, m.notes, m.text)
+		a.post(ctx, m.notes, outgoing{text: m.text})
 	case cmdSetModel:
 		a.setModel(ctx, m.model, m.effort)
 	case cmdReported:
@@ -153,6 +162,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Title = m.title
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
+		a.permitSeq = m.seq
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
@@ -174,26 +184,26 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	return false
 }
 
-func (a *actor) send(ctx context.Context, text string) {
-	a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: text}}, text)
+func (a *actor) send(ctx context.Context, out outgoing) {
+	a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
 }
 
-// post records items in the transcript, then hands text to the agent, if
-// there is any text.
-func (a *actor) post(ctx context.Context, items []agent.Item, text string) {
-	if a.stalePermission && a.sess != nil && !a.meta.Status.Busy() && text != "" {
+// post records items in the transcript, then hands the message to the
+// agent, unless it is empty.
+func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
+	if a.staleStart && a.sess != nil && !a.meta.Status.Busy() && !out.empty() {
 		a.dropSession() // resumed with the permission the user chose
-		a.stalePermission = false
+		a.staleStart = false
 	}
 	running := a.sess != nil && a.meta.Status.Busy()
 	if a.meta.Title == "" {
-		a.meta.Title = titleFrom(firstText(items, text))
+		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
 	for _, it := range items {
 		it.ID = itemPrefix(it.Kind) + newID()
 		a.appendItem(it)
 	}
-	if text == "" {
+	if out.empty() {
 		a.syncLog()
 		return
 	}
@@ -204,21 +214,21 @@ func (a *actor) post(ctx context.Context, items []agent.Item, text string) {
 		a.setStatus(agent.StatusWorking)
 	}
 	if a.sess == nil {
-		a.queued = append(a.queued, text)
+		a.queued = append(a.queued, out)
 		if a.cancelStart == nil {
 			a.beginStart(ctx)
 		}
 		return
 	}
-	a.deliver(ctx, text, running)
+	a.deliver(ctx, out, running)
 }
 
-// deliver hands text to the agent. When that fails while a turn runs, the
-// turn goes on and only the message is noted as lost.
-func (a *actor) deliver(ctx context.Context, text string, running bool) bool {
+// deliver hands a message to the agent. When that fails while a turn runs,
+// the turn goes on and only the message is noted as lost.
+func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	err := a.sess.Send(sctx, text)
+	err := out.sendTo(sctx, a.sess)
 	switch {
 	case err == nil:
 		return true
@@ -358,6 +368,10 @@ func (a *actor) publish() {
 	}
 	snap := a.snapshot()
 	a.published.Store(&snap)
+	if a.permitSeq != 0 {
+		a.m.donePermit(a.id, a.permitSeq)
+		a.permitSeq = 0
+	}
 	a.m.changes.Notify()
 }
 
@@ -370,6 +384,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
+		Usage: a.meta.Usage,
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

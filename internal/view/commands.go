@@ -26,7 +26,7 @@ func (m *Model) StopSelected() {
 // SelectAdjacent selects the session delta rows away in the sidebar, the
 // first or last one when none is selected.
 func (m *Model) SelectAdjacent(delta int) {
-	rows := m.sidebarRows()
+	rows := m.shownRows()
 	if len(rows) == 0 {
 		return
 	}
@@ -87,6 +87,8 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		{Label: locales.MenuTogglePanel(), Accelerator: "Alt+CmdOrCtrl+B", Click: run(m.TogglePanel)},
 		mygo.Separator(),
 		{Role: mygo.RoleToggleFullScreen},
+		mygo.Separator(),
+		{Label: locales.MenuFind(), Accelerator: "CmdOrCtrl+F", Click: run(m.OpenFind)},
 	}
 	if h.Dev {
 		view = append(view, &mygo.MenuItem{Role: mygo.RoleToggleDevTools})

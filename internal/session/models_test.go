@@ -153,3 +153,49 @@ func TestModelSwitchesGoOneAtATime(t *testing.T) {
 	}
 	waitFor(t, func() bool { got := switches(); return len(got) == 3 && got[2] == "d:" })
 }
+
+func TestAnEffortTakenOnlyAtAStartStartsTheAgentAgain(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "hello")
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	agentSide.mu.Lock()
+	agentSide.rejected = "" // the fake takes models; effort below needs a restart
+	agentSide.modelErr = agent.ErrNeedsRestart
+	agentSide.mu.Unlock()
+	if err := h.m.SetModel(id, "", "max"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { _, _, closed := agentSide.state(); return closed })
+	s := h.session(id, status(agent.StatusDone))
+	if s.Effort != "max" || len(s.Items) == 0 || s.Items[len(s.Items)-1].Code == agent.NoteModelFailed {
+		t.Fatalf("effort %q, last note %+v", s.Effort, s.Items[len(s.Items)-1])
+	}
+}
+
+func TestALaterChoiceSparesARestartTheEarlierNeeded(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "hello")
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	gate := make(chan struct{})
+	agentSide.mu.Lock()
+	agentSide.gate, agentSide.rejected, agentSide.restartFor = gate, "", "max"
+	agentSide.mu.Unlock()
+	if err := h.m.SetModel(id, "", "max"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { agentSide.mu.Lock(); defer agentSide.mu.Unlock(); return len(agentSide.models) == 1 })
+	if err := h.m.SetModel(id, "", "high"); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.Effort == "high" })
+	close(gate)
+	waitUntil(t, func() bool { agentSide.mu.Lock(); defer agentSide.mu.Unlock(); return len(agentSide.models) == 2 })
+	h.session(id, status(agent.StatusDone))
+	if _, _, closed := agentSide.state(); closed {
+		t.Fatal("the agent started again for a choice already replaced")
+	}
+}

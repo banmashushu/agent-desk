@@ -52,7 +52,7 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	}
 	a.cancelStart()
 	a.cancelStart = nil
-	texts := a.queued
+	waiting := a.queued
 	a.queued = nil
 	if r.err != nil {
 		a.releaseMCP()
@@ -60,7 +60,7 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 		return
 	}
 	a.sess = r.sess
-	a.stalePermission = false // started with the permission of its start
+	a.staleStart = false // started with the permission of its start
 	if a.startedModel != a.choice() {
 		a.switchModel(ctx, a.startedModel) // chosen while the agent started
 	}
@@ -68,11 +68,11 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 		a.switchPermission(ctx) // chosen while the agent started
 	}
 	running := false
-	for _, text := range texts {
+	for _, out := range waiting {
 		if a.sess == nil {
 			return
 		}
-		running = a.deliver(ctx, text, running) || running
+		running = a.deliver(ctx, out, running) || running
 	}
 }
 

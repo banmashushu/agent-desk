@@ -21,6 +21,18 @@ func turnPolicy(p agent.Permission) (approval string, sandbox map[string]any) {
 	return approvalPolicy, map[string]any{"type": "workspaceWrite"}
 }
 
+// reviewer is who answers the thread's questions: the user, unless the
+// user chose auto, where Codex's reviewing subagent answers in their place.
+func reviewer(p agent.Permission) string {
+	if p == agent.PermissionAuto {
+		return autoReviewer
+	}
+	return approvalsReviewer
+}
+
+// autoReviewer is Codex's reviewing subagent.
+const autoReviewer = "auto_review"
+
 // SetPermission changes how freely the thread works, from its next turn:
 // a running turn, and what the user adds to it, keep the old permission,
 // which ErrPermissionNextTurn says.

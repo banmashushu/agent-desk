@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/alerts"
 	"agent-desk/internal/config"
+	"agent-desk/internal/quota"
 	"agent-desk/locales"
 )
 
@@ -21,6 +25,7 @@ type notice struct {
 // own, so the engine, which pokes it, never waits on the system.
 type alerter struct {
 	sessions func() []agent.Snapshot
+	quotas   func() []quota.Snapshot
 	settings func() config.Settings
 	// active reports whether agent-desk is the app in front.
 	active func() bool
@@ -28,9 +33,10 @@ type alerter struct {
 	show  func(notice)
 	badge func(int)
 
-	wake      chan struct{}
-	watcher   alerts.Watcher
-	lastBadge int
+	wake         chan struct{}
+	watcher      alerts.Watcher
+	quotaWatcher alerts.QuotaWatcher
+	lastBadge    int
 }
 
 func newAlerter(sessions func() []agent.Snapshot, settings func() config.Settings) *alerter {
@@ -65,6 +71,7 @@ func (a *alerter) look() {
 		a.lastBadge = n
 		a.badge(n)
 	}
+	a.lookAtQuota()
 	if len(found) == 0 || a.active() {
 		return
 	}
@@ -104,4 +111,59 @@ func noticeFor(al alerts.Alert) notice {
 func noticeSession(id string) string {
 	sessionID, _, _ := strings.Cut(id, "/")
 	return sessionID
+}
+
+// lookAtQuota warns of quota windows nearly used up, in front or not: a
+// tree of agents can use one up before anyone looks.
+func (a *alerter) lookAtQuota() {
+	if a.quotas == nil {
+		return
+	}
+	found := a.quotaWatcher.Look(a.quotas())
+	if len(found) == 0 || !a.settings().Notify.Quota {
+		return
+	}
+	for _, q := range found {
+		a.show(quotaNotice(q, time.Now()))
+	}
+}
+
+func quotaNotice(q alerts.QuotaAlert, now time.Time) notice {
+	name := "Codex"
+	if q.Provider == agent.Claude {
+		name = "Claude"
+	}
+	n := notice{ID: q.ID, Title: locales.NotifyQuota(name, quotaWindowName(q.Window), strconv.Itoa(int(q.Window.UsedPercent)))}
+	if !q.Window.ResetsAt.IsZero() && q.Window.ResetsAt.After(now) {
+		n.Body = locales.NotifyQuotaResets(friendlyDuration(q.Window.ResetsAt.Sub(now)))
+	}
+	return n
+}
+
+// friendlyDuration says how long, as the quota panel does.
+func friendlyDuration(d time.Duration) string {
+	mins := int(math.Ceil(d.Minutes()))
+	switch {
+	case mins >= 24*60:
+		return locales.DurationDaysHours(mins/(24*60), mins%(24*60)/60)
+	case mins >= 60:
+		return locales.DurationHoursMinutes(mins/60, mins%60)
+	default:
+		return locales.DurationMinutes(mins)
+	}
+}
+
+// quotaWindowName names a window, as the quota panel does.
+func quotaWindowName(w quota.Window) string {
+	name := locales.QuotaOther()
+	switch w.Kind {
+	case quota.FiveHour:
+		name = locales.QuotaFiveHour()
+	case quota.Weekly:
+		name = locales.QuotaWeekly()
+	}
+	if w.Label != "" {
+		name += " · " + w.Label
+	}
+	return name
 }

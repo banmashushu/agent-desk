@@ -67,6 +67,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.confirmDialog(c, tk)
 		m.newSessionDialog(c, tk)
 		m.inboxDrawer(c, tk)
+		m.mergeDialog(c, tk)
 	})
 }
 

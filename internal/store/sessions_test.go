@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func TestLogKeepsFinishedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := []agent.Item{
-		{ID: "u1", Kind: agent.ItemUser, Text: "hello\nworld"},
+		{ID: "u1", Kind: agent.ItemUser, Text: "hello\nworld", Files: []string{"/tmp/a.png", "/tmp/b.go"}},
 		{ID: "c1", Kind: agent.ItemTool, Title: "go test", Text: "FAIL", Failed: true},
 		{ID: "n1", Kind: agent.ItemNote, Text: "child done"},
 		{ID: "n2", Kind: agent.ItemNote, Code: agent.NoteDisconnected},
@@ -145,7 +146,7 @@ func TestLogKeepsFinishedItems(t *testing.T) {
 		t.Fatalf("got %d items, want %d", len(got), len(want))
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("item %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}

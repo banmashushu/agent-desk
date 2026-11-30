@@ -28,6 +28,8 @@ func permissionName(perm agent.Permission) string {
 		return locales.PermissionPlan()
 	case agent.PermissionEdit:
 		return locales.PermissionEdit()
+	case agent.PermissionAuto:
+		return locales.PermissionAuto()
 	default:
 		return locales.PermissionAsk()
 	}
@@ -41,6 +43,10 @@ func permissionDetail(p agent.Provider, perm agent.Permission) string {
 		return locales.PermissionEditClaude()
 	case perm == agent.PermissionEdit:
 		return locales.PermissionEditCodex()
+	case perm == agent.PermissionAuto && p == agent.Claude:
+		return locales.PermissionAutoClaude()
+	case perm == agent.PermissionAuto:
+		return locales.PermissionAutoCodex()
 	default:
 		return locales.PermissionAskDetail()
 	}

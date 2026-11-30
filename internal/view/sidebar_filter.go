@@ -89,5 +89,45 @@ func (m *Model) matches(s agent.Snapshot, query string) bool {
 	if query == "" {
 		return true
 	}
-	return strings.Contains(strings.ToLower(sessionTitle(s)), query) || strings.Contains(strings.ToLower(s.Cwd), query)
+	return strings.Contains(strings.ToLower(sessionTitle(s)), query) || strings.Contains(strings.ToLower(s.Cwd), query) ||
+		m.searchTranscript(s, query)
+}
+
+// searchHit is what a search of a transcript found, for the query and the
+// count of items it read: items only grow, so it holds until either moves.
+type searchHit struct {
+	query string
+	items int
+	hit   bool
+}
+
+// searchTranscript is transcriptHolds, read again only when the query or
+// the transcript changed, not on every frame.
+func (m *Model) searchTranscript(s agent.Snapshot, query string) bool {
+	if h, ok := m.searched[s.ID]; ok && h.query == query && h.items == len(s.Items) {
+		return h.hit
+	}
+	if m.searched == nil {
+		m.searched = map[string]searchHit{}
+	}
+	hit := transcriptHolds(s, query)
+	m.searched[s.ID] = searchHit{query, len(s.Items), hit}
+	return hit
+}
+
+// searchedItems bounds how far back a search reads a transcript.
+const searchedItems = 400
+
+// transcriptHolds reports whether a session's latest messages hold query.
+func transcriptHolds(s agent.Snapshot, query string) bool {
+	items := s.Items
+	if len(items) > searchedItems {
+		items = items[len(items)-searchedItems:]
+	}
+	for _, it := range items {
+		if it.Kind != agent.ItemNote && strings.Contains(strings.ToLower(it.Text), query) {
+			return true
+		}
+	}
+	return false
 }

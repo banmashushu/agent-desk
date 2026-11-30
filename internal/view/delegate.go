@@ -37,19 +37,8 @@ func (m *Model) delegateMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 	}
 	busy := m.delegating[s.ID]
 	open := m.delegateOpen[s.ID]
-	chosen := overlay.DropdownMenu(c.Key(sessionKey(s.ID)), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
-		t.Label(locales.Delegate()).Row().Gap(4).Padding(0, 8).Height(24).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).
-			FontSize(12).TextColor(tk.TextSecondary).Disabled(empty || busy).Cursor(ui.CursorPointer)
-		if t.Hovered() && !empty {
-			t.Background(tk.FillQuaternary)
-		}
-		if empty || busy {
-			t.Opacity(0.5).Cursor(ui.CursorNotAllowed)
-		}
-		t.Children(func() {
-			ui.Icon(c, lucide.GitFork()).FontSize(13)
-			ui.Text(c, locales.Delegate())
-		})
+	chosen := overlay.DropdownMenu(c.Key(menuKey{"delegate", s.ID}), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+		menuTrigger(c, tk, t, lucide.GitFork(), locales.Delegate(), empty || busy)
 	})
 	m.delegateOpen[s.ID] = open
 	switch {
@@ -62,13 +51,15 @@ func (m *Model) delegateMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 }
 
 // delegate hands the session's draft on off the main thread, as cutting
-// the children's worktrees takes a while. The draft clears at once, so
+// the children's worktrees takes a while; files attached to it go along,
+// listed in the task, for the agents to read. The draft clears at once, so
 // nothing sends it again meanwhile, and comes back if the task went
 // nowhere and nothing new was typed.
 func (m *Model) delegate(s agent.Snapshot, providers []agent.Provider) {
 	draft := m.draft(s.ID)
-	task := strings.TrimSpace(*draft)
+	task := agent.WithFiles(strings.TrimSpace(*draft), m.attached[s.ID])
 	*draft = ""
+	delete(m.attached, s.ID)
 	if m.post == nil {
 		went, err := m.core.Delegate(s.ID, providers, task)
 		m.delegated(s.ID, task, went, err)

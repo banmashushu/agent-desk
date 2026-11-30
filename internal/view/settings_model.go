@@ -32,6 +32,8 @@ type Settings struct {
 	// system's; SetLocale chooses one.
 	Locale    func() string
 	SetLocale func(string)
+	// Templates are the user's workflow templates, if they can be kept.
+	Templates *config.Templates
 }
 
 // settingsState is the settings page's own state.
@@ -53,6 +55,8 @@ type settingsState struct {
 	cleaned, cleanFailure string
 	// restoring is the archived session being brought back.
 	restoring string
+	// newTemplate is the workflow template being written.
+	newTemplate config.Template
 }
 
 // UseSettings gives the window a settings page.

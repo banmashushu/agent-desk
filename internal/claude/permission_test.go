@@ -29,11 +29,14 @@ func TestSetPermissionSwitchesTheRunningSession(t *testing.T) {
 }
 
 func TestOnlyCarefulModesAreEverAskedFor(t *testing.T) {
-	for _, p := range []agent.Permission{"", agent.PermissionPlan, agent.PermissionAsk, agent.PermissionEdit, "bypassPermissions", "auto", "dontAsk"} {
+	for _, p := range []agent.Permission{"", agent.PermissionPlan, agent.PermissionAsk, agent.PermissionEdit, agent.PermissionAuto, "bypassPermissions", "dontAsk"} {
 		mode := permissionMode(p)
-		if !slices.Contains([]string{"manual", "acceptEdits", "plan"}, mode) {
+		if !slices.Contains([]string{"manual", "acceptEdits", "plan", "auto"}, mode) {
 			t.Errorf("%q asks for %q", p, mode)
 		}
+	}
+	if permissionMode("bypassPermissions") != "manual" || permissionMode(agent.PermissionAuto) != "auto" {
+		t.Fatal("a mode was mapped wrongly")
 	}
 	if got := modeArgs(agent.PermissionPlan); !slices.Equal(got, []string{"--permission-mode", "plan"}) {
 		t.Fatalf("args = %v", got)
@@ -61,7 +64,7 @@ func TestTheModeClaudeReportsIsFollowed(t *testing.T) {
 	}{
 		"plan": {agent.PermissionPlan, true}, "acceptEdits": {agent.PermissionEdit, true},
 		"default": {agent.PermissionAsk, true}, "manual": {agent.PermissionAsk, true},
-		"bypassPermissions": {"", false}, "auto": {"", false}, "dontAsk": {"", false},
+		"auto": {agent.PermissionAuto, true}, "bypassPermissions": {"", false}, "dontAsk": {"", false},
 	}
 	for mode, want := range cases {
 		if p, ok := permissionOf(mode); p != want.p || ok != want.allowed {

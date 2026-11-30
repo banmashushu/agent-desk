@@ -173,6 +173,11 @@ func (o *Orchestrator) worktree(dir, title string) (gitx.Worktree, error) {
 // it, as freedom compares across agents, so handing work on never buys
 // more freedom than the session had.
 func childPermission(caller agent.Snapshot, child agent.Provider, start agent.Permission) agent.Permission {
+	if agent.FitPermission(caller.Provider, caller.Permission) == agent.PermissionAuto {
+		// The user lets this tree's reviewers answer for them: its agents
+		// work as it does.
+		return agent.PermissionAuto
+	}
 	limit := min(agent.Freedom(caller.Provider, caller.Permission), agent.Freedom(child, start))
 	return agent.Within(child, limit)
 }

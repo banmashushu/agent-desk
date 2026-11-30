@@ -47,6 +47,8 @@ func (a *actor) apply(e agent.Event) {
 		}
 	case agent.PermissionChanged:
 		a.onPermissionChanged(e)
+	case agent.UsageReported:
+		a.addUsage(e)
 	case agent.TurnStarted:
 		a.turnError = ""
 		if a.meta.Status == agent.StatusWaiting {
@@ -220,6 +222,8 @@ func (a *actor) syncLog() {
 }
 
 func (a *actor) setStatus(st agent.Status) {
+	now := a.m.opts.Now()
+	a.timeWork(st, now)
 	a.meta.Status = st
-	a.meta.UpdatedAt = a.m.opts.Now()
+	a.meta.UpdatedAt = now
 }

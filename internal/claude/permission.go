@@ -9,15 +9,19 @@ import (
 	"agent-desk/internal/agent"
 )
 
-// permissionMode is Claude Code's permission mode for p. Only these three
-// are ever asked for: never bypassPermissions, which skips asking, nor
-// auto or dontAsk, which decide in the user's place.
+// permissionMode is Claude Code's permission mode for p. Only these are
+// ever asked for: never bypassPermissions, which skips the questions, nor
+// dontAsk, which denies them unasked. auto, which only the user chooses,
+// has Claude's safety classifier answer them, and the user what it is
+// unsure of.
 func permissionMode(p agent.Permission) string {
 	switch p {
 	case agent.PermissionPlan:
 		return "plan"
 	case agent.PermissionEdit:
 		return "acceptEdits"
+	case agent.PermissionAuto:
+		return "auto"
 	default:
 		return "manual"
 	}
@@ -51,6 +55,8 @@ func permissionOf(mode string) (p agent.Permission, allowed bool) {
 		return agent.PermissionEdit, true
 	case "manual", "default":
 		return agent.PermissionAsk, true
+	case "auto":
+		return agent.PermissionAuto, true
 	}
 	return "", false
 }

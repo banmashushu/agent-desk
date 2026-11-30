@@ -121,3 +121,10 @@ func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
 	defer f.mu.Unlock()
 	return append([]agent.Snapshot(nil), f.archived...)
 }
+
+func (f *fakeCore) MergeChild(id string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mergedIDs = append(f.mergedIDs, id)
+	return 2, f.mergeErr
+}

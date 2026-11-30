@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -119,8 +120,10 @@ type fakeSession struct {
 	sendErr    error
 	respondErr error
 	models     []string // model:effort, as set
-	// rejected is a model the fake agent refuses.
+	// rejected is a model the fake agent refuses; modelErr what every
+	// switch answers.
 	rejected string
+	modelErr error
 	// gate, when set, holds each model switch until it can receive;
 	// closeGate holds Close the same way.
 	gate, closeGate chan struct{}
@@ -128,6 +131,8 @@ type fakeSession struct {
 	// what they answer.
 	permissions []agent.Permission
 	permErr     error
+	// restartFor is an effort it takes only at a start.
+	restartFor string
 }
 
 func (s *fakeSession) SetPermission(_ context.Context, p agent.Permission) error {
@@ -150,7 +155,10 @@ func (s *fakeSession) SetModel(_ context.Context, model, effort string) error {
 	if model != "" && model == s.rejected {
 		return errBoom
 	}
-	return nil
+	if effort != "" && effort == s.restartFor {
+		return agent.ErrNeedsRestart
+	}
+	return s.modelErr
 }
 
 func (s *fakeSession) Send(_ context.Context, text string) error {
@@ -162,6 +170,11 @@ func (s *fakeSession) Send(_ context.Context, text string) error {
 	}
 	s.sent <- text
 	return nil
+}
+
+// SendFiles hands on the text with the files, as "text [file,file]".
+func (s *fakeSession) SendFiles(ctx context.Context, text string, files []string) error {
+	return s.Send(ctx, text+" ["+strings.Join(files, ",")+"]")
 }
 
 func (s *fakeSession) Interrupt(context.Context) error {

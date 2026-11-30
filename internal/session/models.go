@@ -124,6 +124,12 @@ func (a *actor) switchModel(ctx context.Context, prev modelChoice) {
 // that waited for it.
 func (a *actor) onModelResult(ctx context.Context, r modelResult) {
 	a.switching = false
+	if r.gen == a.gen && errors.Is(r.err, agent.ErrNeedsRestart) {
+		if !a.switchQueued {
+			a.restartForSettings() // a later choice, waiting, decides instead
+		}
+		r.err = nil
+	}
 	refused := r.gen == a.gen && r.err != nil && !undecided(r.err)
 	if r.gen == a.gen && r.err != nil {
 		a.noteFailedSwitch(r, refused)
@@ -151,6 +157,16 @@ func (a *actor) noteFailedSwitch(r modelResult, refused bool) {
 		a.meta.ModelChoice, a.meta.Effort = r.prev.model, r.prev.effort
 		a.startedModel = r.prev
 	}
+}
+
+// restartForSettings has the agent start again with the session's
+// settings: now when it is idle, otherwise before its next turn.
+func (a *actor) restartForSettings() {
+	if a.sess != nil && !a.meta.Status.Busy() {
+		a.dropSession()
+		return
+	}
+	a.staleStart = true
 }
 
 func undecided(err error) bool {

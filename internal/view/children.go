@@ -90,6 +90,7 @@ func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 		if open.Clicked() {
 			m.OpenSession(k.ID)
 		}
+		m.mergeButton(c, k)
 		if k.Status.Busy() {
 			stop := action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + sessionTitle(k))
 			if stop.Clicked() {

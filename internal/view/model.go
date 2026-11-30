@@ -33,8 +33,12 @@ type Model struct {
 	sessions []agent.Snapshot
 	selected string
 
-	// drafts are the composers' texts, one per session.
-	drafts map[string]*string
+	// drafts are the composers' texts, one per session, and attached the
+	// files to send with them.
+	drafts   map[string]*string
+	attached map[string][]string
+	// fileOver is set while files are dragged over the session.
+	fileOver bool
 	// sendFailure is shown as a toast on the next frame, then cleared.
 	sendFailure string
 	// toasts are shown on the next frame, then cleared.
@@ -81,7 +85,19 @@ type Model struct {
 	// background runs slow work, such as a system dialog, off the main thread.
 	background func(func())
 	// pickFolder shows the system's folder picker; "" when canceled.
+	// pickFiles shows its picker for files to attach.
 	pickFolder func() (string, error)
+	pickFiles  func() ([]string, error)
+	// reveal shows a folder in the Finder; openTerminal opens a terminal
+	// in one, and waits for that to start.
+	reveal       func(string)
+	openTerminal func(string) error
+
+	// findOpen shows the find bar; findQuery is what it finds, findMatch
+	// the match shown, and foundQuery the query last scrolled to.
+	findOpen              bool
+	findQuery, foundQuery string
+	findMatch             int
 
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches.
@@ -98,14 +114,20 @@ type Model struct {
 	// whose task is being handed on.
 	delegateOpen map[string]bool
 	delegating   map[string]bool
+	workflowOpen map[string]bool
+	// confirmMerge is the agent whose changes wait for the user's yes to
+	// merge; merging the one being merged.
+	confirmMerge, merging string
 
 	// seen is when the user last looked at each session; seeded is set once
 	// the sessions there at start counted as seen.
 	seen   map[string]time.Time
 	seeded bool
-	// sidebarFilter and sidebarQuery narrow the sidebar's sessions.
+	// sidebarFilter and sidebarQuery narrow the sidebar's sessions;
+	// searched keeps what searching each transcript found.
 	sidebarFilter int
 	sidebarQuery  string
+	searched      map[string]searchHit
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
@@ -114,6 +136,7 @@ func NewModel(core app.Core) *Model {
 	m := &Model{
 		core:           core,
 		drafts:         map[string]*string{},
+		attached:       map[string][]string{},
 		sidebarWidth:   defaultSidebarWidth,
 		sidebarOpen:    true,
 		panelWidth:     defaultPanelWidth,
@@ -124,11 +147,15 @@ func NewModel(core app.Core) *Model {
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
 		delegateOpen:   map[string]bool{},
+		workflowOpen:   map[string]bool{},
 		seen:           map[string]time.Time{},
 		now:            time.Now,
 		after:          func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 		background:     func(f func()) { go f() },
 		pickFolder:     pickFolderDialog,
+		pickFiles:      pickFilesDialog,
+		reveal:         revealInFinder,
+		openTerminal:   terminalAt,
 	}
 	m.home, _ = os.UserHomeDir()
 	m.Refresh()
@@ -192,6 +219,11 @@ func (m *Model) Refresh() {
 			delete(m.drafts, id)
 		}
 	}
+	for id := range m.attached {
+		if _, kept := m.drafts[id]; !live[id] && !kept {
+			delete(m.attached, id)
+		}
+	}
 	if !live[m.selected] {
 		m.selected = ""
 		if len(m.sessions) > 0 {
@@ -212,11 +244,21 @@ func (m *Model) SendDraft() error {
 }
 
 func (m *Model) sendFrom(id string) error {
-	text := m.draft(id)
-	if err := m.core.Send(id, *text); err != nil {
+	if m.runSlash(id) {
+		return nil
+	}
+	text, files := m.draft(id), m.attached[id]
+	var err error
+	if len(files) > 0 {
+		err = m.core.SendFiles(id, *text, files)
+	} else {
+		err = m.core.Send(id, *text)
+	}
+	if err != nil {
 		return err
 	}
 	*text = ""
+	delete(m.attached, id)
 	m.Refresh()
 	return nil
 }

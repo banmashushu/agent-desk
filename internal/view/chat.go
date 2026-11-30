@@ -22,20 +22,25 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 	if tk.Dark {
 		edge = tk.BorderSecondary
 	}
-	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, inset).
-		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip().
-		Children(func() {
-			s, ok := m.Selected()
-			if !ok {
-				m.emptyContent(c, tk)
-				return
-			}
-			m.sessionHeader(c, tk, s)
-			m.transcriptView(c, tk, s)
-			m.approvalCards(c, tk, s)
-			m.childTasks(c, tk, s)
-			ui.Box(c).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
-		})
+	card := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, inset).
+		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip()
+	m.takeDroppedFiles(card, tk)
+	card.Children(func() {
+		s, ok := m.Selected()
+		if !ok {
+			m.emptyContent(c, tk)
+			return
+		}
+		m.sessionHeader(c, tk, s)
+		m.findBar(c, tk, s)
+		m.transcriptView(c, tk, s)
+		m.approvalCards(c, tk, s)
+		m.childTasks(c, tk, s)
+		m.slashHints(c, tk, s)
+		// Keyed, so the composer keeps the focus while the cards and
+		// hints above it come and go.
+		ui.Box(c.Key(composerKey(s.ID))).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
+	})
 }
 
 // emptyContent invites the user to start a session.
@@ -59,7 +64,11 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
 		}
 		ui.Spacer(c)
+		if text := usageText(s.Usage); text != "" {
+			ui.Text(c, text).FontSize(12).TextColor(tk.TextDescription).SingleLine().Shrink(1).MinWidth(0)
+		}
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
+		m.folderActions(c, s)
 		if m.standsAlone(s) {
 			archive := action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Disabled(treeBusy(m.sessions, s.ID))
 			if archive.Clicked() {
@@ -97,10 +106,14 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
-		ui.Row(c).Children(func() {
-			ui.Spacer(c)
-			ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).
-				Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
+		ui.Column(c).AlignItems(ui.End).Gap(6).Children(func() {
+			if it.Text != "" {
+				ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).
+					Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
+			}
+			if len(it.Files) > 0 {
+				m.sentFiles(c, tk, it)
+			}
 		})
 	case agent.ItemAgent:
 		m.agentReply(c, it, key, streaming)
@@ -111,7 +124,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, key string,
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			display.Tag(c, label, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				if (it.Code == agent.NoteChildResult && it.Title != "") || it.Code == agent.NoteDelegated {
+				if (it.Code == agent.NoteChildResult && it.Title != "") || it.Code == agent.NoteDelegated || it.Code == agent.NoteMerged {
 					m.childResultTitle(c, tk, it)
 				}
 				ui.Text(c, text).TextColor(tk.TextSecondary).Selectable()
@@ -140,6 +153,8 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteChildResult(), it.Text, display.TagSuccess
 	case agent.NoteCancelled:
 		return locales.NoteLabel(), locales.NoteCancelled(), display.TagWarning
+	case agent.NoteMerged:
+		return locales.NoteMerged(), locales.NoteMergedFiles(it.Text), display.TagSuccess
 	case agent.NoteDelegated:
 		return locales.NoteDelegated(providerName(agent.Provider(it.Title))), it.Text, display.TagProcessing
 	case agent.NoteOutOfTime:

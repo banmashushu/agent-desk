@@ -53,7 +53,7 @@ func TestSendDraftSendsAndClears(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := core.sentMessages(); len(got) != 1 || got[0] != (sentMessage{"s-claude", "add tests"}) {
+	if got := core.sentMessages(); len(got) != 1 || got[0].sessionID != "s-claude" || got[0].text != "add tests" || got[0].files != nil {
 		t.Fatalf("sent = %+v", got)
 	}
 	if *m.draft("s-claude") != "" {

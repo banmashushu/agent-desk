@@ -24,7 +24,7 @@ type shell struct {
 	unfollow func()
 }
 
-func newShell(eng *engine, settings *config.Store) *shell {
+func newShell(eng *engine, settings *config.Store, templates *config.Templates) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -33,16 +33,18 @@ func newShell(eng *engine, settings *config.Store) *shell {
 		relaunch: func() { mygo.App.Relaunch() },
 	}
 	s.model.UseSettings(view.Settings{
-		Store:    settings,
-		InUse:    eng.tools,
-		Relaunch: s.guard.restart,
-		Locale:   mygo.App.ChosenLocale,
+		Store:     settings,
+		Templates: templates,
+		InUse:     eng.tools,
+		Relaunch:  s.guard.restart,
+		Locale:    mygo.App.ChosenLocale,
 		SetLocale: func(tag string) {
 			mygo.App.SetLocale(tag)
 			mygo.App.SetMenu(s.menu())
 		},
 	})
 	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
+	s.alerter.quotas = eng.desk.Quotas
 	s.alerter.active = mygo.App.IsActive
 	s.alerter.badge = mygo.App.SetBadgeCount
 	s.alerter.show = showNotice

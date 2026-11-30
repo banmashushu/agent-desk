@@ -65,6 +65,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	ids := make([]string, 0, len(tree))
 	for _, a := range tree {
 		delete(m.actors, a.id)
+		delete(m.permits, a.id)
 		m.leaving[a.id] = a
 		a.archiving.Store(true)
 		a.inbox.push(cmdArchive{})
@@ -221,6 +222,6 @@ func metaSnapshot(meta store.SessionMeta) agent.Snapshot {
 		ID: meta.ID, Title: meta.Title, Provider: meta.Provider, Model: meta.Model, Status: meta.Status,
 		Cwd: meta.Cwd, ParentID: meta.ParentID, UpdatedAt: meta.UpdatedAt,
 		ModelChoice: meta.ModelChoice, Effort: meta.Effort, Permission: agent.FitPermission(meta.Provider, meta.Permission),
-		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo,
+		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo, Usage: meta.Usage,
 	}
 }

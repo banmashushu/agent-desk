@@ -1,0 +1,104 @@
+package view
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+	"agent-desk/locales"
+)
+
+// workflow is a template the composer can send: built in, or the user's.
+type workflow struct {
+	key, name string
+	// fill puts the task into the template's text.
+	fill func(task string) string
+}
+
+// builtInWorkflows have the session's agent hand work on in set ways.
+func builtInWorkflows() []workflow {
+	return []workflow{
+		{"plan-build", locales.WorkflowPlanBuild(), locales.WorkflowPlanBuildText},
+		{"build-review", locales.WorkflowBuildReview(), locales.WorkflowBuildReviewText},
+		{"compare", locales.WorkflowCompare(), locales.WorkflowCompareText},
+		{"split", locales.WorkflowSplit(), locales.WorkflowSplitText},
+	}
+}
+
+// workflows are the built-in templates, then the user's.
+func (m *Model) workflows() []workflow {
+	out := builtInWorkflows()
+	for i, t := range m.templates() {
+		text := t.Text
+		out = append(out, workflow{"mine-" + strconv.Itoa(i), t.Name, func(task string) string { return config.Fill(text, task) }})
+	}
+	return out
+}
+
+func (m *Model) templates() []config.Template {
+	if h := m.settings.hooks; h != nil && h.Templates != nil {
+		return h.Templates.List()
+	}
+	return nil
+}
+
+// workflowMenu sends the composer's task wrapped in a template, so the
+// session's agent works through it, handing work on as it says.
+func (m *Model) workflowMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	empty := strings.TrimSpace(*m.draft(s.ID)) == ""
+	list := m.workflows()
+	items := make([]overlay.MenuItem, len(list))
+	for i, w := range list {
+		items[i] = overlay.MenuItem{Key: w.key, Label: w.name}
+	}
+	open := m.workflowOpen[s.ID]
+	chosen := overlay.DropdownMenu(c.Key(menuKey{"workflow", s.ID}), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+		menuTrigger(c, tk, t, lucide.Workflow(), locales.WorkflowMenu(), empty)
+	})
+	m.workflowOpen[s.ID] = open
+	if chosen == "" || empty {
+		return
+	}
+	for _, w := range list {
+		if w.key == chosen {
+			m.runWorkflow(s.ID, w)
+		}
+	}
+}
+
+// runWorkflow sends the template, filled with the draft, as the user's
+// message; on failure the draft stays as it was.
+func (m *Model) runWorkflow(id string, w workflow) {
+	draft := m.draft(id)
+	task := strings.TrimSpace(*draft)
+	*draft = w.fill(task)
+	if err := m.sendFrom(id); err != nil {
+		*draft = task
+		m.sendFailure = sendFailureMessage(err)
+	}
+}
+
+// menuKey keeps the composer's menus apart from each other.
+type menuKey struct{ menu, session string }
+
+// menuTrigger is the look of the composer's small menu buttons.
+func menuTrigger(c *ui.Context, tk *theme.Tokens, t ui.Element, icon *ui.SVG, label string, disabled bool) {
+	t.Label(label).Row().Gap(4).Padding(0, 8).Height(24).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).
+		FontSize(12).TextColor(tk.TextSecondary).Disabled(disabled).Cursor(ui.CursorPointer)
+	if t.Hovered() && !disabled {
+		t.Background(tk.FillQuaternary)
+	}
+	if disabled {
+		t.Opacity(0.5).Cursor(ui.CursorNotAllowed)
+	}
+	t.Children(func() {
+		ui.Icon(c, icon).FontSize(13)
+		ui.Text(c, label)
+	})
+}

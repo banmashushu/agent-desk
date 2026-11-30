@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
@@ -100,5 +102,29 @@ func TestAFailedModelSwitchIsNoted(t *testing.T) {
 	label, text, _ := noteWords(agent.Item{Kind: agent.ItemNote, Code: agent.NoteModelFailed})
 	if label != locales.NoteLabel() || text != locales.NoteModelFailed() {
 		t.Fatalf("note = %q %q", label, text)
+	}
+}
+
+func TestAClaudeSessionOnItsDefaultModelOffersEfforts(t *testing.T) {
+	models := []agent.Model{
+		{ID: "opus", Runs: "claude-opus-5-5", IsDefault: true, Efforts: []string{"low", "max"}},
+		{ID: "haiku", Runs: "claude-haiku-5-5"},
+	}
+	if got := effortsFor(models, agent.Snapshot{}); len(got) != 2 {
+		t.Fatalf("before it runs, the default's efforts: %v", got)
+	}
+	if got := effortsFor(models, agent.Snapshot{Model: "claude-haiku-5-5"}); len(got) != 0 {
+		t.Fatalf("running haiku, which has none: %v", got)
+	}
+	if got := effortsFor(models, agent.Snapshot{ModelChoice: "opus"}); len(got) != 2 {
+		t.Fatalf("opus chosen: %v", got)
+	}
+	core := newFakeCore()
+	core.models = map[agent.Provider][]agent.Model{agent.Claude: models}
+	tt := newTester(t, NewModel(core)) // the Claude session, on its default
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, locales.EffortLabel()); !ok {
+		if !hasAccess(tt, locales.EffortLabel()) {
+			t.Fatalf("no effort picker: %q", tt.Texts())
+		}
 	}
 }
