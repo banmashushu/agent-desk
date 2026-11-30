@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -31,6 +33,9 @@ func (m *Model) mcpSection(c *ui.Context, tk *theme.Tokens) {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, locales.PanelMCP()).Grow(1).FontWeight(600).TextColor(tk.Text)
 			display.Tag(c, fmt.Sprintf("%d/%d", connected, len(s.MCPServers)), display.TagProps{Size: theme.Small})
+			if action.ActionIcon(c, lucide.SlidersHorizontal(), small(locales.McpManagerOpen())).Label(locales.McpManagerOpen()).Clicked() {
+				m.OpenMCPManager()
+			}
 		})
 		for _, srv := range s.MCPServers {
 			m.mcpRow(c.Key(mcpKey(srv.Name)), tk, srv)

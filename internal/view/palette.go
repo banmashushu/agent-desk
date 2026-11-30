@@ -126,6 +126,9 @@ func (m *Model) paletteItems() []paletteItem {
 				m.runQuickScript(sel, cmd)
 			})
 		}
+		addAction("code-search", locales.CodeSearchTitle(), "search find grep ripgrep code project files regex", lucide.Search(), func(*ui.Context) {
+			m.OpenCodeSearch()
+		})
 		addAction("git-tree", locales.GitTreeTitle(), "git tree branch checkout switch merge commit graph lazygit", lucide.GitBranch(), func(*ui.Context) {
 			m.OpenGitTree()
 		})
@@ -141,6 +144,9 @@ func (m *Model) paletteItems() []paletteItem {
 			m.openPRDialog(sel)
 		})
 	}
+	addAction("mcp-manager", locales.McpManagerTitle(), "mcp server sync claude codex antigravity tools", lucide.Plug(), func(*ui.Context) {
+		m.OpenMCPManager()
+	})
 	addAction("shortcuts", locales.ShortcutsTitle(), "keyboard shortcuts help keys", lucide.Keyboard(), func(*ui.Context) {
 		m.OpenShortcuts()
 	})

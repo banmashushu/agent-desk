@@ -106,7 +106,10 @@ type Model struct {
 	terms         map[string]*termState
 	ptyTerms      map[string]*ptySessionState
 	codePreview   codePreviewState
+	codeSearch    codeSearchState
 	fileTree      fileTreeState
+	mcpMgr        mcpManagerState
+	quickAsk      quickAskState
 	scriptCache   map[string]scriptCacheEntry
 	handoff       handoffDialogState
 	runShell      func(ctx context.Context, dir, cmd string, extraEnv []string, onLine func(string)) int

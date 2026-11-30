@@ -59,6 +59,9 @@ type SessionMeta struct {
 	Archived bool
 	// Pinned keeps a session at the top of its project group in the sidebar.
 	Pinned bool `json:"pinned,omitempty"`
+	// StepsJSON persists the session's latest live task checklist across restarts
+	// (stored as compact JSON string so SessionMeta remains comparable).
+	StepsJSON string `json:"stepsJson,omitempty"`
 	// Usage is what the session used so far.
 	Usage     agent.Usage
 	Status    agent.Status

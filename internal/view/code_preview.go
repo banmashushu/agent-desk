@@ -111,6 +111,23 @@ func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 	m.codePreview = st
 }
 
+// OpenCodePreviewAtLine opens a workspace file in the syntax-highlighted
+// editor and jumps straight to the 1-based line number.
+func (m *Model) OpenCodePreviewAtLine(sessionID, cwd, relPath string, line int) {
+	m.OpenCodePreview(sessionID, cwd, relPath)
+	if m.codePreview.ed == nil || m.codePreview.buf == nil || line <= 0 {
+		return
+	}
+	zeroLine := line - 1
+	if maxLine := m.codePreview.buf.LineCount() - 1; maxLine >= 0 && zeroLine > maxLine {
+		zeroLine = maxLine
+	}
+	start := m.codePreview.buf.Offset(editor.Pos{Line: zeroLine, Col: 0})
+	end := start + len(m.codePreview.buf.Line(zeroLine))
+	m.codePreview.ed.Select(start, end)
+	m.codePreview.ed.ScrollTo(zeroLine)
+}
+
 // saveCodePreview writes the edited buffer back to disk preserving original
 // line endings and file permissions, then refreshes Git changes.
 func (m *Model) saveCodePreview() bool {

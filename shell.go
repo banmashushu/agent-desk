@@ -22,6 +22,8 @@ type shell struct {
 	alerter  *alerter
 	guard    *quitGuard
 	tray     *trayController
+	quickAsk *quickAskController
+	sleep    *sleepGuard
 	watcher  *workspaceWatcher
 	win      *mygo.Window
 	unfollow func()
@@ -55,6 +57,8 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	s.alerter.badge = mygo.App.SetBadgeCount
 	s.alerter.show = showNotice
 	s.tray = newTrayController(s)
+	s.quickAsk = newQuickAskController(s)
+	s.sleep = newSleepGuard(func() int { return busySessions(eng.desk.Sessions()) })
 	s.watcher = newWorkspaceWatcher(func(snap agent.Snapshot) {
 		eng.desk.RefreshChanges(snap)
 		if s.win != nil {
@@ -73,10 +77,12 @@ func (s *shell) install() {
 	mygo.App.SetMenu(s.menu())
 	mygo.App.WhenReady(func() {
 		s.tray.start()
+		s.quickAsk.start()
 		s.openWindow()
 		go s.eng.start()
 		go s.alerter.run(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
+		s.eng.desk.Subscribe(s.sleep.sync)
 	})
 	// The agents keep working with the window closed; the Dock icon opens
 	// it again.
@@ -98,6 +104,8 @@ func (s *shell) install() {
 	mygo.App.OnQuitCanceled(s.guard.canceled)
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		s.watcher.Close()
+		s.quickAsk.destroy()
+		s.sleep.close()
 		s.tray.destroy()
 		s.model.CloseTerminals()
 	})
@@ -129,6 +137,12 @@ func (s *shell) openWindow() {
 	s.unfollow = s.model.Follow(win.Update)
 	// What changed while no window followed shows at once.
 	s.model.Refresh()
+	win.OnFileDrop(func(e *mygo.FileDropEvent) {
+		if e == nil || len(e.Paths) == 0 {
+			return
+		}
+		win.Update(func() { s.model.AttachDroppedFiles(e.Paths) })
+	})
 	win.OnClosed(func() {
 		if s.win == win {
 			s.unfollow()

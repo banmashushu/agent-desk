@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -324,6 +325,9 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 	case agent.ItemThinking:
 		m.thinkingCard(c, tk, it, key, streaming)
 	case agent.ItemTool:
+		if len(s.Steps) > 0 && isStepsMetaTool(it) {
+			return
+		}
 		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:
 		label, text, color := noteWords(it)
@@ -341,6 +345,16 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 
 // noteWords words a note: agent-desk's own notes by their code, in the
 // user's language, and other notes by their text.
+func isStepsMetaTool(it agent.Item) bool {
+	t := strings.ToLower(strings.TrimSpace(it.Title))
+	for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_steps"} {
+		if t == name || strings.HasPrefix(t, name+" ") || strings.HasPrefix(t, name+"(") || strings.Contains(t, " "+name) {
+			return true
+		}
+	}
+	return false
+}
+
 func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 	switch it.Code {
 	case agent.NoteAgentError:

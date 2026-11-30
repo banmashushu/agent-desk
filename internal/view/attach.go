@@ -46,6 +46,39 @@ func (m *Model) attach(id string, paths []string) {
 	}
 }
 
+// AttachDroppedFiles attaches files dropped onto the main window from Finder
+// directly to the currently selected session's composer.
+func (m *Model) AttachDroppedFiles(paths []string) int {
+	s, ok := m.Selected()
+	if !ok || len(paths) == 0 {
+		return 0
+	}
+	var valid []string
+	for _, p := range paths {
+		if !filepath.IsAbs(p) {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			valid = append(valid, p)
+		}
+	}
+	if len(valid) == 0 {
+		return 0
+	}
+	before := len(m.attached[s.ID])
+	m.attach(s.ID, valid)
+	added := len(m.attached[s.ID]) - before
+	if added > 0 {
+		m.showSession()
+		m.focusComposer = true
+		m.toast(feedback.ToastProps{
+			Title: locales.FileDropAttached(strconv.Itoa(added)),
+			Type:  feedback.ToastSuccess,
+		})
+	}
+	return added
+}
+
 // takeDroppedFiles attaches files dropped on the session's card to its
 // next message, and marks the card while files are dragged over it.
 func (m *Model) takeDroppedFiles(card ui.Element, tk *theme.Tokens) {

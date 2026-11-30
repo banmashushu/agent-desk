@@ -7446,6 +7446,330 @@ func (msgs Messages) CodePreviewAskSelection() string {
 	return Catalog.Format(msgs.locale, "codePreviewAskSelection", nil)
 }
 
+// QuickAskTitle says "Quick Ask (⌥Space)"
+// in the language the app shows.
+func QuickAskTitle() string { return In(i18n.Locale()).QuickAskTitle() }
+
+// QuickAskTitle says "Quick Ask (⌥Space)"
+// in the language of msgs.
+func (msgs Messages) QuickAskTitle() string {
+	return Catalog.Format(msgs.locale, "quickAskTitle", nil)
+}
+
+// QuickAskPlaceholder says "Ask an agent to do something in the background… (Enter to launch, Esc to close)"
+// in the language the app shows.
+func QuickAskPlaceholder() string { return In(i18n.Locale()).QuickAskPlaceholder() }
+
+// QuickAskPlaceholder says "Ask an agent to do something in the background… (Enter to launch, Esc to close)"
+// in the language of msgs.
+func (msgs Messages) QuickAskPlaceholder() string {
+	return Catalog.Format(msgs.locale, "quickAskPlaceholder", nil)
+}
+
+// QuickAskSend says "Launch"
+// in the language the app shows.
+func QuickAskSend() string { return In(i18n.Locale()).QuickAskSend() }
+
+// QuickAskSend says "Launch"
+// in the language of msgs.
+func (msgs Messages) QuickAskSend() string {
+	return Catalog.Format(msgs.locale, "quickAskSend", nil)
+}
+
+// QuickAskOpenMain says "Open window"
+// in the language the app shows.
+func QuickAskOpenMain() string { return In(i18n.Locale()).QuickAskOpenMain() }
+
+// QuickAskOpenMain says "Open window"
+// in the language of msgs.
+func (msgs Messages) QuickAskOpenMain() string {
+	return Catalog.Format(msgs.locale, "quickAskOpenMain", nil)
+}
+
+// QuickAskLaunched says "Started {agent} session in {project}"
+// in the language the app shows.
+func QuickAskLaunched(agent string, project string) string {
+	return In(i18n.Locale()).QuickAskLaunched(agent, project)
+}
+
+// QuickAskLaunched says "Started {agent} session in {project}"
+// in the language of msgs.
+func (msgs Messages) QuickAskLaunched(agent string, project string) string {
+	return Catalog.Format(msgs.locale, "quickAskLaunched", map[string]any{"agent": agent, "project": project})
+}
+
+// McpManagerTitle says "MCP Server Manager"
+// in the language the app shows.
+func McpManagerTitle() string { return In(i18n.Locale()).McpManagerTitle() }
+
+// McpManagerTitle says "MCP Server Manager"
+// in the language of msgs.
+func (msgs Messages) McpManagerTitle() string {
+	return Catalog.Format(msgs.locale, "mcpManagerTitle", nil)
+}
+
+// McpManagerOpen says "Manage MCP servers"
+// in the language the app shows.
+func McpManagerOpen() string { return In(i18n.Locale()).McpManagerOpen() }
+
+// McpManagerOpen says "Manage MCP servers"
+// in the language of msgs.
+func (msgs Messages) McpManagerOpen() string {
+	return Catalog.Format(msgs.locale, "mcpManagerOpen", nil)
+}
+
+// McpManagerDesc says "View, add, and sync MCP server configurations across Claude Code, Codex CLI, and Antigravity CLI."
+// in the language the app shows.
+func McpManagerDesc() string { return In(i18n.Locale()).McpManagerDesc() }
+
+// McpManagerDesc says "View, add, and sync MCP server configurations across Claude Code, Codex CLI, and Antigravity CLI."
+// in the language of msgs.
+func (msgs Messages) McpManagerDesc() string {
+	return Catalog.Format(msgs.locale, "mcpManagerDesc", nil)
+}
+
+// McpSyncAll says "Sync to all"
+// in the language the app shows.
+func McpSyncAll() string { return In(i18n.Locale()).McpSyncAll() }
+
+// McpSyncAll says "Sync to all"
+// in the language of msgs.
+func (msgs Messages) McpSyncAll() string {
+	return Catalog.Format(msgs.locale, "mcpSyncAll", nil)
+}
+
+// McpSyncTo says "Sync to {agent}"
+// in the language the app shows.
+func McpSyncTo(agent string) string { return In(i18n.Locale()).McpSyncTo(agent) }
+
+// McpSyncTo says "Sync to {agent}"
+// in the language of msgs.
+func (msgs Messages) McpSyncTo(agent string) string {
+	return Catalog.Format(msgs.locale, "mcpSyncTo", map[string]any{"agent": agent})
+}
+
+// McpSynced says "Synced \"{name}\" to {agent}"
+// in the language the app shows.
+func McpSynced(name string, agent string) string { return In(i18n.Locale()).McpSynced(name, agent) }
+
+// McpSynced says "Synced \"{name}\" to {agent}"
+// in the language of msgs.
+func (msgs Messages) McpSynced(name string, agent string) string {
+	return Catalog.Format(msgs.locale, "mcpSynced", map[string]any{"name": name, "agent": agent})
+}
+
+// McpSyncFailed says "Failed to sync MCP server."
+// in the language the app shows.
+func McpSyncFailed() string { return In(i18n.Locale()).McpSyncFailed() }
+
+// McpSyncFailed says "Failed to sync MCP server."
+// in the language of msgs.
+func (msgs Messages) McpSyncFailed() string {
+	return Catalog.Format(msgs.locale, "mcpSyncFailed", nil)
+}
+
+// McpAddTitle says "Add MCP server"
+// in the language the app shows.
+func McpAddTitle() string { return In(i18n.Locale()).McpAddTitle() }
+
+// McpAddTitle says "Add MCP server"
+// in the language of msgs.
+func (msgs Messages) McpAddTitle() string {
+	return Catalog.Format(msgs.locale, "mcpAddTitle", nil)
+}
+
+// McpNameLabel says "Server name"
+// in the language the app shows.
+func McpNameLabel() string { return In(i18n.Locale()).McpNameLabel() }
+
+// McpNameLabel says "Server name"
+// in the language of msgs.
+func (msgs Messages) McpNameLabel() string {
+	return Catalog.Format(msgs.locale, "mcpNameLabel", nil)
+}
+
+// McpCommandLabel says "Command (stdio)"
+// in the language the app shows.
+func McpCommandLabel() string { return In(i18n.Locale()).McpCommandLabel() }
+
+// McpCommandLabel says "Command (stdio)"
+// in the language of msgs.
+func (msgs Messages) McpCommandLabel() string {
+	return Catalog.Format(msgs.locale, "mcpCommandLabel", nil)
+}
+
+// McpArgsLabel says "Arguments (space-separated)"
+// in the language the app shows.
+func McpArgsLabel() string { return In(i18n.Locale()).McpArgsLabel() }
+
+// McpArgsLabel says "Arguments (space-separated)"
+// in the language of msgs.
+func (msgs Messages) McpArgsLabel() string {
+	return Catalog.Format(msgs.locale, "mcpArgsLabel", nil)
+}
+
+// McpURLLabel says "URL (HTTP / SSE, optional)"
+// in the language the app shows.
+func McpURLLabel() string { return In(i18n.Locale()).McpURLLabel() }
+
+// McpURLLabel says "URL (HTTP / SSE, optional)"
+// in the language of msgs.
+func (msgs Messages) McpURLLabel() string {
+	return Catalog.Format(msgs.locale, "mcpURLLabel", nil)
+}
+
+// McpEnvLabel says "Environment variables (KEY=VALUE per line)"
+// in the language the app shows.
+func McpEnvLabel() string { return In(i18n.Locale()).McpEnvLabel() }
+
+// McpEnvLabel says "Environment variables (KEY=VALUE per line)"
+// in the language of msgs.
+func (msgs Messages) McpEnvLabel() string {
+	return Catalog.Format(msgs.locale, "mcpEnvLabel", nil)
+}
+
+// McpAddButton says "Save MCP"
+// in the language the app shows.
+func McpAddButton() string { return In(i18n.Locale()).McpAddButton() }
+
+// McpAddButton says "Save MCP"
+// in the language of msgs.
+func (msgs Messages) McpAddButton() string {
+	return Catalog.Format(msgs.locale, "mcpAddButton", nil)
+}
+
+// McpEmpty says "No MCP servers configured yet."
+// in the language the app shows.
+func McpEmpty() string { return In(i18n.Locale()).McpEmpty() }
+
+// McpEmpty says "No MCP servers configured yet."
+// in the language of msgs.
+func (msgs Messages) McpEmpty() string {
+	return Catalog.Format(msgs.locale, "mcpEmpty", nil)
+}
+
+// McpDeleted says "Removed \"{name}\" from {agent}"
+// in the language the app shows.
+func McpDeleted(name string, agent string) string { return In(i18n.Locale()).McpDeleted(name, agent) }
+
+// McpDeleted says "Removed \"{name}\" from {agent}"
+// in the language of msgs.
+func (msgs Messages) McpDeleted(name string, agent string) string {
+	return Catalog.Format(msgs.locale, "mcpDeleted", map[string]any{"name": name, "agent": agent})
+}
+
+// FileDropAttached says "Attached {count} dropped files"
+// in the language the app shows.
+func FileDropAttached(count string) string { return In(i18n.Locale()).FileDropAttached(count) }
+
+// FileDropAttached says "Attached {count} dropped files"
+// in the language of msgs.
+func (msgs Messages) FileDropAttached(count string) string {
+	return Catalog.Format(msgs.locale, "fileDropAttached", map[string]any{"count": count})
+}
+
+// CodeSearchTitle says "Search in Project (⇧⌘F)"
+// in the language the app shows.
+func CodeSearchTitle() string { return In(i18n.Locale()).CodeSearchTitle() }
+
+// CodeSearchTitle says "Search in Project (⇧⌘F)"
+// in the language of msgs.
+func (msgs Messages) CodeSearchTitle() string {
+	return Catalog.Format(msgs.locale, "codeSearchTitle", nil)
+}
+
+// CodeSearchOpen says "Search in project"
+// in the language the app shows.
+func CodeSearchOpen() string { return In(i18n.Locale()).CodeSearchOpen() }
+
+// CodeSearchOpen says "Search in project"
+// in the language of msgs.
+func (msgs Messages) CodeSearchOpen() string {
+	return Catalog.Format(msgs.locale, "codeSearchOpen", nil)
+}
+
+// CodeSearchPlaceholder says "Search text or regex across project files…"
+// in the language the app shows.
+func CodeSearchPlaceholder() string { return In(i18n.Locale()).CodeSearchPlaceholder() }
+
+// CodeSearchPlaceholder says "Search text or regex across project files…"
+// in the language of msgs.
+func (msgs Messages) CodeSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "codeSearchPlaceholder", nil)
+}
+
+// CodeSearchGlob says "File filter (e.g. *.go)"
+// in the language the app shows.
+func CodeSearchGlob() string { return In(i18n.Locale()).CodeSearchGlob() }
+
+// CodeSearchGlob says "File filter (e.g. *.go)"
+// in the language of msgs.
+func (msgs Messages) CodeSearchGlob() string {
+	return Catalog.Format(msgs.locale, "codeSearchGlob", nil)
+}
+
+// CodeSearchRegex says "Regex"
+// in the language the app shows.
+func CodeSearchRegex() string { return In(i18n.Locale()).CodeSearchRegex() }
+
+// CodeSearchRegex says "Regex"
+// in the language of msgs.
+func (msgs Messages) CodeSearchRegex() string {
+	return Catalog.Format(msgs.locale, "codeSearchRegex", nil)
+}
+
+// CodeSearchCase says "Case"
+// in the language the app shows.
+func CodeSearchCase() string { return In(i18n.Locale()).CodeSearchCase() }
+
+// CodeSearchCase says "Case"
+// in the language of msgs.
+func (msgs Messages) CodeSearchCase() string {
+	return Catalog.Format(msgs.locale, "codeSearchCase", nil)
+}
+
+// CodeSearchEmpty says "Type a query to search across project files."
+// in the language the app shows.
+func CodeSearchEmpty() string { return In(i18n.Locale()).CodeSearchEmpty() }
+
+// CodeSearchEmpty says "Type a query to search across project files."
+// in the language of msgs.
+func (msgs Messages) CodeSearchEmpty() string {
+	return Catalog.Format(msgs.locale, "codeSearchEmpty", nil)
+}
+
+// CodeSearchNoMatch says "No matches found."
+// in the language the app shows.
+func CodeSearchNoMatch() string { return In(i18n.Locale()).CodeSearchNoMatch() }
+
+// CodeSearchNoMatch says "No matches found."
+// in the language of msgs.
+func (msgs Messages) CodeSearchNoMatch() string {
+	return Catalog.Format(msgs.locale, "codeSearchNoMatch", nil)
+}
+
+// CodeSearchCount says "{matches} matches in {files} files"
+// in the language the app shows.
+func CodeSearchCount(matches string, files string) string {
+	return In(i18n.Locale()).CodeSearchCount(matches, files)
+}
+
+// CodeSearchCount says "{matches} matches in {files} files"
+// in the language of msgs.
+func (msgs Messages) CodeSearchCount(matches string, files string) string {
+	return Catalog.Format(msgs.locale, "codeSearchCount", map[string]any{"matches": matches, "files": files})
+}
+
+// CodeSearchRunning says "Searching…"
+// in the language the app shows.
+func CodeSearchRunning() string { return In(i18n.Locale()).CodeSearchRunning() }
+
+// CodeSearchRunning says "Searching…"
+// in the language of msgs.
+func (msgs Messages) CodeSearchRunning() string {
+	return Catalog.Format(msgs.locale, "codeSearchRunning", nil)
+}
+
 // SettingsAppearance says "Appearance"
 // in the language the app shows.
 func SettingsAppearance() string { return In(i18n.Locale()).SettingsAppearance() }

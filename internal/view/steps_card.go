@@ -39,14 +39,20 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		hdr.Children(func() {
 			hdrIcon := lucide.ListChecks()
 			hdrColor := tk.TextSecondary
+			spinning := false
 			if done == len(s.Steps) {
 				hdrIcon = lucide.CircleCheck()
 				hdrColor = tk.SuccessText
 			} else if activeTitle != "" {
 				hdrIcon = lucide.LoaderCircle()
 				hdrColor = tk.Primary
+				spinning = true
 			}
-			ui.Icon(c, hdrIcon).FontSize(13).TextColor(hdrColor).Shrink(0)
+			if spinning {
+				spinningStepIcon(c, hdrIcon, 13, hdrColor)
+			} else {
+				ui.Icon(c, hdrIcon).FontSize(13).TextColor(hdrColor).Shrink(0)
+			}
 			ui.Text(c, locales.StepsProgress(strconv.Itoa(done), strconv.Itoa(len(s.Steps)))).
 				FontSize(12).FontWeight(500).TextColor(tk.TextSecondary).SingleLine().Shrink(0)
 			if folded && activeTitle != "" {
@@ -108,10 +114,26 @@ func stepRow(c *ui.Context, tk *theme.Tokens, st agent.Step) {
 		textColor = tk.TextDescription
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)
+		if st.Status == agent.StepInProgress {
+			spinningStepIcon(c, icon, 14, iconColor)
+		} else {
+			ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)
+		}
 		text := ui.Text(c, st.Title).Grow(1).MinWidth(0).FontSize(13).TextColor(textColor)
 		if weight != 400 {
 			text.FontWeight(weight)
 		}
+	})
+}
+
+func spinningStepIcon(c *ui.Context, svg *ui.SVG, size float32, col ui.Color) {
+	ui.Box(c).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		secs := float32(p.Now().UnixMilli()%1200) / 1200.0
+		degrees := secs * 360.0
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		p.Transform(ui.Rotation(degrees), cx, cy, func() {
+			p.Icon(svg, r, col)
+		})
+		p.AnimationFrame()
 	})
 }

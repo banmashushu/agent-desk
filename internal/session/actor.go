@@ -140,6 +140,7 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 	a := &actor{
 		m: m, id: meta.ID, inbox: newInbox(), done: make(chan struct{}),
 		meta: meta, saved: saved, items: items, ids: map[string]bool{},
+		steps: decodeStepsJSON(meta.StepsJSON),
 	}
 	for _, it := range items {
 		a.ids[it.ID] = true

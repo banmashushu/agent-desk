@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -91,9 +92,32 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.updateMCP(e)
 	case agent.PlanUpdated:
 		a.steps = slices.Clone(e.Steps)
+		a.meta.StepsJSON = encodeStepsJSON(a.steps)
 	case agent.PromptSuggestion:
 		a.suggestion = strings.TrimSpace(e.Text)
 	}
+}
+
+func encodeStepsJSON(steps []agent.Step) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(steps)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodeStepsJSON(raw string) []agent.Step {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []agent.Step
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return nil
+	}
+	return out
 }
 
 func (a *actor) updateMCP(e agent.MCPStatusUpdated) {

@@ -121,10 +121,13 @@ func (m *Model) fileTreeSection(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 
 	ui.Column(c).Padding(12).Gap(8).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
 		Border(1, tk.BorderSecondary).Children(func() {
-		// Header: project folder name + show-hidden toggle + refresh.
+		// Header: project folder name + global code search + show-hidden toggle + refresh.
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.FolderOpen()).FontSize(13).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, filepath.Base(cwd)).Grow(1).MinWidth(0).FontWeight(600).TextColor(tk.Text).SingleLine()
+			if action.ActionIcon(c, lucide.Search(), small(locales.CodeSearchTitle())).Label(locales.CodeSearchOpen()).Clicked() {
+				m.OpenCodeSearch()
+			}
 			hidIcon := lucide.EyeOff()
 			if m.fileTree.showHidden {
 				hidIcon = lucide.Eye()
