@@ -205,19 +205,24 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		cancel()
 		return nil, err
 	}
-	e.agents = startOrchestration(logger)
-	e.sessions = session.NewManager(session.Options{
-		Store: sessions, Drivers: drivers, Logger: logger,
-		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
-		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived,
-	})
-	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	if git, err := findTool("git", settings.Get().Tools.Git, e.env, logger); err == nil {
 		e.tools.Git = git
 	} else {
 		logger.Warn("git not found; sessions cannot get their own worktrees", "error", err)
 	}
 	e.worktrees = findWorktrees(e.tools.Git, e.env)
+	var saveCheckpoint func(ctx context.Context, dir, sessionID, turnID string) (string, error)
+	if e.worktrees != nil {
+		saveCheckpoint = e.worktrees.SaveCheckpoint
+	}
+	e.agents = startOrchestration(logger)
+	e.sessions = session.NewManager(session.Options{
+		Store: sessions, Drivers: drivers, Logger: logger,
+		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
+		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived,
+		SaveCheckpoint: saveCheckpoint,
+	})
+	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	startPermission := func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) }
 	if e.worktrees != nil {
 		e.agents.attach(e.sessions, logger, e.worktrees, startPermission)

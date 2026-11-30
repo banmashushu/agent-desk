@@ -71,6 +71,7 @@ type Worktrees interface {
 	Restore(ctx context.Context, wt gitx.Worktree) error
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 	RevertFile(ctx context.Context, dir, relPath string) error
+	RestoreCheckpoint(ctx context.Context, dir, ref string) error
 	CommitAll(ctx context.Context, dir, message string) (string, error)
 	CreatePR(ctx context.Context, dir string, req gitx.CreatePRRequest) (string, error)
 }
@@ -240,6 +241,23 @@ func (d *Desk) RevertFile(sessionID, relPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
 	if err := d.worktrees.RevertFile(ctx, s.Cwd, relPath); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
+}
+
+func (d *Desk) RestoreCheckpoint(sessionID, ref string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.RestoreCheckpoint(ctx, s.Cwd, ref); err != nil {
 		return err
 	}
 	d.RefreshChanges(s)

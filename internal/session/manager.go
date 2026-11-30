@@ -52,6 +52,9 @@ type Options struct {
 	OnInterrupt func(sessionID string)
 	// OnArchive sees the sessions put away together. It must not block.
 	OnArchive func(sessionIDs []string)
+	// SaveCheckpoint optionally snapshots dir into a hidden git ref before a
+	// user turn starts so the user can later revert the workspace to that turn.
+	SaveCheckpoint func(ctx context.Context, dir, sessionID, turnID string) (string, error)
 }
 
 // Spec describes a new session.

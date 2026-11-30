@@ -207,6 +207,16 @@ func (f *fakeCore) RevertFile(sessionID, relPath string) error {
 	return nil
 }
 
+func (f *fakeCore) RestoreCheckpoint(sessionID, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.checkpoints = append(f.checkpoints, sessionID+":"+ref)
+	return nil
+}
+
 func (f *fakeCore) CommitChanges(sessionID, message string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

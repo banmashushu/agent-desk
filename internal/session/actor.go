@@ -278,6 +278,13 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 	}
 	for _, it := range items {
 		it.ID = itemPrefix(it.Kind) + newID()
+		if it.Kind == agent.ItemUser && !out.empty() && it.Checkpoint == "" && a.meta.Cwd != "" && a.m.opts.SaveCheckpoint != nil {
+			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if ref, err := a.m.opts.SaveCheckpoint(cctx, a.meta.Cwd, a.id, it.ID); err == nil && ref != "" {
+				it.Checkpoint = ref
+			}
+			cancel()
+		}
 		a.appendItem(it)
 	}
 	if out.empty() {

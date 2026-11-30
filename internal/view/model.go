@@ -126,9 +126,11 @@ type Model struct {
 	// foldedProjects are sidebar project groups collapsed by the user.
 	foldedProjects map[string]bool
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
-	// in one, and waits for that to start.
+	// in one, and waits for that to start; openEditor opens a folder or file
+	// in the user's preferred IDE.
 	reveal       func(string)
 	openTerminal func(string) error
+	openEditor   func(editorID, target string) error
 
 	// findOpen shows the find bar; findQuery is what it finds, findMatch
 	// the match shown, and foundQuery the query last scrolled to.
@@ -138,14 +140,18 @@ type Model struct {
 
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
-	// drive the full-size diff review modal.
-	openFiles    map[string]bool
-	patches      map[string]parsed
-	diffOpen     bool
-	diffFile     string
-	revertTarget revertReq
-	commitMsg    string
-	committing   bool
+	// drive the full-size diff review modal and inline review comments.
+	openFiles        map[string]bool
+	patches          map[string]parsed
+	diffOpen         bool
+	diffFile         string
+	diffComments     map[string][]diffComment
+	diffCommentKey   string
+	diffCommentDraft string
+	revertTarget     revertReq
+	checkpointTarget checkpointReq
+	commitMsg        string
+	committing       bool
 
 	// openTools are the tool calls whose whole output shows, by session
 	// and item; openThinking are the thinking blocks toggled by the user;
@@ -216,6 +222,8 @@ func NewModel(core app.Core) *Model {
 		foldedProjects: map[string]bool{},
 		reveal:         revealInFinder,
 		openTerminal:   terminalAt,
+		openEditor:     openInIDE,
+		diffComments:   map[string][]diffComment{},
 	}
 	m.home, _ = os.UserHomeDir()
 	home := m.home

@@ -1,0 +1,196 @@
+package gitx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const checkpointRefPrefix = "refs/agent-desk/checkpoints/"
+
+var (
+	// ErrBadCheckpointRef is returned when a checkpoint reference is malformed.
+	ErrBadCheckpointRef = errors.New("gitx: invalid checkpoint ref")
+	checkpointPartRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`)
+	checkpointRefRE     = regexp.MustCompile(`^refs/agent-desk/checkpoints/[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`)
+)
+
+// SaveCheckpoint snapshots the working tree (tracked and untracked non-ignored
+// files) inside dir's repository into a hidden git ref under
+// refs/agent-desk/checkpoints/<sessionID>/<turnID> without modifying HEAD,
+// branches, or the repository's real index.
+func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) (string, error) {
+	if !checkpointPartRE.MatchString(sessionID) || !checkpointPartRE.MatchString(turnID) {
+		return "", ErrBadCheckpointRef
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return "", err
+	}
+
+	tmpIdx, cleanup, err := tempIndexPath()
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+
+	idxGit := s.withEnv(
+		"GIT_INDEX_FILE="+tmpIdx,
+		"GIT_AUTHOR_NAME=agent-desk",
+		"GIT_AUTHOR_EMAIL=agent-desk@local",
+		"GIT_COMMITTER_NAME=agent-desk",
+		"GIT_COMMITTER_EMAIL=agent-desk@local",
+	)
+	if _, err := idxGit.run(ctx, root, "add", "-A"); err != nil {
+		return "", err
+	}
+	tree, err := idxGit.run(ctx, root, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	tree = strings.TrimSpace(tree)
+
+	commitArgs := []string{"commit-tree", tree, "-m", "agent-desk checkpoint " + turnID}
+	if head, err := s.run(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
+		if h := strings.TrimSpace(head); revRE.MatchString(h) {
+			commitArgs = append(commitArgs, "-p", h)
+		}
+	}
+	commit, err := idxGit.run(ctx, root, commitArgs...)
+	if err != nil {
+		return "", err
+	}
+	commit = strings.TrimSpace(commit)
+
+	ref := checkpointRefPrefix + sessionID + "/" + turnID
+	if _, err := s.run(ctx, root, "update-ref", ref, commit); err != nil {
+		return "", err
+	}
+	return ref, nil
+}
+
+// RestoreCheckpoint restores dir's working tree to the snapshot stored at ref
+// without moving HEAD or deleting ignored files (such as node_modules or .env).
+func (g Git) RestoreCheckpoint(ctx context.Context, dir, ref string) error {
+	if !checkpointRefRE.MatchString(ref) {
+		return ErrBadCheckpointRef
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	if _, err := s.run(ctx, root, "rev-parse", "--verify", ref+"^{tree}"); err != nil {
+		return err
+	}
+
+	tmpIdx, cleanup, err := tempIndexPath()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	idxGit := s.withEnv("GIT_INDEX_FILE=" + tmpIdx)
+	if _, err := idxGit.run(ctx, root, "read-tree", ref); err != nil {
+		return err
+	}
+	targetRaw, err := idxGit.run(ctx, root, "ls-files", "-z")
+	if err != nil {
+		return err
+	}
+	targetFiles := map[string]bool{}
+	for _, p := range splitNull(targetRaw) {
+		targetFiles[p] = true
+	}
+
+	currentRaw, err := s.run(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return err
+	}
+	for _, p := range splitNull(currentRaw) {
+		if targetFiles[p] {
+			continue
+		}
+		_, abs, err := safeRepoPath(root, filepath.FromSlash(p))
+		if err != nil {
+			continue
+		}
+		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitx: remove %s: %w", p, err)
+		}
+	}
+
+	if _, err := idxGit.run(ctx, root, "checkout-index", "-a", "-f"); err != nil {
+		return err
+	}
+	// Reset the real index to HEAD (if HEAD exists) so staged paths reflect the
+	// restored working tree cleanly against HEAD without moving HEAD.
+	if _, err := s.run(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
+		_, _ = s.run(ctx, root, "reset", "--mixed", "--quiet", "HEAD")
+	}
+	return nil
+}
+
+func (g Git) withEnv(extra ...string) Git {
+	base := g.Env
+	if base == nil {
+		base = os.Environ()
+	}
+	env := slices.Clone(base)
+	for _, kv := range extra {
+		k, _, _ := strings.Cut(kv, "=")
+		prefix := k + "="
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, prefix) })
+		env = append(env, kv)
+	}
+	return Git{Path: g.Path, Env: env}
+}
+
+func tempIndexPath() (string, func(), error) {
+	f, err := os.CreateTemp("", "agent-desk-idx-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("gitx: temp index: %w", err)
+	}
+	path := f.Name()
+	_ = f.Close()
+	// Remove the empty placeholder so git initializes a valid empty index file.
+	_ = os.Remove(path)
+	return path, func() { _ = os.Remove(path) }, nil
+}
+
+func splitNull(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, "\x00")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SaveCheckpoint snapshots dir's working tree into a hidden git ref.
+func (w *Worktrees) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) (string, error) {
+	return w.Git.SaveCheckpoint(ctx, dir, sessionID, turnID)
+}
+
+// RestoreCheckpoint restores dir's working tree from a hidden checkpoint ref.
+func (w *Worktrees) RestoreCheckpoint(ctx context.Context, dir, ref string) error {
+	return w.Git.RestoreCheckpoint(ctx, dir, ref)
+}

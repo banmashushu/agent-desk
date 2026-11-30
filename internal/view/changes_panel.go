@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -65,7 +66,7 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 		panelNote(c, tk, locales.PanelChangesEmpty())
 	default:
 		for _, f := range res.Changes.Files {
-			m.fileRow(c.Key(fileKey(f.Path)), tk, s.ID, f, res.Changes.Patch)
+			m.fileRow(c.Key(fileKey(f.Path)), tk, s, f, res.Changes.Patch)
 		}
 		if res.Changes.Truncated {
 			panelNote(c, tk, locales.ChangesTruncated())
@@ -74,9 +75,10 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 	}
 }
 
-// fileRow is a changed file: click it to see its patch, or click @ to
-// reference it in the composer.
-func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, sessionID string, f gitx.FileChange, patch string) {
+// fileRow is a changed file: click it to see its patch, open it in the
+// preferred IDE, reference it with @, or revert it.
+func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, f gitx.FileChange, patch string) {
+	sessionID := s.ID
 	key := sessionID + "\x00" + f.Path
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		row := ui.ButtonBase(c).Label(f.Path).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -95,6 +97,13 @@ func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, sessionID string, f git
 				m.openFiles = map[string]bool{}
 			}
 			m.openFiles[key] = !m.openFiles[key]
+		}
+		if s.Cwd != "" {
+			ed := m.activeEditor()
+			openBtn := action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name) + " " + f.Path)
+			if openBtn.Clicked() {
+				m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(f.Path)))
+			}
 		}
 		mention := action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(f.Path))).Label(locales.ChangesMention(f.Path))
 		if mention.Clicked() {

@@ -37,6 +37,9 @@ type Settings struct {
 	// Notify chooses the system notifications shown while agent-desk is
 	// in the background.
 	Notify Notify `json:"notify"`
+	// Editor names the preferred IDE ("goland", "cursor", "vscode", "zed");
+	// empty auto-detects from installed macOS applications.
+	Editor string `json:"editor,omitempty"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.

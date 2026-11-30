@@ -1,0 +1,88 @@
+package gitx
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSaveAndRestoreCheckpointPreservesHistoryAndIgnored(t *testing.T) {
+	g := testGit(t)
+	repo := newRepo(t)
+	ctx := ctxT(t)
+	if _, err := g.run(ctx, repo, "config", "user.name", "Test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run(ctx, repo, "config", "user.email", "test@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Create .gitignore and an ignored file, plus tracked and untracked files.
+	writeFile(".gitignore", "ignored.log\n")
+	writeFile("ignored.log", "keep me\n")
+	writeFile("main.go", "package main\n// v1\n")
+	if _, err := g.CommitAll(ctx, repo, "initial"); err != nil {
+		t.Fatal(err)
+	}
+	headBefore, err := g.run(ctx, repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate dirty working tree before turn: modified tracked file + untracked note.
+	writeFile("main.go", "package main\n// v2 before agent\n")
+	writeFile("draft.txt", "before agent\n")
+
+	ref, err := g.SaveCheckpoint(ctx, repo, "s-1", "u-1")
+	if err != nil {
+		t.Fatalf("SaveCheckpoint: %v", err)
+	}
+	if !strings.HasPrefix(ref, checkpointRefPrefix) {
+		t.Fatalf("unexpected ref %q", ref)
+	}
+
+	// Simulate agent making unwanted edits, deleting draft.txt, and creating junk.go.
+	writeFile("main.go", "package main\n// broken by agent\n")
+	_ = os.Remove(filepath.Join(repo, "draft.txt"))
+	writeFile("junk.go", "package main\n")
+
+	// Restore checkpoint.
+	if err := g.RestoreCheckpoint(ctx, repo, ref); err != nil {
+		t.Fatalf("RestoreCheckpoint: %v", err)
+	}
+
+	gotMain, err := os.ReadFile(filepath.Join(repo, "main.go"))
+	if err != nil || string(gotMain) != "package main\n// v2 before agent\n" {
+		t.Fatalf("main.go = %q, err=%v", string(gotMain), err)
+	}
+	gotDraft, err := os.ReadFile(filepath.Join(repo, "draft.txt"))
+	if err != nil || string(gotDraft) != "before agent\n" {
+		t.Fatalf("draft.txt = %q, err=%v", string(gotDraft), err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "junk.go")); !os.IsNotExist(err) {
+		t.Fatalf("junk.go should be removed, stat err=%v", err)
+	}
+	gotIgnored, err := os.ReadFile(filepath.Join(repo, "ignored.log"))
+	if err != nil || string(gotIgnored) != "keep me\n" {
+		t.Fatalf("ignored.log should be preserved, got %q err=%v", string(gotIgnored), err)
+	}
+	headAfter, err := g.run(ctx, repo, "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(headAfter) != strings.TrimSpace(headBefore) {
+		t.Fatalf("HEAD moved: before=%q after=%q", headBefore, headAfter)
+	}
+
+	// Reject malformed refs.
+	if err := g.RestoreCheckpoint(ctx, repo, "refs/heads/main"); err == nil {
+		t.Fatal("expected rejection of non-checkpoint ref")
+	}
+	if _, err := g.SaveCheckpoint(ctx, repo, "../bad", "u-1"); err == nil {
+		t.Fatal("expected rejection of bad session id")
+	}
+}

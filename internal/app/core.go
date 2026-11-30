@@ -126,6 +126,9 @@ type Core interface {
 	MergeChild(childID string) (int, error)
 	// RevertFile discards changes to relPath in sessionID's repository.
 	RevertFile(sessionID, relPath string) error
+	// RestoreCheckpoint restores sessionID's working tree to a hidden turn
+	// checkpoint ref captured before an earlier user turn.
+	RestoreCheckpoint(sessionID, ref string) error
 	// CommitChanges stages all changes in sessionID's repository and commits
 	// them with message, returning the short commit SHA.
 	CommitChanges(sessionID, message string) (string, error)

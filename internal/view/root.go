@@ -74,6 +74,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.mergeConflictDialog(c, tk)
 		m.diffModal(c, tk)
 		m.revertConfirmDialog(c, tk)
+		m.checkpointConfirmDialog(c, tk)
 		m.paletteModal(c, tk)
 		m.prModal(c, tk)
 		m.rulesModal(c, tk)

@@ -134,7 +134,9 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		if hasSessionOps {
 			items = append(items, overlay.MenuItem{Divider: true})
 		}
+		ed := m.activeEditor()
 		items = append(items,
+			overlay.MenuItem{Key: "editor", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
 			overlay.MenuItem{Key: "reveal", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
 			overlay.MenuItem{Key: "terminal-app", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
 		)
@@ -177,6 +179,8 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		m.forkSession(s)
 	case "export":
 		m.exportTranscript(s)
+	case "editor":
+		m.launchEditor(s.Cwd)
 	case "reveal":
 		m.reveal(s.Cwd)
 	case "terminal-app":
@@ -270,18 +274,25 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 			if len(it.Files) > 0 {
 				m.sentFiles(c, tk, it)
 			}
-			if it.Text != "" {
+			if it.Text != "" || it.Checkpoint != "" {
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-					if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt()+" "+it.ID).Clicked() {
-						*m.draft(s.ID) = it.Text
-						m.focusComposer = true
+					if it.Text != "" {
+						if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt()+" "+it.ID).Clicked() {
+							*m.draft(s.ID) = it.Text
+							m.focusComposer = true
+						}
+						if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
+							if err := m.core.SendFiles(s.ID, it.Text, it.Files); err != nil {
+								slog.Warn("resending message failed", "error", err)
+								m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
+							} else {
+								m.Refresh()
+							}
+						}
 					}
-					if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
-						if err := m.core.SendFiles(s.ID, it.Text, it.Files); err != nil {
-							slog.Warn("resending message failed", "error", err)
-							m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
-						} else {
-							m.Refresh()
+					if it.Checkpoint != "" {
+						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
+							m.requestCheckpointRevert(s.ID, it.Checkpoint, it.Text)
 						}
 					}
 				})

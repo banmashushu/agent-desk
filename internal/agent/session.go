@@ -75,6 +75,9 @@ type Item struct {
 	Ref string
 	// Files are the files the user attached to a message, by path.
 	Files []string
+	// Checkpoint is an optional hidden git ref capturing the workspace state
+	// right before a user turn, allowing one-click rollback.
+	Checkpoint string
 }
 
 // NoteCode names a note agent-desk adds to a transcript.

@@ -59,6 +59,17 @@ func (m *Model) generalSettings(c *ui.Context, tk *theme.Tokens) {
 			})
 			m.chooseLanguage(before)
 		})
+		cur := m.settings.hooks.Store.Get()
+		editor := cur.Editor
+		settingRow(c, tk, locales.SettingsEditor(), locales.SettingsEditorDesc(), func() {
+			ui.Box(c).Width(200).Children(func() {
+				field.Select(c, &editor, field.SelectProps{Options: editorOptions()}).Label(locales.SettingsEditor())
+			})
+		})
+		if editor != cur.Editor {
+			cur.Editor = editor
+			m.saveChoices(cur)
+		}
 	})
 }
 

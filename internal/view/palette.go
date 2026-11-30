@@ -90,6 +90,12 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("split", locales.MenuToggleSplit(), "split compare side by side dual pane", lucide.Columns2(), func(*ui.Context) {
 			m.ToggleSplit()
 		})
+		if sel.Cwd != "" {
+			ed := m.activeEditor()
+			addAction("editor", locales.OpenInEditor(ed.Name), "ide editor goland cursor vscode zed open", lucide.CodeXml(), func(*ui.Context) {
+				m.launchEditor(sel.Cwd)
+			})
+		}
 		addAction("terminal", locales.TerminalTitle(), "terminal shell command runner drawer", lucide.SquareTerminal(), func(*ui.Context) {
 			m.ToggleTerminal()
 		})

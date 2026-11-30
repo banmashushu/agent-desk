@@ -52,8 +52,9 @@ type fakeCore struct {
 	// mergedIDs are the agents merged; mergeErr what MergeChild says.
 	mergedIDs []string
 	mergeErr  error
-	reverted  []string
-	commits   []string
+	reverted    []string
+	checkpoints []string
+	commits     []string
 	prs       []gitx.CreatePRRequest
 	gitErr    error
 }

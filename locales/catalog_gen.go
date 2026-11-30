@@ -4871,3 +4871,195 @@ func SessionMoreActions() string { return In(i18n.Locale()).SessionMoreActions()
 func (msgs Messages) SessionMoreActions() string {
 	return Catalog.Format(msgs.locale, "sessionMoreActions", nil)
 }
+
+// CheckpointRevert says "Revert workspace to before this turn"
+// in the language the app shows.
+func CheckpointRevert() string { return In(i18n.Locale()).CheckpointRevert() }
+
+// CheckpointRevert says "Revert workspace to before this turn"
+// in the language of msgs.
+func (msgs Messages) CheckpointRevert() string {
+	return Catalog.Format(msgs.locale, "checkpointRevert", nil)
+}
+
+// CheckpointRevertTitle says "Revert to checkpoint?"
+// in the language the app shows.
+func CheckpointRevertTitle() string { return In(i18n.Locale()).CheckpointRevertTitle() }
+
+// CheckpointRevertTitle says "Revert to checkpoint?"
+// in the language of msgs.
+func (msgs Messages) CheckpointRevertTitle() string {
+	return Catalog.Format(msgs.locale, "checkpointRevertTitle", nil)
+}
+
+// CheckpointRevertBody says "This restores tracked and untracked workspace files to the snapshot saved before “{prompt}”. Git commits and igno…"
+// in the language the app shows.
+func CheckpointRevertBody(prompt string) string {
+	return In(i18n.Locale()).CheckpointRevertBody(prompt)
+}
+
+// CheckpointRevertBody says "This restores tracked and untracked workspace files to the snapshot saved before “{prompt}”. Git commits and igno…"
+// in the language of msgs.
+func (msgs Messages) CheckpointRevertBody(prompt string) string {
+	return Catalog.Format(msgs.locale, "checkpointRevertBody", map[string]any{"prompt": prompt})
+}
+
+// CheckpointRevertConfirm says "Revert workspace"
+// in the language the app shows.
+func CheckpointRevertConfirm() string { return In(i18n.Locale()).CheckpointRevertConfirm() }
+
+// CheckpointRevertConfirm says "Revert workspace"
+// in the language of msgs.
+func (msgs Messages) CheckpointRevertConfirm() string {
+	return Catalog.Format(msgs.locale, "checkpointRevertConfirm", nil)
+}
+
+// CheckpointReverted says "Workspace restored to checkpoint"
+// in the language the app shows.
+func CheckpointReverted() string { return In(i18n.Locale()).CheckpointReverted() }
+
+// CheckpointReverted says "Workspace restored to checkpoint"
+// in the language of msgs.
+func (msgs Messages) CheckpointReverted() string {
+	return Catalog.Format(msgs.locale, "checkpointReverted", nil)
+}
+
+// CheckpointRevertFailed says "Could not restore checkpoint"
+// in the language the app shows.
+func CheckpointRevertFailed() string { return In(i18n.Locale()).CheckpointRevertFailed() }
+
+// CheckpointRevertFailed says "Could not restore checkpoint"
+// in the language of msgs.
+func (msgs Messages) CheckpointRevertFailed() string {
+	return Catalog.Format(msgs.locale, "checkpointRevertFailed", nil)
+}
+
+// DiffAddComment says "Comment on line {line}"
+// in the language the app shows.
+func DiffAddComment(line string) string { return In(i18n.Locale()).DiffAddComment(line) }
+
+// DiffAddComment says "Comment on line {line}"
+// in the language of msgs.
+func (msgs Messages) DiffAddComment(line string) string {
+	return Catalog.Format(msgs.locale, "diffAddComment", map[string]any{"line": line})
+}
+
+// DiffCommentPlaceholder says "Write review feedback for this line…"
+// in the language the app shows.
+func DiffCommentPlaceholder() string { return In(i18n.Locale()).DiffCommentPlaceholder() }
+
+// DiffCommentPlaceholder says "Write review feedback for this line…"
+// in the language of msgs.
+func (msgs Messages) DiffCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "diffCommentPlaceholder", nil)
+}
+
+// DiffCommentSave says "Add"
+// in the language the app shows.
+func DiffCommentSave() string { return In(i18n.Locale()).DiffCommentSave() }
+
+// DiffCommentSave says "Add"
+// in the language of msgs.
+func (msgs Messages) DiffCommentSave() string {
+	return Catalog.Format(msgs.locale, "diffCommentSave", nil)
+}
+
+// DiffCommentDelete says "Remove comment"
+// in the language the app shows.
+func DiffCommentDelete() string { return In(i18n.Locale()).DiffCommentDelete() }
+
+// DiffCommentDelete says "Remove comment"
+// in the language of msgs.
+func (msgs Messages) DiffCommentDelete() string {
+	return Catalog.Format(msgs.locale, "diffCommentDelete", nil)
+}
+
+// DiffSendComments says "Send {count} comments to agent"
+// in the language the app shows.
+func DiffSendComments(count string) string { return In(i18n.Locale()).DiffSendComments(count) }
+
+// DiffSendComments says "Send {count} comments to agent"
+// in the language of msgs.
+func (msgs Messages) DiffSendComments(count string) string {
+	return Catalog.Format(msgs.locale, "diffSendComments", map[string]any{"count": count})
+}
+
+// DiffCommentsClear says "Clear"
+// in the language the app shows.
+func DiffCommentsClear() string { return In(i18n.Locale()).DiffCommentsClear() }
+
+// DiffCommentsClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) DiffCommentsClear() string {
+	return Catalog.Format(msgs.locale, "diffCommentsClear", nil)
+}
+
+// DiffCommentsSent says "Sent {count} review comments to agent"
+// in the language the app shows.
+func DiffCommentsSent(count string) string { return In(i18n.Locale()).DiffCommentsSent(count) }
+
+// DiffCommentsSent says "Sent {count} review comments to agent"
+// in the language of msgs.
+func (msgs Messages) DiffCommentsSent(count string) string {
+	return Catalog.Format(msgs.locale, "diffCommentsSent", map[string]any{"count": count})
+}
+
+// DiffCommentHint says "Click any line to add a review comment"
+// in the language the app shows.
+func DiffCommentHint() string { return In(i18n.Locale()).DiffCommentHint() }
+
+// DiffCommentHint says "Click any line to add a review comment"
+// in the language of msgs.
+func (msgs Messages) DiffCommentHint() string {
+	return Catalog.Format(msgs.locale, "diffCommentHint", nil)
+}
+
+// OpenInEditor says "Open in {editor}"
+// in the language the app shows.
+func OpenInEditor(editor string) string { return In(i18n.Locale()).OpenInEditor(editor) }
+
+// OpenInEditor says "Open in {editor}"
+// in the language of msgs.
+func (msgs Messages) OpenInEditor(editor string) string {
+	return Catalog.Format(msgs.locale, "openInEditor", map[string]any{"editor": editor})
+}
+
+// OpenInEditorFailed says "Could not open {editor}"
+// in the language the app shows.
+func OpenInEditorFailed(editor string) string { return In(i18n.Locale()).OpenInEditorFailed(editor) }
+
+// OpenInEditorFailed says "Could not open {editor}"
+// in the language of msgs.
+func (msgs Messages) OpenInEditorFailed(editor string) string {
+	return Catalog.Format(msgs.locale, "openInEditorFailed", map[string]any{"editor": editor})
+}
+
+// SettingsEditor says "Preferred editor"
+// in the language the app shows.
+func SettingsEditor() string { return In(i18n.Locale()).SettingsEditor() }
+
+// SettingsEditor says "Preferred editor"
+// in the language of msgs.
+func (msgs Messages) SettingsEditor() string {
+	return Catalog.Format(msgs.locale, "settingsEditor", nil)
+}
+
+// SettingsEditorDesc says "Used when opening a session folder or changed file from agent-desk."
+// in the language the app shows.
+func SettingsEditorDesc() string { return In(i18n.Locale()).SettingsEditorDesc() }
+
+// SettingsEditorDesc says "Used when opening a session folder or changed file from agent-desk."
+// in the language of msgs.
+func (msgs Messages) SettingsEditorDesc() string {
+	return Catalog.Format(msgs.locale, "settingsEditorDesc", nil)
+}
+
+// SettingsEditorAuto says "Auto-detect"
+// in the language the app shows.
+func SettingsEditorAuto() string { return In(i18n.Locale()).SettingsEditorAuto() }
+
+// SettingsEditorAuto says "Auto-detect"
+// in the language of msgs.
+func (msgs Messages) SettingsEditorAuto() string {
+	return Catalog.Format(msgs.locale, "settingsEditorAuto", nil)
+}
