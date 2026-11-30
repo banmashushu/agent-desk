@@ -272,20 +272,24 @@ func (m *Model) sendTerminalFailureToAgent(s agent.Snapshot) {
 
 type termScriptKey string
 
+// terminalDrawer slides the built-in shell up under the composer while
+// termOpen is set, and back down after.
 func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	if !m.termOpen {
-		return
+	drawerH := float32(termDrawerH)
+	if m.termOpen && len(m.projectScripts(s)) > 0 {
+		drawerH += 30
 	}
+	drawerH = linger(m, "terminalHeight", drawerH, m.termOpen) // as it was, on the way down
+	slideUp(c, "terminal", m.termOpen, drawerH, func() { m.terminalBody(c, tk, s, drawerH) })
+}
+
+func (m *Model) terminalBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, drawerH float32) {
 	st := m.termOf(s.ID)
-	if st.focusInput {
+	if m.termOpen && st.focusInput {
 		st.focusInput = false
 		st.input.Focus(c)
 	}
 	scripts := m.projectScripts(s)
-	drawerH := float32(termDrawerH)
-	if len(scripts) > 0 {
-		drawerH += 30
-	}
 	ui.Column(c).Height(drawerH).Shrink(0).Background(tk.FillQuaternary).Children(func() {
 		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
 		// Drawer header bar.

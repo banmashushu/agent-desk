@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
@@ -64,6 +65,7 @@ func TestPhase12ProjectScriptsAutoDetectAndTerminalFixWithAgent(t *testing.T) {
 	// Open terminal drawer -> quick script chips render -> run "Go Test" -> fails -> click "Ask Agent to fix".
 	m.ToggleTerminal()
 	tt.Frame()
+	tt.Advance(time.Second) // the drawer slides up
 	if err := tt.Click("Go Test"); err != nil {
 		t.Fatalf("click quick script chip: %v (texts=%q)", err, tt.Texts())
 	}

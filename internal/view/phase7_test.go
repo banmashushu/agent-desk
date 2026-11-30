@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -63,6 +64,7 @@ func TestPinSortingTerminalDrawerAndRetryPrompt(t *testing.T) {
 	// Toggle built-in terminal drawer, run a command, and quote its output into composer.
 	m.ToggleTerminal()
 	tt.Frame()
+	tt.Advance(time.Second) // the drawer slides up
 	m.termOf(sessions[0].ID).cmd = "go test ./..."
 	tt.Frame()
 	if err := tt.Click(locales.TerminalRun()); err != nil {
