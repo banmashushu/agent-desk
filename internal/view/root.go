@@ -78,6 +78,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.prModal(c, tk)
 		m.rulesModal(c, tk)
 		m.shortcutsModal(c, tk)
+		m.snippetsModal(c, tk)
 	})
 }
 

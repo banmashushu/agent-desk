@@ -54,6 +54,15 @@ func openEnvironments(dir string, logger *slog.Logger) *config.Environments {
 	return e
 }
 
+// openSnippets opens the user's saved prompt snippets in dir.
+func openSnippets(dir string, logger *slog.Logger) *config.Snippets {
+	s, err := config.OpenSnippets(filepath.Join(dir, "snippets.json"))
+	if err != nil {
+		logger.Warn("prompt snippets unreadable", "error", err)
+	}
+	return s
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

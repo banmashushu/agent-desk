@@ -36,6 +36,8 @@ type Settings struct {
 	Templates *config.Templates
 	// Environments are the user's saved project environments.
 	Environments *config.Environments
+	// Snippets are the user's saved quick prompt snippets.
+	Snippets *config.Snippets
 }
 
 // settingsState is the settings page's own state.

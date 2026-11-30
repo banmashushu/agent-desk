@@ -76,6 +76,7 @@ func (m *Model) overviewPage(c *ui.Context, tk *theme.Tokens) {
 			m.overviewHeader(c, tk)
 			ui.Scroll(c).Grow(1).Basis(0).Padding(8, 24, 32, 24).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(overviewWidth).MaxWidthPercent(100).Gap(12).Children(func() {
+					m.overviewStats(c, tk)
 					list := trees(m.sessions, !m.overviewAll)
 					if len(list) == 0 {
 						empty := locales.OverviewEmpty()
@@ -90,6 +91,43 @@ func (m *Model) overviewPage(c *ui.Context, tk *theme.Tokens) {
 				})
 			})
 		})
+}
+
+func (m *Model) overviewStats(c *ui.Context, tk *theme.Tokens) {
+	var totalUsage agent.Usage
+	var totalCost float64
+	var running, waiting int
+	for _, s := range m.sessions {
+		totalUsage = totalUsage.Plus(s.Usage)
+		totalCost += agent.EstimateCostUSD(s.Provider, s.Model, s.Usage)
+		switch s.Status {
+		case agent.StatusWorking:
+			running++
+		case agent.StatusWaiting:
+			waiting++
+		}
+	}
+	tokenVal := compactCount(totalUsage.Tokens())
+	tokenSub := locales.OverviewTokenDetail(compactCount(totalUsage.Input), compactCount(totalUsage.Output))
+	if hit, ok := agent.CacheHitPercent(totalUsage); ok {
+		tokenSub += " · " + locales.OverviewCacheHit(strconv.Itoa(hit))
+	}
+	ui.Row(c).Gap(10).Children(func() {
+		statCard(c, tk, locales.OverviewStatSessions(), strconv.Itoa(len(m.sessions)), locales.OverviewStatActive(strconv.Itoa(running), strconv.Itoa(waiting)))
+		statCard(c, tk, locales.OverviewStatTokens(), tokenVal, tokenSub)
+		statCard(c, tk, locales.OverviewStatCost(), agent.FormatCostUSD(totalCost), locales.OverviewStatCostNote())
+	})
+}
+
+func statCard(c *ui.Context, tk *theme.Tokens, label, value, sub string) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(12, 14).Gap(4).
+		Radius(tk.BorderRadiusLG).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+		ui.Text(c, value).FontSize(20).FontWeight(600).TextColor(tk.Text).SingleLine()
+		if sub != "" {
+			ui.Text(c, sub).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+		}
+	})
 }
 
 func (m *Model) overviewHeader(c *ui.Context, tk *theme.Tokens) {

@@ -60,7 +60,9 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 			return
 		}
 		files := res.Changes.Files
-		if !slices.ContainsFunc(files, func(f gitx.FileChange) bool { return f.Path == m.diffFile }) {
+		curIdx := slices.IndexFunc(files, func(f gitx.FileChange) bool { return f.Path == m.diffFile })
+		if curIdx < 0 {
+			curIdx = 0
 			m.diffFile = files[0].Path
 		}
 		parsed := m.parsedPatch(s.ID, res.Changes.Patch)
@@ -99,6 +101,15 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, m.diffFile).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
+					if len(files) > 1 {
+						ui.Text(c, fmt.Sprintf("%d / %d", curIdx+1, len(files))).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+						if action.ActionIcon(c, lucide.ChevronUp(), small(locales.DiffPrevFile())).Label(locales.DiffPrevFile()).Clicked() {
+							m.diffFile = files[(curIdx-1+len(files))%len(files)].Path
+						}
+						if action.ActionIcon(c, lucide.ChevronDown(), small(locales.DiffNextFile())).Label(locales.DiffNextFile()).Clicked() {
+							m.diffFile = files[(curIdx+1)%len(files)].Path
+						}
+					}
 					if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(m.diffFile))).Label(locales.ChangesMention(m.diffFile)).Clicked() {
 						m.insertFileMention(s.ID, m.diffFile)
 						m.diffOpen = false

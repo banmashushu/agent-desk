@@ -4547,3 +4547,317 @@ func SplitNeedTwo() string { return In(i18n.Locale()).SplitNeedTwo() }
 func (msgs Messages) SplitNeedTwo() string {
 	return Catalog.Format(msgs.locale, "splitNeedTwo", nil)
 }
+
+// OverviewStatSessions says "Active sessions"
+// in the language the app shows.
+func OverviewStatSessions() string { return In(i18n.Locale()).OverviewStatSessions() }
+
+// OverviewStatSessions says "Active sessions"
+// in the language of msgs.
+func (msgs Messages) OverviewStatSessions() string {
+	return Catalog.Format(msgs.locale, "overviewStatSessions", nil)
+}
+
+// OverviewStatActive says "{running} running · {waiting} waiting"
+// in the language the app shows.
+func OverviewStatActive(running string, waiting string) string {
+	return In(i18n.Locale()).OverviewStatActive(running, waiting)
+}
+
+// OverviewStatActive says "{running} running · {waiting} waiting"
+// in the language of msgs.
+func (msgs Messages) OverviewStatActive(running string, waiting string) string {
+	return Catalog.Format(msgs.locale, "overviewStatActive", map[string]any{"running": running, "waiting": waiting})
+}
+
+// OverviewStatTokens says "Total tokens"
+// in the language the app shows.
+func OverviewStatTokens() string { return In(i18n.Locale()).OverviewStatTokens() }
+
+// OverviewStatTokens says "Total tokens"
+// in the language of msgs.
+func (msgs Messages) OverviewStatTokens() string {
+	return Catalog.Format(msgs.locale, "overviewStatTokens", nil)
+}
+
+// OverviewTokenDetail says "{in} in · {out} out"
+// in the language the app shows.
+func OverviewTokenDetail(in string, out string) string {
+	return In(i18n.Locale()).OverviewTokenDetail(in, out)
+}
+
+// OverviewTokenDetail says "{in} in · {out} out"
+// in the language of msgs.
+func (msgs Messages) OverviewTokenDetail(in string, out string) string {
+	return Catalog.Format(msgs.locale, "overviewTokenDetail", map[string]any{"in": in, "out": out})
+}
+
+// OverviewCacheHit says "{pct}% cache hit"
+// in the language the app shows.
+func OverviewCacheHit(pct string) string { return In(i18n.Locale()).OverviewCacheHit(pct) }
+
+// OverviewCacheHit says "{pct}% cache hit"
+// in the language of msgs.
+func (msgs Messages) OverviewCacheHit(pct string) string {
+	return Catalog.Format(msgs.locale, "overviewCacheHit", map[string]any{"pct": pct})
+}
+
+// OverviewStatCost says "Est. API equivalent"
+// in the language the app shows.
+func OverviewStatCost() string { return In(i18n.Locale()).OverviewStatCost() }
+
+// OverviewStatCost says "Est. API equivalent"
+// in the language of msgs.
+func (msgs Messages) OverviewStatCost() string {
+	return Catalog.Format(msgs.locale, "overviewStatCost", nil)
+}
+
+// OverviewStatCostNote says "Approximate token-based estimate"
+// in the language the app shows.
+func OverviewStatCostNote() string { return In(i18n.Locale()).OverviewStatCostNote() }
+
+// OverviewStatCostNote says "Approximate token-based estimate"
+// in the language of msgs.
+func (msgs Messages) OverviewStatCostNote() string {
+	return Catalog.Format(msgs.locale, "overviewStatCostNote", nil)
+}
+
+// SnippetsMenu says "Prompt snippets"
+// in the language the app shows.
+func SnippetsMenu() string { return In(i18n.Locale()).SnippetsMenu() }
+
+// SnippetsMenu says "Prompt snippets"
+// in the language of msgs.
+func (msgs Messages) SnippetsMenu() string {
+	return Catalog.Format(msgs.locale, "snippetsMenu", nil)
+}
+
+// SnippetsManage says "Manage snippets…"
+// in the language the app shows.
+func SnippetsManage() string { return In(i18n.Locale()).SnippetsManage() }
+
+// SnippetsManage says "Manage snippets…"
+// in the language of msgs.
+func (msgs Messages) SnippetsManage() string {
+	return Catalog.Format(msgs.locale, "snippetsManage", nil)
+}
+
+// SnippetsTitle says "Prompt snippets"
+// in the language the app shows.
+func SnippetsTitle() string { return In(i18n.Locale()).SnippetsTitle() }
+
+// SnippetsTitle says "Prompt snippets"
+// in the language of msgs.
+func (msgs Messages) SnippetsTitle() string {
+	return Catalog.Format(msgs.locale, "snippetsTitle", nil)
+}
+
+// SnippetsEmpty says "No custom snippets yet. Add one below."
+// in the language the app shows.
+func SnippetsEmpty() string { return In(i18n.Locale()).SnippetsEmpty() }
+
+// SnippetsEmpty says "No custom snippets yet. Add one below."
+// in the language of msgs.
+func (msgs Messages) SnippetsEmpty() string {
+	return Catalog.Format(msgs.locale, "snippetsEmpty", nil)
+}
+
+// SnippetsNamePlaceholder says "e.g. Security audit"
+// in the language the app shows.
+func SnippetsNamePlaceholder() string { return In(i18n.Locale()).SnippetsNamePlaceholder() }
+
+// SnippetsNamePlaceholder says "e.g. Security audit"
+// in the language of msgs.
+func (msgs Messages) SnippetsNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "snippetsNamePlaceholder", nil)
+}
+
+// SnippetsTextLabel says "Prompt text"
+// in the language the app shows.
+func SnippetsTextLabel() string { return In(i18n.Locale()).SnippetsTextLabel() }
+
+// SnippetsTextLabel says "Prompt text"
+// in the language of msgs.
+func (msgs Messages) SnippetsTextLabel() string {
+	return Catalog.Format(msgs.locale, "snippetsTextLabel", nil)
+}
+
+// SnippetsTextPlaceholder says "Text inserted into the composer (not auto-sent)…"
+// in the language the app shows.
+func SnippetsTextPlaceholder() string { return In(i18n.Locale()).SnippetsTextPlaceholder() }
+
+// SnippetsTextPlaceholder says "Text inserted into the composer (not auto-sent)…"
+// in the language of msgs.
+func (msgs Messages) SnippetsTextPlaceholder() string {
+	return Catalog.Format(msgs.locale, "snippetsTextPlaceholder", nil)
+}
+
+// SnippetsAdd says "Add snippet"
+// in the language the app shows.
+func SnippetsAdd() string { return In(i18n.Locale()).SnippetsAdd() }
+
+// SnippetsAdd says "Add snippet"
+// in the language of msgs.
+func (msgs Messages) SnippetsAdd() string {
+	return Catalog.Format(msgs.locale, "snippetsAdd", nil)
+}
+
+// SnippetsDelete says "Delete snippet"
+// in the language the app shows.
+func SnippetsDelete() string { return In(i18n.Locale()).SnippetsDelete() }
+
+// SnippetsDelete says "Delete snippet"
+// in the language of msgs.
+func (msgs Messages) SnippetsDelete() string {
+	return Catalog.Format(msgs.locale, "snippetsDelete", nil)
+}
+
+// SnippetsSaved says "Saved snippet “{name}”"
+// in the language the app shows.
+func SnippetsSaved(name string) string { return In(i18n.Locale()).SnippetsSaved(name) }
+
+// SnippetsSaved says "Saved snippet “{name}”"
+// in the language of msgs.
+func (msgs Messages) SnippetsSaved(name string) string {
+	return Catalog.Format(msgs.locale, "snippetsSaved", map[string]any{"name": name})
+}
+
+// SnippetsSaveFailed says "Snippet needs a name and prompt text"
+// in the language the app shows.
+func SnippetsSaveFailed() string { return In(i18n.Locale()).SnippetsSaveFailed() }
+
+// SnippetsSaveFailed says "Snippet needs a name and prompt text"
+// in the language of msgs.
+func (msgs Messages) SnippetsSaveFailed() string {
+	return Catalog.Format(msgs.locale, "snippetsSaveFailed", nil)
+}
+
+// SnippetReview says "Code review"
+// in the language the app shows.
+func SnippetReview() string { return In(i18n.Locale()).SnippetReview() }
+
+// SnippetReview says "Code review"
+// in the language of msgs.
+func (msgs Messages) SnippetReview() string {
+	return Catalog.Format(msgs.locale, "snippetReview", nil)
+}
+
+// SnippetReviewText says "Review the recent changes for bugs, edge cases, race conditions, and missing tests. List findings by severity."
+// in the language the app shows.
+func SnippetReviewText() string { return In(i18n.Locale()).SnippetReviewText() }
+
+// SnippetReviewText says "Review the recent changes for bugs, edge cases, race conditions, and missing tests. List findings by severity."
+// in the language of msgs.
+func (msgs Messages) SnippetReviewText() string {
+	return Catalog.Format(msgs.locale, "snippetReviewText", nil)
+}
+
+// SnippetTests says "Write unit tests"
+// in the language the app shows.
+func SnippetTests() string { return In(i18n.Locale()).SnippetTests() }
+
+// SnippetTests says "Write unit tests"
+// in the language of msgs.
+func (msgs Messages) SnippetTests() string {
+	return Catalog.Format(msgs.locale, "snippetTests", nil)
+}
+
+// SnippetTestsText says "Write focused unit tests covering the happy path, edge cases, and error handling for the recent changes, then run them."
+// in the language the app shows.
+func SnippetTestsText() string { return In(i18n.Locale()).SnippetTestsText() }
+
+// SnippetTestsText says "Write focused unit tests covering the happy path, edge cases, and error handling for the recent changes, then run them."
+// in the language of msgs.
+func (msgs Messages) SnippetTestsText() string {
+	return Catalog.Format(msgs.locale, "snippetTestsText", nil)
+}
+
+// SnippetDebug says "Find root cause"
+// in the language the app shows.
+func SnippetDebug() string { return In(i18n.Locale()).SnippetDebug() }
+
+// SnippetDebug says "Find root cause"
+// in the language of msgs.
+func (msgs Messages) SnippetDebug() string {
+	return Catalog.Format(msgs.locale, "snippetDebug", nil)
+}
+
+// SnippetDebugText says "Trace the root cause of this issue before changing any code. Explain what is happening and propose the cleanest fix."
+// in the language the app shows.
+func SnippetDebugText() string { return In(i18n.Locale()).SnippetDebugText() }
+
+// SnippetDebugText says "Trace the root cause of this issue before changing any code. Explain what is happening and propose the cleanest fix."
+// in the language of msgs.
+func (msgs Messages) SnippetDebugText() string {
+	return Catalog.Format(msgs.locale, "snippetDebugText", nil)
+}
+
+// SnippetRefactor says "Refactor cleanly"
+// in the language the app shows.
+func SnippetRefactor() string { return In(i18n.Locale()).SnippetRefactor() }
+
+// SnippetRefactor says "Refactor cleanly"
+// in the language of msgs.
+func (msgs Messages) SnippetRefactor() string {
+	return Catalog.Format(msgs.locale, "snippetRefactor", nil)
+}
+
+// SnippetRefactorText says "Simplify and clean up this code while preserving behavior and keeping all existing tests green."
+// in the language the app shows.
+func SnippetRefactorText() string { return In(i18n.Locale()).SnippetRefactorText() }
+
+// SnippetRefactorText says "Simplify and clean up this code while preserving behavior and keeping all existing tests green."
+// in the language of msgs.
+func (msgs Messages) SnippetRefactorText() string {
+	return Catalog.Format(msgs.locale, "snippetRefactorText", nil)
+}
+
+// SnippetExplain says "Explain changes"
+// in the language the app shows.
+func SnippetExplain() string { return In(i18n.Locale()).SnippetExplain() }
+
+// SnippetExplain says "Explain changes"
+// in the language of msgs.
+func (msgs Messages) SnippetExplain() string {
+	return Catalog.Format(msgs.locale, "snippetExplain", nil)
+}
+
+// SnippetExplainText says "Summarize what changed, why each change was made, and any risks or follow-ups."
+// in the language the app shows.
+func SnippetExplainText() string { return In(i18n.Locale()).SnippetExplainText() }
+
+// SnippetExplainText says "Summarize what changed, why each change was made, and any risks or follow-ups."
+// in the language of msgs.
+func (msgs Messages) SnippetExplainText() string {
+	return Catalog.Format(msgs.locale, "snippetExplainText", nil)
+}
+
+// CopyBranch says "Copy branch {branch}"
+// in the language the app shows.
+func CopyBranch(branch string) string { return In(i18n.Locale()).CopyBranch(branch) }
+
+// CopyBranch says "Copy branch {branch}"
+// in the language of msgs.
+func (msgs Messages) CopyBranch(branch string) string {
+	return Catalog.Format(msgs.locale, "copyBranch", map[string]any{"branch": branch})
+}
+
+// DiffPrevFile says "Previous file"
+// in the language the app shows.
+func DiffPrevFile() string { return In(i18n.Locale()).DiffPrevFile() }
+
+// DiffPrevFile says "Previous file"
+// in the language of msgs.
+func (msgs Messages) DiffPrevFile() string {
+	return Catalog.Format(msgs.locale, "diffPrevFile", nil)
+}
+
+// DiffNextFile says "Next file"
+// in the language the app shows.
+func DiffNextFile() string { return In(i18n.Locale()).DiffNextFile() }
+
+// DiffNextFile says "Next file"
+// in the language of msgs.
+func (msgs Messages) DiffNextFile() string {
+	return Catalog.Format(msgs.locale, "diffNextFile", nil)
+}

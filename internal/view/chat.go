@@ -68,6 +68,23 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		if s.Model != "" {
 			display.Tag(c, s.Model, display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
 		}
+		if s.Branch != "" {
+			copyKey := "branch:" + s.ID + ":" + s.Branch
+			icon := lucide.GitBranch()
+			if m.copied == copyKey {
+				icon = lucide.Check()
+			}
+			btn := ui.ButtonBase(c).Label(locales.CopyBranch(s.Branch)).Row().Gap(4).Padding(0, 6).Height(22).
+				Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+			btn.Children(func() {
+				ui.Icon(c, icon).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, s.Branch).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+			})
+			if btn.Clicked() {
+				c.WriteClipboard(s.Branch)
+				m.copied = copyKey
+			}
+		}
 		ui.Spacer(c)
 		if text := usageText(s.Usage); text != "" {
 			ui.Text(c, text).FontSize(12).TextColor(tk.TextDescription).SingleLine().Shrink(1).MinWidth(0)

@@ -67,6 +67,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					m.insertTrigger(id, '$')
 					handle.Focus(c)
 				}
+				m.snippetMenu(c, tk, id, handle)
 				m.permissionPicker(c, s)
 				m.modelPickers(c, s)
 				m.contextMeter(c, tk, s)
