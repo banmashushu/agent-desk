@@ -49,6 +49,7 @@ func (m *Model) slashCommands(s agent.Snapshot) []slashCommand {
 	return append(out,
 		slashCommand{name: "effort", arg: locales.SlashArgLevel(), desc: locales.SlashEffort(), run: m.slashEffort},
 		slashCommand{name: "compact", desc: locales.SlashCompact(), run: m.slashCompact},
+		slashCommand{name: "fork", desc: locales.SlashFork(), run: func(s agent.Snapshot, _ string) { m.forkSession(s) }},
 		slashCommand{name: "rename", arg: locales.SlashArgTitle(), desc: locales.SlashRename(), needsArg: true, run: m.slashRename},
 		slashCommand{name: "archive", desc: locales.SlashArchive(), run: func(s agent.Snapshot, _ string) { m.archive(s) }},
 		slashCommand{name: "stop", desc: locales.SlashStop(), run: m.slashStop},

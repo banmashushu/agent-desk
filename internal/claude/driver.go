@@ -71,6 +71,7 @@ type process struct {
 
 var (
 	_ agent.Driver      = (*Driver)(nil)
+	_ agent.Forker      = (*Driver)(nil)
 	_ agent.ModelLister = (*Driver)(nil)
 	_ agent.SkillLister = (*Driver)(nil)
 )
@@ -91,6 +92,15 @@ func (d *Driver) Resume(ctx context.Context, id string, opts agent.StartOptions)
 		return nil, fmt.Errorf("claude: %q is not a session ID", id)
 	}
 	return d.open(ctx, id, []string{"--resume", id}, opts)
+}
+
+// Fork starts a new Claude Code session branched from an existing session ID.
+// Claude Code assigns a fresh session ID and reports it in system/init.
+func (d *Driver) Fork(ctx context.Context, id string, opts agent.StartOptions) (agent.Session, error) {
+	if !sessionIDRE.MatchString(id) {
+		return nil, fmt.Errorf("claude: %q is not a session ID", id)
+	}
+	return d.open(ctx, "", []string{"--resume", id, "--fork-session"}, opts)
 }
 
 func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent.StartOptions) (agent.Session, error) {
@@ -143,9 +153,11 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	// Claude Code has read its MCP config: the token need not wait on disk,
 	// where other agents' commands could read it.
 	cleanup()
-	s.mu.Lock()
-	s.emitLocked(agent.SessionStarted{ProviderID: id})
-	s.mu.Unlock()
+	if id != "" {
+		s.mu.Lock()
+		s.emitLocked(agent.SessionStarted{ProviderID: id})
+		s.mu.Unlock()
+	}
 	return s, nil
 }
 

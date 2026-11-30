@@ -68,6 +68,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.newSessionDialog(c, tk)
 		m.inboxDrawer(c, tk)
 		m.mergeDialog(c, tk)
+		m.diffModal(c, tk)
 	})
 }
 

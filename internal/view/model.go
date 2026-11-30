@@ -117,9 +117,12 @@ type Model struct {
 	findMatch             int
 
 	// openFiles are the changed files whose patch shows, by session and
-	// path; patches are the sessions' parsed patches.
+	// path; patches are the sessions' parsed patches; diffOpen/diffFile
+	// drive the full-size diff review modal.
 	openFiles map[string]bool
 	patches   map[string]parsed
+	diffOpen  bool
+	diffFile  string
 
 	// openTools are the tool calls whose whole output shows, by session
 	// and item; openThinking are the thinking blocks toggled by the user;

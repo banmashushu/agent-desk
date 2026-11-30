@@ -1,0 +1,81 @@
+package session
+
+import (
+	"fmt"
+	"slices"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/store"
+)
+
+// Fork creates a new top-level session branched from sessionID's conversation:
+// its transcript is copied to the new session's log and, on its first turn,
+// the driver forks the underlying provider session (thread/fork for Codex,
+// --resume --fork-session for Claude).
+func (m *Manager) Fork(sessionID string) (string, error) {
+	src, err := m.actor(sessionID)
+	if err != nil {
+		return "", err
+	}
+	snap := *src.published.Load()
+	if _, ok := m.opts.Drivers[snap.Provider]; !ok {
+		return "", fmt.Errorf("session: no driver for %q", snap.Provider)
+	}
+	// Read the source's stored ProviderID (or pending ForkFrom if the source
+	// itself was forked and has not run a turn yet).
+	var forkFrom string
+	for _, sm := range m.opts.Store.List() {
+		if sm.ID == sessionID {
+			if sm.ProviderID != "" {
+				forkFrom = sm.ProviderID
+			} else {
+				forkFrom = sm.ForkFrom
+			}
+			break
+		}
+	}
+
+	now := m.opts.Now()
+	id := newID()
+	items := slices.Clone(snap.Items)
+	if len(items) > 0 {
+		log, err := m.opts.Store.OpenLog(id)
+		if err != nil {
+			return "", fmt.Errorf("session: fork log: %w", err)
+		}
+		for _, it := range items {
+			if err := log.Append(it); err != nil {
+				_ = log.Close()
+				return "", fmt.Errorf("session: fork log: %w", err)
+			}
+		}
+		if err := log.Close(); err != nil {
+			return "", fmt.Errorf("session: fork log: %w", err)
+		}
+	}
+
+	title := snap.Title
+	if title != "" {
+		title += " (fork)"
+	}
+	meta := store.SessionMeta{
+		ID:          id,
+		Title:       title,
+		Provider:    snap.Provider,
+		Model:       snap.Model,
+		ModelChoice: snap.ModelChoice,
+		Effort:      snap.Effort,
+		ForkFrom:    forkFrom,
+		Cwd:         snap.Cwd,
+		Permission:  agent.FitPermission(snap.Provider, snap.Permission),
+		Repo:        snap.Repo,
+		Status:      agent.StatusIdle,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if m.add(meta, store.SessionMeta{}, items) == nil {
+		return "", fmt.Errorf("session: fork: %w", agent.ErrClosed)
+	}
+	m.changes.Notify()
+	return id, nil
+}

@@ -34,9 +34,10 @@ type (
 		notes []agent.Item
 		text  string
 	}
-	cmdInterrupt struct{}
-	cmdCompact   struct{}
-	cmdRespond   struct {
+	cmdInterrupt    struct{}
+	cmdCompact      struct{}
+	cmdCancelQueued struct{ queueID string }
+	cmdRespond      struct {
 		approvalID string
 		decision   agent.Decision
 	}
@@ -87,6 +88,9 @@ type actor struct {
 	// is starting. queued holds the messages that wait for it.
 	cancelStart context.CancelFunc
 	queued      []outgoing
+	// pendingQueue holds user messages waiting for a busy Claude turn to
+	// finish so the UI can show, edit or cancel them before they go out.
+	pendingQueue []queuedEntry
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -111,6 +115,11 @@ type actor struct {
 	permitSeq uint64
 	// workingSince is when the agent began the turn it is on.
 	workingSince time.Time
+}
+
+type queuedEntry struct {
+	id  string
+	out outgoing
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -176,6 +185,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.interrupt(ctx)
 	case cmdCompact:
 		a.compact(ctx)
+	case cmdCancelQueued:
+		a.cancelQueued(m.queueID)
 	case cmdRespond:
 		a.respond(m)
 	case cmdAnswer:
@@ -187,14 +198,29 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		return true
 	case event:
 		if m.gen == a.gen {
-			a.apply(m.e)
+			a.apply(ctx, m.e)
 		}
 	}
 	return false
 }
 
 func (a *actor) send(ctx context.Context, out outgoing) {
+	// Claude cannot steer mid-turn without truncating its reply, so keep
+	// follow-up user messages in a visible queue until the turn finishes.
+	if a.meta.Provider == agent.Claude && a.sess != nil && a.meta.Status.Busy() {
+		a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out})
+		return
+	}
 	a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
+}
+
+func (a *actor) cancelQueued(queueID string) {
+	for i, q := range a.pendingQueue {
+		if q.id == queueID {
+			a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:i]...), a.pendingQueue[i+1:]...)
+			return
+		}
+	}
 }
 
 // post records items in the transcript, then hands the message to the
@@ -253,6 +279,7 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 }
 
 func (a *actor) interrupt(ctx context.Context) {
+	a.pendingQueue = nil
 	if a.cancelStart != nil {
 		if len(a.queued) > 0 {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteNotSent})
@@ -358,6 +385,7 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 
 // shutdown closes the agent's session and writes the session's last state.
 func (a *actor) shutdown() {
+	a.pendingQueue = nil
 	a.stopStart()
 	a.dropSession()
 	a.approvals = nil
@@ -430,6 +458,12 @@ func (a *actor) snapshot() agent.Snapshot {
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Usage: a.meta.Usage,
+	}
+	if n := len(a.pendingQueue); n > 0 {
+		s.Queued = make([]agent.QueuedMessage, n)
+		for i, q := range a.pendingQueue {
+			s.Queued[i] = agent.QueuedMessage{ID: q.id, Text: q.out.text, Files: q.out.files}
+		}
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

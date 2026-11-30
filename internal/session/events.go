@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"slices"
 	"unicode/utf8"
 
@@ -38,10 +39,13 @@ func (a *actor) approvalResolved(id string) {
 }
 
 // apply folds one of the agent's events into the session.
-func (a *actor) apply(e agent.Event) {
+func (a *actor) apply(ctx context.Context, e agent.Event) {
 	switch e := e.(type) {
 	case agent.SessionStarted:
-		a.meta.ProviderID = e.ProviderID
+		if e.ProviderID != "" {
+			a.meta.ProviderID = e.ProviderID
+			a.meta.ForkFrom = ""
+		}
 		if e.Model != "" {
 			a.meta.Model = e.Model
 		}
@@ -68,7 +72,7 @@ func (a *actor) apply(e agent.Event) {
 	case agent.ApprovalResolved:
 		a.approvalResolved(e.ID)
 	case agent.TurnEnded:
-		a.endTurn(e)
+		a.endTurn(ctx, e)
 	case agent.Notice:
 		// A retry is the agent's business; a give-up is the user's.
 		if !e.Retrying {
@@ -113,7 +117,7 @@ func tail(s string) string {
 	return "…" + s[cut:]
 }
 
-func (a *actor) endTurn(e agent.TurnEnded) {
+func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	a.finishInflight()
 	if e.Message != "" {
 		a.noteAgentError(e.Message)
@@ -125,6 +129,15 @@ func (a *actor) endTurn(e agent.TurnEnded) {
 	}
 	a.setStatus(status)
 	a.syncLog()
+	if status == agent.StatusDone && len(a.pendingQueue) > 0 && ctx.Err() == nil {
+		next := a.pendingQueue[0]
+		a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: next.out.text, Files: next.out.files}}, next.out)
+		return
+	}
+	if status != agent.StatusDone {
+		a.pendingQueue = nil
+	}
 	a.turnOver()
 }
 
@@ -167,6 +180,7 @@ func head(s string, n int) string {
 
 func (a *actor) disconnected(e agent.Disconnected) {
 	a.m.opts.Logger.Warn("session: the agent went away", "session", a.id, "error", e.Err)
+	a.pendingQueue = nil
 	a.stopStart()
 	a.dropSession()
 	a.approvals = nil

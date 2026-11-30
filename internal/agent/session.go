@@ -114,6 +114,14 @@ const (
 	NoteChildResult NoteCode = "childResult"
 )
 
+// QueuedMessage is a user message waiting to be sent once the running turn
+// finishes.
+type QueuedMessage struct {
+	ID    string
+	Text  string
+	Files []string
+}
+
 // Snapshot is a session as of one moment.
 //
 // Item IDs are unique within a session, including the live item's: the
@@ -133,6 +141,8 @@ type Snapshot struct {
 	Live *Item
 	// Approvals are the actions waiting for the user's decision.
 	Approvals []Approval
+	// Queued are the user's messages waiting for the running turn to finish.
+	Queued []QueuedMessage
 	// Cwd is the session's working directory.
 	Cwd string
 	// ParentID is the session that created this one to work on a task, or

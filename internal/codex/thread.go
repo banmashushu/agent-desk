@@ -46,6 +46,7 @@ type Driver struct {
 
 var (
 	_ agent.Driver      = (*Driver)(nil)
+	_ agent.Forker      = (*Driver)(nil)
 	_ agent.ModelLister = (*Driver)(nil)
 	_ agent.SkillLister = (*Driver)(nil)
 )
@@ -70,6 +71,16 @@ func (d *Driver) Resume(ctx context.Context, threadID string, opts agent.StartOp
 	params["threadId"] = threadID
 	params["excludeTurns"] = true
 	return d.open(ctx, "thread/resume", params, opts)
+}
+
+// Fork branches a new thread from an existing thread ID.
+func (d *Driver) Fork(ctx context.Context, threadID string, opts agent.StartOptions) (agent.Session, error) {
+	if threadID == "" {
+		return nil, errors.New("codex: fork needs a thread ID")
+	}
+	params := threadParams(opts)
+	params["threadId"] = threadID
+	return d.open(ctx, "thread/fork", params, opts)
 }
 
 func threadParams(opts agent.StartOptions) map[string]any {

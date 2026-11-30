@@ -1,0 +1,74 @@
+package view
+
+import (
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+type queueKey string
+
+// queuedStrip shows user messages queued behind a running turn, with edit
+// (put back into composer) and cancel actions.
+func (m *Model) queuedStrip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	if len(s.Queued) == 0 {
+		return
+	}
+	ui.Column(c).Margin(0, 16, 8, 16).Padding(8, 10).Gap(4).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Clock()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+			ui.Text(c, locales.QueueTitle(strconv.Itoa(len(s.Queued)))).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
+		})
+		for _, q := range s.Queued {
+			m.queuedRow(c.Key(queueKey(q.ID)), tk, s.ID, q)
+		}
+	})
+}
+
+func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, q agent.QueuedMessage) {
+	summary := firstLine(q.Text)
+	if summary == "" && len(q.Files) > 0 {
+		names := make([]string, len(q.Files))
+		for i, f := range q.Files {
+			names[i] = filepath.Base(f)
+		}
+		summary = strings.Join(names, ", ")
+	}
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
+		if action.ActionIcon(c, lucide.Pencil(), small(locales.QueueEdit())).Label(locales.QueueEdit()).Clicked() {
+			if err := m.core.CancelQueued(sessionID, q.ID); err != nil {
+				slog.Warn("canceling a queued message failed", "error", err)
+			} else {
+				draft := m.draft(sessionID)
+				if strings.TrimSpace(*draft) == "" {
+					*draft = q.Text
+				} else if q.Text != "" {
+					*draft = q.Text + "\n" + *draft
+				}
+				if len(q.Files) > 0 {
+					m.attach(sessionID, q.Files)
+				}
+				m.composerInput.Focus(c)
+				m.Refresh()
+			}
+		}
+		if action.ActionIcon(c, lucide.X(), small(locales.QueueCancel())).Label(locales.QueueCancel()).Clicked() {
+			if err := m.core.CancelQueued(sessionID, q.ID); err != nil {
+				slog.Warn("canceling a queued message failed", "error", err)
+			} else {
+				m.Refresh()
+			}
+		}
+	})
+}

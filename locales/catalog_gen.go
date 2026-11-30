@@ -3257,3 +3257,103 @@ func SidebarNewInProject(project string) string {
 func (msgs Messages) SidebarNewInProject(project string) string {
 	return Catalog.Format(msgs.locale, "sidebarNewInProject", map[string]any{"project": project})
 }
+
+// QueueTitle says "Queued ({count})"
+// in the language the app shows.
+func QueueTitle(count string) string { return In(i18n.Locale()).QueueTitle(count) }
+
+// QueueTitle says "Queued ({count})"
+// in the language of msgs.
+func (msgs Messages) QueueTitle(count string) string {
+	return Catalog.Format(msgs.locale, "queueTitle", map[string]any{"count": count})
+}
+
+// QueueEdit says "Edit queued message"
+// in the language the app shows.
+func QueueEdit() string { return In(i18n.Locale()).QueueEdit() }
+
+// QueueEdit says "Edit queued message"
+// in the language of msgs.
+func (msgs Messages) QueueEdit() string {
+	return Catalog.Format(msgs.locale, "queueEdit", nil)
+}
+
+// QueueCancel says "Remove from queue"
+// in the language the app shows.
+func QueueCancel() string { return In(i18n.Locale()).QueueCancel() }
+
+// QueueCancel says "Remove from queue"
+// in the language of msgs.
+func (msgs Messages) QueueCancel() string {
+	return Catalog.Format(msgs.locale, "queueCancel", nil)
+}
+
+// ForkSession says "Fork session"
+// in the language the app shows.
+func ForkSession() string { return In(i18n.Locale()).ForkSession() }
+
+// ForkSession says "Fork session"
+// in the language of msgs.
+func (msgs Messages) ForkSession() string {
+	return Catalog.Format(msgs.locale, "forkSession", nil)
+}
+
+// ForkTitleSuffix says " (fork)"
+// in the language the app shows.
+func ForkTitleSuffix() string { return In(i18n.Locale()).ForkTitleSuffix() }
+
+// ForkTitleSuffix says " (fork)"
+// in the language of msgs.
+func (msgs Messages) ForkTitleSuffix() string {
+	return Catalog.Format(msgs.locale, "forkTitleSuffix", nil)
+}
+
+// Forked says "Forked session"
+// in the language the app shows.
+func Forked() string { return In(i18n.Locale()).Forked() }
+
+// Forked says "Forked session"
+// in the language of msgs.
+func (msgs Messages) Forked() string {
+	return Catalog.Format(msgs.locale, "forked", nil)
+}
+
+// ForkFailed says "Couldn't fork this session"
+// in the language the app shows.
+func ForkFailed() string { return In(i18n.Locale()).ForkFailed() }
+
+// ForkFailed says "Couldn't fork this session"
+// in the language of msgs.
+func (msgs Messages) ForkFailed() string {
+	return Catalog.Format(msgs.locale, "forkFailed", nil)
+}
+
+// SlashFork says "Fork this session into a new branch"
+// in the language the app shows.
+func SlashFork() string { return In(i18n.Locale()).SlashFork() }
+
+// SlashFork says "Fork this session into a new branch"
+// in the language of msgs.
+func (msgs Messages) SlashFork() string {
+	return Catalog.Format(msgs.locale, "slashFork", nil)
+}
+
+// ChangesExpand says "Open full diff"
+// in the language the app shows.
+func ChangesExpand() string { return In(i18n.Locale()).ChangesExpand() }
+
+// ChangesExpand says "Open full diff"
+// in the language of msgs.
+func (msgs Messages) ChangesExpand() string {
+	return Catalog.Format(msgs.locale, "changesExpand", nil)
+}
+
+// ChangesClose says "Close"
+// in the language the app shows.
+func ChangesClose() string { return In(i18n.Locale()).ChangesClose() }
+
+// ChangesClose says "Close"
+// in the language of msgs.
+func (msgs Messages) ChangesClose() string {
+	return Catalog.Format(msgs.locale, "changesClose", nil)
+}

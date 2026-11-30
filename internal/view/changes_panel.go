@@ -25,10 +25,19 @@ type fileKey string
 // changesSection shows what the selected session changed in its folder.
 func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 	s, ok := m.Selected()
+	var res changes.Result
+	if ok {
+		res = m.core.Changes(s)
+	}
 	ui.Column(c).Padding(12).Gap(8).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
 		Border(1, tk.BorderSecondary).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, locales.PanelChanges()).Grow(1).FontWeight(600).TextColor(tk.Text)
+			if ok && res.State == changes.Ready && len(res.Changes.Files) > 0 {
+				if action.ActionIcon(c, lucide.Maximize2(), small(locales.ChangesExpand())).Label(locales.ChangesExpand()).Clicked() {
+					m.openDiffModal(res.Changes.Files)
+				}
+			}
 			if ok && action.ActionIcon(c, lucide.RefreshCw(), small(locales.ChangesRefresh())).Clicked() {
 				m.core.RefreshChanges(s)
 			}
@@ -40,7 +49,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 		if s.Branch != "" {
 			ui.Text(c, locales.ChangesBranch(s.Branch)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).SingleLine()
 		}
-		m.changesBody(c, tk, s, m.core.Changes(s))
+		m.changesBody(c, tk, s, res)
 	})
 }
 
@@ -158,6 +167,10 @@ func patchLines(patch, path string) ([]string, int) {
 }
 
 func linesOf(files []editor.FilePatch, path string) ([]string, int) {
+	return linesOfLimit(files, path, maxPatchLines)
+}
+
+func linesOfLimit(files []editor.FilePatch, path string, limit int) ([]string, int) {
 	var out []string
 	total := 0
 	for _, f := range files {
@@ -168,7 +181,7 @@ func linesOf(files []editor.FilePatch, path string) ([]string, int) {
 			lines := append([]string{fmt.Sprintf("@@ -%d,%d +%d,%d @@ %s", h.OldStart, h.OldLines, h.NewStart, h.NewLines, h.Section)}, h.Lines...)
 			for _, l := range lines {
 				total++
-				if len(out) < maxPatchLines {
+				if len(out) < limit {
 					out = append(out, strings.TrimRight(l, " "))
 				}
 			}

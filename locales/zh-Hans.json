@@ -319,5 +319,15 @@
   "slashCompactFailed": "没能压缩当前会话。",
   "contextUsage": "上下文 {percent}%",
   "changesMention": "在消息中引用 {path}",
-  "sidebarNewInProject": "在 {project} 中新建会话"
+  "sidebarNewInProject": "在 {project} 中新建会话",
+  "queueTitle": "等待发送 ({count})",
+  "queueEdit": "编辑排队消息",
+  "queueCancel": "取消排队",
+  "forkSession": "分叉会话",
+  "forkTitleSuffix": "（分支）",
+  "forked": "已分叉出新会话",
+  "forkFailed": "没能分叉这个会话",
+  "slashFork": "从当前会话分叉出新会话",
+  "changesExpand": "放大查看 Diff",
+  "changesClose": "关闭"
 }

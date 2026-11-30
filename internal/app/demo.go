@@ -165,6 +165,36 @@ func (d *Demo) Interrupt(sessionID string) error { return d.known(sessionID) }
 // Compact does nothing for demo sessions.
 func (d *Demo) Compact(sessionID string) error { return d.known(sessionID) }
 
+// CancelQueued does nothing for demo sessions.
+func (d *Demo) CancelQueued(sessionID, _ string) error { return d.known(sessionID) }
+
+// Fork clones a demo session and its items.
+func (d *Demo) Fork(sessionID string) (string, error) {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return "", fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	src := d.sessions[i]
+	d.next++
+	id := fmt.Sprintf("demo-%d", d.next)
+	fork := src
+	fork.ID = id
+	fork.ParentID = ""
+	fork.Title = src.Title + " (fork)"
+	fork.Status = agent.StatusIdle
+	fork.Items = slices.Clone(src.Items)
+	fork.Live = nil
+	fork.Approvals = nil
+	fork.Queued = nil
+	fork.UpdatedAt = d.now()
+	d.sessions = append(d.sessions, fork)
+	d.mu.Unlock()
+	d.changes.Notify()
+	return id, nil
+}
+
 // Respond fails: demo sessions never wait for approval.
 func (d *Demo) Respond(sessionID, _ string, _ agent.Decision) error {
 	if err := d.known(sessionID); err != nil {

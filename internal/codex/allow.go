@@ -16,6 +16,7 @@ var allowedMethods = map[string]bool{
 	"skills/list":          true,
 	"thread/start":         true,
 	"thread/resume":        true,
+	"thread/fork":          true,
 	"thread/read":          true,
 	"thread/list":          true,
 	"thread/loaded/list":   true,

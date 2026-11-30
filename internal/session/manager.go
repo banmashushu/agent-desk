@@ -258,6 +258,11 @@ func (m *Manager) Compact(sessionID string) error {
 	return m.queue(sessionID, cmdCompact{})
 }
 
+// CancelQueued removes a queued follow-up message before it is sent.
+func (m *Manager) CancelQueued(sessionID, queueID string) error {
+	return m.queue(sessionID, cmdCancelQueued{queueID: queueID})
+}
+
 func (m *Manager) stopping(sessionID string) {
 	if m.opts.OnInterrupt != nil {
 		m.opts.OnInterrupt(sessionID)

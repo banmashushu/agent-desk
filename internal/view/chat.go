@@ -1,9 +1,12 @@
 package view
 
 import (
+	"log/slog"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -36,6 +39,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.transcriptView(c, tk, s)
 		m.approvalCards(c, tk, s)
 		m.childTasks(c, tk, s)
+		m.queuedStrip(c, tk, s)
 		m.slashHints(c, tk, s)
 		// Keyed, so the composer keeps the focus while the cards and
 		// hints above it come and go.
@@ -79,6 +83,11 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		}
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
 		m.folderActions(c, s)
+		if len(s.Items) > 0 {
+			if action.ActionIcon(c, lucide.GitFork(), small(locales.ForkSession())).Label(locales.ForkSession()).Clicked() {
+				m.forkSession(s)
+			}
+		}
 		if m.standsAlone(s) {
 			archive := action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Disabled(treeBusy(m.sessions, s.ID))
 			if archive.Clicked() {
@@ -86,6 +95,19 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 			}
 		}
 	})
+}
+
+func (m *Model) forkSession(s agent.Snapshot) {
+	id, err := m.core.Fork(s.ID)
+	if err != nil {
+		slog.Warn("forking a session failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.ForkFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.Refresh()
+	m.Select(id)
+	m.showSession()
+	m.toast(feedback.ToastProps{Title: locales.Forked(), Type: feedback.ToastSuccess})
 }
 
 // transcriptView lists the finished items, then the one being streamed. A

@@ -16,7 +16,7 @@ func (a *actor) beginStart(ctx context.Context) {
 		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Permission: a.meta.Permission,
 		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
 	}
-	provider, providerID := a.meta.Provider, a.meta.ProviderID
+	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom
 	opts.MCP = a.issueMCP()
 	a.startedModel, a.startedPermission = a.choice(), a.meta.Permission
 	drv := a.m.opts.Drivers[provider]
@@ -32,6 +32,12 @@ func (a *actor) beginStart(ctx context.Context) {
 			err = errors.New("session: no driver for " + string(provider))
 		case providerID != "":
 			s, err = drv.Resume(sctx, providerID, opts)
+		case forkFrom != "":
+			if forker, ok := drv.(agent.Forker); ok {
+				s, err = forker.Fork(sctx, forkFrom, opts)
+			} else {
+				s, err = drv.Start(sctx, opts)
+			}
 		default:
 			s, err = drv.Start(sctx, opts)
 		}

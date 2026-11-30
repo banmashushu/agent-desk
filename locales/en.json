@@ -360,5 +360,15 @@
     }
   },
   "changesMention": "Reference {path} in message",
-  "sidebarNewInProject": "New session in {project}"
+  "sidebarNewInProject": "New session in {project}",
+  "queueTitle": "Queued ({count})",
+  "queueEdit": "Edit queued message",
+  "queueCancel": "Remove from queue",
+  "forkSession": "Fork session",
+  "forkTitleSuffix": " (fork)",
+  "forked": "Forked session",
+  "forkFailed": "Couldn't fork this session",
+  "slashFork": "Fork this session into a new branch",
+  "changesExpand": "Open full diff",
+  "changesClose": "Close"
 }

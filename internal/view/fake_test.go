@@ -218,6 +218,8 @@ type controls struct {
 	created    []created
 	interrupts []string
 	compacts   []string
+	canceledQ  []string
+	forked     []string
 	responses  []response
 	answers    []answerCall
 	modelSets  []modelSet
@@ -311,6 +313,59 @@ func (f *fakeCore) Compact(sessionID string) error {
 	return nil
 }
 
+func (f *fakeCore) CancelQueued(sessionID, queueID string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	f.ctl.canceledQ = append(f.ctl.canceledQ, queueID)
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == sessionID {
+			kept := make([]agent.QueuedMessage, 0, len(next[i].Queued))
+			for _, q := range next[i].Queued {
+				if q.ID != queueID {
+					kept = append(kept, q)
+				}
+			}
+			next[i].Queued = kept
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
+func (f *fakeCore) Fork(sessionID string) (string, error) {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return "", err
+	}
+	f.ctl.forked = append(f.ctl.forked, sessionID)
+	f.next++
+	id := fmt.Sprintf("fork-%d", f.next)
+	for _, s := range f.sessions {
+		if s.ID == sessionID {
+			fork := s
+			fork.ID = id
+			fork.ParentID = ""
+			fork.Title = s.Title + " (fork)"
+			fork.Status = agent.StatusIdle
+			fork.Queued = nil
+			f.sessions = append(append([]agent.Snapshot(nil), f.sessions...), fork)
+			break
+		}
+	}
+	f.mu.Unlock()
+	f.changed()
+	return id, nil
+}
+
 func (f *fakeCore) Respond(sessionID, approvalID string, d agent.Decision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -343,6 +398,8 @@ func (f *fakeCore) control() controls {
 		modelSets:  append([]modelSet(nil), f.ctl.modelSets...),
 		interrupts: append([]string(nil), f.ctl.interrupts...),
 		compacts:   append([]string(nil), f.ctl.compacts...),
+		canceledQ:  append([]string(nil), f.ctl.canceledQ...),
+		forked:     append([]string(nil), f.ctl.forked...),
 		responses:  append([]response(nil), f.ctl.responses...),
 		answers:    append([]answerCall(nil), f.ctl.answers...),
 	}

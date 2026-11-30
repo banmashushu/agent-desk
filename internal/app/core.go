@@ -117,6 +117,10 @@ type Core interface {
 	Interrupt(sessionID string) error
 	// Compact asks a session's agent to compact its conversation context.
 	Compact(sessionID string) error
+	// CancelQueued removes a queued follow-up message before it is sent.
+	CancelQueued(sessionID, queueID string) error
+	// Fork creates a new session forked from sessionID's conversation.
+	Fork(sessionID string) (string, error)
 	// Rename gives a session the user's title; a blank one is refused.
 	Rename(sessionID, title string) error
 	// SetPermission changes how freely a session's agent works, from its

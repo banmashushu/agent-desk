@@ -190,3 +190,9 @@ type Driver interface {
 	// Resume continues the session the provider knows by providerID.
 	Resume(ctx context.Context, providerID string, opts StartOptions) (Session, error)
 }
+
+// Forker is a Driver that can fork a new session from an existing provider
+// session ID.
+type Forker interface {
+	Fork(ctx context.Context, providerID string, opts StartOptions) (Session, error)
+}
