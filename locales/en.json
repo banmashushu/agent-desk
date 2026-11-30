@@ -759,5 +759,20 @@
   "wfCanvasUndo": "Undo (⌘Z)",
   "wfCanvasRedo": "Redo (⇧⌘Z)",
   "wfCanvasDeleteSelected": "Delete selected (⌫)",
-  "composerTabAccept": "Tab to accept"
+  "composerTabAccept": "Tab to accept",
+  "panelTabChanges": "Changes",
+  "panelTabFiles": "Files",
+  "fileTreeSearch": "Filter project files…",
+  "fileTreeShowHidden": "Show hidden files",
+  "fileTreeRefresh": "Refresh file tree",
+  "fileTreeEmpty": "Folder is empty.",
+  "fileTreeNoMatch": "No files match.",
+  "fileTreeCopyPath": "Copy relative path",
+  "fileTreePathCopied": "Copied path {path}",
+  "codePreviewEdit": "Edit",
+  "codePreviewReadOnly": "Read-only",
+  "codePreviewSave": "Save (⌘S)",
+  "codePreviewSaved": "Saved {path}",
+  "codePreviewSaveFailed": "Could not save file.",
+  "codePreviewAskSelection": "Ask Agent about selection"
 }

@@ -7295,3 +7295,153 @@ func ComposerTabAccept() string { return In(i18n.Locale()).ComposerTabAccept() }
 func (msgs Messages) ComposerTabAccept() string {
 	return Catalog.Format(msgs.locale, "composerTabAccept", nil)
 }
+
+// PanelTabChanges says "Changes"
+// in the language the app shows.
+func PanelTabChanges() string { return In(i18n.Locale()).PanelTabChanges() }
+
+// PanelTabChanges says "Changes"
+// in the language of msgs.
+func (msgs Messages) PanelTabChanges() string {
+	return Catalog.Format(msgs.locale, "panelTabChanges", nil)
+}
+
+// PanelTabFiles says "Files"
+// in the language the app shows.
+func PanelTabFiles() string { return In(i18n.Locale()).PanelTabFiles() }
+
+// PanelTabFiles says "Files"
+// in the language of msgs.
+func (msgs Messages) PanelTabFiles() string {
+	return Catalog.Format(msgs.locale, "panelTabFiles", nil)
+}
+
+// FileTreeSearch says "Filter project files…"
+// in the language the app shows.
+func FileTreeSearch() string { return In(i18n.Locale()).FileTreeSearch() }
+
+// FileTreeSearch says "Filter project files…"
+// in the language of msgs.
+func (msgs Messages) FileTreeSearch() string {
+	return Catalog.Format(msgs.locale, "fileTreeSearch", nil)
+}
+
+// FileTreeShowHidden says "Show hidden files"
+// in the language the app shows.
+func FileTreeShowHidden() string { return In(i18n.Locale()).FileTreeShowHidden() }
+
+// FileTreeShowHidden says "Show hidden files"
+// in the language of msgs.
+func (msgs Messages) FileTreeShowHidden() string {
+	return Catalog.Format(msgs.locale, "fileTreeShowHidden", nil)
+}
+
+// FileTreeRefresh says "Refresh file tree"
+// in the language the app shows.
+func FileTreeRefresh() string { return In(i18n.Locale()).FileTreeRefresh() }
+
+// FileTreeRefresh says "Refresh file tree"
+// in the language of msgs.
+func (msgs Messages) FileTreeRefresh() string {
+	return Catalog.Format(msgs.locale, "fileTreeRefresh", nil)
+}
+
+// FileTreeEmpty says "Folder is empty."
+// in the language the app shows.
+func FileTreeEmpty() string { return In(i18n.Locale()).FileTreeEmpty() }
+
+// FileTreeEmpty says "Folder is empty."
+// in the language of msgs.
+func (msgs Messages) FileTreeEmpty() string {
+	return Catalog.Format(msgs.locale, "fileTreeEmpty", nil)
+}
+
+// FileTreeNoMatch says "No files match."
+// in the language the app shows.
+func FileTreeNoMatch() string { return In(i18n.Locale()).FileTreeNoMatch() }
+
+// FileTreeNoMatch says "No files match."
+// in the language of msgs.
+func (msgs Messages) FileTreeNoMatch() string {
+	return Catalog.Format(msgs.locale, "fileTreeNoMatch", nil)
+}
+
+// FileTreeCopyPath says "Copy relative path"
+// in the language the app shows.
+func FileTreeCopyPath() string { return In(i18n.Locale()).FileTreeCopyPath() }
+
+// FileTreeCopyPath says "Copy relative path"
+// in the language of msgs.
+func (msgs Messages) FileTreeCopyPath() string {
+	return Catalog.Format(msgs.locale, "fileTreeCopyPath", nil)
+}
+
+// FileTreePathCopied says "Copied path {path}"
+// in the language the app shows.
+func FileTreePathCopied(path string) string { return In(i18n.Locale()).FileTreePathCopied(path) }
+
+// FileTreePathCopied says "Copied path {path}"
+// in the language of msgs.
+func (msgs Messages) FileTreePathCopied(path string) string {
+	return Catalog.Format(msgs.locale, "fileTreePathCopied", map[string]any{"path": path})
+}
+
+// CodePreviewEdit says "Edit"
+// in the language the app shows.
+func CodePreviewEdit() string { return In(i18n.Locale()).CodePreviewEdit() }
+
+// CodePreviewEdit says "Edit"
+// in the language of msgs.
+func (msgs Messages) CodePreviewEdit() string {
+	return Catalog.Format(msgs.locale, "codePreviewEdit", nil)
+}
+
+// CodePreviewReadOnly says "Read-only"
+// in the language the app shows.
+func CodePreviewReadOnly() string { return In(i18n.Locale()).CodePreviewReadOnly() }
+
+// CodePreviewReadOnly says "Read-only"
+// in the language of msgs.
+func (msgs Messages) CodePreviewReadOnly() string {
+	return Catalog.Format(msgs.locale, "codePreviewReadOnly", nil)
+}
+
+// CodePreviewSave says "Save (⌘S)"
+// in the language the app shows.
+func CodePreviewSave() string { return In(i18n.Locale()).CodePreviewSave() }
+
+// CodePreviewSave says "Save (⌘S)"
+// in the language of msgs.
+func (msgs Messages) CodePreviewSave() string {
+	return Catalog.Format(msgs.locale, "codePreviewSave", nil)
+}
+
+// CodePreviewSaved says "Saved {path}"
+// in the language the app shows.
+func CodePreviewSaved(path string) string { return In(i18n.Locale()).CodePreviewSaved(path) }
+
+// CodePreviewSaved says "Saved {path}"
+// in the language of msgs.
+func (msgs Messages) CodePreviewSaved(path string) string {
+	return Catalog.Format(msgs.locale, "codePreviewSaved", map[string]any{"path": path})
+}
+
+// CodePreviewSaveFailed says "Could not save file."
+// in the language the app shows.
+func CodePreviewSaveFailed() string { return In(i18n.Locale()).CodePreviewSaveFailed() }
+
+// CodePreviewSaveFailed says "Could not save file."
+// in the language of msgs.
+func (msgs Messages) CodePreviewSaveFailed() string {
+	return Catalog.Format(msgs.locale, "codePreviewSaveFailed", nil)
+}
+
+// CodePreviewAskSelection says "Ask Agent about selection"
+// in the language the app shows.
+func CodePreviewAskSelection() string { return In(i18n.Locale()).CodePreviewAskSelection() }
+
+// CodePreviewAskSelection says "Ask Agent about selection"
+// in the language of msgs.
+func (msgs Messages) CodePreviewAskSelection() string {
+	return Catalog.Format(msgs.locale, "codePreviewAskSelection", nil)
+}

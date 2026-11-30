@@ -2,6 +2,8 @@ package view
 
 import (
 	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,16 +30,18 @@ type codePreviewState struct {
 	cwd       string
 	relPath   string
 	fullPath  string
+	fileMode  os.FileMode
 	problem   string
 	wrap      bool
+	editing   bool
 	raw       string
 	buf       *editor.Buffer
 	ed        *editor.State
 	box       modalBoxSize
 }
 
-// OpenCodePreview loads a workspace file into the syntax-highlighted read-only
-// code preview modal. Paths escaping cwd, binary files, and files over 512 KB
+// OpenCodePreview loads a workspace file into the syntax-highlighted code
+// preview/editor modal. Paths escaping cwd, binary files, and files over 512 KB
 // are safely rejected with a clear message.
 func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 	st := codePreviewState{
@@ -69,6 +73,10 @@ func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 		st.problem = locales.CodePreviewFailed()
 		m.codePreview = st
 		return
+	}
+	st.fileMode = info.Mode().Perm()
+	if st.fileMode == 0 {
+		st.fileMode = 0o644
 	}
 	if info.Size() > maxCodePreviewBytes {
 		st.problem = locales.CodePreviewTooLarge()
@@ -103,6 +111,65 @@ func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 	m.codePreview = st
 }
 
+// saveCodePreview writes the edited buffer back to disk preserving original
+// line endings and file permissions, then refreshes Git changes.
+func (m *Model) saveCodePreview() bool {
+	if m.codePreview.buf == nil || m.codePreview.fullPath == "" {
+		return false
+	}
+	var out bytes.Buffer
+	if _, err := m.codePreview.buf.WriteTo(&out); err != nil {
+		slog.Warn("encoding code preview buffer failed", "path", m.codePreview.fullPath, "error", err)
+		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
+		return false
+	}
+	mode := m.codePreview.fileMode
+	if mode == 0 {
+		mode = 0o644
+	}
+	if err := os.WriteFile(m.codePreview.fullPath, out.Bytes(), mode); err != nil {
+		slog.Warn("saving edited file failed", "path", m.codePreview.fullPath, "error", err)
+		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
+		return false
+	}
+	m.codePreview.raw = out.String()
+	m.codePreview.buf.MarkSaved()
+	if s, ok := m.session(m.codePreview.sessionID); ok {
+		m.core.RefreshChanges(s)
+	}
+	m.toast(feedback.ToastProps{Title: locales.CodePreviewSaved(m.codePreview.relPath), Type: feedback.ToastSuccess})
+	return true
+}
+
+// askAgentAboutSelection quotes the currently selected lines (with file path &
+// line range) into the composer draft and focuses it.
+func (m *Model) askAgentAboutSelection() {
+	if m.codePreview.ed == nil || m.codePreview.buf == nil || m.codePreview.sessionID == "" {
+		return
+	}
+	selText := strings.TrimSpace(m.codePreview.ed.SelectedText())
+	if selText == "" {
+		return
+	}
+	sel := m.codePreview.ed.Selection()
+	startLine := m.codePreview.buf.Pos(sel.Start()).Line + 1
+	endLine := m.codePreview.buf.Pos(sel.End()).Line + 1
+	loc := fmt.Sprintf("`%s:L%d`", m.codePreview.relPath, startLine)
+	if endLine > startLine {
+		loc = fmt.Sprintf("`%s:L%d-L%d`", m.codePreview.relPath, startLine, endLine)
+	}
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(m.codePreview.relPath)), ".")
+	snippet := fmt.Sprintf("%s\n```%s\n%s\n```\n", loc, ext, selText)
+	draft := m.draft(m.codePreview.sessionID)
+	if strings.TrimSpace(*draft) != "" {
+		*draft = strings.TrimRight(*draft, "\n") + "\n\n" + snippet
+	} else {
+		*draft = snippet
+	}
+	m.codePreview.open = false
+	m.focusComposer = true
+}
+
 func looksBinary(data []byte) bool {
 	sample := data
 	if len(sample) > 8192 {
@@ -116,10 +183,17 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 		closedDialog(c, &m.codePreview.open)
 		return
 	}
+	if m.codePreview.editing && m.codePreview.buf != nil && (c.Shortcut(ui.Super, ui.KeyS) || c.Shortcut(ui.Ctrl, ui.KeyS)) {
+		m.saveCodePreview()
+	}
 	width, height := m.codePreview.box.resolve(c, codePreviewDefaultW, codePreviewDefaultH)
 	title := m.codePreview.relPath
 	if title == "" {
 		title = locales.CodePreviewOpen("")
+	}
+	modified := m.codePreview.buf != nil && m.codePreview.buf.Modified()
+	if modified {
+		title = "● " + title
 	}
 	feedback.Modal(c, &m.codePreview.open, feedback.ModalProps{
 		Title:    title,
@@ -128,10 +202,40 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 	}, func() {
 		m.codePreview.box.resizeChrome(c, tk, width, height, func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
-				// Toolbar row: file path, Wrap toggle, Open in IDE, @ mention, Copy.
+				// Toolbar row: file path, Ask Selection, Edit/Save, Wrap, Open in IDE, @ mention, Copy.
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Text(c, m.codePreview.relPath).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+
 					if m.codePreview.ed != nil {
+						hasSel := !m.codePreview.ed.Selection().Empty() && strings.TrimSpace(m.codePreview.ed.SelectedText()) != ""
+						if hasSel && m.codePreview.sessionID != "" {
+							if action.Button(c, locales.CodePreviewAskSelection(), action.ButtonProps{
+								Size:    theme.Small,
+								Variant: action.Primary,
+							}).Shrink(0).Clicked() {
+								m.askAgentAboutSelection()
+							}
+						}
+
+						editLabel := locales.CodePreviewEdit()
+						editVariant := action.ButtonVariant(0)
+						if m.codePreview.editing {
+							editLabel = locales.CodePreviewReadOnly()
+							editVariant = action.Primary
+						}
+						if action.Button(c, editLabel, action.ButtonProps{Size: theme.Small, Variant: editVariant}).Shrink(0).Clicked() {
+							m.codePreview.editing = !m.codePreview.editing
+							m.codePreview.ed.ReadOnly = !m.codePreview.editing
+						}
+						if m.codePreview.editing {
+							if action.Button(c, locales.CodePreviewSave(), action.ButtonProps{
+								Size:    theme.Small,
+								Variant: action.Primary,
+							}).Disabled(!modified).Shrink(0).Clicked() {
+								m.saveCodePreview()
+							}
+						}
+
 						wrapVariant := action.ButtonVariant(0)
 						if m.codePreview.wrap {
 							wrapVariant = action.Primary
@@ -154,12 +258,12 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 							m.focusComposer = true
 						}
 					}
-					if m.codePreview.raw != "" {
-						m.copyButton(c, "code-preview:"+m.codePreview.relPath, m.codePreview.raw)
+					if m.codePreview.buf != nil {
+						m.copyButton(c, "code-preview:"+m.codePreview.relPath, m.codePreview.buf.String())
 					}
 				})
 
-				// Body: syntax-highlighted read-only Zed-class editor or problem notice.
+				// Body: syntax-highlighted Zed-class editor or problem notice.
 				if m.codePreview.problem != "" {
 					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
 						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
@@ -167,7 +271,7 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 					})
 					return
 				}
-				if m.codePreview.raw == "" {
+				if m.codePreview.raw == "" && !m.codePreview.editing {
 					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
 						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 						ui.Text(c, locales.CodePreviewEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)

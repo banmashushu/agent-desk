@@ -18,6 +18,13 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 	}, func() {
 		ui.Scroll(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
 			m.quotaSummary(c, tk)
+			if s, ok := m.Selected(); ok && s.Cwd != "" {
+				m.panelTabBar(c, tk, s)
+				if m.fileTree.tab == panelTabFiles {
+					m.fileTreeSection(c, tk, s)
+					return
+				}
+			}
 			m.changesSection(c, tk)
 			m.mcpSection(c, tk)
 		})

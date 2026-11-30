@@ -718,5 +718,20 @@
   "wfCanvasUndo": "撤回 (⌘Z)",
   "wfCanvasRedo": "重做 (⇧⌘Z)",
   "wfCanvasDeleteSelected": "删除选中 (⌫)",
-  "composerTabAccept": "Tab 采纳"
+  "composerTabAccept": "Tab 采纳",
+  "panelTabChanges": "变更",
+  "panelTabFiles": "文件",
+  "fileTreeSearch": "搜索项目文件…",
+  "fileTreeShowHidden": "显示隐藏文件",
+  "fileTreeRefresh": "刷新文件树",
+  "fileTreeEmpty": "该目录为空。",
+  "fileTreeNoMatch": "没有匹配的文件。",
+  "fileTreeCopyPath": "复制相对路径",
+  "fileTreePathCopied": "已复制路径 {path}",
+  "codePreviewEdit": "编辑",
+  "codePreviewReadOnly": "只读",
+  "codePreviewSave": "保存 (⌘S)",
+  "codePreviewSaved": "已保存 {path}",
+  "codePreviewSaveFailed": "保存文件失败。",
+  "codePreviewAskSelection": "选中代码问 Agent"
 }

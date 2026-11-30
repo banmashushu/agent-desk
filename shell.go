@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
 	"agent-desk/internal/view"
 	"agent-desk/locales"
@@ -54,7 +55,12 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	s.alerter.badge = mygo.App.SetBadgeCount
 	s.alerter.show = showNotice
 	s.tray = newTrayController(s)
-	s.watcher = newWorkspaceWatcher(eng.desk.RefreshChanges)
+	s.watcher = newWorkspaceWatcher(func(snap agent.Snapshot) {
+		eng.desk.RefreshChanges(snap)
+		if s.win != nil {
+			s.win.Update(func() { s.model.InvalidateFileTree(snap.Cwd) })
+		}
+	})
 	s.model.SetOnSelect(s.watcher.Watch)
 	if suggester := newPromptSuggester(eng.tools, eng.env); suggester != nil {
 		s.model.SetSuggester(suggester)
