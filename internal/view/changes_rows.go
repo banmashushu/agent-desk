@@ -113,8 +113,13 @@ func statusColor(tk *theme.Tokens, f gitx.FileChange) ui.Color {
 	return tk.InfoText
 }
 
-// fileActions open a file in the IDE, reference it with @, or revert it.
+// fileActions preview a file, open it in the IDE, reference it with @, or revert it.
 func (m *Model) fileActions(c *ui.Context, s agent.Snapshot, f gitx.FileChange, g groupRow) {
+	if s.Cwd != "" && f.Status != "deleted" {
+		if action.ActionIcon(c, lucide.Eye(), small(locales.CodePreviewOpen(f.Path))).Label(locales.CodePreviewOpen(f.Path)).Clicked() {
+			m.OpenCodePreview(s.ID, s.Cwd, f.Path)
+		}
+	}
 	if s.Cwd != "" {
 		ed := m.activeEditor()
 		if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name) + " " + f.Path).Clicked() {

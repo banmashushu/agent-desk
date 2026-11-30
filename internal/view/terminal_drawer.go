@@ -243,6 +243,13 @@ func (m *Model) quoteTerminalToComposer(s agent.Snapshot) {
 
 func (m *Model) runQuickScript(s agent.Snapshot, command string) {
 	m.termOpen = true
+	if m.usePTYDrawer(s) {
+		if tab := m.activePTYTab(s); tab != nil && tab.term != nil {
+			tab.term.Send([]byte(strings.TrimSpace(command) + "\n"))
+			tab.focus = true
+			return
+		}
+	}
 	m.runTermCommand(s, command)
 }
 
@@ -275,12 +282,26 @@ type termScriptKey string
 // terminalDrawer slides the built-in shell up under the composer while
 // termOpen is set, and back down after.
 func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	drawerH := float32(termDrawerH)
-	if m.termOpen && len(m.projectScripts(s)) > 0 {
-		drawerH += 30
+	usePTY := m.usePTYDrawer(s)
+	var drawerH float32
+	if usePTY {
+		if m.termDrawerH <= 0 {
+			m.termDrawerH = defaultPTYDrawerH
+		}
+		drawerH = m.termDrawerH
+	} else {
+		drawerH = float32(termDrawerH)
+		if m.termOpen && len(m.projectScripts(s)) > 0 {
+			drawerH += 30
+		}
 	}
 	drawerH = linger(m, "terminalHeight", drawerH, m.termOpen) // as it was, on the way down
-	slideUp(c, "terminal", m.termOpen, drawerH, func() { m.terminalBody(c, tk, s, drawerH) })
+	slideUp(c, "terminal", m.termOpen, drawerH, func() {
+		if usePTY && m.ptyDrawerBody(c, tk, s, drawerH) {
+			return
+		}
+		m.terminalBody(c, tk, s, drawerH)
+	})
 }
 
 func (m *Model) terminalBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, drawerH float32) {

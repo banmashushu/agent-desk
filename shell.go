@@ -20,6 +20,8 @@ type shell struct {
 	model    *view.Model
 	alerter  *alerter
 	guard    *quitGuard
+	tray     *trayController
+	watcher  *workspaceWatcher
 	win      *mygo.Window
 	unfollow func()
 }
@@ -50,6 +52,9 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	s.alerter.active = mygo.App.IsActive
 	s.alerter.badge = mygo.App.SetBadgeCount
 	s.alerter.show = showNotice
+	s.tray = newTrayController(s)
+	s.watcher = newWorkspaceWatcher(eng.desk.RefreshChanges)
+	s.model.SetOnSelect(s.watcher.Watch)
 	return s
 }
 
@@ -57,6 +62,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 func (s *shell) install() {
 	mygo.App.SetMenu(s.menu())
 	mygo.App.WhenReady(func() {
+		s.tray.start()
 		s.openWindow()
 		go s.eng.start()
 		go s.alerter.run(s.eng.ctx)
@@ -80,6 +86,11 @@ func (s *shell) install() {
 	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { s.guard.before(e, e.SessionEnding) })
 	mygo.App.OnQuitCanceled(s.guard.canceled)
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		s.watcher.Close()
+		s.tray.destroy()
+		s.model.CloseTerminals()
+	})
 	mygo.App.OnQuit(s.eng.shutdown)
 }
 

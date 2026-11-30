@@ -100,7 +100,10 @@ type Model struct {
 	gitTreeGraphH float32
 	// termOpen toggles the built-in shell drawer; terms keeps per-session state.
 	termOpen      bool
+	termDrawerH   float32
 	terms         map[string]*termState
+	ptyTerms      map[string]*ptySessionState
+	codePreview   codePreviewState
 	scriptCache   map[string]scriptCacheEntry
 	handoff       handoffDialogState
 	runShell      func(ctx context.Context, dir, cmd string, extraEnv []string, onLine func(string)) int
@@ -222,6 +225,9 @@ type Model struct {
 	// filterKept is the session shown that the filter took; it stays.
 	filterKept keptRow
 	searched   map[string]searchHit
+	// onSelect notifies the desktop shell whenever the active session changes
+	// (e.g. to retarget the real-time workspace file watcher).
+	onSelect func(agent.Snapshot, bool)
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
@@ -293,6 +299,16 @@ func (m *Model) Selected() (agent.Snapshot, bool) {
 	return agent.Snapshot{}, false
 }
 
+// SetOnSelect registers a callback invoked whenever the selected session
+// changes (including after Refresh).
+func (m *Model) SetOnSelect(fn func(agent.Snapshot, bool)) {
+	m.onSelect = fn
+	if fn != nil {
+		s, ok := m.Selected()
+		fn(s, ok)
+	}
+}
+
 // Select selects the session with the given ID, if there is one.
 func (m *Model) Select(id string) {
 	for _, s := range m.sessions {
@@ -300,6 +316,9 @@ func (m *Model) Select(id string) {
 			m.keepShown(id)
 			m.selected = id
 			m.seen[id] = s.UpdatedAt
+			if m.onSelect != nil {
+				m.onSelect(s, true)
+			}
 			return
 		}
 	}
@@ -338,6 +357,10 @@ func (m *Model) Refresh() {
 		}
 	}
 	m.look()
+	if m.onSelect != nil {
+		s, ok := m.Selected()
+		m.onSelect(s, ok)
+	}
 }
 
 // SendDraft sends the selected session's draft and clears it. On failure the

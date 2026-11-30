@@ -6553,3 +6553,183 @@ func ArenaFilesChanged(count string) string { return In(i18n.Locale()).ArenaFile
 func (msgs Messages) ArenaFilesChanged(count string) string {
 	return Catalog.Format(msgs.locale, "arenaFilesChanged", map[string]any{"count": count})
 }
+
+// TerminalNewTab says "New terminal tab"
+// in the language the app shows.
+func TerminalNewTab() string { return In(i18n.Locale()).TerminalNewTab() }
+
+// TerminalNewTab says "New terminal tab"
+// in the language of msgs.
+func (msgs Messages) TerminalNewTab() string {
+	return Catalog.Format(msgs.locale, "terminalNewTab", nil)
+}
+
+// TerminalCloseTab says "Close tab"
+// in the language the app shows.
+func TerminalCloseTab() string { return In(i18n.Locale()).TerminalCloseTab() }
+
+// TerminalCloseTab says "Close tab"
+// in the language of msgs.
+func (msgs Messages) TerminalCloseTab() string {
+	return Catalog.Format(msgs.locale, "terminalCloseTab", nil)
+}
+
+// TerminalRestart says "Restart shell"
+// in the language the app shows.
+func TerminalRestart() string { return In(i18n.Locale()).TerminalRestart() }
+
+// TerminalRestart says "Restart shell"
+// in the language of msgs.
+func (msgs Messages) TerminalRestart() string {
+	return Catalog.Format(msgs.locale, "terminalRestart", nil)
+}
+
+// TerminalQuoteScreen says "Quote terminal output to agent"
+// in the language the app shows.
+func TerminalQuoteScreen() string { return In(i18n.Locale()).TerminalQuoteScreen() }
+
+// TerminalQuoteScreen says "Quote terminal output to agent"
+// in the language of msgs.
+func (msgs Messages) TerminalQuoteScreen() string {
+	return Catalog.Format(msgs.locale, "terminalQuoteScreen", nil)
+}
+
+// TerminalExited says "Shell exited ({code})"
+// in the language the app shows.
+func TerminalExited(code string) string { return In(i18n.Locale()).TerminalExited(code) }
+
+// TerminalExited says "Shell exited ({code})"
+// in the language of msgs.
+func (msgs Messages) TerminalExited(code string) string {
+	return Catalog.Format(msgs.locale, "terminalExited", map[string]any{"code": code})
+}
+
+// TrayOpenWindow says "Open agent-desk"
+// in the language the app shows.
+func TrayOpenWindow() string { return In(i18n.Locale()).TrayOpenWindow() }
+
+// TrayOpenWindow says "Open agent-desk"
+// in the language of msgs.
+func (msgs Messages) TrayOpenWindow() string {
+	return Catalog.Format(msgs.locale, "trayOpenWindow", nil)
+}
+
+// TrayNewSession says "New session"
+// in the language the app shows.
+func TrayNewSession() string { return In(i18n.Locale()).TrayNewSession() }
+
+// TrayNewSession says "New session"
+// in the language of msgs.
+func (msgs Messages) TrayNewSession() string {
+	return Catalog.Format(msgs.locale, "trayNewSession", nil)
+}
+
+// TrayWaitingHeader says "Waiting for approval"
+// in the language the app shows.
+func TrayWaitingHeader() string { return In(i18n.Locale()).TrayWaitingHeader() }
+
+// TrayWaitingHeader says "Waiting for approval"
+// in the language of msgs.
+func (msgs Messages) TrayWaitingHeader() string {
+	return Catalog.Format(msgs.locale, "trayWaitingHeader", nil)
+}
+
+// TraySessionsHeader says "Active sessions"
+// in the language the app shows.
+func TraySessionsHeader() string { return In(i18n.Locale()).TraySessionsHeader() }
+
+// TraySessionsHeader says "Active sessions"
+// in the language of msgs.
+func (msgs Messages) TraySessionsHeader() string {
+	return Catalog.Format(msgs.locale, "traySessionsHeader", nil)
+}
+
+// TrayQuotasHeader says "Quotas"
+// in the language the app shows.
+func TrayQuotasHeader() string { return In(i18n.Locale()).TrayQuotasHeader() }
+
+// TrayQuotasHeader says "Quotas"
+// in the language of msgs.
+func (msgs Messages) TrayQuotasHeader() string {
+	return Catalog.Format(msgs.locale, "trayQuotasHeader", nil)
+}
+
+// TrayNoSessions says "No active sessions"
+// in the language the app shows.
+func TrayNoSessions() string { return In(i18n.Locale()).TrayNoSessions() }
+
+// TrayNoSessions says "No active sessions"
+// in the language of msgs.
+func (msgs Messages) TrayNoSessions() string {
+	return Catalog.Format(msgs.locale, "trayNoSessions", nil)
+}
+
+// TrayQuit says "Quit agent-desk"
+// in the language the app shows.
+func TrayQuit() string { return In(i18n.Locale()).TrayQuit() }
+
+// TrayQuit says "Quit agent-desk"
+// in the language of msgs.
+func (msgs Messages) TrayQuit() string {
+	return Catalog.Format(msgs.locale, "trayQuit", nil)
+}
+
+// CodePreviewOpen says "Preview {path}"
+// in the language the app shows.
+func CodePreviewOpen(path string) string { return In(i18n.Locale()).CodePreviewOpen(path) }
+
+// CodePreviewOpen says "Preview {path}"
+// in the language of msgs.
+func (msgs Messages) CodePreviewOpen(path string) string {
+	return Catalog.Format(msgs.locale, "codePreviewOpen", map[string]any{"path": path})
+}
+
+// CodePreviewEmpty says "File is empty."
+// in the language the app shows.
+func CodePreviewEmpty() string { return In(i18n.Locale()).CodePreviewEmpty() }
+
+// CodePreviewEmpty says "File is empty."
+// in the language of msgs.
+func (msgs Messages) CodePreviewEmpty() string {
+	return Catalog.Format(msgs.locale, "codePreviewEmpty", nil)
+}
+
+// CodePreviewTooLarge says "File is too large to preview."
+// in the language the app shows.
+func CodePreviewTooLarge() string { return In(i18n.Locale()).CodePreviewTooLarge() }
+
+// CodePreviewTooLarge says "File is too large to preview."
+// in the language of msgs.
+func (msgs Messages) CodePreviewTooLarge() string {
+	return Catalog.Format(msgs.locale, "codePreviewTooLarge", nil)
+}
+
+// CodePreviewBinary says "Binary file cannot be previewed."
+// in the language the app shows.
+func CodePreviewBinary() string { return In(i18n.Locale()).CodePreviewBinary() }
+
+// CodePreviewBinary says "Binary file cannot be previewed."
+// in the language of msgs.
+func (msgs Messages) CodePreviewBinary() string {
+	return Catalog.Format(msgs.locale, "codePreviewBinary", nil)
+}
+
+// CodePreviewFailed says "Could not read file."
+// in the language the app shows.
+func CodePreviewFailed() string { return In(i18n.Locale()).CodePreviewFailed() }
+
+// CodePreviewFailed says "Could not read file."
+// in the language of msgs.
+func (msgs Messages) CodePreviewFailed() string {
+	return Catalog.Format(msgs.locale, "codePreviewFailed", nil)
+}
+
+// CodePreviewWrap says "Wrap"
+// in the language the app shows.
+func CodePreviewWrap() string { return In(i18n.Locale()).CodePreviewWrap() }
+
+// CodePreviewWrap says "Wrap"
+// in the language of msgs.
+func (msgs Messages) CodePreviewWrap() string {
+	return Catalog.Format(msgs.locale, "codePreviewWrap", nil)
+}

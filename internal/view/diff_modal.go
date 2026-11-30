@@ -115,6 +115,9 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 								}
 							}
 							if s.Cwd != "" {
+								if action.ActionIcon(c, lucide.Eye(), small(locales.CodePreviewOpen(m.diffFile))).Label(locales.CodePreviewOpen(m.diffFile)).Clicked() {
+									m.OpenCodePreview(s.ID, s.Cwd, m.diffFile)
+								}
 								ed := m.activeEditor()
 								if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {
 									m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(m.diffFile)))
