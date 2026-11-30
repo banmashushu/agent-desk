@@ -57,6 +57,7 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	s := r.Snapshot
 	active := s.ID == m.selected
+	inSplit := m.splitID != "" && s.ID == m.splitID
 	title := sessionTitle(s)
 	// A child sits under its parent, indented a step for each level.
 	// The row reads as its title, and says when it has news.
@@ -64,42 +65,68 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	if m.unread(s) {
 		name += ", " + locales.SessionUnread()
 	}
-	row := ui.ButtonBase(c).Label(name).Row().Height(48).Padding(0, 6, 0, 6+float32(r.depth)*16).Gap(8).AlignItems(ui.Center).
-		Justify(ui.Start).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
+	outer := ui.Row(c).Height(48).Padding(0, 4, 0, 6+float32(r.depth)*16).Gap(2).
+		AlignItems(ui.Center).Radius(tk.BorderRadius)
 	if active {
-		row.Background(tk.FillSecondary)
+		outer.Background(tk.FillSecondary)
+	} else if inSplit {
+		outer.Background(tk.FillTertiary)
+	} else if outer.Hovered() {
+		outer.Background(tk.FillQuaternary)
 	}
-	row.Children(func() {
-		display.AgentAvatar(c, display.AgentAvatarProps{
-			Seed:  s.ID,
-			Name:  providerName(s.Provider),
-			Size:  28,
-			State: avatarState(s.Status),
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			text := tk.TextSecondary
-			if active {
-				text = tk.Text
+	outer.Children(func() {
+		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
+			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
+		row.Children(func() {
+			display.AgentAvatar(c, display.AgentAvatarProps{
+				Seed:  s.ID,
+				Name:  providerName(s.Provider),
+				Size:  28,
+				State: avatarState(s.Status),
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				text := tk.TextSecondary
+				if active {
+					text = tk.Text
+				}
+				label := ui.Text(c, title).TextColor(text).SingleLine()
+				if m.unread(s) {
+					label.FontWeight(600).TextColor(tk.Text)
+				}
+				ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
+					FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+			})
+			waitingTag(c, s)
+			if inSplit {
+				ui.Icon(c, lucide.Columns2()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			}
-			label := ui.Text(c, title).TextColor(text).SingleLine()
+			if s.Pinned {
+				ui.Icon(c, lucide.Pin()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+			}
 			if m.unread(s) {
-				label.FontWeight(600).TextColor(tk.Text)
+				ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
 			}
-			ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
-				FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})
-		waitingTag(c, s)
-		if s.Pinned {
-			ui.Icon(c, lucide.Pin()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+		if row.Clicked() {
+			if m.splitID == s.ID {
+				m.splitID = m.selected
+			}
+			m.Select(s.ID)
+			m.showSession()
 		}
-		if m.unread(s) {
-			ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
+		if outer.Hovered() {
+			if !active {
+				if action.ActionIcon(c, lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere()+" "+s.ID).Clicked() {
+					m.OpenSplit(s.ID)
+				}
+			}
+			if m.standsAlone(s) && !treeBusy(m.sessions, s.ID) {
+				if action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
+					m.archive(s)
+				}
+			}
 		}
 	})
-	if row.Clicked() {
-		m.Select(s.ID)
-		m.showSession()
-	}
 }
 
 // sidebarTools narrow the sessions: a search, and whose turn it is.

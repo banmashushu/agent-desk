@@ -25,6 +25,10 @@ var stopGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" 
 // starts a new line. Each session has its own text and undo history. While
 // the agent works, a stop button ends its turn; sending then adds to it.
 func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	m.composerInto(c, tk, s, &m.composerInput, true)
+}
+
+func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle, primary bool) {
 	id := s.ID
 	edge := tk.Fill
 	if tk.Dark {
@@ -44,12 +48,12 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 					Placeholder: placeholder,
 					MinRows:     2,
 					MaxRows:     10,
-				}).Bind(&m.composerInput).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
+				}).Bind(handle).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
-				if m.focusComposer {
+				if primary && m.focusComposer {
 					m.focusComposer = false
-					m.composerInput.Focus(c)
+					handle.Focus(c)
 					_ = area
 				}
 			})
@@ -57,11 +61,11 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				m.attachButton(c, id)
 				if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
 					m.insertTrigger(id, '@')
-					m.composerInput.Focus(c)
+					handle.Focus(c)
 				}
 				if action.ActionIcon(c, lucide.Sparkles(), small(locales.ComposerSkills())).Label(locales.ComposerSkills()).Clicked() {
 					m.insertTrigger(id, '$')
-					m.composerInput.Focus(c)
+					handle.Focus(c)
 				}
 				m.permissionPicker(c, s)
 				m.modelPickers(c, s)

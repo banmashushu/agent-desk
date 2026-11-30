@@ -36,9 +36,9 @@ func (m *Model) quotaSection(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) providerQuota(c *ui.Context, tk *theme.Tokens, s quota.Snapshot) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, providerName(s.Provider)).FontWeight(600).TextColor(tk.Text)
+		ui.Text(c, providerName(s.Provider)).FontWeight(600).TextColor(tk.Text).Shrink(0)
 		if s.Plan != "" {
-			display.Tag(c, locales.QuotaPlan(s.Plan), display.TagProps{Size: theme.Small, Variant: display.TagBorderless})
+			display.Tag(c, locales.QuotaPlan(s.Plan), display.TagProps{Size: theme.Small, Variant: display.TagBorderless}).MinWidth(0)
 		}
 	})
 	note := func(text string) { ui.Text(c, text).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription) }
@@ -70,8 +70,8 @@ func (m *Model) providerQuota(c *ui.Context, tk *theme.Tokens, s quota.Snapshot)
 func (m *Model) windowRow(c *ui.Context, tk *theme.Tokens, w quota.Window) {
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, windowName(w)).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Grow(1)
-			ui.Text(c, usedText(w)).FontSize(tk.FontSizeSM).TextColor(tk.Text)
+			ui.Text(c, windowName(w)).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, usedText(w)).FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine().Shrink(0)
 		})
 		feedback.Progress(c, float32(w.UsedPercent), feedback.ProgressProps{
 			Size:   theme.Small,

@@ -479,6 +479,14 @@
   "menuShortcuts": "Keyboard Shortcuts…",
   "shortcutsTitle": "Keyboard Shortcuts",
   "shortcutsSwitchSession": "Previous / Next session",
+  "shortcutsJumpSession": "Jump to session 1–9",
   "shortcutsComposerTriggers": "Slash commands, Skills, File mentions",
-  "shortcutsComposerSend": "Send message / New line"
+  "shortcutsComposerSend": "Send message / New line",
+  "menuToggleSplit": "Toggle Split View",
+  "menuSessionNumber": "Session {n}",
+  "splitOpenHere": "Open in split view",
+  "splitSelectSession": "Select session for split pane",
+  "splitSwap": "Swap panes",
+  "splitClose": "Close split view",
+  "splitNeedTwo": "Open at least two sessions to compare side by side"
 }

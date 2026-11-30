@@ -49,6 +49,8 @@ type Model struct {
 	sidebarOpen  bool
 	panelWidth   float32
 	panelOpen    bool
+	// splitID is the optional second session shown side by side in split view.
+	splitID string
 	// inboxOpen shows every session's waiting actions.
 	inboxOpen bool
 	// settingsOpen shows the settings page in place of the session, and
@@ -115,8 +117,9 @@ type Model struct {
 	completeIdx       int
 	completeToken     string
 	completeDismissed bool
-	composerInput     ui.Handle
-	focusComposer     bool
+	composerInput      ui.Handle
+	splitComposerInput ui.Handle
+	focusComposer      bool
 	// Prompt history browsing per session (0 = current draft, 1 = latest user item, ...).
 	historyIdx   map[string]int
 	historySaved map[string]string

@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo"
 
 	"agent-desk/locales"
@@ -44,6 +46,17 @@ func (m *Model) SelectAdjacent(delta int) {
 	m.Select(rows[min(max(next, 0), len(rows)-1)].ID)
 }
 
+// SelectIndex jumps to the idx-th visible session in the sidebar (0-based,
+// bound to Cmd+1..9).
+func (m *Model) SelectIndex(idx int) {
+	rows := m.shownRows()
+	if idx < 0 || idx >= len(rows) {
+		return
+	}
+	m.showSession()
+	m.Select(rows[idx].ID)
+}
+
 // OpenSession selects a session and shows it, as a notification's click
 // does.
 func (m *Model) OpenSession(id string) {
@@ -85,6 +98,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 	view := []*mygo.MenuItem{
 		{Label: locales.MenuToggleSidebar(), Accelerator: "CmdOrCtrl+B", Click: run(m.ToggleSidebar)},
 		{Label: locales.MenuTogglePanel(), Accelerator: "Alt+CmdOrCtrl+B", Click: run(m.TogglePanel)},
+		{Label: locales.MenuToggleSplit(), Accelerator: "CmdOrCtrl+\\", Click: run(m.ToggleSplit)},
 		{Label: locales.MenuToggleTerminal(), Accelerator: "CmdOrCtrl+J", Click: run(m.ToggleTerminal)},
 		mygo.Separator(),
 		{Role: mygo.RoleToggleFullScreen},
@@ -95,6 +109,27 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 	}
 	if h.Dev {
 		view = append(view, &mygo.MenuItem{Role: mygo.RoleToggleDevTools})
+	}
+	sessionSub := []*mygo.MenuItem{
+		{Label: locales.MenuStop(), Accelerator: "CmdOrCtrl+.", Click: run(m.StopSelected)},
+		mygo.Separator(),
+		{Label: locales.MenuPreviousSession(), Accelerator: "Alt+CmdOrCtrl+Up", Click: run(func() { m.SelectAdjacent(-1) })},
+		{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
+		mygo.Separator(),
+		{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
+		{Label: locales.MenuOverview(), Accelerator: "Shift+CmdOrCtrl+O", Click: run(m.OpenOverview)},
+		mygo.Separator(),
+		{Label: locales.MenuArchive(), Click: run(m.ArchiveSelected)},
+		mygo.Separator(),
+	}
+	for i := range 9 {
+		idx := i
+		n := strconv.Itoa(i + 1)
+		sessionSub = append(sessionSub, &mygo.MenuItem{
+			Label:       locales.MenuSessionNumber(n),
+			Accelerator: "CmdOrCtrl+" + n,
+			Click:       run(func() { m.SelectIndex(idx) }),
+		})
 	}
 	return []*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
@@ -114,17 +149,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 			{Role: mygo.RoleClose},
 		}},
 		{Role: mygo.RoleEditMenu},
-		{Label: locales.MenuSession(), Submenu: []*mygo.MenuItem{
-			{Label: locales.MenuStop(), Accelerator: "CmdOrCtrl+.", Click: run(m.StopSelected)},
-			mygo.Separator(),
-			{Label: locales.MenuPreviousSession(), Accelerator: "Alt+CmdOrCtrl+Up", Click: run(func() { m.SelectAdjacent(-1) })},
-			{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
-			mygo.Separator(),
-			{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
-			{Label: locales.MenuOverview(), Accelerator: "Shift+CmdOrCtrl+O", Click: run(m.OpenOverview)},
-			mygo.Separator(),
-			{Label: locales.MenuArchive(), Click: run(m.ArchiveSelected)},
-		}},
+		{Label: locales.MenuSession(), Submenu: sessionSub},
 		{Label: locales.MenuView(), Submenu: view},
 		{Role: mygo.RoleWindowMenu},
 	}

@@ -87,6 +87,9 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 	if hasSel {
+		addAction("split", locales.MenuToggleSplit(), "split compare side by side dual pane", lucide.Columns2(), func(*ui.Context) {
+			m.ToggleSplit()
+		})
 		addAction("terminal", locales.TerminalTitle(), "terminal shell command runner drawer", lucide.SquareTerminal(), func(*ui.Context) {
 			m.ToggleTerminal()
 		})

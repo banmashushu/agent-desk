@@ -61,6 +61,7 @@ func (m *Model) Root(c *ui.Context) {
 				return
 			}
 			m.contentCard(c, tk)
+			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
 		})
 		feedback.ToastHost(c, feedback.ToastHostProps{})
@@ -129,6 +130,9 @@ func (m *Model) windowTitle() string {
 func (m *Model) pageButtons(c *ui.Context) {
 	if action.ActionIcon(c, lucide.Search(), small(locales.PaletteTitle())).Label(locales.PaletteTitle()).Clicked() {
 		m.OpenPalette()
+	}
+	if action.ActionIcon(c, lucide.Columns2(), small(locales.MenuToggleSplit())).Label(locales.MenuToggleSplit()).Clicked() {
+		m.ToggleSplit()
 	}
 	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
 		if m.overviewOpen {

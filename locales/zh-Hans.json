@@ -438,6 +438,14 @@
   "menuShortcuts": "快捷键一览…",
   "shortcutsTitle": "快捷键一览",
   "shortcutsSwitchSession": "切换上一条 / 下一条会话",
+  "shortcutsJumpSession": "快速跳转到第 1–9 个会话",
   "shortcutsComposerTriggers": "斜杠命令、Skills 技能、@ 引用文件",
-  "shortcutsComposerSend": "发送消息 / 换行"
+  "shortcutsComposerSend": "发送消息 / 换行",
+  "menuToggleSplit": "切换分屏对比",
+  "menuSessionNumber": "切换到第 {n} 个会话",
+  "splitOpenHere": "在右侧分屏打开",
+  "splitSelectSession": "选择分屏会话",
+  "splitSwap": "交换左右窗格",
+  "splitClose": "关闭分屏",
+  "splitNeedTwo": "至少需要两个会话才能分屏对比"
 }

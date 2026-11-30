@@ -24,7 +24,9 @@ func (m *Model) shortcutsModal(c *ui.Context, tk *theme.Tokens) {
 	entries := []shortcutEntry{
 		{"⌘ K", locales.PaletteTitle()},
 		{"⌘ N", locales.MenuNewSession()},
+		{"⌘ \\", locales.MenuToggleSplit()},
 		{"⌘ J", locales.MenuToggleTerminal()},
+		{"⌘ 1–9", locales.ShortcutsJumpSession()},
 		{"⌘ F", locales.MenuFind()},
 		{"⌘ B", locales.MenuToggleSidebar()},
 		{"⌥ ⌘ B", locales.MenuTogglePanel()},

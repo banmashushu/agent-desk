@@ -4448,6 +4448,16 @@ func (msgs Messages) ShortcutsSwitchSession() string {
 	return Catalog.Format(msgs.locale, "shortcutsSwitchSession", nil)
 }
 
+// ShortcutsJumpSession says "Jump to session 1–9"
+// in the language the app shows.
+func ShortcutsJumpSession() string { return In(i18n.Locale()).ShortcutsJumpSession() }
+
+// ShortcutsJumpSession says "Jump to session 1–9"
+// in the language of msgs.
+func (msgs Messages) ShortcutsJumpSession() string {
+	return Catalog.Format(msgs.locale, "shortcutsJumpSession", nil)
+}
+
 // ShortcutsComposerTriggers says "Slash commands, Skills, File mentions"
 // in the language the app shows.
 func ShortcutsComposerTriggers() string { return In(i18n.Locale()).ShortcutsComposerTriggers() }
@@ -4466,4 +4476,74 @@ func ShortcutsComposerSend() string { return In(i18n.Locale()).ShortcutsComposer
 // in the language of msgs.
 func (msgs Messages) ShortcutsComposerSend() string {
 	return Catalog.Format(msgs.locale, "shortcutsComposerSend", nil)
+}
+
+// MenuToggleSplit says "Toggle Split View"
+// in the language the app shows.
+func MenuToggleSplit() string { return In(i18n.Locale()).MenuToggleSplit() }
+
+// MenuToggleSplit says "Toggle Split View"
+// in the language of msgs.
+func (msgs Messages) MenuToggleSplit() string {
+	return Catalog.Format(msgs.locale, "menuToggleSplit", nil)
+}
+
+// MenuSessionNumber says "Session {n}"
+// in the language the app shows.
+func MenuSessionNumber(n string) string { return In(i18n.Locale()).MenuSessionNumber(n) }
+
+// MenuSessionNumber says "Session {n}"
+// in the language of msgs.
+func (msgs Messages) MenuSessionNumber(n string) string {
+	return Catalog.Format(msgs.locale, "menuSessionNumber", map[string]any{"n": n})
+}
+
+// SplitOpenHere says "Open in split view"
+// in the language the app shows.
+func SplitOpenHere() string { return In(i18n.Locale()).SplitOpenHere() }
+
+// SplitOpenHere says "Open in split view"
+// in the language of msgs.
+func (msgs Messages) SplitOpenHere() string {
+	return Catalog.Format(msgs.locale, "splitOpenHere", nil)
+}
+
+// SplitSelectSession says "Select session for split pane"
+// in the language the app shows.
+func SplitSelectSession() string { return In(i18n.Locale()).SplitSelectSession() }
+
+// SplitSelectSession says "Select session for split pane"
+// in the language of msgs.
+func (msgs Messages) SplitSelectSession() string {
+	return Catalog.Format(msgs.locale, "splitSelectSession", nil)
+}
+
+// SplitSwap says "Swap panes"
+// in the language the app shows.
+func SplitSwap() string { return In(i18n.Locale()).SplitSwap() }
+
+// SplitSwap says "Swap panes"
+// in the language of msgs.
+func (msgs Messages) SplitSwap() string {
+	return Catalog.Format(msgs.locale, "splitSwap", nil)
+}
+
+// SplitClose says "Close split view"
+// in the language the app shows.
+func SplitClose() string { return In(i18n.Locale()).SplitClose() }
+
+// SplitClose says "Close split view"
+// in the language of msgs.
+func (msgs Messages) SplitClose() string {
+	return Catalog.Format(msgs.locale, "splitClose", nil)
+}
+
+// SplitNeedTwo says "Open at least two sessions to compare side by side"
+// in the language the app shows.
+func SplitNeedTwo() string { return In(i18n.Locale()).SplitNeedTwo() }
+
+// SplitNeedTwo says "Open at least two sessions to compare side by side"
+// in the language of msgs.
+func (msgs Messages) SplitNeedTwo() string {
+	return Catalog.Format(msgs.locale, "splitNeedTwo", nil)
 }
