@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -328,3 +329,35 @@ func (d *Demo) Record(sessionID string, notes []agent.Item) error {
 	d.changes.Notify()
 	return nil
 }
+
+// DeleteArchived removes an archived demo session permanently.
+func (d *Demo) DeleteArchived(sessionID string) error {
+	d.mu.Lock()
+	kept := d.archived[:0:0]
+	found := false
+	for _, s := range d.archived {
+		if s.ID == sessionID || s.ParentID == sessionID {
+			found = true
+			continue
+		}
+		kept = append(kept, s)
+	}
+	d.archived = kept
+	d.mu.Unlock()
+	if !found {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	d.changes.Notify()
+	return nil
+}
+
+// ListExternal returns no external sessions for the demo core.
+func (d *Demo) ListExternal(context.Context) ([]agent.ExternalSession, error) { return nil, nil }
+
+// Import creates a demo session from ext.
+func (d *Demo) Import(ext agent.ExternalSession) (string, error) {
+	return d.Create(session.Spec{Provider: ext.Provider, Cwd: ext.Cwd, Title: ext.Title})
+}
+
+// ImportSession creates a demo session from ext.
+func (d *Demo) ImportSession(ext agent.ExternalSession) (string, error) { return d.Import(ext) }

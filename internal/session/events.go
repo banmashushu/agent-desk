@@ -1,8 +1,10 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"agent-desk/internal/agent"
@@ -84,7 +86,29 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		if e.Count > 0 {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteNotSent})
 		}
+	case agent.MCPStatusUpdated:
+		a.updateMCP(e)
 	}
+}
+
+func (a *actor) updateMCP(e agent.MCPStatusUpdated) {
+	if e.Replace {
+		a.mcpServers = slices.Clone(e.Servers)
+	} else {
+		next := slices.Clone(a.mcpServers)
+		for _, srv := range e.Servers {
+			i := slices.IndexFunc(next, func(x agent.MCPStatus) bool { return x.Name == srv.Name })
+			if i >= 0 {
+				next[i] = srv
+			} else {
+				next = append(next, srv)
+			}
+		}
+		a.mcpServers = next
+	}
+	slices.SortFunc(a.mcpServers, func(x, y agent.MCPStatus) int {
+		return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+	})
 }
 
 // startItem shows an item being written. Items can overlap, as commands

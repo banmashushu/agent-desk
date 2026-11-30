@@ -3357,3 +3357,113 @@ func ChangesClose() string { return In(i18n.Locale()).ChangesClose() }
 func (msgs Messages) ChangesClose() string {
 	return Catalog.Format(msgs.locale, "changesClose", nil)
 }
+
+// PanelMCP says "MCP servers"
+// in the language the app shows.
+func PanelMCP() string { return In(i18n.Locale()).PanelMCP() }
+
+// PanelMCP says "MCP servers"
+// in the language of msgs.
+func (msgs Messages) PanelMCP() string {
+	return Catalog.Format(msgs.locale, "panelMCP", nil)
+}
+
+// ImportButton says "Import CLI session"
+// in the language the app shows.
+func ImportButton() string { return In(i18n.Locale()).ImportButton() }
+
+// ImportButton says "Import CLI session"
+// in the language of msgs.
+func (msgs Messages) ImportButton() string {
+	return Catalog.Format(msgs.locale, "importButton", nil)
+}
+
+// ImportTitle says "Import terminal session"
+// in the language the app shows.
+func ImportTitle() string { return In(i18n.Locale()).ImportTitle() }
+
+// ImportTitle says "Import terminal session"
+// in the language of msgs.
+func (msgs Messages) ImportTitle() string {
+	return Catalog.Format(msgs.locale, "importTitle", nil)
+}
+
+// ImportSearch says "Filter by title or folder"
+// in the language the app shows.
+func ImportSearch() string { return In(i18n.Locale()).ImportSearch() }
+
+// ImportSearch says "Filter by title or folder"
+// in the language of msgs.
+func (msgs Messages) ImportSearch() string {
+	return Catalog.Format(msgs.locale, "importSearch", nil)
+}
+
+// ImportLoading says "Reading terminal sessions…"
+// in the language the app shows.
+func ImportLoading() string { return In(i18n.Locale()).ImportLoading() }
+
+// ImportLoading says "Reading terminal sessions…"
+// in the language of msgs.
+func (msgs Messages) ImportLoading() string {
+	return Catalog.Format(msgs.locale, "importLoading", nil)
+}
+
+// ImportEmpty says "No recent terminal sessions to import."
+// in the language the app shows.
+func ImportEmpty() string { return In(i18n.Locale()).ImportEmpty() }
+
+// ImportEmpty says "No recent terminal sessions to import."
+// in the language of msgs.
+func (msgs Messages) ImportEmpty() string {
+	return Catalog.Format(msgs.locale, "importEmpty", nil)
+}
+
+// ImportFailed says "Couldn't import this session"
+// in the language the app shows.
+func ImportFailed() string { return In(i18n.Locale()).ImportFailed() }
+
+// ImportFailed says "Couldn't import this session"
+// in the language of msgs.
+func (msgs Messages) ImportFailed() string {
+	return Catalog.Format(msgs.locale, "importFailed", nil)
+}
+
+// Imported says "Imported “{title}”"
+// in the language the app shows.
+func Imported(title string) string { return In(i18n.Locale()).Imported(title) }
+
+// Imported says "Imported “{title}”"
+// in the language of msgs.
+func (msgs Messages) Imported(title string) string {
+	return Catalog.Format(msgs.locale, "imported", map[string]any{"title": title})
+}
+
+// SettingsDeleteArchived says "Delete permanently"
+// in the language the app shows.
+func SettingsDeleteArchived() string { return In(i18n.Locale()).SettingsDeleteArchived() }
+
+// SettingsDeleteArchived says "Delete permanently"
+// in the language of msgs.
+func (msgs Messages) SettingsDeleteArchived() string {
+	return Catalog.Format(msgs.locale, "settingsDeleteArchived", nil)
+}
+
+// SettingsDeleted says "Deleted “{title}”"
+// in the language the app shows.
+func SettingsDeleted(title string) string { return In(i18n.Locale()).SettingsDeleted(title) }
+
+// SettingsDeleted says "Deleted “{title}”"
+// in the language of msgs.
+func (msgs Messages) SettingsDeleted(title string) string {
+	return Catalog.Format(msgs.locale, "settingsDeleted", map[string]any{"title": title})
+}
+
+// SettingsDeleteFailed says "The session was not deleted"
+// in the language the app shows.
+func SettingsDeleteFailed() string { return In(i18n.Locale()).SettingsDeleteFailed() }
+
+// SettingsDeleteFailed says "The session was not deleted"
+// in the language of msgs.
+func (msgs Messages) SettingsDeleteFailed() string {
+	return Catalog.Format(msgs.locale, "settingsDeleteFailed", nil)
+}

@@ -37,7 +37,29 @@ func (t *thread) notify(method string, params json.RawMessage) {
 		t.requestResolved(params)
 	case "thread/tokenUsage/updated":
 		t.tokenUsage(params)
+	case "mcpServer/startupStatus/updated":
+		t.mcpStatusUpdated(params)
 	}
+}
+
+func (t *thread) mcpStatusUpdated(params json.RawMessage) {
+	var p struct {
+		Name   string  `json:"name"`
+		Status string  `json:"status"`
+		Error  *string `json:"error"`
+	}
+	if !t.decode(params, &p) || p.Name == "" {
+		return
+	}
+	status := p.Status
+	if status == "ready" {
+		status = "connected"
+	}
+	var errText string
+	if p.Error != nil {
+		errText = *p.Error
+	}
+	t.emit(agent.MCPStatusUpdated{Servers: []agent.MCPStatus{{Name: p.Name, Status: status, Error: errText}}})
 }
 
 // tokenUsage reports the thread's tokens so far, as Codex counts them.

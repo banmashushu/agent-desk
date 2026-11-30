@@ -114,6 +114,14 @@ const (
 	NoteChildResult NoteCode = "childResult"
 )
 
+// MCPStatus is the live connection state of one MCP server attached to a
+// session.
+type MCPStatus struct {
+	Name   string
+	Status string
+	Error  string
+}
+
 // QueuedMessage is a user message waiting to be sent once the running turn
 // finishes.
 type QueuedMessage struct {
@@ -143,6 +151,8 @@ type Snapshot struct {
 	Approvals []Approval
 	// Queued are the user's messages waiting for the running turn to finish.
 	Queued []QueuedMessage
+	// MCPServers are the MCP servers reported by the running agent session.
+	MCPServers []MCPStatus
 	// Cwd is the session's working directory.
 	Cwd string
 	// ParentID is the session that created this one to work on a task, or

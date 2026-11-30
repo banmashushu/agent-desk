@@ -37,6 +37,7 @@ type (
 	cmdInterrupt    struct{}
 	cmdCompact      struct{}
 	cmdCancelQueued struct{ queueID string }
+	cmdEvict        struct{ gen int }
 	cmdRespond      struct {
 		approvalID string
 		decision   agent.Decision
@@ -91,6 +92,8 @@ type actor struct {
 	// pendingQueue holds user messages waiting for a busy Claude turn to
 	// finish so the UI can show, edit or cancel them before they go out.
 	pendingQueue []queuedEntry
+	// mcpServers holds the latest MCP server statuses reported by the agent.
+	mcpServers []agent.MCPStatus
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -115,6 +118,8 @@ type actor struct {
 	permitSeq uint64
 	// workingSince is when the agent began the turn it is on.
 	workingSince time.Time
+	// idleTimer drops an idle Claude subprocess after IdleTimeout.
+	idleTimer *time.Timer
 }
 
 type queuedEntry struct {
@@ -157,6 +162,7 @@ func (a *actor) run(ctx context.Context) {
 				}
 			}
 		}
+		a.resetIdleTimer()
 		a.publish()
 	}
 }
@@ -187,6 +193,11 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.compact(ctx)
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
+	case cmdEvict:
+		if m.gen == a.gen && a.canEvictIdle() {
+			a.m.opts.Logger.Debug("session: stopping idle Claude process; will resume on next message", "session", a.id)
+			a.dropSession()
+		}
 	case cmdRespond:
 		a.respond(m)
 	case cmdAnswer:
@@ -419,6 +430,7 @@ func (a *actor) discardLeftovers() {
 
 // dropSession closes the agent's session; its late events are ignored.
 func (a *actor) dropSession() {
+	a.stopIdleTimer()
 	if a.sess == nil {
 		return
 	}
@@ -428,6 +440,29 @@ func (a *actor) dropSession() {
 	a.sess = nil
 	a.gen++
 	a.releaseMCP()
+}
+
+func (a *actor) canEvictIdle() bool {
+	return a.meta.Provider == agent.Claude && a.sess != nil && a.meta.ProviderID != "" &&
+		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0
+}
+
+func (a *actor) stopIdleTimer() {
+	if a.idleTimer != nil {
+		a.idleTimer.Stop()
+		a.idleTimer = nil
+	}
+}
+
+func (a *actor) resetIdleTimer() {
+	a.stopIdleTimer()
+	if !a.canEvictIdle() {
+		return
+	}
+	gen := a.gen
+	a.idleTimer = time.AfterFunc(a.m.opts.IdleTimeout, func() {
+		a.inbox.push(cmdEvict{gen: gen})
+	})
 }
 
 // publish writes changed metadata, then shows the session as it is now.
@@ -464,6 +499,9 @@ func (a *actor) snapshot() agent.Snapshot {
 		for i, q := range a.pendingQueue {
 			s.Queued[i] = agent.QueuedMessage{ID: q.id, Text: q.out.text, Files: q.out.files}
 		}
+	}
+	if len(a.mcpServers) > 0 {
+		s.MCPServers = append([]agent.MCPStatus(nil), a.mcpServers...)
 	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]

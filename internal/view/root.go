@@ -66,6 +66,7 @@ func (m *Model) Root(c *ui.Context) {
 		feedback.ToastHost(c, feedback.ToastHostProps{})
 		m.confirmDialog(c, tk)
 		m.newSessionDialog(c, tk)
+		m.importModal(c, tk)
 		m.inboxDrawer(c, tk)
 		m.mergeDialog(c, tk)
 		m.diffModal(c, tk)

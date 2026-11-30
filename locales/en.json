@@ -370,5 +370,16 @@
   "forkFailed": "Couldn't fork this session",
   "slashFork": "Fork this session into a new branch",
   "changesExpand": "Open full diff",
-  "changesClose": "Close"
+  "changesClose": "Close",
+  "panelMCP": "MCP servers",
+  "importButton": "Import CLI session",
+  "importTitle": "Import terminal session",
+  "importSearch": "Filter by title or folder",
+  "importLoading": "Reading terminal sessions…",
+  "importEmpty": "No recent terminal sessions to import.",
+  "importFailed": "Couldn't import this session",
+  "imported": "Imported “{title}”",
+  "settingsDeleteArchived": "Delete permanently",
+  "settingsDeleted": "Deleted “{title}”",
+  "settingsDeleteFailed": "The session was not deleted"
 }

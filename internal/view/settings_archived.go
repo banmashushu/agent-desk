@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -50,7 +51,23 @@ func (m *Model) archivedRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, a
 		if restore.Clicked() {
 			m.restore(s)
 		}
+		del := action.ActionIcon(c, lucide.Trash2(), small(locales.SettingsDeleteArchived())).
+			Label(locales.SettingsDeleteArchived() + " " + sessionTitle(s)).
+			Disabled(m.settings.restoring != "")
+		if del.Clicked() {
+			m.deleteArchived(s)
+		}
 	})
+}
+
+func (m *Model) deleteArchived(s agent.Snapshot) {
+	if err := m.core.DeleteArchived(s.ID); err != nil {
+		slog.Warn("deleting an archived session failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.SettingsDeleteFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.toast(feedback.ToastProps{Title: locales.SettingsDeleted(sessionTitle(s)), Type: feedback.ToastSuccess})
+	m.Refresh()
 }
 
 // restore brings an archived session back off the main thread, as making

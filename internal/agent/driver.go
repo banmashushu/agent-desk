@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrClosed is returned by a session after it was closed or its agent went
@@ -87,6 +88,13 @@ type Disconnected struct{ Err error }
 // a turn the user stopped.
 type Dropped struct{ Count int }
 
+// MCPStatusUpdated reports MCP server status for the session. When Replace is
+// true, Servers replaces the full list; otherwise each entry updates by Name.
+type MCPStatusUpdated struct {
+	Servers []MCPStatus
+	Replace bool
+}
+
 func (SessionStarted) isEvent()    {}
 func (PermissionChanged) isEvent() {}
 func (UsageReported) isEvent()     {}
@@ -100,6 +108,7 @@ func (ApprovalResolved) isEvent()  {}
 func (Notice) isEvent()            {}
 func (Disconnected) isEvent()      {}
 func (Dropped) isEvent()           {}
+func (MCPStatusUpdated) isEvent()  {}
 
 // StartOptions configures a new or resumed session.
 type StartOptions struct {
@@ -195,4 +204,20 @@ type Driver interface {
 // session ID.
 type Forker interface {
 	Fork(ctx context.Context, providerID string, opts StartOptions) (Session, error)
+}
+
+// ExternalSession describes an existing CLI session (from Codex or Claude
+// Code) that agent-desk can import and resume.
+type ExternalSession struct {
+	Provider   Provider
+	ProviderID string
+	Title      string
+	Cwd        string
+	UpdatedAt  time.Time
+}
+
+// SessionLister is a Driver that can list existing CLI sessions on this
+// machine for import.
+type SessionLister interface {
+	ListExternal(ctx context.Context) ([]ExternalSession, error)
 }

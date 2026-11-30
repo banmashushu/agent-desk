@@ -21,9 +21,12 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Column(c).Fill().TextColor(tk.TextSecondary).Children(func() {
-			ui.Row(c).Padding(4, 8, 4, 12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(4, 8, 4, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
 					FontWeight(500).TextColor(tk.TextDescription)
+				if action.ActionIcon(c, lucide.FolderInput(), small(locales.ImportButton())).Label(locales.ImportButton()).Clicked() {
+					m.openImportDialog()
+				}
 				if action.ActionIcon(c, lucide.SquarePen(), small(locales.SidebarNewSession())).Clicked() {
 					m.openNewSession()
 				}

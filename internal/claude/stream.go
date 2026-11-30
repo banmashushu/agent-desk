@@ -45,14 +45,29 @@ func (s *session) decode(raw json.RawMessage, v any) bool {
 
 func (s *session) onInit(raw json.RawMessage) {
 	var m struct {
-		SessionID string `json:"session_id"`
-		Model     string `json:"model"`
+		SessionID  string `json:"session_id"`
+		Model      string `json:"model"`
+		MCPServers []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"mcp_servers"`
 	}
 	if !s.decode(raw, &m) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(m.MCPServers) > 0 {
+		servers := make([]agent.MCPStatus, 0, len(m.MCPServers))
+		for _, srv := range m.MCPServers {
+			if srv.Name != "" {
+				servers = append(servers, agent.MCPStatus{Name: srv.Name, Status: srv.Status})
+			}
+		}
+		if len(servers) > 0 {
+			s.emitLocked(agent.MCPStatusUpdated{Servers: servers, Replace: true})
+		}
+	}
 	if m.Model == s.model {
 		return
 	}

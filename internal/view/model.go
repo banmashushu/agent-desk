@@ -73,6 +73,8 @@ type Model struct {
 
 	// newSession is the new-session dialog.
 	newSession newSessionForm
+	// importDlg is the external CLI session import modal.
+	importDlg importDialogState
 	// home is where a new session works when no folder was used yet.
 	home string
 	// lastCwd is the folder the last new session works in.

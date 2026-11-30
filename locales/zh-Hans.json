@@ -329,5 +329,16 @@
   "forkFailed": "没能分叉这个会话",
   "slashFork": "从当前会话分叉出新会话",
   "changesExpand": "放大查看 Diff",
-  "changesClose": "关闭"
+  "changesClose": "关闭",
+  "panelMCP": "MCP 服务器",
+  "importButton": "导入终端会话",
+  "importTitle": "接管终端会话",
+  "importSearch": "按标题或目录搜索",
+  "importLoading": "正在读取终端会话…",
+  "importEmpty": "没有可导入的近期终端会话。",
+  "importFailed": "没能导入这个会话",
+  "imported": "已导入“{title}”",
+  "settingsDeleteArchived": "彻底删除",
+  "settingsDeleted": "已彻底删除“{title}”",
+  "settingsDeleteFailed": "没能删除这个会话"
 }

@@ -128,7 +128,15 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 	var head struct {
 		ThreadID string `json:"threadId"`
 	}
-	if json.Unmarshal(params, &head) != nil || head.ThreadID == "" {
+	if json.Unmarshal(params, &head) != nil {
+		return
+	}
+	if head.ThreadID == "" {
+		if method == "mcpServer/startupStatus/updated" {
+			for _, t := range c.allThreads() {
+				t.notify(method, params)
+			}
+		}
 		return
 	}
 	if t := c.thread(head.ThreadID); t != nil {
@@ -179,6 +187,16 @@ func (c *Client) thread(id string) *thread {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.threads[id]
+}
+
+func (c *Client) allThreads() []*thread {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*thread, 0, len(c.threads))
+	for _, t := range c.threads {
+		out = append(out, t)
+	}
+	return out
 }
 
 func (c *Client) register(t *thread) error {

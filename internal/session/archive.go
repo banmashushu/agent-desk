@@ -206,6 +206,26 @@ func (m *Manager) archivedTree(id string) ([]store.SessionMeta, error) {
 	return out, nil
 }
 
+// DeleteArchived permanently removes an archived root session and the
+// archived sessions under it, deleting their transcripts from disk.
+func (m *Manager) DeleteArchived(sessionID string) error {
+	m.archiving.Lock()
+	defer m.archiving.Unlock()
+	tree, err := m.archivedTree(sessionID)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(tree))
+	for i, meta := range tree {
+		ids[i] = meta.ID
+	}
+	if err := m.opts.Store.Delete(ids); err != nil {
+		return err
+	}
+	m.changes.Notify()
+	return nil
+}
+
 // Rename gives a session a title of the user's choosing: its first line,
 // cut to a list's width. A blank title is refused.
 func (m *Manager) Rename(sessionID, title string) error {

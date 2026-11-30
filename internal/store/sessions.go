@@ -145,6 +145,41 @@ func (s *Sessions) PutAll(ms []SessionMeta) error {
 	return nil
 }
 
+// Delete removes sessions from the index and deletes their transcript logs.
+func (s *Sessions) Delete(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		if !validID.MatchString(id) {
+			return fmt.Errorf("store: bad session ID %q", id)
+		}
+	}
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.mu.Lock()
+	next := make(map[string]SessionMeta, len(s.metas))
+	for id, old := range s.metas {
+		next[id] = old
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		delete(next, id)
+	}
+	if err := writeIndex(s.indexPath(), next); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.metas = next
+	s.mu.Unlock()
+	for _, id := range ids {
+		if path, err := s.logPath(id); err == nil {
+			_ = os.Remove(path)
+		}
+	}
+	return nil
+}
+
 func (s *Sessions) indexPath() string { return filepath.Join(s.dir, "sessions.json") }
 
 func (s *Sessions) logPath(id string) (string, error) {

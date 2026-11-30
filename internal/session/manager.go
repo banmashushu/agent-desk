@@ -21,7 +21,10 @@ import (
 )
 
 // closeWait bounds how long Close waits for sessions to wind down.
-const closeWait = 10 * time.Second
+const (
+	closeWait          = 10 * time.Second
+	defaultIdleTimeout = 20 * time.Minute
+)
 
 // Options configures a Manager.
 type Options struct {
@@ -31,6 +34,10 @@ type Options struct {
 	Drivers map[agent.Provider]agent.Driver
 	Now     func() time.Time
 	Logger  *slog.Logger
+	// IdleTimeout stops an idle Claude subprocess after this duration so
+	// memory is freed; the next message resumes it via --resume. Zero uses
+	// defaultIdleTimeout; negative disables eviction.
+	IdleTimeout time.Duration
 	// MCP gives a session, each time its agent starts, its own way to
 	// agent-desk's MCP server, and a function that ends it. It may return
 	// nil.
@@ -102,6 +109,9 @@ func NewManager(opts Options) *Manager {
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
+	}
+	if opts.IdleTimeout == 0 {
+		opts.IdleTimeout = defaultIdleTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{

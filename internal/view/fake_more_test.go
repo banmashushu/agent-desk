@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 
 	"agent-desk/internal/agent"
@@ -120,6 +121,50 @@ func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]agent.Snapshot(nil), f.archived...)
+}
+
+func (f *fakeCore) DeleteArchived(id string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	f.deletedArch = append(f.deletedArch, id)
+	kept := f.archived[:0:0]
+	for _, s := range f.archived {
+		if s.ID != id && s.ParentID != id {
+			kept = append(kept, s)
+		}
+	}
+	f.archived = kept
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
+func (f *fakeCore) ListExternal(context.Context) ([]agent.ExternalSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]agent.ExternalSession(nil), f.external...), nil
+}
+
+func (f *fakeCore) ImportSession(ext agent.ExternalSession) (string, error) {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return "", err
+	}
+	f.imported = append(f.imported, ext)
+	f.next++
+	id := fmt.Sprintf("imp-%d", f.next)
+	f.sessions = append(append([]agent.Snapshot(nil), f.sessions...), agent.Snapshot{
+		ID: id, Title: ext.Title, Provider: ext.Provider, Cwd: ext.Cwd, Status: agent.StatusIdle,
+	})
+	f.mu.Unlock()
+	f.changed()
+	return id, nil
 }
 
 func (f *fakeCore) MergeChild(id string) (int, error) {

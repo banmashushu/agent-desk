@@ -103,6 +103,14 @@ type Core interface {
 	Unarchive(sessionID string) error
 	// ArchivedSessions returns the archived sessions, without transcripts.
 	ArchivedSessions() []agent.Snapshot
+	// DeleteArchived permanently deletes an archived session and the
+	// sessions under it along with their transcripts.
+	DeleteArchived(sessionID string) error
+	// ListExternal lists existing external CLI sessions (Codex & Claude)
+	// that can be imported into agent-desk. Runs off the main thread.
+	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
+	// ImportSession creates an agent-desk session wired to resume ext.
+	ImportSession(ext agent.ExternalSession) (string, error)
 	// MergeChild brings an agent's changes, from its own worktree, into its
 	// parent's folder as changes not yet committed; all of them or none,
 	// ErrMergeConflict when they clash. It runs git, so callers on the main

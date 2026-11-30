@@ -39,6 +39,9 @@ type SessionSource interface {
 	Archive(sessionID string) error
 	Unarchive(sessionID string) ([]agent.Snapshot, error)
 	Archived() []agent.Snapshot
+	DeleteArchived(sessionID string) error
+	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
+	Import(ext agent.ExternalSession) (string, error)
 	Rename(sessionID, title string) error
 	SetPermission(sessionID string, p agent.Permission) error
 	Record(sessionID string, notes []agent.Item) error
@@ -178,6 +181,18 @@ func (d *Desk) CancelQueued(sessionID, queueID string) error {
 
 func (d *Desk) Fork(sessionID string) (string, error) {
 	return d.sessions.Fork(sessionID)
+}
+
+func (d *Desk) DeleteArchived(sessionID string) error {
+	return d.sessions.DeleteArchived(sessionID)
+}
+
+func (d *Desk) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
+	return d.sessions.ListExternal(ctx)
+}
+
+func (d *Desk) ImportSession(ext agent.ExternalSession) (string, error) {
+	return d.sessions.Import(ext)
 }
 
 func (d *Desk) Rename(sessionID, title string) error { return d.sessions.Rename(sessionID, title) }

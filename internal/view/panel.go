@@ -16,9 +16,10 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 		NoToggle:  true,
 		NoBorder:  true,
 	}, func() {
-		ui.Column(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
+		ui.Scroll(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
 			m.quotaSection(c, tk)
 			m.changesSection(c, tk)
+			m.mcpSection(c, tk)
 		})
 	})
 }
