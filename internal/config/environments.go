@@ -23,10 +23,17 @@ const (
 	environmentsVersion = 1
 )
 
+// ProjectScript is a named quick command attached to a project environment
+// (such as "Test: go test ./..." or "Build: npm run build").
+type ProjectScript struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+}
+
 // Environment is a saved project workspace (similar to Claude's Environment):
 // a pinned folder in the sidebar with optional default agent, model,
-// permission, worktree preference, worktree setup script, and environment
-// variables.
+// permission, worktree preference, worktree setup script, quick scripts, and
+// environment variables.
 type Environment struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name,omitempty"`
@@ -36,7 +43,46 @@ type Environment struct {
 	Permission  agent.Permission  `json:"permission,omitempty"`
 	Worktree    bool              `json:"worktree,omitempty"`
 	SetupScript string            `json:"setupScript,omitempty"`
+	Scripts     []ProjectScript   `json:"scripts,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+}
+
+// ParseScriptsText parses "Name: command" lines (or bare commands) into
+// ProjectScript entries, skipping blank and '#' comment lines.
+func ParseScriptsText(text string) []ProjectScript {
+	var out []ProjectScript
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, cmd, ok := strings.Cut(line, ":")
+		if ok && strings.TrimSpace(name) != "" && strings.TrimSpace(cmd) != "" {
+			out = append(out, ProjectScript{Name: strings.TrimSpace(name), Command: strings.TrimSpace(cmd)})
+			continue
+		}
+		out = append(out, ProjectScript{Name: line, Command: line})
+	}
+	return out
+}
+
+// FormatScriptsText formats ProjectScript entries as "Name: command" lines.
+func FormatScriptsText(scripts []ProjectScript) string {
+	if len(scripts) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(scripts))
+	for _, sc := range scripts {
+		if strings.TrimSpace(sc.Command) == "" {
+			continue
+		}
+		if strings.TrimSpace(sc.Name) == "" || sc.Name == sc.Command {
+			lines = append(lines, sc.Command)
+		} else {
+			lines = append(lines, sc.Name+": "+sc.Command)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // DisplayName returns the custom name, or the folder's base name.

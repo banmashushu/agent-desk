@@ -6,14 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -238,6 +241,37 @@ func (m *Model) quoteTerminalToComposer(s agent.Snapshot) {
 	m.focusComposer = true
 }
 
+func (m *Model) runQuickScript(s agent.Snapshot, command string) {
+	m.termOpen = true
+	m.runTermCommand(s, command)
+}
+
+func (m *Model) sendTerminalFailureToAgent(s agent.Snapshot) {
+	st := m.termOf(s.ID)
+	if !st.hasRan || st.lastCmd == "" {
+		return
+	}
+	out := strings.TrimSpace(st.lastOut.String())
+	var b strings.Builder
+	fmt.Fprintf(&b, "The project command `%s` failed with exit code %d. Please inspect the error below and fix the root cause:\n\n```", st.lastCmd, st.exitCode)
+	if out != "" {
+		b.WriteByte('\n')
+		b.WriteString(out)
+		b.WriteByte('\n')
+	}
+	b.WriteString("```\n")
+	if err := m.core.Send(s.ID, b.String()); err != nil {
+		slog.Warn("sending terminal failure to agent failed", "error", err)
+		*m.draft(s.ID) = b.String()
+		m.focusComposer = true
+		return
+	}
+	m.Refresh()
+	m.toast(feedback.ToastProps{Title: locales.TerminalFixSent(), Type: feedback.ToastSuccess})
+}
+
+type termScriptKey string
+
 func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if !m.termOpen {
 		return
@@ -247,7 +281,12 @@ func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		st.focusInput = false
 		st.input.Focus(c)
 	}
-	ui.Column(c).Height(termDrawerH).Shrink(0).Background(tk.FillQuaternary).Children(func() {
+	scripts := m.projectScripts(s)
+	drawerH := float32(termDrawerH)
+	if len(scripts) > 0 {
+		drawerH += 30
+	}
+	ui.Column(c).Height(drawerH).Shrink(0).Background(tk.FillQuaternary).Children(func() {
 		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
 		// Drawer header bar.
 		ui.Row(c).Height(32).Shrink(0).PaddingX(12).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -260,6 +299,12 @@ func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 					st.stop()
 				}
 			} else if st.hasRan && st.lastCmd != "" {
+				if st.exitCode != 0 {
+					display.Tag(c, locales.TerminalExitBadge(strconv.Itoa(st.exitCode)), display.TagProps{Size: theme.Small, Color: display.TagError}).Shrink(0)
+					if action.Button(c, locales.TerminalFixWithAgent(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Shrink(0).Clicked() {
+						m.sendTerminalFailureToAgent(s)
+					}
+				}
 				if action.ActionIcon(c, lucide.CornerDownLeft(), small(locales.TerminalSendToAgent())).Label(locales.TerminalSendToAgent()).Clicked() {
 					m.quoteTerminalToComposer(s)
 				}
@@ -275,6 +320,29 @@ func (m *Model) terminalDrawer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 				m.termOpen = false
 			}
 		})
+		if len(scripts) > 0 {
+			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+			ui.Row(c).Height(30).Shrink(0).PaddingX(12).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.TerminalScriptsLabel()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+				for _, sc := range scripts {
+					chip := ui.ButtonBase(c.Key(termScriptKey(sc.Name+":"+sc.Command))).Label(sc.Name).
+						Row().Gap(4).Padding(2, 8).Height(22).Radius(tk.BorderRadiusSM).
+						Background(tk.BgElevated).Border(1, tk.BorderSecondary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+					if st.running {
+						chip.Disabled(true)
+					} else if chip.Hovered() {
+						chip.Background(tk.FillTertiary)
+					}
+					chip.Children(func() {
+						ui.Icon(c, lucide.Play()).FontSize(10).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, sc.Name).FontSize(11).TextColor(tk.Text).SingleLine()
+					})
+					if chip.Clicked() && !st.running {
+						m.runTermCommand(s, sc.Command)
+					}
+				}
+			})
+		}
 		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
 
 		// Scrollable monospace output area.

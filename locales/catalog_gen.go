@@ -5997,3 +5997,223 @@ func ChangesFlatList() string { return In(i18n.Locale()).ChangesFlatList() }
 func (msgs Messages) ChangesFlatList() string {
 	return Catalog.Format(msgs.locale, "changesFlatList", nil)
 }
+
+// EnvScripts says "Quick scripts"
+// in the language the app shows.
+func EnvScripts() string { return In(i18n.Locale()).EnvScripts() }
+
+// EnvScripts says "Quick scripts"
+// in the language of msgs.
+func (msgs Messages) EnvScripts() string {
+	return Catalog.Format(msgs.locale, "envScripts", nil)
+}
+
+// EnvScriptsPlaceholder says "Test: go test ./...\nBuild: go build ./..."
+// in the language the app shows.
+func EnvScriptsPlaceholder() string { return In(i18n.Locale()).EnvScriptsPlaceholder() }
+
+// EnvScriptsPlaceholder says "Test: go test ./...\nBuild: go build ./..."
+// in the language of msgs.
+func (msgs Messages) EnvScriptsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "envScriptsPlaceholder", nil)
+}
+
+// TerminalScriptsLabel says "Scripts"
+// in the language the app shows.
+func TerminalScriptsLabel() string { return In(i18n.Locale()).TerminalScriptsLabel() }
+
+// TerminalScriptsLabel says "Scripts"
+// in the language of msgs.
+func (msgs Messages) TerminalScriptsLabel() string {
+	return Catalog.Format(msgs.locale, "terminalScriptsLabel", nil)
+}
+
+// TerminalFixWithAgent says "Ask Agent to fix"
+// in the language the app shows.
+func TerminalFixWithAgent() string { return In(i18n.Locale()).TerminalFixWithAgent() }
+
+// TerminalFixWithAgent says "Ask Agent to fix"
+// in the language of msgs.
+func (msgs Messages) TerminalFixWithAgent() string {
+	return Catalog.Format(msgs.locale, "terminalFixWithAgent", nil)
+}
+
+// TerminalFixSent says "Sent failure log to agent"
+// in the language the app shows.
+func TerminalFixSent() string { return In(i18n.Locale()).TerminalFixSent() }
+
+// TerminalFixSent says "Sent failure log to agent"
+// in the language of msgs.
+func (msgs Messages) TerminalFixSent() string {
+	return Catalog.Format(msgs.locale, "terminalFixSent", nil)
+}
+
+// TerminalExitBadge says "Exit {code}"
+// in the language the app shows.
+func TerminalExitBadge(code string) string { return In(i18n.Locale()).TerminalExitBadge(code) }
+
+// TerminalExitBadge says "Exit {code}"
+// in the language of msgs.
+func (msgs Messages) TerminalExitBadge(code string) string {
+	return Catalog.Format(msgs.locale, "terminalExitBadge", map[string]any{"code": code})
+}
+
+// HandoffAction says "Switch engine & continue…"
+// in the language the app shows.
+func HandoffAction() string { return In(i18n.Locale()).HandoffAction() }
+
+// HandoffAction says "Switch engine & continue…"
+// in the language of msgs.
+func (msgs Messages) HandoffAction() string {
+	return Catalog.Format(msgs.locale, "handoffAction", nil)
+}
+
+// HandoffTitle says "Switch engine & continue"
+// in the language the app shows.
+func HandoffTitle() string { return In(i18n.Locale()).HandoffTitle() }
+
+// HandoffTitle says "Switch engine & continue"
+// in the language of msgs.
+func (msgs Messages) HandoffTitle() string {
+	return Catalog.Format(msgs.locale, "handoffTitle", nil)
+}
+
+// HandoffDesc says "Start a continuation session in the same workspace with another agent and carry over context."
+// in the language the app shows.
+func HandoffDesc() string { return In(i18n.Locale()).HandoffDesc() }
+
+// HandoffDesc says "Start a continuation session in the same workspace with another agent and carry over context."
+// in the language of msgs.
+func (msgs Messages) HandoffDesc() string {
+	return Catalog.Format(msgs.locale, "handoffDesc", nil)
+}
+
+// HandoffTarget says "Target engine"
+// in the language the app shows.
+func HandoffTarget() string { return In(i18n.Locale()).HandoffTarget() }
+
+// HandoffTarget says "Target engine"
+// in the language of msgs.
+func (msgs Messages) HandoffTarget() string {
+	return Catalog.Format(msgs.locale, "handoffTarget", nil)
+}
+
+// HandoffRecommended says "Most headroom"
+// in the language the app shows.
+func HandoffRecommended() string { return In(i18n.Locale()).HandoffRecommended() }
+
+// HandoffRecommended says "Most headroom"
+// in the language of msgs.
+func (msgs Messages) HandoffRecommended() string {
+	return Catalog.Format(msgs.locale, "handoffRecommended", nil)
+}
+
+// HandoffQuotaLeft says "{pct}% left"
+// in the language the app shows.
+func HandoffQuotaLeft(pct string) string { return In(i18n.Locale()).HandoffQuotaLeft(pct) }
+
+// HandoffQuotaLeft says "{pct}% left"
+// in the language of msgs.
+func (msgs Messages) HandoffQuotaLeft(pct string) string {
+	return Catalog.Format(msgs.locale, "handoffQuotaLeft", map[string]any{"pct": pct})
+}
+
+// HandoffQuotaTight says "{pct}% left (tight)"
+// in the language the app shows.
+func HandoffQuotaTight(pct string) string { return In(i18n.Locale()).HandoffQuotaTight(pct) }
+
+// HandoffQuotaTight says "{pct}% left (tight)"
+// in the language of msgs.
+func (msgs Messages) HandoffQuotaTight(pct string) string {
+	return Catalog.Format(msgs.locale, "handoffQuotaTight", map[string]any{"pct": pct})
+}
+
+// HandoffIncludeHistory says "Include recent conversation summary"
+// in the language the app shows.
+func HandoffIncludeHistory() string { return In(i18n.Locale()).HandoffIncludeHistory() }
+
+// HandoffIncludeHistory says "Include recent conversation summary"
+// in the language of msgs.
+func (msgs Messages) HandoffIncludeHistory() string {
+	return Catalog.Format(msgs.locale, "handoffIncludeHistory", nil)
+}
+
+// HandoffIncludeDiff says "Include current git changes summary"
+// in the language the app shows.
+func HandoffIncludeDiff() string { return In(i18n.Locale()).HandoffIncludeDiff() }
+
+// HandoffIncludeDiff says "Include current git changes summary"
+// in the language of msgs.
+func (msgs Messages) HandoffIncludeDiff() string {
+	return Catalog.Format(msgs.locale, "handoffIncludeDiff", nil)
+}
+
+// HandoffIncludeSteps says "Include remaining task steps"
+// in the language the app shows.
+func HandoffIncludeSteps() string { return In(i18n.Locale()).HandoffIncludeSteps() }
+
+// HandoffIncludeSteps says "Include remaining task steps"
+// in the language of msgs.
+func (msgs Messages) HandoffIncludeSteps() string {
+	return Catalog.Format(msgs.locale, "handoffIncludeSteps", nil)
+}
+
+// HandoffNote says "Extra instructions (optional)"
+// in the language the app shows.
+func HandoffNote() string { return In(i18n.Locale()).HandoffNote() }
+
+// HandoffNote says "Extra instructions (optional)"
+// in the language of msgs.
+func (msgs Messages) HandoffNote() string {
+	return Catalog.Format(msgs.locale, "handoffNote", nil)
+}
+
+// HandoffNotePlaceholder says "e.g. Finish the remaining tests and fix the race condition…"
+// in the language the app shows.
+func HandoffNotePlaceholder() string { return In(i18n.Locale()).HandoffNotePlaceholder() }
+
+// HandoffNotePlaceholder says "e.g. Finish the remaining tests and fix the race condition…"
+// in the language of msgs.
+func (msgs Messages) HandoffNotePlaceholder() string {
+	return Catalog.Format(msgs.locale, "handoffNotePlaceholder", nil)
+}
+
+// HandoffConfirm says "Switch & Continue"
+// in the language the app shows.
+func HandoffConfirm() string { return In(i18n.Locale()).HandoffConfirm() }
+
+// HandoffConfirm says "Switch & Continue"
+// in the language of msgs.
+func (msgs Messages) HandoffConfirm() string {
+	return Catalog.Format(msgs.locale, "handoffConfirm", nil)
+}
+
+// HandoffDone says "Handed off to {agent}"
+// in the language the app shows.
+func HandoffDone(agent string) string { return In(i18n.Locale()).HandoffDone(agent) }
+
+// HandoffDone says "Handed off to {agent}"
+// in the language of msgs.
+func (msgs Messages) HandoffDone(agent string) string {
+	return Catalog.Format(msgs.locale, "handoffDone", map[string]any{"agent": agent})
+}
+
+// HandoffFailed says "Could not start handoff session"
+// in the language the app shows.
+func HandoffFailed() string { return In(i18n.Locale()).HandoffFailed() }
+
+// HandoffFailed says "Could not start handoff session"
+// in the language of msgs.
+func (msgs Messages) HandoffFailed() string {
+	return Catalog.Format(msgs.locale, "handoffFailed", nil)
+}
+
+// HandoffNoOther says "No other agent engine is configured."
+// in the language the app shows.
+func HandoffNoOther() string { return In(i18n.Locale()).HandoffNoOther() }
+
+// HandoffNoOther says "No other agent engine is configured."
+// in the language of msgs.
+func (msgs Messages) HandoffNoOther() string {
+	return Catalog.Format(msgs.locale, "handoffNoOther", nil)
+}

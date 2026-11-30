@@ -143,6 +143,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	}
 	if len(s.Items) > 0 {
 		items = append(items,
+			overlay.MenuItem{Key: "handoff", Label: locales.HandoffAction(), Icon: lucide.ArrowLeftRight()},
 			overlay.MenuItem{Key: "fork", Label: locales.ForkSession(), Icon: lucide.GitFork()},
 			overlay.MenuItem{Key: "export", Label: locales.ExportMarkdown(), Icon: lucide.Download()},
 		)
@@ -176,6 +177,8 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 		m.OpenSplit(s.ID)
 	case "pin":
 		m.togglePin(s)
+	case "handoff":
+		m.openHandoffDialog(s)
 	case "fork":
 		m.forkSession(s)
 	case "export":

@@ -117,6 +117,15 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("rules", locales.RulesTitle(filepath.Base(projectOf(sel))), "rules instructions agents.md claude.md gemini.md", lucide.FileText(), func(*ui.Context) {
 			m.openProjectRules(projectOf(sel))
 		})
+		addAction("handoff", locales.HandoffTitle(), "handoff switch engine continue provider quota", lucide.ArrowLeftRight(), func(*ui.Context) {
+			m.openHandoffDialog(sel)
+		})
+		for _, sc := range m.projectScripts(sel) {
+			cmd := sc.Command
+			addAction("script:"+sc.Name+":"+cmd, locales.TerminalScriptsLabel()+": "+sc.Name, "script run "+sc.Name+" "+cmd, lucide.Play(), func(*ui.Context) {
+				m.runQuickScript(sel, cmd)
+			})
+		}
 		addAction("git-tree", locales.GitTreeTitle(), "git tree branch checkout switch merge commit graph lazygit", lucide.GitBranch(), func(*ui.Context) {
 			m.OpenGitTree()
 		})

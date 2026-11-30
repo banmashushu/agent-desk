@@ -27,6 +27,7 @@ type envForm struct {
 	permission  string
 	worktree    bool
 	setupScript string
+	scriptsText string
 	envText     string
 	picking     bool
 	problem     string
@@ -70,6 +71,7 @@ func (m *Model) openEnvironmentFor(path string) {
 			permission:  string(env.Permission),
 			worktree:    env.Worktree,
 			setupScript: env.SetupScript,
+			scriptsText: config.FormatScriptsText(env.Scripts),
 			envText:     config.FormatEnvText(env.Env),
 		}
 		return
@@ -122,6 +124,7 @@ func (m *Model) saveEnvironment() {
 		Permission:  agent.Permission(m.envDlg.permission),
 		Worktree:    m.envDlg.worktree,
 		SetupScript: strings.TrimSpace(m.envDlg.setupScript),
+		Scripts:     config.ParseScriptsText(m.envDlg.scriptsText),
 		Env:         config.ParseEnvText(m.envDlg.envText),
 	})
 	if err != nil {
@@ -230,6 +233,15 @@ func (m *Model) envModal(c *ui.Context, tk *theme.Tokens) {
 					ui.Column(c).Gap(4).Children(func() {
 						formLabel(c, tk, locales.EnvSetupScript())
 						field.Input(c, &m.envDlg.setupScript, field.InputProps{Placeholder: locales.EnvSetupPlaceholder()}).Label(locales.EnvSetupScript())
+					})
+					// Quick project scripts
+					ui.Column(c).Gap(4).Children(func() {
+						formLabel(c, tk, locales.EnvScripts())
+						field.TextArea(c, &m.envDlg.scriptsText, field.TextAreaProps{
+							Placeholder: locales.EnvScriptsPlaceholder(),
+							MinRows:     3,
+							MaxRows:     6,
+						}).Label(locales.EnvScripts())
 					})
 					// Environment variables
 					ui.Column(c).Gap(4).Children(func() {

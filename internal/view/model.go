@@ -90,9 +90,11 @@ type Model struct {
 	gitTreeLeftW  float32
 	gitTreeGraphH float32
 	// termOpen toggles the built-in shell drawer; terms keeps per-session state.
-	termOpen      bool
-	terms         map[string]*termState
-	runShell      func(ctx context.Context, dir, cmd string, extraEnv []string, onLine func(string)) int
+	termOpen    bool
+	terms       map[string]*termState
+	scriptCache map[string]scriptCacheEntry
+	handoff     handoffDialogState
+	runShell    func(ctx context.Context, dir, cmd string, extraEnv []string, onLine func(string)) int
 	rulesDlg      rulesDialogState
 	shortcutsOpen bool
 	syncing       string

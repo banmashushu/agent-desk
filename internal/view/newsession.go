@@ -237,7 +237,13 @@ func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
 	}, func() {
 		ui.Column(c).Gap(10).Children(func() {
 			if len(providers) > 1 {
-				formLabel(c, tk, locales.NewSessionAgent())
+				best, hasBest := m.bestQuotaProvider(providers)
+				selected := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					formLabel(c, tk, locales.NewSessionAgent())
+					ui.Spacer(c)
+					m.quotaHintTag(c, selected, best, hasBest)
+				})
 				action.Segmented(c, &m.newSession.provider, providerNames(providers), action.SegmentedProps{})
 			}
 			if len(providers) > 0 {
