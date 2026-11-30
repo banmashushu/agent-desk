@@ -241,14 +241,12 @@ func (m *Model) quoteTerminalToComposer(s agent.Snapshot) {
 	m.focusComposer = true
 }
 
+// runQuickScript runs a project script: in a shell tab of its own, where
+// the terminal is interactive, or else in the command runner.
 func (m *Model) runQuickScript(s agent.Snapshot, command string) {
 	m.termOpen = true
-	if m.usePTYDrawer(s) {
-		if tab := m.activePTYTab(s); tab != nil && tab.term != nil {
-			tab.term.Send([]byte(strings.TrimSpace(command) + "\n"))
-			tab.focus = true
-			return
-		}
+	if m.usePTYDrawer(s) && m.runScriptInNewTab(s, command) {
+		return
 	}
 	m.runTermCommand(s, command)
 }

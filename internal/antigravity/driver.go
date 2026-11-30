@@ -49,6 +49,25 @@ type acpSessionMeta struct {
 		} `json:"availableModels"`
 	} `json:"models"`
 	ConfigOptions []acpConfigOption `json:"configOptions"`
+	// Modes, when the server tells it, is the mode the session is in.
+	Modes *struct {
+		CurrentModeID string `json:"currentModeId"`
+	} `json:"modes"`
+}
+
+// modeIn is the permission a session the server opened works with: the
+// mode it says, or else, for a new one, its default; "" when unknown, as
+// for a resumed session, which may have been left in any mode.
+func (res acpSessionMeta) modeIn(resumed bool) agent.Permission {
+	if res.Modes != nil {
+		if p, ok := modeToPermission(res.Modes.CurrentModeID); ok {
+			return p
+		}
+	}
+	if resumed {
+		return ""
+	}
+	return agent.PermissionAsk
 }
 
 type acpConfigOption struct {
@@ -76,7 +95,7 @@ func (d *Driver) Start(ctx context.Context, opts agent.StartOptions) (agent.Sess
 	if err := c.call(ctx, "session/new", params, &res); err != nil {
 		return nil, err
 	}
-	return d.finishOpen(ctx, c, res, opts)
+	return d.finishOpen(ctx, c, res, opts, res.modeIn(false))
 }
 
 // Resume reopens an existing Antigravity conversation by sessionId.
@@ -103,10 +122,12 @@ func (d *Driver) Resume(ctx context.Context, providerID string, opts agent.Start
 	if res.SessionID == "" {
 		res.SessionID = providerID
 	}
-	return d.finishOpen(ctx, c, res, opts)
+	return d.finishOpen(ctx, c, res, opts, res.modeIn(true))
 }
 
-func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, opts agent.StartOptions) (agent.Session, error) {
+// finishOpen sets up a session the server opened, in mode current, ""
+// when unknown.
+func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, opts agent.StartOptions, current agent.Permission) (agent.Session, error) {
 	if res.SessionID == "" {
 		return nil, errors.New("antigravity: server returned no session ID")
 	}
@@ -122,13 +143,13 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 	// Apply initial permission mode and model/effort if requested.
 	if opts.Permission != "" {
 		if err := s.SetPermission(ctx, opts.Permission); err != nil {
-			// A stricter mode than the server's own it did not take would
-			// leave the agent freer than the user chose: no task may run.
-			if agent.Freedom(agent.Antigravity, opts.Permission) < agent.Freedom(agent.Antigravity, agent.PermissionAsk) {
+			// Left in its own mode, the agent may run only if that mode is
+			// known and no freer than the one chosen: no task may run else.
+			if current == "" || agent.Freedom(agent.Antigravity, current) > agent.Freedom(agent.Antigravity, opts.Permission) {
 				_ = s.Close()
 				return nil, fmt.Errorf("antigravity: the server did not switch to %s mode: %w", opts.Permission, err)
 			}
-			logger(c.opts.Logger).Warn("antigravity: the server kept its own mode", "want", opts.Permission, "error", err)
+			logger(c.opts.Logger).Warn("antigravity: the server kept its own mode", "mode", current, "want", opts.Permission, "error", err)
 		}
 	}
 	model := opts.Model

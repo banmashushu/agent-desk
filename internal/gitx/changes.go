@@ -23,6 +23,8 @@ const (
 
 // Changes is what a checkout changed since a commit.
 type Changes struct {
+	// Root is the repository's top, which the paths are from.
+	Root  string
 	Files []FileChange
 	// Patch is the unified diff, untracked files included; Truncated when
 	// it was cut short.
@@ -84,6 +86,7 @@ func (g Git) Changes(ctx context.Context, dir, base string) (Changes, error) {
 	}
 	branch, ahead, behind, _ := s.CurrentBranch(ctx, root)
 	out := Changes{
+		Root:  root,
 		Files: append(files, extra...), Patch: patch + extraPatch, Truncated: truncated,
 		Branch: branch, Ahead: ahead, Behind: behind,
 	}

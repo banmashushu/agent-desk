@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -26,10 +27,15 @@ type trayController struct {
 	mu     sync.Mutex
 	flyout *mygo.Window
 	unsub  func()
+
+	// onMain runs a function on the main thread without waiting for it;
+	// pending is set while a look at the desk waits there.
+	onMain  func(func())
+	pending atomic.Bool
 }
 
 func newTrayController(s *shell) *trayController {
-	return &trayController{shell: s}
+	return &trayController{shell: s, onMain: func(f func()) { go mygo.RunOnMain(f) }}
 }
 
 func (tc *trayController) start() {
@@ -71,14 +77,24 @@ func (tc *trayController) destroy() {
 	}
 }
 
+// onDeskChange runs on the engine's goroutines, but the tray and the model
+// belong to the main thread, where the tray also goes away as agent-desk
+// quits: it asks the main thread for one look, however many changes come
+// before it, and waits for none.
 func (tc *trayController) onDeskChange() {
-	tc.syncTitle()
-	tc.mu.Lock()
-	fly := tc.flyout
-	tc.mu.Unlock()
-	if fly != nil {
-		fly.Update(func() { tc.shell.model.Refresh() })
+	if tc.pending.Swap(true) {
+		return
 	}
+	tc.onMain(func() {
+		tc.pending.Store(false)
+		tc.syncTitle()
+		tc.mu.Lock()
+		fly := tc.flyout
+		tc.mu.Unlock()
+		if fly != nil {
+			fly.Update(func() { tc.shell.model.Refresh() })
+		}
+	})
 }
 
 func (tc *trayController) syncTitle() {

@@ -44,11 +44,6 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 	}
 	defer cleanup()
 
-	// Start from the real index, so files git tracks though .gitignore now
-	// names them stay in the snapshot, and a restore keeps them.
-	if err := s.copyIndex(ctx, root, tmpIdx); err != nil {
-		return "", err
-	}
 	idxGit := s.withEnv(
 		"GIT_INDEX_FILE="+tmpIdx,
 		"GIT_AUTHOR_NAME=agent-desk",
@@ -57,6 +52,9 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 		"GIT_COMMITTER_EMAIL=agent-desk@local",
 	)
 	if _, err := idxGit.run(ctx, root, "add", "-A"); err != nil {
+		return "", err
+	}
+	if err := s.addTracked(ctx, root, idxGit); err != nil {
 		return "", err
 	}
 	tree, err := idxGit.run(ctx, root, "write-tree")
@@ -164,24 +162,40 @@ func (g Git) withEnv(extra ...string) Git {
 	return Git{Path: g.Path, Env: env}
 }
 
-// copyIndex copies root's index to path; a repository with none yet leaves
-// path absent, for git to start an empty one.
-func (g Git) copyIndex(ctx context.Context, root, path string) error {
-	out, err := g.run(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+// addTracked adds to idx's index, as they are on disk, the files root's
+// own index tracks: add -A leaves out what .gitignore names, though git
+// tracks it, and the index's flags, as assume-unchanged, are not to be
+// trusted to say what changed. A restore then keeps both.
+func (g Git) addTracked(ctx context.Context, root string, idx Git) error {
+	out, err := g.run(ctx, root, "ls-files", "-z")
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(strings.TrimSpace(out))
-	if errors.Is(err, fs.ErrNotExist) {
+	var list strings.Builder
+	for _, p := range splitNull(out) {
+		_, abs, err := safeRepoPath(root, filepath.FromSlash(p))
+		if err != nil {
+			continue
+		}
+		if info, err := os.Lstat(abs); err == nil && !info.IsDir() {
+			list.WriteString(p)
+			list.WriteByte(0)
+		}
+	}
+	if list.Len() == 0 {
 		return nil
 	}
+	f, err := os.CreateTemp("", "agent-desk-paths-*")
 	if err != nil {
-		return fmt.Errorf("gitx: read the index: %w", err)
+		return fmt.Errorf("gitx: list the tracked files: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return fmt.Errorf("gitx: copy the index: %w", err)
+	defer os.Remove(f.Name())
+	_, werr := f.WriteString(list.String())
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		return fmt.Errorf("gitx: list the tracked files: %w", errors.Join(werr, cerr))
 	}
-	return nil
+	_, err = idx.run(ctx, root, "--literal-pathspecs", "add", "-f", "--pathspec-from-file="+f.Name(), "--pathspec-file-nul")
+	return err
 }
 
 func tempIndexPath() (string, func(), error) {

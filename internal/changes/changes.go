@@ -44,8 +44,10 @@ type Lister interface {
 
 // Source reads and keeps sessions' changes.
 type Source struct {
-	list    Lister
-	now     func() time.Time
+	list Lister
+	now  func() time.Time
+	// after runs a function after a delay, as time.AfterFunc does.
+	after   func(time.Duration, func())
 	changes notify.Notifier
 
 	mu      sync.Mutex
@@ -58,6 +60,10 @@ type entry struct {
 	// was read.
 	stamp, at time.Time
 	fetching  bool
+	// owed is a refresh asked for too soon after a read, or during one,
+	// to make once the gap is over; waiting is set while its timer runs.
+	owed    *agent.Snapshot
+	waiting bool
 }
 
 // New returns a Source reading with l.
@@ -65,7 +71,8 @@ func New(l Lister, now func() time.Time) *Source {
 	if now == nil {
 		now = time.Now
 	}
-	return &Source{list: l, now: now, entries: map[string]*entry{}}
+	after := func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	return &Source{list: l, now: now, after: after, entries: map[string]*entry{}}
 }
 
 // Get returns what is known of a session's changes, and starts reading
@@ -80,15 +87,39 @@ func (s *Source) Get(snap agent.Snapshot) Result {
 	return e.res
 }
 
-// Refresh reads a session's changes again, unless a read is under way or
-// one just finished.
+// Refresh reads a session's changes again: at once, or, while a read is
+// under way or one just finished, once the gap after it is over, so the
+// last of a burst of saves is read.
 func (s *Source) Refresh(snap agent.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(snap.ID)
-	if e.at.IsZero() || s.now().Sub(e.at) >= minGap {
+	wait := minGap - s.now().Sub(e.at)
+	if e.at.IsZero() || (!e.fetching && wait <= 0) {
 		s.startLocked(e, snap)
+		return
 	}
+	e.owed = &snap
+	if !e.fetching {
+		s.payLaterLocked(e, wait) // a read in flight pays when it ends
+	}
+}
+
+// payLaterLocked makes the owed read after wait, unless one is due already.
+func (s *Source) payLaterLocked(e *entry, wait time.Duration) {
+	if e.waiting || e.owed == nil {
+		return
+	}
+	e.waiting = true
+	s.after(wait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		e.waiting = false
+		if owed := e.owed; owed != nil && !e.fetching {
+			e.owed = nil
+			s.startLocked(e, *owed)
+		}
+	})
 }
 
 // Subscribe calls fn after a read finishes; fn must not block.
@@ -128,6 +159,7 @@ func (s *Source) read(e *entry, snap agent.Snapshot) {
 	}
 	s.mu.Lock()
 	e.res, e.fetching, e.at = res, false, s.now()
+	s.payLaterLocked(e, minGap)
 	s.mu.Unlock()
 	s.changes.Notify()
 }

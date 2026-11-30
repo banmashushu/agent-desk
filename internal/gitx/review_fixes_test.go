@@ -115,3 +115,40 @@ func TestCommentsThatFailToLoadSaySo(t *testing.T) {
 		t.Fatalf("pr = %+v", pr)
 	}
 }
+
+// TestACheckpointKeepsWorkOnFilesFlaggedInTheIndex snapshots a file as it
+// is on disk though the index says to assume it unchanged, so a restore
+// does not put an older copy over the work.
+func TestACheckpointKeepsWorkOnFilesFlaggedInTheIndex(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	gitT(t, repo, "update-index", "--assume-unchanged", "a.txt")
+	write(t, filepath.Join(repo, "a.txt"), "local work\n")
+	ctx := ctxT(t)
+	ref, err := g.SaveCheckpoint(ctx, repo, "s1", "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RestoreCheckpoint(ctx, repo, ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := readT(t, filepath.Join(repo, "a.txt")); got != "local work\n" {
+		t.Fatalf("a.txt = %q", got)
+	}
+}
+
+// TestChangesNameTheRepositoryTop gives the top the paths are from, though
+// asked from a folder under it.
+func TestChangesNameTheRepositoryTop(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	sub := filepath.Join(repo, "pkg")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := g.Changes(ctxT(t), sub, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Root != real(t, repo) {
+		t.Fatalf("root = %q, want %q", ch.Root, real(t, repo))
+	}
+}

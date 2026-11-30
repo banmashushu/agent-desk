@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 )
@@ -118,5 +119,21 @@ func TestServicePreservesAntigravityWeeklyOnDegradedPoll(t *testing.T) {
 	}
 	if len(ag.Windows) != 4 {
 		t.Fatalf("expected 4 windows (2 fresh 5h + 2 preserved weekly), got %+v", ag.Windows)
+	}
+}
+
+// TestAWeeklyWindowPastItsResetIsNotKept drops a week that has reset when
+// a poll gives only the five-hour windows: its old use is no longer true.
+func TestAWeeklyWindowPastItsResetIsNotKept(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	prev := []Window{
+		{Kind: Weekly, UsedPercent: 100, ResetsAt: now.Add(-time.Hour), Label: "Gemini"},
+		{Kind: Weekly, UsedPercent: 40, ResetsAt: now.Add(time.Hour), Label: "Claude/GPT"},
+		{Kind: Weekly, UsedPercent: 10, Label: "Unknown end"},
+	}
+	next := []Window{{Kind: FiveHour, UsedPercent: 5, Label: "Gemini"}}
+	got := mergeAntigravityWindows(prev, next, now)
+	if len(got) != 3 || got[1].Label != "Claude/GPT" || got[2].Label != "Unknown end" {
+		t.Fatalf("windows = %+v", got)
 	}
 }

@@ -225,20 +225,21 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 		return
 	}
 	s.antigravity.Plan = snap.Plan
-	s.antigravity.Windows = mergeAntigravityWindows(s.antigravity.Windows, snap.Windows)
+	s.antigravity.Windows = mergeAntigravityWindows(s.antigravity.Windows, snap.Windows, s.opts.Now())
 	s.antigravity.Available, s.antigravity.Failed = true, false
 	s.antigravity.UpdatedAt = s.opts.Now()
 }
 
 // mergeAntigravityWindows keeps weekly windows from the previous snapshot when
-// a transient CodexBar fallback only reports 5-hour windows.
-func mergeAntigravityWindows(prev, next []Window) []Window {
+// a transient CodexBar fallback only reports 5-hour windows, unless a week
+// has reset by now: its old use would hold it full until the next poll.
+func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
 	if hasWeeklyWindow(next) || !hasWeeklyWindow(prev) {
 		return next
 	}
 	out := append([]Window(nil), next...)
 	for _, w := range prev {
-		if w.Kind == Weekly {
+		if w.Kind == Weekly && (w.ResetsAt.IsZero() || w.ResetsAt.After(now)) {
 			out = append(out, w)
 		}
 	}

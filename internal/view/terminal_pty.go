@@ -104,6 +104,18 @@ func (m *Model) openPTYTab(s agent.Snapshot) *ptyTab {
 	return tab
 }
 
+// runScriptInNewTab starts command in a new shell tab, which waits at its
+// prompt: typed into the active tab, it could go to a program running
+// there, or join a half-typed command. It reports whether it started.
+func (m *Model) runScriptInNewTab(s agent.Snapshot, command string) bool {
+	tab := m.openPTYTab(s)
+	if tab == nil || tab.term == nil {
+		return false
+	}
+	tab.term.Send([]byte(strings.TrimSpace(command) + "\n"))
+	return true
+}
+
 func (m *Model) closePTYTab(sessionID string, idx int) {
 	ps := m.ptyOf(sessionID)
 	if idx < 0 || idx >= len(ps.tabs) {
@@ -250,8 +262,7 @@ func (m *Model) ptyDrawerBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 						ui.Text(c, sc.Name).FontSize(11).TextColor(tk.Text).SingleLine()
 					})
 					if chip.Clicked() {
-						tab.term.Send([]byte(sc.Command + "\n"))
-						tab.focus = true
+						m.runQuickScript(s, sc.Command)
 					}
 				}
 			})

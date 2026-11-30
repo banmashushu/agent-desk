@@ -117,13 +117,13 @@ func statusColor(tk *theme.Tokens, f gitx.FileChange) ui.Color {
 func (m *Model) fileActions(c *ui.Context, s agent.Snapshot, f gitx.FileChange, g groupRow) {
 	if s.Cwd != "" && f.Status != "deleted" {
 		if action.ActionIcon(c, lucide.Eye(), small(locales.CodePreviewOpen(f.Path))).Label(locales.CodePreviewOpen(f.Path)).Clicked() {
-			m.OpenCodePreview(s.ID, s.Cwd, f.Path)
+			m.OpenCodePreview(s.ID, m.repoRoot(s), f.Path)
 		}
 	}
 	if s.Cwd != "" {
 		ed := m.activeEditor()
 		if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name) + " " + f.Path).Clicked() {
-			m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(f.Path)))
+			m.launchEditor(filepath.Join(m.repoRoot(s), filepath.FromSlash(f.Path)))
 		}
 	}
 	if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(f.Path))).Label(locales.ChangesMention(f.Path)).Clicked() {
@@ -133,4 +133,13 @@ func (m *Model) fileActions(c *ui.Context, s agent.Snapshot, f gitx.FileChange, 
 	if g.revert && action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(f.Path))).Label(locales.ChangesRevertFile(f.Path)).Clicked() {
 		m.requestRevert(s.ID, f.Path)
 	}
+}
+
+// repoRoot is the top of a session's repository, which changed files are
+// named from; the session may work in a folder under it.
+func (m *Model) repoRoot(s agent.Snapshot) string {
+	if root := m.core.Changes(s).Changes.Root; root != "" {
+		return root
+	}
+	return s.Cwd
 }
