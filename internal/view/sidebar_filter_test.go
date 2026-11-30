@@ -146,3 +146,28 @@ func TestASearchIsReadAgainOnlyWhenSomethingChanged(t *testing.T) {
 		t.Fatal("a grown transcript was not read again")
 	}
 }
+
+func TestTheSessionShownStaysOnlyIfItMatched(t *testing.T) {
+	core := newFakeCore() // s-claude (done), s-codex (working)
+	m := NewModel(core)   // s-claude selected: done, and looked at
+	m.sidebarFilter = filterRunning
+	if got := ids(m.sidebarRows()); len(got) != 1 || got[0] != "s-codex" {
+		t.Fatalf("an idle session shown under Running = %v", got)
+	}
+	// One that matched while shown stays as it stops: here it finishes.
+	m.Select("s-codex")
+	sessions := core.Sessions()
+	sessions[1].Status = agent.StatusDone
+	core.replace(sessions)
+	m.Refresh()
+	if got := ids(m.sidebarRows()); len(got) != 1 || got[0] != "s-codex" {
+		t.Fatalf("the session shown left as it finished: %v", got)
+	}
+	// Another filter, and back, forgets it.
+	m.sidebarFilter = filterAttention
+	m.sidebarRows()
+	m.sidebarFilter = filterRunning
+	if got := ids(m.sidebarRows()); len(got) != 0 {
+		t.Fatalf("a finished session came back under Running: %v", got)
+	}
+}

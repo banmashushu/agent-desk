@@ -72,25 +72,54 @@ func (m *Model) sidebarRows() []sessionRow {
 	return out
 }
 
+// keptRow is the session shown that the filter matched while the user
+// looked at it: it stays listed under that filter as it stops matching,
+// so it does not leave as the user deals with it.
+type keptRow struct {
+	id     string
+	filter int
+}
+
 func (m *Model) matches(s agent.Snapshot, query string) bool {
-	if s.ID == m.selected && query == "" {
-		return true // under a filter, the session shown stays in the list
+	if m.filterKept.filter != m.sidebarFilter {
+		m.filterKept = keptRow{} // another filter forgets it
 	}
-	switch m.sidebarFilter {
-	case filterAttention:
-		if !m.needsUser(s) {
-			return false
+	match := m.filterMatches(s)
+	if s.ID == m.selected && query == "" {
+		if match {
+			m.filterKept = keptRow{s.ID, m.sidebarFilter}
 		}
-	case filterRunning:
-		if !s.Status.Busy() {
-			return false
-		}
+		return match || m.filterKept == keptRow{s.ID, m.sidebarFilter}
+	}
+	if !match {
+		return false
 	}
 	if query == "" {
 		return true
 	}
 	return strings.Contains(strings.ToLower(sessionTitle(s)), query) || strings.Contains(strings.ToLower(s.Cwd), query) ||
 		m.searchTranscript(s, query)
+}
+
+// filterMatches reports whether the sidebar's filter takes s.
+func (m *Model) filterMatches(s agent.Snapshot) bool {
+	switch m.sidebarFilter {
+	case filterAttention:
+		return m.needsUser(s)
+	case filterRunning:
+		return s.Status.Busy()
+	}
+	return true
+}
+
+// keepShown keeps id listed when the filter takes it as the user opens
+// it: opening a session reads it, which can take it out of the filter.
+func (m *Model) keepShown(id string) {
+	for _, s := range m.sessions {
+		if s.ID == id && s.ID != m.selected && m.filterMatches(s) {
+			m.filterKept = keptRow{id, m.sidebarFilter}
+		}
+	}
 }
 
 // searchHit is what a search of a transcript found, for the query and the

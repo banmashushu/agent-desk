@@ -219,7 +219,9 @@ type Model struct {
 	// searched keeps what searching each transcript found.
 	sidebarFilter int
 	sidebarQuery  string
-	searched      map[string]searchHit
+	// filterKept is the session shown that the filter took; it stays.
+	filterKept keptRow
+	searched   map[string]searchHit
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
@@ -295,6 +297,7 @@ func (m *Model) Selected() (agent.Snapshot, bool) {
 func (m *Model) Select(id string) {
 	for _, s := range m.sessions {
 		if s.ID == id {
+			m.keepShown(id)
 			m.selected = id
 			m.seen[id] = s.UpdatedAt
 			return

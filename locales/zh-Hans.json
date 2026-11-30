@@ -235,7 +235,7 @@
   "overviewEmptyAll": "还没有会话启动过子 agent。",
   "menuOverview": "编排总览",
   "sidebarFilterAll": "全部",
-  "sidebarFilterAttention": "需要我处理",
+  "sidebarFilterAttention": "待处理",
   "sidebarFilterRunning": "运行中",
   "sidebarSearch": "搜索会话",
   "sidebarNoMatch": "没有匹配的会话。",
