@@ -363,6 +363,9 @@ func (d *Demo) Import(ext agent.ExternalSession) (string, error) {
 // ImportSession creates a demo session from ext.
 func (d *Demo) ImportSession(ext agent.ExternalSession) (string, error) { return d.Import(ext) }
 
+// SyncSession is a no-op for demo sessions.
+func (d *Demo) SyncSession(_ context.Context, sessionID string) error { return d.known(sessionID) }
+
 // RevertFile is a no-op for demo sessions.
 func (d *Demo) RevertFile(sessionID, _ string) error { return d.known(sessionID) }
 

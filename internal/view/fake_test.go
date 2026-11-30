@@ -44,6 +44,7 @@ type fakeCore struct {
 	unarchiveErr error
 	external     []agent.ExternalSession
 	imported     []agent.ExternalSession
+	synced       []string
 	deletedArch  []string
 	// handed are the tasks handed on; delegateErr what Delegate says.
 	handed      []handOff

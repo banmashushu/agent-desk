@@ -464,5 +464,19 @@
   "editPrompt": "Edit in composer",
   "resendPrompt": "Resend",
   "contextEmpty": "Context 0%",
-  "contextDetail": "Context {percent}% ({used}/{window})"
+  "contextDetail": "Context {percent}% ({used}/{window})",
+  "syncSession": "Sync transcript from CLI",
+  "synced": "Synced latest messages from CLI",
+  "syncFailed": "Couldn't sync from CLI",
+  "rulesTitle": "Project rules · {project}",
+  "rulesOpen": "Edit rules for {project}",
+  "rulesMissing": "File does not exist yet — save to create it.",
+  "rulesPlaceholder": "Write project instructions for agents…",
+  "rulesSaved": "Saved {file}",
+  "rulesSaveFailed": "Couldn't save rule file",
+  "menuShortcuts": "Keyboard Shortcuts…",
+  "shortcutsTitle": "Keyboard Shortcuts",
+  "shortcutsSwitchSession": "Previous / Next session",
+  "shortcutsComposerTriggers": "Slash commands, Skills, File mentions",
+  "shortcutsComposerSend": "Send message / New line"
 }

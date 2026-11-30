@@ -423,5 +423,19 @@
   "editPrompt": "编辑重发",
   "resendPrompt": "重新发送",
   "contextEmpty": "上下文 0%",
-  "contextDetail": "上下文 {percent}% ({used}/{window})"
+  "contextDetail": "上下文 {percent}% ({used}/{window})",
+  "syncSession": "从终端同步最新对话",
+  "synced": "已从终端同步最新对话与上下文",
+  "syncFailed": "没能从终端同步对话",
+  "rulesTitle": "项目规则 · {project}",
+  "rulesOpen": "编辑 {project} 的规则文件",
+  "rulesMissing": "文件尚不存在，保存后将自动创建。",
+  "rulesPlaceholder": "在此编写给 Agent 的项目规范与说明…",
+  "rulesSaved": "已保存 {file}",
+  "rulesSaveFailed": "没能保存规则文件",
+  "menuShortcuts": "快捷键一览…",
+  "shortcutsTitle": "快捷键一览",
+  "shortcutsSwitchSession": "切换上一条 / 下一条会话",
+  "shortcutsComposerTriggers": "斜杠命令、Skills 技能、@ 引用文件",
+  "shortcutsComposerSend": "发送消息 / 换行"
 }

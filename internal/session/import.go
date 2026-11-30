@@ -161,3 +161,42 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 		_ = m.queue(sm.ID, cmdHydrate{hist: hist})
 	}
 }
+
+// SyncSession reloads newer turns and context usage from the external CLI
+// provider for an existing session.
+func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	snap := *a.published.Load()
+	if snap.Status.Busy() {
+		return ErrBusy
+	}
+	var providerID string
+	for _, sm := range m.opts.Store.List() {
+		if sm.ID == sessionID {
+			providerID = sm.ProviderID
+			break
+		}
+	}
+	if providerID == "" {
+		return nil
+	}
+	loader, ok := m.opts.Drivers[snap.Provider].(agent.SessionHistoryLoader)
+	if !ok {
+		return nil
+	}
+	hctx, cancel := context.WithTimeout(ctx, importHistoryTimeout)
+	hist, err := loader.LoadExternalHistory(hctx, agent.ExternalSession{
+		Provider:   snap.Provider,
+		ProviderID: providerID,
+		Title:      snap.Title,
+		Cwd:        snap.Cwd,
+	})
+	cancel()
+	if err != nil {
+		return err
+	}
+	return m.queue(sessionID, cmdHydrate{hist: hist, replace: true})
+}

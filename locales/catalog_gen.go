@@ -4307,3 +4307,143 @@ func ContextDetail(percent string, used string, window string) string {
 func (msgs Messages) ContextDetail(percent string, used string, window string) string {
 	return Catalog.Format(msgs.locale, "contextDetail", map[string]any{"percent": percent, "used": used, "window": window})
 }
+
+// SyncSession says "Sync transcript from CLI"
+// in the language the app shows.
+func SyncSession() string { return In(i18n.Locale()).SyncSession() }
+
+// SyncSession says "Sync transcript from CLI"
+// in the language of msgs.
+func (msgs Messages) SyncSession() string {
+	return Catalog.Format(msgs.locale, "syncSession", nil)
+}
+
+// Synced says "Synced latest messages from CLI"
+// in the language the app shows.
+func Synced() string { return In(i18n.Locale()).Synced() }
+
+// Synced says "Synced latest messages from CLI"
+// in the language of msgs.
+func (msgs Messages) Synced() string {
+	return Catalog.Format(msgs.locale, "synced", nil)
+}
+
+// SyncFailed says "Couldn't sync from CLI"
+// in the language the app shows.
+func SyncFailed() string { return In(i18n.Locale()).SyncFailed() }
+
+// SyncFailed says "Couldn't sync from CLI"
+// in the language of msgs.
+func (msgs Messages) SyncFailed() string {
+	return Catalog.Format(msgs.locale, "syncFailed", nil)
+}
+
+// RulesTitle says "Project rules · {project}"
+// in the language the app shows.
+func RulesTitle(project string) string { return In(i18n.Locale()).RulesTitle(project) }
+
+// RulesTitle says "Project rules · {project}"
+// in the language of msgs.
+func (msgs Messages) RulesTitle(project string) string {
+	return Catalog.Format(msgs.locale, "rulesTitle", map[string]any{"project": project})
+}
+
+// RulesOpen says "Edit rules for {project}"
+// in the language the app shows.
+func RulesOpen(project string) string { return In(i18n.Locale()).RulesOpen(project) }
+
+// RulesOpen says "Edit rules for {project}"
+// in the language of msgs.
+func (msgs Messages) RulesOpen(project string) string {
+	return Catalog.Format(msgs.locale, "rulesOpen", map[string]any{"project": project})
+}
+
+// RulesMissing says "File does not exist yet — save to create it."
+// in the language the app shows.
+func RulesMissing() string { return In(i18n.Locale()).RulesMissing() }
+
+// RulesMissing says "File does not exist yet — save to create it."
+// in the language of msgs.
+func (msgs Messages) RulesMissing() string {
+	return Catalog.Format(msgs.locale, "rulesMissing", nil)
+}
+
+// RulesPlaceholder says "Write project instructions for agents…"
+// in the language the app shows.
+func RulesPlaceholder() string { return In(i18n.Locale()).RulesPlaceholder() }
+
+// RulesPlaceholder says "Write project instructions for agents…"
+// in the language of msgs.
+func (msgs Messages) RulesPlaceholder() string {
+	return Catalog.Format(msgs.locale, "rulesPlaceholder", nil)
+}
+
+// RulesSaved says "Saved {file}"
+// in the language the app shows.
+func RulesSaved(file string) string { return In(i18n.Locale()).RulesSaved(file) }
+
+// RulesSaved says "Saved {file}"
+// in the language of msgs.
+func (msgs Messages) RulesSaved(file string) string {
+	return Catalog.Format(msgs.locale, "rulesSaved", map[string]any{"file": file})
+}
+
+// RulesSaveFailed says "Couldn't save rule file"
+// in the language the app shows.
+func RulesSaveFailed() string { return In(i18n.Locale()).RulesSaveFailed() }
+
+// RulesSaveFailed says "Couldn't save rule file"
+// in the language of msgs.
+func (msgs Messages) RulesSaveFailed() string {
+	return Catalog.Format(msgs.locale, "rulesSaveFailed", nil)
+}
+
+// MenuShortcuts says "Keyboard Shortcuts…"
+// in the language the app shows.
+func MenuShortcuts() string { return In(i18n.Locale()).MenuShortcuts() }
+
+// MenuShortcuts says "Keyboard Shortcuts…"
+// in the language of msgs.
+func (msgs Messages) MenuShortcuts() string {
+	return Catalog.Format(msgs.locale, "menuShortcuts", nil)
+}
+
+// ShortcutsTitle says "Keyboard Shortcuts"
+// in the language the app shows.
+func ShortcutsTitle() string { return In(i18n.Locale()).ShortcutsTitle() }
+
+// ShortcutsTitle says "Keyboard Shortcuts"
+// in the language of msgs.
+func (msgs Messages) ShortcutsTitle() string {
+	return Catalog.Format(msgs.locale, "shortcutsTitle", nil)
+}
+
+// ShortcutsSwitchSession says "Previous / Next session"
+// in the language the app shows.
+func ShortcutsSwitchSession() string { return In(i18n.Locale()).ShortcutsSwitchSession() }
+
+// ShortcutsSwitchSession says "Previous / Next session"
+// in the language of msgs.
+func (msgs Messages) ShortcutsSwitchSession() string {
+	return Catalog.Format(msgs.locale, "shortcutsSwitchSession", nil)
+}
+
+// ShortcutsComposerTriggers says "Slash commands, Skills, File mentions"
+// in the language the app shows.
+func ShortcutsComposerTriggers() string { return In(i18n.Locale()).ShortcutsComposerTriggers() }
+
+// ShortcutsComposerTriggers says "Slash commands, Skills, File mentions"
+// in the language of msgs.
+func (msgs Messages) ShortcutsComposerTriggers() string {
+	return Catalog.Format(msgs.locale, "shortcutsComposerTriggers", nil)
+}
+
+// ShortcutsComposerSend says "Send message / New line"
+// in the language the app shows.
+func ShortcutsComposerSend() string { return In(i18n.Locale()).ShortcutsComposerSend() }
+
+// ShortcutsComposerSend says "Send message / New line"
+// in the language of msgs.
+func (msgs Messages) ShortcutsComposerSend() string {
+	return Catalog.Format(msgs.locale, "shortcutsComposerSend", nil)
+}

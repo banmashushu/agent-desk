@@ -25,7 +25,10 @@ type (
 	cmdReported  struct{}
 	cmdRename    struct{ title string }
 	cmdSetPinned struct{ pinned bool }
-	cmdHydrate   struct{ hist agent.SessionHistory }
+	cmdHydrate   struct {
+		hist    agent.SessionHistory
+		replace bool
+	}
 	// cmdSetPermission changes how freely the session's agent works.
 	cmdSetPermission struct {
 		permission agent.Permission
@@ -185,20 +188,21 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPinned:
 		a.meta.Pinned = m.pinned
 	case cmdHydrate:
-		if len(a.items) == 0 && len(m.hist.Items) > 0 {
-			for _, it := range m.hist.Items {
+		if len(m.hist.Items) > 0 && (len(a.items) == 0 || (m.replace && len(m.hist.Items) > len(a.items))) {
+			start := len(a.items)
+			for _, it := range m.hist.Items[start:] {
 				a.appendItem(it)
 			}
 			a.syncLog()
 		}
-		if a.meta.Model == "" && m.hist.Model != "" {
+		if m.hist.Model != "" && (a.meta.Model == "" || m.replace) {
 			a.meta.Model = m.hist.Model
 		}
-		if a.meta.Usage.ContextWindow == 0 && m.hist.Usage.ContextWindow > 0 {
+		if m.hist.Usage.ContextWindow > 0 && (a.meta.Usage.ContextWindow == 0 || m.replace) {
 			a.meta.Usage.ContextUsed = m.hist.Usage.ContextUsed
 			a.meta.Usage.ContextWindow = m.hist.Usage.ContextWindow
 		}
-		if a.meta.Usage.Tokens() == 0 && m.hist.Usage.Tokens() > 0 {
+		if m.hist.Usage.Tokens() > 0 && (a.meta.Usage.Tokens() == 0 || m.replace) {
 			a.meta.Usage.Input = m.hist.Usage.Input
 			a.meta.Usage.Cached = m.hist.Usage.Cached
 			a.meta.Usage.Output = m.hist.Usage.Output
@@ -238,10 +242,14 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	return false
 }
 
+func (a *actor) queuesWhileBusy() bool {
+	return a.meta.Provider == agent.Claude || a.meta.Provider == agent.Antigravity
+}
+
 func (a *actor) send(ctx context.Context, out outgoing) {
-	// Claude cannot steer mid-turn without truncating its reply, so keep
-	// follow-up user messages in a visible queue until the turn finishes.
-	if a.meta.Provider == agent.Claude && a.sess != nil && a.meta.Status.Busy() {
+	// Claude and Antigravity run one turn at a time (no mid-turn steering), so
+	// keep follow-up user messages in a visible queue until the turn finishes.
+	if a.queuesWhileBusy() && a.meta.Status.Busy() {
 		a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out})
 		return
 	}

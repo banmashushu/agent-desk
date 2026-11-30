@@ -117,6 +117,8 @@ type Core interface {
 	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
 	// ImportSession creates an agent-desk session wired to resume ext.
 	ImportSession(ext agent.ExternalSession) (string, error)
+	// SyncSession pulls newer turns and context usage from the external CLI.
+	SyncSession(ctx context.Context, sessionID string) error
 	// MergeChild brings an agent's changes, from its own worktree, into its
 	// parent's folder as changes not yet committed; all of them or none,
 	// ErrMergeConflict when they clash. It runs git, so callers on the main

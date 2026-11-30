@@ -102,10 +102,19 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("compact", locales.SlashCompact(), "compact context summarize", lucide.Minimize2(), func(*ui.Context) {
 			m.slashCompact(sel, "")
 		})
+		addAction("sync", locales.SyncSession(), "sync reload refresh cli history", lucide.RefreshCw(), func(*ui.Context) {
+			m.syncSession(sel)
+		})
+		addAction("rules", locales.RulesTitle(filepath.Base(projectOf(sel))), "rules instructions agents.md claude.md gemini.md", lucide.FileText(), func(*ui.Context) {
+			m.openProjectRules(projectOf(sel))
+		})
 		addAction("pr", locales.PrCreateTitle(), "pull request github pr", lucide.GitPullRequest(), func(*ui.Context) {
 			m.openPRDialog(sel)
 		})
 	}
+	addAction("shortcuts", locales.ShortcutsTitle(), "keyboard shortcuts help keys", lucide.Keyboard(), func(*ui.Context) {
+		m.OpenShortcuts()
+	})
 	addAction("overview", locales.OverviewTitle(), "overview agents tree", lucide.Network(), func(*ui.Context) {
 		m.OpenOverview()
 	})

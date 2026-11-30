@@ -91,6 +91,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		mygo.Separator(),
 		{Label: locales.MenuPalette(), Accelerator: "CmdOrCtrl+K", Click: run(m.OpenPalette)},
 		{Label: locales.MenuFind(), Accelerator: "CmdOrCtrl+F", Click: run(m.OpenFind)},
+		{Label: locales.MenuShortcuts(), Accelerator: "CmdOrCtrl+/", Click: run(m.OpenShortcuts)},
 	}
 	if h.Dev {
 		view = append(view, &mygo.MenuItem{Role: mygo.RoleToggleDevTools})

@@ -75,6 +75,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.revertConfirmDialog(c, tk)
 		m.paletteModal(c, tk)
 		m.prModal(c, tk)
+		m.rulesModal(c, tk)
+		m.shortcutsModal(c, tk)
 	})
 }
 

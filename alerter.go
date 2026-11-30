@@ -130,8 +130,11 @@ func (a *alerter) lookAtQuota() {
 
 func quotaNotice(q alerts.QuotaAlert, now time.Time) notice {
 	name := "Codex"
-	if q.Provider == agent.Claude {
+	switch q.Provider {
+	case agent.Claude:
 		name = "Claude"
+	case agent.Antigravity:
+		name = "Antigravity"
 	}
 	n := notice{ID: q.ID, Title: locales.NotifyQuota(name, quotaWindowName(q.Window), strconv.Itoa(int(q.Window.UsedPercent)))}
 	if !q.Window.ResetsAt.IsZero() && q.Window.ResetsAt.After(now) {

@@ -182,6 +182,14 @@ func (f *fakeCore) ImportSession(ext agent.ExternalSession) (string, error) {
 	return id, nil
 }
 
+func (f *fakeCore) SyncSession(_ context.Context, sessionID string) error {
+	f.mu.Lock()
+	f.synced = append(f.synced, sessionID)
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
 func (f *fakeCore) MergeChild(id string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

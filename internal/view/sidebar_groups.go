@@ -136,6 +136,10 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) 
 		if toggle.Clicked() {
 			m.foldedProjects[project] = !folded
 		}
+		rulesLabel := locales.RulesOpen(name)
+		if action.ActionIcon(c, lucide.FileText(), small(rulesLabel)).Label(rulesLabel).Clicked() {
+			m.openProjectRules(project)
+		}
 		if m.environments() != nil {
 			cfgLabel := locales.EnvConfigure(name)
 			if action.ActionIcon(c, lucide.SlidersHorizontal(), small(cfgLabel)).Label(cfgLabel).Clicked() {

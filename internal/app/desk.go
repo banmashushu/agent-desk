@@ -46,6 +46,7 @@ type SessionSource interface {
 	DeleteArchived(sessionID string) error
 	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
 	Import(ext agent.ExternalSession) (string, error)
+	SyncSession(ctx context.Context, sessionID string) error
 	Rename(sessionID, title string) error
 	SetPinned(sessionID string, pinned bool) error
 	SetPermission(sessionID string, p agent.Permission) error
@@ -222,6 +223,10 @@ func (d *Desk) ListExternal(ctx context.Context) ([]agent.ExternalSession, error
 
 func (d *Desk) ImportSession(ext agent.ExternalSession) (string, error) {
 	return d.sessions.Import(ext)
+}
+
+func (d *Desk) SyncSession(ctx context.Context, sessionID string) error {
+	return d.sessions.SyncSession(ctx, sessionID)
 }
 
 func (d *Desk) RevertFile(sessionID, relPath string) error {

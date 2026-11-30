@@ -146,3 +146,48 @@ func TestExternalImportMCPStatusAndDeleteArchived(t *testing.T) {
 		t.Fatalf("transcript log still exists after permanent delete: %v", err)
 	}
 }
+
+func TestAntigravityQueuesFollowUpMessagesWhileBusy(t *testing.T) {
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := newFakeDriver()
+	m := NewManager(Options{
+		Store:   st,
+		Drivers: map[agent.Provider]agent.Driver{agent.Antigravity: drv},
+	})
+	defer m.Close()
+
+	id, err := m.NewSession(agent.Antigravity, "/repo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(id, "first"); err != nil {
+		t.Fatal(err)
+	}
+	s1 := <-drv.started
+	if got := <-s1.sent; got != "first" {
+		t.Fatalf("first sent = %q", got)
+	}
+	s1.emit(agent.TurnStarted{TurnID: "t1"})
+
+	// Sending while Antigravity is busy queues visibly instead of failing mid-turn.
+	if err := m.Send(id, "second"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		for _, s := range m.Sessions() {
+			if s.ID == id && len(s.Queued) == 1 && s.Queued[0].Text == "second" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Finishing turn 1 automatically drains the queued message.
+	s1.emit(agent.TurnEnded{Status: agent.StatusDone})
+	if got := <-s1.sent; got != "second" {
+		t.Fatalf("drained queued sent = %q", got)
+	}
+}

@@ -83,6 +83,10 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 		if a.sess == nil {
 			return
 		}
+		if running && a.queuesWhileBusy() {
+			a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out})
+			continue
+		}
 		running = a.deliver(ctx, out, running) || running
 	}
 }

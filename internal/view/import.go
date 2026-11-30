@@ -150,6 +150,36 @@ func (m *Model) importExternal(ext agent.ExternalSession, title string) {
 	})
 }
 
+func (m *Model) syncSession(s agent.Snapshot) {
+	if m.syncing != "" || s.Status.Busy() {
+		return
+	}
+	done := func(err error) {
+		m.syncing = ""
+		if err != nil {
+			slog.Warn("syncing session from CLI failed", "session", s.ID, "error", err)
+			m.toast(feedback.ToastProps{Title: locales.SyncFailed(), Type: feedback.ToastError})
+			return
+		}
+		m.Refresh()
+		m.toast(feedback.ToastProps{Title: locales.Synced(), Type: feedback.ToastSuccess})
+	}
+	if m.post == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
+		defer cancel()
+		done(m.core.SyncSession(ctx, s.ID))
+		return
+	}
+	m.syncing = s.ID
+	core, post := m.core, m.post
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
+		defer cancel()
+		err := core.SyncSession(ctx, s.ID)
+		post(func() { done(err) })
+	})
+}
+
 func filterExternal(items []agent.ExternalSession, query string) []agent.ExternalSession {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
