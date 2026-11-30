@@ -617,5 +617,14 @@
   "gitTreeConfirmHardReset": "Hard reset to {hash}? All uncommitted changes will be permanently discarded.",
   "gitTreeConfirmForceDelete": "Force delete unmerged branch {branch}? Commits only on this branch may be lost.",
   "gitTreeConfirmRun": "Confirm",
-  "gitTreeAbortOp": "Abort operation"
+  "gitTreeAbortOp": "Abort operation",
+  "changesStaged": "Staged ({count})",
+  "changesUnstaged": "Changes ({count})",
+  "changesCommittedSinceBase": "Committed since the start ({count})",
+  "changesStageFile": "Stage {path}",
+  "changesUnstageFile": "Unstage {path}",
+  "changesStageAll": "Stage all",
+  "changesUnstageAll": "Unstage all",
+  "changesStageFailed": "Git did not take the change",
+  "changesCommitStagedOnly": "The commit takes only the {count} staged files."
 }

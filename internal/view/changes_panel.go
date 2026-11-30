@@ -60,7 +60,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 			if behind > 0 {
 				label += " ↓" + strconv.Itoa(behind)
 			}
-			row := ui.ButtonBase(c).Label(locales.GitTreeOpen() + " " + branch).Row().Gap(6).Padding(3, 6).
+			row := ui.ButtonBase(c).Label(locales.GitTreeOpen()+" "+branch).Row().Gap(6).Padding(3, 6).
 				Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			if row.Hovered() {
 				row.Background(tk.FillQuaternary)
@@ -88,25 +88,32 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 	case len(res.Changes.Files) == 0:
 		panelNote(c, tk, locales.PanelChangesEmpty())
 	default:
-		for _, f := range res.Changes.Files {
-			m.fileRow(c.Key(fileKey(f.Path)), tk, s, f, res.Changes.Patch)
+		if res.Changes.Split {
+			m.changeGroups(c, tk, s, res.Changes)
+		} else {
+			for _, f := range res.Changes.Files {
+				m.fileRow(c.Key(fileKey(f.Path)), tk, s, f, res.Changes.Patch, rowOf(groupAll))
+			}
 		}
 		if res.Changes.Truncated {
 			panelNote(c, tk, locales.ChangesTruncated())
+		}
+		if n := len(res.Changes.Staged); res.Changes.Split && n > 0 {
+			panelNote(c, tk, locales.ChangesCommitStagedOnly(strconv.Itoa(n)))
 		}
 		m.commitBar(c, tk, s)
 	}
 }
 
 // fileRow is a changed file: click it to see its patch, open it in the
-// preferred IDE, reference it with @, or revert it.
-func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, f gitx.FileChange, patch string) {
+// preferred IDE, reference it with @, stage or unstage it, or revert it.
+func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, f gitx.FileChange, patch string, g groupRow) {
 	sessionID := s.ID
-	key := sessionID + "\x00" + f.Path
+	key := sessionID + "\x00" + g.group + "\x00" + f.Path
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		row := ui.ButtonBase(c).Label(f.Path).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		row.Children(func() {
-			ui.Text(c, statusMark(f.Status)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			ui.Text(c, fileMark(f)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 			ui.Text(c, f.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
 			if f.Added > 0 {
 				ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(tk.FontSizeSM).TextColor(tk.SuccessText)
@@ -133,13 +140,16 @@ func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, f git
 			m.insertFileMention(sessionID, f.Path)
 			m.composerInput.Focus(c)
 		}
-		revert := action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(f.Path))).Label(locales.ChangesRevertFile(f.Path))
-		if revert.Clicked() {
-			m.requestRevert(sessionID, f.Path)
+		if g.revert {
+			revert := action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(f.Path))).Label(locales.ChangesRevertFile(f.Path))
+			if revert.Clicked() {
+				m.requestRevert(sessionID, f.Path)
+			}
 		}
+		m.indexButton(c, sessionID, f.Path, g.index)
 	})
 	if m.openFiles[key] {
-		lines, more := linesOf(m.parsedPatch(sessionID, patch), f.Path)
+		lines, more := linesOf(m.parsedPatch(sessionID+"\x00"+g.group, patch), f.Path)
 		patchView(c, tk, lines, more)
 	}
 }

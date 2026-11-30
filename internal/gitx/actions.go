@@ -45,8 +45,8 @@ func (g Git) RevertFile(ctx context.Context, dir, relPath string) error {
 	return nil
 }
 
-// CommitAll stages all changes in dir's repository and commits them with
-// message, returning the short commit SHA.
+// CommitAll commits what is staged in dir's repository with message; when
+// nothing is, it stages every change first. It returns the short SHA.
 func (g Git) CommitAll(ctx context.Context, dir, message string) (string, error) {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
@@ -60,8 +60,14 @@ func (g Git) CommitAll(ctx context.Context, dir, message string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.run(ctx, root, "add", "-A"); err != nil {
+	staged, err := s.hasStaged(ctx, root)
+	if err != nil {
 		return "", err
+	}
+	if !staged {
+		if _, err := s.run(ctx, root, "add", "-A"); err != nil {
+			return "", err
+		}
 	}
 	if _, err := s.run(ctx, root, "commit", "-m", msg); err != nil {
 		return "", err
@@ -93,12 +99,23 @@ func safeRepoPath(root, relPath string) (clean, abs string, err error) {
 	return clean, abs, nil
 }
 
+// Stage puts paths' changes in dir's repository's index.
+func (w *Worktrees) Stage(ctx context.Context, dir string, paths []string) error {
+	return w.Git.Stage(ctx, dir, paths)
+}
+
+// Unstage takes paths' changes out of dir's repository's index.
+func (w *Worktrees) Unstage(ctx context.Context, dir string, paths []string) error {
+	return w.Git.Unstage(ctx, dir, paths)
+}
+
 // RevertFile discards changes to relPath inside dir's repository.
 func (w *Worktrees) RevertFile(ctx context.Context, dir, relPath string) error {
 	return w.Git.RevertFile(ctx, dir, relPath)
 }
 
-// CommitAll stages all changes in dir's repository and commits them.
+// CommitAll commits what is staged in dir's repository, or every change
+// when nothing is.
 func (w *Worktrees) CommitAll(ctx context.Context, dir, message string) (string, error) {
 	return w.Git.CommitAll(ctx, dir, message)
 }

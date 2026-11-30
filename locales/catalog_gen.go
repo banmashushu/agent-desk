@@ -5865,3 +5865,97 @@ func GitTreeAbortOp() string { return In(i18n.Locale()).GitTreeAbortOp() }
 func (msgs Messages) GitTreeAbortOp() string {
 	return Catalog.Format(msgs.locale, "gitTreeAbortOp", nil)
 }
+
+// ChangesStaged says "Staged ({count})"
+// in the language the app shows.
+func ChangesStaged(count string) string { return In(i18n.Locale()).ChangesStaged(count) }
+
+// ChangesStaged says "Staged ({count})"
+// in the language of msgs.
+func (msgs Messages) ChangesStaged(count string) string {
+	return Catalog.Format(msgs.locale, "changesStaged", map[string]any{"count": count})
+}
+
+// ChangesUnstaged says "Changes ({count})"
+// in the language the app shows.
+func ChangesUnstaged(count string) string { return In(i18n.Locale()).ChangesUnstaged(count) }
+
+// ChangesUnstaged says "Changes ({count})"
+// in the language of msgs.
+func (msgs Messages) ChangesUnstaged(count string) string {
+	return Catalog.Format(msgs.locale, "changesUnstaged", map[string]any{"count": count})
+}
+
+// ChangesCommittedSinceBase says "Committed since the start ({count})"
+// in the language the app shows.
+func ChangesCommittedSinceBase(count string) string {
+	return In(i18n.Locale()).ChangesCommittedSinceBase(count)
+}
+
+// ChangesCommittedSinceBase says "Committed since the start ({count})"
+// in the language of msgs.
+func (msgs Messages) ChangesCommittedSinceBase(count string) string {
+	return Catalog.Format(msgs.locale, "changesCommittedSinceBase", map[string]any{"count": count})
+}
+
+// ChangesStageFile says "Stage {path}"
+// in the language the app shows.
+func ChangesStageFile(path string) string { return In(i18n.Locale()).ChangesStageFile(path) }
+
+// ChangesStageFile says "Stage {path}"
+// in the language of msgs.
+func (msgs Messages) ChangesStageFile(path string) string {
+	return Catalog.Format(msgs.locale, "changesStageFile", map[string]any{"path": path})
+}
+
+// ChangesUnstageFile says "Unstage {path}"
+// in the language the app shows.
+func ChangesUnstageFile(path string) string { return In(i18n.Locale()).ChangesUnstageFile(path) }
+
+// ChangesUnstageFile says "Unstage {path}"
+// in the language of msgs.
+func (msgs Messages) ChangesUnstageFile(path string) string {
+	return Catalog.Format(msgs.locale, "changesUnstageFile", map[string]any{"path": path})
+}
+
+// ChangesStageAll says "Stage all"
+// in the language the app shows.
+func ChangesStageAll() string { return In(i18n.Locale()).ChangesStageAll() }
+
+// ChangesStageAll says "Stage all"
+// in the language of msgs.
+func (msgs Messages) ChangesStageAll() string {
+	return Catalog.Format(msgs.locale, "changesStageAll", nil)
+}
+
+// ChangesUnstageAll says "Unstage all"
+// in the language the app shows.
+func ChangesUnstageAll() string { return In(i18n.Locale()).ChangesUnstageAll() }
+
+// ChangesUnstageAll says "Unstage all"
+// in the language of msgs.
+func (msgs Messages) ChangesUnstageAll() string {
+	return Catalog.Format(msgs.locale, "changesUnstageAll", nil)
+}
+
+// ChangesStageFailed says "Git did not take the change"
+// in the language the app shows.
+func ChangesStageFailed() string { return In(i18n.Locale()).ChangesStageFailed() }
+
+// ChangesStageFailed says "Git did not take the change"
+// in the language of msgs.
+func (msgs Messages) ChangesStageFailed() string {
+	return Catalog.Format(msgs.locale, "changesStageFailed", nil)
+}
+
+// ChangesCommitStagedOnly says "The commit takes only the {count} staged files."
+// in the language the app shows.
+func ChangesCommitStagedOnly(count string) string {
+	return In(i18n.Locale()).ChangesCommitStagedOnly(count)
+}
+
+// ChangesCommitStagedOnly says "The commit takes only the {count} staged files."
+// in the language of msgs.
+func (msgs Messages) ChangesCommitStagedOnly(count string) string {
+	return Catalog.Format(msgs.locale, "changesCommitStagedOnly", map[string]any{"count": count})
+}

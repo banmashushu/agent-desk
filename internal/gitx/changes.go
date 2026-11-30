@@ -31,6 +31,13 @@ type Changes struct {
 	// Branch is the checked-out branch name (or short SHA if detached).
 	Branch        string
 	Ahead, Behind int
+	// Split is set when Staged and Unstaged hold the changes not yet
+	// committed apart: those in the index, against HEAD, and those in the
+	// working tree not staged, untracked files among them, each with its
+	// patch. Files and Patch are all the changes since the base.
+	Split                      bool
+	Staged, Unstaged           []FileChange
+	StagedPatch, UnstagedPatch string
 }
 
 // FileChange is one changed file.
@@ -40,6 +47,8 @@ type FileChange struct {
 	Status         string
 	Added, Deleted int
 	Binary         bool
+	// Untracked marks a new file git does not track yet.
+	Untracked bool
 }
 
 var diffArgs = []string{"--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=all"}
@@ -61,7 +70,7 @@ func (g Git) Changes(ctx context.Context, dir, base string) (Changes, error) {
 	if err != nil {
 		return Changes{}, err
 	}
-	files, err := s.tracked(ctx, root, base)
+	files, err := s.fileChanges(ctx, root, base)
 	if err != nil {
 		return Changes{}, err
 	}
@@ -78,19 +87,24 @@ func (g Git) Changes(ctx context.Context, dir, base string) (Changes, error) {
 		Files: append(files, extra...), Patch: patch + extraPatch, Truncated: truncated,
 		Branch: branch, Ahead: ahead, Behind: behind,
 	}
+	if out, err = s.split(ctx, root, out, extra, extraPatch); err != nil {
+		return Changes{}, err
+	}
 	if len(out.Patch) > maxPatch {
 		out.Patch, out.Truncated = out.Patch[:maxPatch], true
 	}
 	return out, nil
 }
 
-// tracked lists the tracked files changed since base, with line counts.
-func (g Git) tracked(ctx context.Context, root, base string) ([]FileChange, error) {
-	status, err := g.run(ctx, root, append(append([]string{"diff", "--name-status", "-z"}, diffArgs...), base, "--")...)
+// fileChanges lists the tracked files a diff with revs changes, with line
+// counts: since a commit, or --cached for the index, or none for the
+// working tree against the index.
+func (g Git) fileChanges(ctx context.Context, root string, revs ...string) ([]FileChange, error) {
+	status, err := g.run(ctx, root, diffCommand("--name-status", revs)...)
 	if err != nil {
 		return nil, err
 	}
-	counts, err := g.run(ctx, root, append(append([]string{"diff", "--numstat", "-z"}, diffArgs...), base, "--")...)
+	counts, err := g.run(ctx, root, diffCommand("--numstat", revs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +166,7 @@ func (g Git) untracked(ctx context.Context, root string) ([]FileChange, string, 
 // newFile shows an untracked file as an added one. Only a regular file is
 // read: a link could point outside the repository, and a pipe never ends.
 func newFile(root, path string) (FileChange, string) {
-	fc := FileChange{Path: path, Status: "added"}
+	fc := FileChange{Path: path, Status: "added", Untracked: true}
 	header := fmt.Sprintf("diff --git a/%s b/%s\nnew file mode 100644\n", path, path)
 	data, err := readHead(filepath.Join(root, path))
 	if err != nil || bytes.IndexByte(data, 0) >= 0 {

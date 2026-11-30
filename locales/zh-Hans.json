@@ -576,5 +576,14 @@
   "gitTreeConfirmHardReset": "确定要硬重置（Reset --hard）到 {hash} 吗？所有未提交的改动都将被永久丢弃。",
   "gitTreeConfirmForceDelete": "确定要强制删除未合并分支 {branch} 吗？仅存在于该分支的提交可能会丢失。",
   "gitTreeConfirmRun": "确认执行",
-  "gitTreeAbortOp": "中止当前操作"
+  "gitTreeAbortOp": "中止当前操作",
+  "changesStaged": "已暂存的更改（{count}）",
+  "changesUnstaged": "更改（{count}）",
+  "changesCommittedSinceBase": "相对起点已提交（{count}）",
+  "changesStageFile": "暂存 {path}",
+  "changesUnstageFile": "取消暂存 {path}",
+  "changesStageAll": "全部暂存",
+  "changesUnstageAll": "全部取消暂存",
+  "changesStageFailed": "暂存操作没有成功",
+  "changesCommitStagedOnly": "提交只会包含这 {count} 个已暂存的文件。"
 }
