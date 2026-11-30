@@ -86,6 +86,10 @@ func (m *Model) commitBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			Label(locales.ChangesAICommit()).Disabled(s.Status.Busy()).Clicked() {
 			m.sendAICommitPrompt(s.ID)
 		}
+		if action.ActionIcon(c, lucide.GitPullRequest(), small(locales.PrCreateTitle())).
+			Label(locales.PrCreateTitle()).Clicked() {
+			m.openPRDialog(s)
+		}
 	})
 }
 

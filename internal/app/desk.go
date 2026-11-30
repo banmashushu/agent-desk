@@ -70,6 +70,7 @@ type Worktrees interface {
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 	RevertFile(ctx context.Context, dir, relPath string) error
 	CommitAll(ctx context.Context, dir, message string) (string, error)
+	CreatePR(ctx context.Context, dir string, req gitx.CreatePRRequest) (string, error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -255,6 +256,19 @@ func (d *Desk) CommitChanges(sessionID, message string) (string, error) {
 	}
 	d.RefreshChanges(s)
 	return sha, nil
+}
+
+func (d *Desk) CreatePR(sessionID string, req gitx.CreatePRRequest) (string, error) {
+	if d.worktrees == nil {
+		return "", errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.CreatePR(ctx, s.Cwd, req)
 }
 
 func (d *Desk) findSession(id string) (agent.Snapshot, bool) {

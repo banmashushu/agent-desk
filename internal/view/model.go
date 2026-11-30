@@ -77,6 +77,10 @@ type Model struct {
 	importDlg importDialogState
 	// envDlg is the project environment add/edit modal.
 	envDlg envForm
+	// palette is the Cmd+K quick command & cross-session search modal.
+	palette paletteState
+	// prDlg is the GitHub Pull Request creation modal.
+	prDlg prDialogState
 	// home is where a new session works when no folder was used yet.
 	home string
 	// lastCwd is the folder the last new session works in.
@@ -95,6 +99,7 @@ type Model struct {
 	pickFolder func() (string, error)
 	pickFiles  func() ([]string, error)
 	savePaste  func([]byte) (string, error)
+	saveExport func(string) (string, error)
 	listFiles  func(string) []string
 	fileIndex  map[string]*fileCache
 
@@ -189,6 +194,7 @@ func NewModel(core app.Core) *Model {
 		background:     func(f func()) { go f() },
 		pickFolder:     pickFolderDialog,
 		pickFiles:      pickFilesDialog,
+		saveExport:     saveExportDialog,
 		listFiles:      listWorkspaceFiles,
 		fileIndex:      map[string]*fileCache{},
 		historyIdx:     map[string]int{},

@@ -10,6 +10,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
 )
 
@@ -52,6 +53,7 @@ type fakeCore struct {
 	mergeErr  error
 	reverted  []string
 	commits   []string
+	prs       []gitx.CreatePRRequest
 	gitErr    error
 }
 

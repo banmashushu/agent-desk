@@ -84,6 +84,9 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
 		m.folderActions(c, s)
 		if len(s.Items) > 0 {
+			if action.ActionIcon(c, lucide.Download(), small(locales.ExportMarkdown())).Label(locales.ExportMarkdown()).Clicked() {
+				m.exportTranscript(s)
+			}
 			if action.ActionIcon(c, lucide.GitFork(), small(locales.ForkSession())).Label(locales.ForkSession()).Clicked() {
 				m.forkSession(s)
 			}

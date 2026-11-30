@@ -3915,3 +3915,233 @@ func MergeResolvePrompt(branch string, worktree string) string {
 func (msgs Messages) MergeResolvePrompt(branch string, worktree string) string {
 	return Catalog.Format(msgs.locale, "mergeResolvePrompt", map[string]any{"branch": branch, "worktree": worktree})
 }
+
+// MenuPalette says "Command Palette…"
+// in the language the app shows.
+func MenuPalette() string { return In(i18n.Locale()).MenuPalette() }
+
+// MenuPalette says "Command Palette…"
+// in the language of msgs.
+func (msgs Messages) MenuPalette() string {
+	return Catalog.Format(msgs.locale, "menuPalette", nil)
+}
+
+// PaletteTitle says "Command Palette"
+// in the language the app shows.
+func PaletteTitle() string { return In(i18n.Locale()).PaletteTitle() }
+
+// PaletteTitle says "Command Palette"
+// in the language of msgs.
+func (msgs Messages) PaletteTitle() string {
+	return Catalog.Format(msgs.locale, "paletteTitle", nil)
+}
+
+// PalettePlaceholder says "Search sessions, transcripts, projects, or commands…"
+// in the language the app shows.
+func PalettePlaceholder() string { return In(i18n.Locale()).PalettePlaceholder() }
+
+// PalettePlaceholder says "Search sessions, transcripts, projects, or commands…"
+// in the language of msgs.
+func (msgs Messages) PalettePlaceholder() string {
+	return Catalog.Format(msgs.locale, "palettePlaceholder", nil)
+}
+
+// PaletteEmpty says "No matching sessions or commands."
+// in the language the app shows.
+func PaletteEmpty() string { return In(i18n.Locale()).PaletteEmpty() }
+
+// PaletteEmpty says "No matching sessions or commands."
+// in the language of msgs.
+func (msgs Messages) PaletteEmpty() string {
+	return Catalog.Format(msgs.locale, "paletteEmpty", nil)
+}
+
+// PaletteAction says "Action"
+// in the language the app shows.
+func PaletteAction() string { return In(i18n.Locale()).PaletteAction() }
+
+// PaletteAction says "Action"
+// in the language of msgs.
+func (msgs Messages) PaletteAction() string {
+	return Catalog.Format(msgs.locale, "paletteAction", nil)
+}
+
+// PaletteProject says "Project"
+// in the language the app shows.
+func PaletteProject() string { return In(i18n.Locale()).PaletteProject() }
+
+// PaletteProject says "Project"
+// in the language of msgs.
+func (msgs Messages) PaletteProject() string {
+	return Catalog.Format(msgs.locale, "paletteProject", nil)
+}
+
+// PrCreateTitle says "Create Pull Request"
+// in the language the app shows.
+func PrCreateTitle() string { return In(i18n.Locale()).PrCreateTitle() }
+
+// PrCreateTitle says "Create Pull Request"
+// in the language of msgs.
+func (msgs Messages) PrCreateTitle() string {
+	return Catalog.Format(msgs.locale, "prCreateTitle", nil)
+}
+
+// PrTitleLabel says "Title"
+// in the language the app shows.
+func PrTitleLabel() string { return In(i18n.Locale()).PrTitleLabel() }
+
+// PrTitleLabel says "Title"
+// in the language of msgs.
+func (msgs Messages) PrTitleLabel() string {
+	return Catalog.Format(msgs.locale, "prTitleLabel", nil)
+}
+
+// PrTitlePlaceholder says "Short PR title"
+// in the language the app shows.
+func PrTitlePlaceholder() string { return In(i18n.Locale()).PrTitlePlaceholder() }
+
+// PrTitlePlaceholder says "Short PR title"
+// in the language of msgs.
+func (msgs Messages) PrTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "prTitlePlaceholder", nil)
+}
+
+// PrBaseLabel says "Base branch (optional)"
+// in the language the app shows.
+func PrBaseLabel() string { return In(i18n.Locale()).PrBaseLabel() }
+
+// PrBaseLabel says "Base branch (optional)"
+// in the language of msgs.
+func (msgs Messages) PrBaseLabel() string {
+	return Catalog.Format(msgs.locale, "prBaseLabel", nil)
+}
+
+// PrBodyLabel says "Description"
+// in the language the app shows.
+func PrBodyLabel() string { return In(i18n.Locale()).PrBodyLabel() }
+
+// PrBodyLabel says "Description"
+// in the language of msgs.
+func (msgs Messages) PrBodyLabel() string {
+	return Catalog.Format(msgs.locale, "prBodyLabel", nil)
+}
+
+// PrBodyPlaceholder says "Summary of changes and testing…"
+// in the language the app shows.
+func PrBodyPlaceholder() string { return In(i18n.Locale()).PrBodyPlaceholder() }
+
+// PrBodyPlaceholder says "Summary of changes and testing…"
+// in the language of msgs.
+func (msgs Messages) PrBodyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "prBodyPlaceholder", nil)
+}
+
+// PrDraft says "Create as draft PR"
+// in the language the app shows.
+func PrDraft() string { return In(i18n.Locale()).PrDraft() }
+
+// PrDraft says "Create as draft PR"
+// in the language of msgs.
+func (msgs Messages) PrDraft() string {
+	return Catalog.Format(msgs.locale, "prDraft", nil)
+}
+
+// PrCreateSubmit says "Create PR"
+// in the language the app shows.
+func PrCreateSubmit() string { return In(i18n.Locale()).PrCreateSubmit() }
+
+// PrCreateSubmit says "Create PR"
+// in the language of msgs.
+func (msgs Messages) PrCreateSubmit() string {
+	return Catalog.Format(msgs.locale, "prCreateSubmit", nil)
+}
+
+// PrCreated says "Pull request created"
+// in the language the app shows.
+func PrCreated() string { return In(i18n.Locale()).PrCreated() }
+
+// PrCreated says "Pull request created"
+// in the language of msgs.
+func (msgs Messages) PrCreated() string {
+	return Catalog.Format(msgs.locale, "prCreated", nil)
+}
+
+// PrTitleRequired says "Please enter a PR title"
+// in the language the app shows.
+func PrTitleRequired() string { return In(i18n.Locale()).PrTitleRequired() }
+
+// PrTitleRequired says "Please enter a PR title"
+// in the language of msgs.
+func (msgs Messages) PrTitleRequired() string {
+	return Catalog.Format(msgs.locale, "prTitleRequired", nil)
+}
+
+// PrNoGH says "GitHub CLI (gh) was not found on PATH"
+// in the language the app shows.
+func PrNoGH() string { return In(i18n.Locale()).PrNoGH() }
+
+// PrNoGH says "GitHub CLI (gh) was not found on PATH"
+// in the language of msgs.
+func (msgs Messages) PrNoGH() string {
+	return Catalog.Format(msgs.locale, "prNoGH", nil)
+}
+
+// PrDetachedHEAD says "Check out a branch before creating a pull request"
+// in the language the app shows.
+func PrDetachedHEAD() string { return In(i18n.Locale()).PrDetachedHEAD() }
+
+// PrDetachedHEAD says "Check out a branch before creating a pull request"
+// in the language of msgs.
+func (msgs Messages) PrDetachedHEAD() string {
+	return Catalog.Format(msgs.locale, "prDetachedHEAD", nil)
+}
+
+// PrAICreate says "Ask agent to create PR"
+// in the language the app shows.
+func PrAICreate() string { return In(i18n.Locale()).PrAICreate() }
+
+// PrAICreate says "Ask agent to create PR"
+// in the language of msgs.
+func (msgs Messages) PrAICreate() string {
+	return Catalog.Format(msgs.locale, "prAICreate", nil)
+}
+
+// PrAICreatePrompt says "Review the commits and git diff on this branch, push the branch to origin, and create a clear GitHub pull request usi…"
+// in the language the app shows.
+func PrAICreatePrompt() string { return In(i18n.Locale()).PrAICreatePrompt() }
+
+// PrAICreatePrompt says "Review the commits and git diff on this branch, push the branch to origin, and create a clear GitHub pull request usi…"
+// in the language of msgs.
+func (msgs Messages) PrAICreatePrompt() string {
+	return Catalog.Format(msgs.locale, "prAICreatePrompt", nil)
+}
+
+// ExportMarkdown says "Export Markdown"
+// in the language the app shows.
+func ExportMarkdown() string { return In(i18n.Locale()).ExportMarkdown() }
+
+// ExportMarkdown says "Export Markdown"
+// in the language of msgs.
+func (msgs Messages) ExportMarkdown() string {
+	return Catalog.Format(msgs.locale, "exportMarkdown", nil)
+}
+
+// Exported says "Exported {file}"
+// in the language the app shows.
+func Exported(file string) string { return In(i18n.Locale()).Exported(file) }
+
+// Exported says "Exported {file}"
+// in the language of msgs.
+func (msgs Messages) Exported(file string) string {
+	return Catalog.Format(msgs.locale, "exported", map[string]any{"file": file})
+}
+
+// ExportFailed says "Couldn't export transcript"
+// in the language the app shows.
+func ExportFailed() string { return In(i18n.Locale()).ExportFailed() }
+
+// ExportFailed says "Couldn't export transcript"
+// in the language of msgs.
+func (msgs Messages) ExportFailed() string {
+	return Catalog.Format(msgs.locale, "exportFailed", nil)
+}

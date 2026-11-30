@@ -6,6 +6,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/gitx"
 )
 
 // The fake core's archiving, renaming, permissions and hand-offs.
@@ -192,4 +193,14 @@ func (f *fakeCore) CommitChanges(sessionID, message string) (string, error) {
 	}
 	f.commits = append(f.commits, sessionID+":"+message)
 	return "a1b2c3d", nil
+}
+
+func (f *fakeCore) CreatePR(_ string, req gitx.CreatePRRequest) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return "", f.gitErr
+	}
+	f.prs = append(f.prs, req)
+	return "https://github.com/example/repo/pull/42", nil
 }

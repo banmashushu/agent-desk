@@ -376,3 +376,14 @@ func (d *Demo) CommitChanges(sessionID, message string) (string, error) {
 	}
 	return "demo123", nil
 }
+
+// CreatePR returns a demo pull request URL.
+func (d *Demo) CreatePR(sessionID string, req gitx.CreatePRRequest) (string, error) {
+	if err := d.known(sessionID); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		return "", gitx.ErrEmptyPRTitle
+	}
+	return "https://github.com/example/repo/pull/1", nil
+}

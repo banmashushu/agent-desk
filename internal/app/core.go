@@ -127,6 +127,8 @@ type Core interface {
 	// CommitChanges stages all changes in sessionID's repository and commits
 	// them with message, returning the short commit SHA.
 	CommitChanges(sessionID, message string) (string, error)
+	// CreatePR pushes sessionID's branch and creates a GitHub pull request via gh.
+	CreatePR(sessionID string, req gitx.CreatePRRequest) (string, error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

@@ -88,6 +88,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		mygo.Separator(),
 		{Role: mygo.RoleToggleFullScreen},
 		mygo.Separator(),
+		{Label: locales.MenuPalette(), Accelerator: "CmdOrCtrl+K", Click: run(m.OpenPalette)},
 		{Label: locales.MenuFind(), Accelerator: "CmdOrCtrl+F", Click: run(m.OpenFind)},
 	}
 	if h.Dev {

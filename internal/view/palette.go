@@ -1,0 +1,315 @@
+package view
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+const (
+	paletteWidth      = 580
+	paletteListHeight = 360
+	maxPaletteResults = 24
+)
+
+type paletteKey string
+
+type paletteState struct {
+	open       bool
+	query      string
+	idx        int
+	input      ui.Handle
+	focusInput bool
+}
+
+type paletteItem struct {
+	key      string
+	title    string
+	subtitle string
+	badge    string
+	icon     *ui.SVG
+	run      func(c *ui.Context)
+}
+
+// OpenPalette opens the Cmd+K quick command & cross-session search palette.
+func (m *Model) OpenPalette() {
+	m.palette.open = true
+	m.palette.query = ""
+	m.palette.idx = 0
+	m.palette.focusInput = true
+}
+
+func (m *Model) closePalette() {
+	m.palette.open = false
+	m.palette.query = ""
+	m.palette.idx = 0
+}
+
+func (m *Model) paletteItems() []paletteItem {
+	q := strings.ToLower(strings.TrimSpace(m.palette.query))
+	var actions, sessions, envs []paletteItem
+
+	sel, hasSel := m.Selected()
+	addAction := func(key, title, keywords string, icon *ui.SVG, run func(*ui.Context)) {
+		if q == "" || strings.Contains(strings.ToLower(title+" "+keywords), q) {
+			actions = append(actions, paletteItem{
+				key: "act:" + key, title: title, badge: locales.PaletteAction(), icon: icon, run: run,
+			})
+		}
+	}
+
+	addAction("new", locales.NewSessionTitle(), "new session create", lucide.SquarePen(), func(*ui.Context) {
+		m.openNewSession()
+	})
+	addAction("import", locales.ImportButton(), "import cli terminal resume", lucide.FolderInput(), func(*ui.Context) {
+		m.openImportDialog()
+	})
+	if m.environments() != nil {
+		addAction("env", locales.EnvAddTitle(), "project environment workspace folder", lucide.FolderPlus(), func(*ui.Context) {
+			m.openNewEnvironment()
+		})
+	}
+	if hasSel && len(sel.Items) > 0 {
+		addAction("fork", locales.ForkSession(), "fork branch duplicate", lucide.GitFork(), func(*ui.Context) {
+			m.forkSession(sel)
+		})
+		addAction("export", locales.ExportMarkdown(), "export markdown transcript save", lucide.Download(), func(*ui.Context) {
+			m.exportTranscript(sel)
+		})
+	}
+	if hasSel {
+		addAction("compact", locales.SlashCompact(), "compact context summarize", lucide.Minimize2(), func(*ui.Context) {
+			m.slashCompact(sel, "")
+		})
+		addAction("pr", locales.PrCreateTitle(), "pull request github pr", lucide.GitPullRequest(), func(*ui.Context) {
+			m.openPRDialog(sel)
+		})
+	}
+	addAction("overview", locales.OverviewTitle(), "overview agents tree", lucide.Network(), func(*ui.Context) {
+		m.OpenOverview()
+	})
+	addAction("inbox", locales.InboxTitle(), "inbox approvals waiting", lucide.Inbox(), func(*ui.Context) {
+		m.ToggleInbox()
+	})
+	if m.settings.hooks != nil {
+		addAction("settings", locales.SettingsTitle(), "settings preferences config", lucide.Settings(), func(*ui.Context) {
+			m.OpenSettings()
+		})
+	}
+
+	// Sessions (matching title, folder, provider, or transcript items).
+	for _, s := range m.sessions {
+		title := sessionTitle(s)
+		proj := filepath.Base(projectOf(s))
+		prov := providerName(s.Provider)
+		sub := proj + " · " + prov
+		if q != "" {
+			headMatch := strings.Contains(strings.ToLower(title+" "+proj+" "+s.Cwd+" "+prov), q)
+			snippet := ""
+			if !headMatch {
+				snippet = matchTranscriptSnippet(s, q)
+				if snippet == "" {
+					continue
+				}
+				sub = snippet
+			}
+		}
+		sid := s.ID
+		sessions = append(sessions, paletteItem{
+			key:      "sess:" + sid,
+			title:    title,
+			subtitle: sub,
+			badge:    statusLabel(s.Status),
+			icon:     lucide.MessageSquare(),
+			run: func(*ui.Context) {
+				m.Select(sid)
+				m.showSession()
+			},
+		})
+	}
+
+	// Saved Project Environments.
+	if store := m.environments(); store != nil {
+		for _, env := range store.List() {
+			name := env.DisplayName()
+			if q != "" && !strings.Contains(strings.ToLower(name+" "+env.Path), q) {
+				continue
+			}
+			path := env.Path
+			envs = append(envs, paletteItem{
+				key:      "env:" + env.ID,
+				title:    locales.SidebarNewInProject(name),
+				subtitle: env.Path,
+				badge:    locales.PaletteProject(),
+				icon:     lucide.Folder(),
+				run: func(*ui.Context) {
+					m.openNewSessionAt(path)
+				},
+			})
+		}
+	}
+
+	var out []paletteItem
+	if q == "" {
+		// Show sessions first when empty? Quick actions + recent sessions + projects.
+		out = append(out, actions...)
+		if len(sessions) > 8 {
+			sessions = sessions[:8]
+		}
+		out = append(out, sessions...)
+		out = append(out, envs...)
+	} else {
+		// When searching, prioritize matching sessions, then projects, then actions.
+		out = append(out, sessions...)
+		out = append(out, envs...)
+		out = append(out, actions...)
+	}
+	if len(out) > maxPaletteResults {
+		out = out[:maxPaletteResults]
+	}
+	return out
+}
+
+func matchTranscriptSnippet(s agent.Snapshot, q string) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		lower := strings.ToLower(it.Text)
+		pos := strings.Index(lower, q)
+		if pos < 0 {
+			continue
+		}
+		// Build a short one-line excerpt around the match.
+		text := strings.ReplaceAll(strings.TrimSpace(it.Text), "\n", " ")
+		runes := []rune(text)
+		start := 0
+		if pos > 24 {
+			start = len([]rune(it.Text[:pos])) - 16
+			if start < 0 {
+				start = 0
+			}
+			if start >= len(runes) {
+				start = 0
+			}
+		}
+		end := min(len(runes), start+72)
+		excerpt := string(runes[start:end])
+		if start > 0 {
+			excerpt = "…" + excerpt
+		}
+		if end < len(runes) {
+			excerpt += "…"
+		}
+		return excerpt
+	}
+	return ""
+}
+
+func (m *Model) paletteModal(c *ui.Context, tk *theme.Tokens) {
+	if !m.palette.open {
+		return
+	}
+	if m.palette.focusInput {
+		m.palette.focusInput = false
+		m.palette.input.Focus(c)
+	}
+	items := m.paletteItems()
+	if m.palette.idx >= len(items) {
+		m.palette.idx = 0
+	}
+	if m.palette.idx < 0 {
+		m.palette.idx = 0
+	}
+
+	feedback.Modal(c, &m.palette.open, feedback.ModalProps{
+		Title:    locales.PaletteTitle(),
+		Width:    paletteWidth,
+		NoFooter: true,
+	}, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			prev := m.palette.query
+			field.Input(c, &m.palette.query, field.InputProps{
+				Placeholder: locales.PalettePlaceholder(),
+				Variant:     field.InputFilled,
+				Prefix:      lucide.Search(),
+			}).Bind(&m.palette.input).Label(locales.PalettePlaceholder()).OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods != 0 {
+					return false
+				}
+				m.palette.query = k.Text()
+				curItems := m.paletteItems()
+				switch k.Key {
+				case ui.KeyDown:
+					if len(curItems) > 0 {
+						m.palette.idx = (m.palette.idx + 1) % len(curItems)
+					}
+					return true
+				case ui.KeyUp:
+					if len(curItems) > 0 {
+						m.palette.idx = (m.palette.idx - 1 + len(curItems)) % len(curItems)
+					}
+					return true
+				case ui.KeyEnter:
+					if len(curItems) > 0 {
+						idx := min(max(m.palette.idx, 0), len(curItems)-1)
+						chosen := curItems[idx]
+						m.closePalette()
+						chosen.run(nil)
+					}
+					return true
+				case ui.KeyEscape:
+					m.closePalette()
+					return true
+				}
+				return false
+			})
+			if m.palette.query != prev {
+				m.palette.idx = 0
+			}
+
+			if len(items) == 0 {
+				ui.Text(c, locales.PaletteEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+				return
+			}
+			ui.Scroll(c).MaxHeight(paletteListHeight).Gap(3).Children(func() {
+				for i, it := range items {
+					active := i == m.palette.idx
+					row := ui.ButtonBase(c.Key(paletteKey(it.key))).Label(it.title).Row().
+						Padding(7, 10).Gap(10).AlignItems(ui.Center).
+						Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
+					if active {
+						row.Background(tk.FillSecondary)
+					} else if row.Hovered() {
+						row.Background(tk.FillTertiary)
+					}
+					row.Children(func() {
+						if it.icon != nil {
+							ui.Icon(c, it.icon).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
+						}
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, it.title).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
+							if it.subtitle != "" {
+								ui.Text(c, it.subtitle).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+							}
+						})
+						if it.badge != "" {
+							display.Tag(c, it.badge, display.TagProps{Size: theme.Small}).Shrink(0)
+						}
+					})
+					if row.Clicked() {
+						m.closePalette()
+						it.run(c)
+					}
+				}
+			})
+		})
+	})
+}

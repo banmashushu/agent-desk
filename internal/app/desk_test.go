@@ -183,6 +183,10 @@ func (f fakeWorktrees) CommitAll(_ context.Context, _, _ string) (string, error)
 	return "abc1234", f.err
 }
 
+func (f fakeWorktrees) CreatePR(_ context.Context, _ string, _ gitx.CreatePRRequest) (string, error) {
+	return "https://github.com/example/repo/pull/1", f.err
+}
+
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {
 		return errors.New("no repository")
