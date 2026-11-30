@@ -254,13 +254,18 @@ func (m *Model) slashHints(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Column(c).Margin(0, 16, 6, 16).Padding(4).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
 		ui.Scroll(c).MaxHeight(maxPopupHeight).Gap(1).Children(func() {
 			for i, item := range ac.items {
-				m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
+				row := m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
+				if i == m.completeIdx && m.completeShown != i {
+					// Only as the highlight moves, so the list scrolls freely.
+					row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+					m.completeShown = i
+				}
 			}
 		})
 	})
 }
 
-func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start int, item completionItem, selected bool) {
+func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start int, item completionItem, selected bool) ui.Element {
 	row := ui.ButtonBase(c).Label(item.label).Row().Gap(8).Padding(5, 8).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if selected {
 		row.Background(tk.FillSecondary)
@@ -286,6 +291,7 @@ func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start 
 		m.completeDismissed = false
 		m.focusComposer = true
 	}
+	return row
 }
 
 // insertTrigger appends a trigger ('@' or '$') to session id's draft to open

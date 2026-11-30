@@ -84,14 +84,14 @@ func TestDiffModalOpensSwitchesFilesAndMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !m.diffOpen || !tt.HasText("+newA") {
+	if !m.diffOpen || !tt.HasText("newA") {
 		t.Fatalf("diff modal did not open with a.go patch; open=%v texts=%q", m.diffOpen, tt.Texts())
 	}
 
 	// Switch to b.go inside the modal.
 	clickLastNamed(t, tt, "b.go")
 	tt.Frame()
-	if m.diffFile != "b.go" || !tt.HasText("+helloB") {
+	if m.diffFile != "b.go" || !tt.HasText("helloB") {
 		t.Fatalf("diff modal did not switch to b.go; diffFile=%q texts=%q", m.diffFile, tt.Texts())
 	}
 

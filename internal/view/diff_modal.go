@@ -12,7 +12,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -74,9 +73,13 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	if s.Branch != "" {
 		title += " · " + s.Branch
 	}
+	width := float32(diffSplitWidth)
+	if m.diffUnified {
+		width = diffModalWidth
+	}
 	feedback.Modal(c, &m.diffOpen, feedback.ModalProps{
 		Title:    title,
-		Width:    diffModalWidth,
+		Width:    width,
 		NoFooter: true,
 	}, func() {
 		if res.State != changes.Ready || len(res.Changes.Files) == 0 {
@@ -157,11 +160,19 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 					if len(lines) > 0 {
 						m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, strings.Join(lines, "\n"))
 					}
+					m.diffViewToggle(c)
 				})
+				if !m.diffUnified {
+					splitDiffHeader(c, tk)
+				}
 				ui.Scroll(c).Grow(1).Basis(0).Padding(8, 10).Gap(1).Radius(tk.BorderRadius).
 					Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-					for i, dl := range numbered {
-						m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl)
+					if m.diffUnified {
+						for i, dl := range numbered {
+							m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl)
+						}
+					} else {
+						m.splitDiffView(c, tk, s.ID, m.diffFile, lines)
 					}
 					if more > 0 {
 						ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
@@ -183,75 +194,18 @@ func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file s
 	case dl.isHunk:
 		color = tk.TextDescription
 	}
-	lineKey := fmt.Sprintf("%s:%d:%v:%d", file, dl.lineNum, dl.oldLine, idx)
+	lineKey := diffLineID(file, idx, dl)
 	canComment := !dl.isHunk && dl.lineNum > 0
-	lineLabel := strconv.Itoa(dl.lineNum)
-	if dl.oldLine {
-		lineLabel = "-" + lineLabel
-	}
-
 	ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Start).Children(func() {
+		number := ""
 		if canComment {
-			btn := ui.ButtonBase(c).Label(locales.DiffAddComment(lineLabel)).Row().Width(44).Shrink(0).
-				Justify(ui.End).AlignItems(ui.Center).Padding(0, 4).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
-			if btn.Hovered() || m.diffCommentKey == lineKey {
-				btn.Background(tk.FillSecondary)
-			}
-			btn.Children(func() {
-				ui.Text(c, lineLabel).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
-			})
-			if btn.Clicked() {
-				if m.diffCommentKey == lineKey {
-					m.diffCommentKey = ""
-					m.diffCommentDraft = ""
-				} else {
-					m.diffCommentKey = lineKey
-					m.diffCommentDraft = ""
-				}
-			}
-		} else {
-			ui.Box(c).Width(44).Shrink(0)
+			number = diffLineLabel(dl)
 		}
+		m.diffGutter(c, tk, number, number, lineKey, canComment)
 		ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(color).Selectable()
 	})
-
-	// Existing comments attached to this line.
-	for _, cm := range m.diffComments[sessionID] {
-		if cm.File != file || cm.Line != dl.lineNum || cm.OldLine != dl.oldLine || !canComment {
-			continue
-		}
-		ui.Row(c.Key(diffFileKey("cm:"+cm.ID))).Margin(2, 0, 4, 50).Padding(6, 10).Gap(8).AlignItems(ui.Center).
-			Radius(tk.BorderRadiusSM).Border(1, tk.Border).Background(tk.BgElevated).Children(func() {
-			ui.Icon(c, lucide.MessageSquare()).FontSize(12).TextColor(tk.Primary).Shrink(0)
-			ui.Text(c, cm.Body).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
-			if action.ActionIcon(c, lucide.X(), small(locales.DiffCommentDelete())).Label(locales.DiffCommentDelete()+" "+cm.ID).Clicked() {
-				m.removeDiffComment(sessionID, cm.ID)
-			}
-		})
-	}
-
-	// Inline composer when this line is selected for commenting.
-	if canComment && m.diffCommentKey == lineKey {
-		ui.Row(c.Key(diffFileKey("draft:"+lineKey))).Margin(4, 0, 6, 50).Padding(6, 8).Gap(6).AlignItems(ui.Center).
-			Radius(tk.BorderRadiusSM).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				field.Input(c, &m.diffCommentDraft, field.InputProps{
-					Placeholder: locales.DiffCommentPlaceholder(),
-					Size:        theme.Small,
-					Variant:     field.InputBorderless,
-				}).Label(locales.DiffCommentPlaceholder())
-			})
-			canSave := strings.TrimSpace(m.diffCommentDraft) != ""
-			if action.Button(c, locales.DiffCommentSave(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Disabled(!canSave).Clicked() {
-				m.addDiffComment(sessionID, file, dl.lineNum, dl.oldLine, dl.text, m.diffCommentDraft)
-				m.diffCommentKey = ""
-				m.diffCommentDraft = ""
-			}
-			if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
-				m.diffCommentKey = ""
-				m.diffCommentDraft = ""
-			}
-		})
+	if canComment {
+		m.diffLineExtras(c, tk, sessionID, file, lineKey, dl)
 	}
 }
 
