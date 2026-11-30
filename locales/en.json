@@ -703,5 +703,10 @@
   "codePreviewTooLarge": "File is too large to preview.",
   "codePreviewBinary": "Binary file cannot be previewed.",
   "codePreviewFailed": "Could not read file.",
-  "codePreviewWrap": "Wrap"
+  "codePreviewWrap": "Wrap",
+  "ghCommentsLoadFailed": "The review comments could not be loaded.",
+  "ghPRLoadFailed": "The pull request could not be read.",
+  "ghRetry": "Retry",
+  "forkUnsupported": "This agent cannot fork a conversation, so the copy would not know what was said.",
+  "arenaStopped": "Stopped {count} still at work: archive them once they settle."
 }

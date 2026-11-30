@@ -32,13 +32,15 @@ func (g Git) RevertFile(ctx context.Context, dir, relPath string) error {
 	if err != nil {
 		return err
 	}
+	// The path is taken literally: "[id].tsx" is that file, not a pattern
+	// that matches "i.tsx" too.
 	slash := filepath.ToSlash(clean)
 	if _, err := s.run(ctx, root, "cat-file", "-e", "HEAD:"+slash); err == nil {
-		_, err = s.run(ctx, root, "checkout", "HEAD", "--", slash)
+		_, err = s.run(ctx, root, "--literal-pathspecs", "checkout", "HEAD", "--", slash)
 		return err
 	}
 	// File does not exist in HEAD: unstage if staged, then remove from disk.
-	_, _ = s.run(ctx, root, "rm", "--cached", "-f", "--", slash)
+	_, _ = s.run(ctx, root, "--literal-pathspecs", "rm", "--cached", "-f", "--", slash)
 	if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitx: remove %s: %w", clean, err)
 	}
@@ -79,9 +81,11 @@ func (g Git) CommitAll(ctx context.Context, dir, message string) (string, error)
 	return strings.TrimSpace(sha), nil
 }
 
+// safeRepoPath checks that relPath names a file inside root. Blanks around
+// it are part of the name: a file may begin with a space.
 func safeRepoPath(root, relPath string) (clean, abs string, err error) {
-	p := strings.TrimSpace(relPath)
-	if p == "" || filepath.IsAbs(p) {
+	p := relPath
+	if strings.TrimSpace(p) == "" || filepath.IsAbs(p) {
 		return "", "", ErrBadPath
 	}
 	clean = filepath.Clean(p)

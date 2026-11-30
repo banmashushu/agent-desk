@@ -237,6 +237,9 @@ type SessionHistory struct {
 	Items []Item
 	Usage Usage
 	Model string
+	// Total is how many items the whole history has, when Items are only
+	// its newest; 0 when Items are all of it.
+	Total int
 }
 
 // SessionHistoryLoader is a Driver that can load historical transcript items

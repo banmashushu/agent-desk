@@ -662,5 +662,10 @@
   "codePreviewTooLarge": "文件过大，建议直接在 IDE 中打开。",
   "codePreviewBinary": "二进制文件无法预览。",
   "codePreviewFailed": "无法读取该文件。",
-  "codePreviewWrap": "自动换行"
+  "codePreviewWrap": "自动换行",
+  "ghCommentsLoadFailed": "没能加载评审评论。",
+  "ghPRLoadFailed": "没能读取这个分支的 PR。",
+  "ghRetry": "重试",
+  "forkUnsupported": "这个 Agent 不支持分叉对话，复制出来的会话看不到之前的内容。",
+  "arenaStopped": "已停止 {count} 个仍在运行的会话，等它们停下后可以归档。"
 }

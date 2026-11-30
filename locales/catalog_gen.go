@@ -6733,3 +6733,53 @@ func CodePreviewWrap() string { return In(i18n.Locale()).CodePreviewWrap() }
 func (msgs Messages) CodePreviewWrap() string {
 	return Catalog.Format(msgs.locale, "codePreviewWrap", nil)
 }
+
+// GhCommentsLoadFailed says "The review comments could not be loaded."
+// in the language the app shows.
+func GhCommentsLoadFailed() string { return In(i18n.Locale()).GhCommentsLoadFailed() }
+
+// GhCommentsLoadFailed says "The review comments could not be loaded."
+// in the language of msgs.
+func (msgs Messages) GhCommentsLoadFailed() string {
+	return Catalog.Format(msgs.locale, "ghCommentsLoadFailed", nil)
+}
+
+// GhPRLoadFailed says "The pull request could not be read."
+// in the language the app shows.
+func GhPRLoadFailed() string { return In(i18n.Locale()).GhPRLoadFailed() }
+
+// GhPRLoadFailed says "The pull request could not be read."
+// in the language of msgs.
+func (msgs Messages) GhPRLoadFailed() string {
+	return Catalog.Format(msgs.locale, "ghPRLoadFailed", nil)
+}
+
+// GhRetry says "Retry"
+// in the language the app shows.
+func GhRetry() string { return In(i18n.Locale()).GhRetry() }
+
+// GhRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) GhRetry() string {
+	return Catalog.Format(msgs.locale, "ghRetry", nil)
+}
+
+// ForkUnsupported says "This agent cannot fork a conversation, so the copy would not know what was said."
+// in the language the app shows.
+func ForkUnsupported() string { return In(i18n.Locale()).ForkUnsupported() }
+
+// ForkUnsupported says "This agent cannot fork a conversation, so the copy would not know what was said."
+// in the language of msgs.
+func (msgs Messages) ForkUnsupported() string {
+	return Catalog.Format(msgs.locale, "forkUnsupported", nil)
+}
+
+// ArenaStopped says "Stopped {count} still at work: archive them once they settle."
+// in the language the app shows.
+func ArenaStopped(count string) string { return In(i18n.Locale()).ArenaStopped(count) }
+
+// ArenaStopped says "Stopped {count} still at work: archive them once they settle."
+// in the language of msgs.
+func (msgs Messages) ArenaStopped(count string) string {
+	return Catalog.Format(msgs.locale, "arenaStopped", map[string]any{"count": count})
+}

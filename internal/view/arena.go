@@ -78,9 +78,6 @@ func (m *Model) resetArena() {
 }
 
 func (m *Model) arenaModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.arena.open {
-		return
-	}
 	if len(m.arena.runs) == 0 {
 		m.arenaSetupModal(c, tk)
 		return
@@ -367,28 +364,5 @@ func (m *Model) arenaColumn(c *ui.Context, tk *theme.Tokens, r arenaRun) {
 				m.pickArenaWinner(r)
 			}
 		})
-	})
-}
-
-func (m *Model) pickArenaWinner(winner arenaRun) {
-	m.arena.winnerID = winner.sessionID
-	archived := 0
-	for _, r := range m.arena.runs {
-		if r.sessionID == winner.sessionID {
-			continue
-		}
-		if s, ok := m.session(r.sessionID); ok && !s.Status.Busy() {
-			if err := m.core.Archive(s.ID); err == nil {
-				archived++
-			}
-		}
-	}
-	m.arena.open = false
-	m.Refresh()
-	m.Select(winner.sessionID)
-	m.showSession()
-	m.toast(feedback.ToastProps{
-		Title: locales.ArenaWinnerPicked(providerName(winner.provider), strconv.Itoa(archived)),
-		Type:  feedback.ToastSuccess,
 	})
 }

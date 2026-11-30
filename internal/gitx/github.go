@@ -47,6 +47,9 @@ type PRContext struct {
 	BaseRef        string
 	HeadRef        string
 	ReviewComments []PRReviewComment
+	// CommentsFailed is set when the PR was read but its comments were
+	// not: none listed is then no news.
+	CommentsFailed bool
 }
 
 func (g Git) runGH(ctx context.Context, root string, args ...string) ([]byte, error) {
@@ -175,6 +178,7 @@ func (g Git) CurrentPRReview(ctx context.Context, dir string) (PRContext, error)
 	endpoint := fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/comments", pr.Number)
 	cRaw, err := g.runGH(ctx, root, "api", endpoint)
 	if err != nil {
+		res.CommentsFailed = true
 		return res, nil
 	}
 	var comments []struct {
@@ -189,7 +193,9 @@ func (g Git) CurrentPRReview(ctx context.Context, dir string) (PRContext, error)
 			Login string `json:"login"`
 		} `json:"user"`
 	}
-	if json.Unmarshal(cRaw, &comments) == nil {
+	if json.Unmarshal(cRaw, &comments) != nil {
+		res.CommentsFailed = true
+	} else {
 		for _, cm := range comments {
 			if strings.TrimSpace(cm.Body) == "" {
 				continue

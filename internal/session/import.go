@@ -200,3 +200,21 @@ func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
 	}
 	return m.queue(sessionID, cmdHydrate{hist: hist, replace: true})
 }
+
+// historyToAdd is what of hist a session does not have yet: one with have
+// items, after skipped its first import left out. A loader may give only
+// the newest of a history; it is counted from its start all the same, so a
+// history longer than the window brings what is new, and turns of the
+// session's own the agent wrote into it do not come twice. It returns the
+// items, and skipped, set by the first import, when have is 0.
+func historyToAdd(have, skipped int, hist agent.SessionHistory) ([]agent.Item, int) {
+	total := max(hist.Total, len(hist.Items))
+	if have == 0 {
+		skipped = total - len(hist.Items)
+	}
+	fresh := min(total-skipped-have, len(hist.Items))
+	if fresh <= 0 {
+		return nil, skipped
+	}
+	return hist.Items[len(hist.Items)-fresh:], skipped
+}

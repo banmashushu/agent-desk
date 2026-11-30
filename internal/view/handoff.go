@@ -118,12 +118,9 @@ func (m *Model) quotaHintTag(c *ui.Context, p agent.Provider, best agent.Provide
 }
 
 func (m *Model) handoffModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.handoff.open {
-		return
-	}
 	src, ok := m.session(m.handoff.sourceID)
 	if !ok {
-		m.handoff.open = false
+		closedDialog(c, &m.handoff.open)
 		return
 	}
 	candidates := m.handoffCandidates(src.Provider)

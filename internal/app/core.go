@@ -22,6 +22,8 @@ var (
 	// ErrBadAttachment is returned for attached files that are not
 	// absolute paths, or too many of them.
 	ErrBadAttachment = session.ErrBadAttachment
+	// ErrCannotFork is returned for a fork the session's agent cannot make.
+	ErrCannotFork = session.ErrCannotFork
 	// MaxAttachments caps the files one message carries.
 	MaxAttachments = session.MaxAttachments
 	// ErrNotRepo is returned for a worktree asked for outside a repository,

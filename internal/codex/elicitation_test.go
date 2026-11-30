@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"testing"
 
 	"agent-desk/internal/agent"
@@ -45,9 +46,17 @@ func TestOtherElicitationsAreDeclined(t *testing.T) {
 	s.notify("turn/started", `{"threadId":"th-1","turn":{"id":"t1"}}`)
 	s.send(`{"id":22,"method":"mcpServer/elicitation/request","params":{"threadId":"th-1","turnId":"t1","serverName":"x","mode":"url","elicitationId":"e","message":"Sign in","url":"https://example.com"}}`)
 	s.send(`{"id":23,"method":"mcpServer/elicitation/request","params":{"threadId":"th-1","turnId":"t1","serverName":"x","mode":"form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}}`)
+	// The client answers requests as each is handled, in either order.
+	answers := map[string]map[string]any{}
+	for range 2 {
+		m := s.anyAnswer(t)
+		id, _ := json.Marshal(m["id"])
+		answers[string(id)] = m
+	}
 	for _, id := range []string{"22", "23"} {
-		if res := s.answer(t, id)["result"].(map[string]any); res["action"] != "decline" {
-			t.Fatalf("answer %s = %v", id, res)
+		res, _ := answers[id]["result"].(map[string]any)
+		if res["action"] != "decline" {
+			t.Fatalf("answer %s = %v", id, answers[id])
 		}
 	}
 	for _, e := range rec.all() {

@@ -11,7 +11,7 @@ func TestAWorktreesChangesMergeIntoTheCheckout(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	head, _ := g.Head(ctxT(t), repo)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "work")
+	wt := mustCreate(t, w, repo, "work")
 	write(t, filepath.Join(wt.Path, "a.txt"), "one\ntwo\nthree\n")
 	gitIn(t, wt.Path, "commit", "-q", "-am", "committed")
 	write(t, filepath.Join(wt.Path, "b.txt"), "changed\n")                     // not committed
@@ -40,7 +40,7 @@ func TestAWorktreesChangesMergeIntoTheCheckout(t *testing.T) {
 func TestAClashingMergeChangesNothing(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "work")
+	wt := mustCreate(t, w, repo, "work")
 	write(t, filepath.Join(wt.Path, "a.txt"), "one\nTWO from the agent\n")
 	write(t, filepath.Join(wt.Path, "c.txt"), "new\n")
 	write(t, filepath.Join(repo, "a.txt"), "one\ntwo from the user\n")
@@ -58,7 +58,7 @@ func TestAClashingMergeChangesNothing(t *testing.T) {
 func TestMergeRefusesWhatItMustNot(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "idle")
+	wt := mustCreate(t, w, repo, "idle")
 	if _, err := w.Merge(ctxT(t), wt, repo); !errors.Is(err, ErrNothingToMerge) {
 		t.Fatalf("nothing to merge = %v", err)
 	}

@@ -336,10 +336,11 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 			}
 		}
 	}
+	total := len(items)
 	if len(items) > maxClaudeImportedItems {
 		items = items[len(items)-maxClaudeImportedItems:]
 	}
-	return agent.SessionHistory{Items: items, Usage: usage, Model: model}
+	return agent.SessionHistory{Items: items, Usage: usage, Model: model, Total: total}
 }
 
 func extractClaudeToolResult(raw json.RawMessage) string {

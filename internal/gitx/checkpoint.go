@@ -44,6 +44,11 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 	}
 	defer cleanup()
 
+	// Start from the real index, so files git tracks though .gitignore now
+	// names them stay in the snapshot, and a restore keeps them.
+	if err := s.copyIndex(ctx, root, tmpIdx); err != nil {
+		return "", err
+	}
 	idxGit := s.withEnv(
 		"GIT_INDEX_FILE="+tmpIdx,
 		"GIT_AUTHOR_NAME=agent-desk",
@@ -157,6 +162,26 @@ func (g Git) withEnv(extra ...string) Git {
 		env = append(env, kv)
 	}
 	return Git{Path: g.Path, Env: env}
+}
+
+// copyIndex copies root's index to path; a repository with none yet leaves
+// path absent, for git to start an empty one.
+func (g Git) copyIndex(ctx context.Context, root, path string) error {
+	out, err := g.run(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(strings.TrimSpace(out))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitx: read the index: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("gitx: copy the index: %w", err)
+	}
+	return nil
 }
 
 func tempIndexPath() (string, func(), error) {

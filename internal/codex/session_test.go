@@ -44,7 +44,8 @@ func (s *fakeServer) notify(method, params string) {
 }
 
 // answer reads the client's reply to the server request with the given ID.
-func (s *fakeServer) answer(t *testing.T, id string) map[string]any {
+// anyAnswer is the next message the client sends.
+func (s *fakeServer) anyAnswer(t *testing.T) map[string]any {
 	t.Helper()
 	if !s.in.Scan() {
 		t.Fatal(s.in.Err())
@@ -53,6 +54,12 @@ func (s *fakeServer) answer(t *testing.T, id string) map[string]any {
 	if err := json.Unmarshal(s.in.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
+	return m
+}
+
+func (s *fakeServer) answer(t *testing.T, id string) map[string]any {
+	t.Helper()
+	m := s.anyAnswer(t)
 	if got, _ := json.Marshal(m["id"]); string(got) != id {
 		t.Fatalf("answer to %s, want %s: %s", got, id, s.in.Bytes())
 	}

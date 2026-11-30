@@ -157,15 +157,17 @@ func (h *historyCollector) flushLocked() {
 	})
 }
 
-func (h *historyCollector) finish() ([]agent.Item, agent.Usage) {
+// finish is the newest items, how many there are in all, and the usage.
+func (h *historyCollector) finish() ([]agent.Item, int, agent.Usage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.flushLocked()
 	items := h.items
+	total := len(items)
 	if len(items) > maxImportedItems {
 		items = items[len(items)-maxImportedItems:]
 	}
-	return append([]agent.Item(nil), items...), h.usage
+	return append([]agent.Item(nil), items...), total, h.usage
 }
 
 // LoadExternalHistory replays an existing Antigravity conversation via ACP
@@ -196,10 +198,10 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 		_ = c.call(closeCtx, "session/close", map[string]any{"sessionId": ext.ProviderID}, nil)
 		cancel()
 	}
-	items, usage := col.finish()
+	items, total, usage := col.finish()
 	model := ""
 	if res.Models != nil {
 		model = res.Models.CurrentModelID
 	}
-	return agent.SessionHistory{Items: items, Usage: usage, Model: model}, nil
+	return agent.SessionHistory{Items: items, Usage: usage, Model: model, Total: total}, nil
 }

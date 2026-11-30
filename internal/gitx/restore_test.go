@@ -11,7 +11,7 @@ import (
 func TestARemovedWorktreeComesBackOnItsBranch(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	worked, _ := w.Create(ctxT(t), repo, "worked")
+	worked := mustCreate(t, w, repo, "worked")
 	write(t, filepath.Join(worked.Path, "c.txt"), "work\n")
 	gitIn(t, worked.Path, "add", "c.txt")
 	gitIn(t, worked.Path, "commit", "-q", "-m", "work")
@@ -32,7 +32,7 @@ func TestARemovedWorktreeComesBackOnItsBranch(t *testing.T) {
 func TestAWorktreeWhoseBranchWentIsNotMadeUp(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	idle, _ := w.Create(ctxT(t), repo, "idle")
+	idle := mustCreate(t, w, repo, "idle")
 	if kept, err := w.Discard(ctxT(t), idle, false); err != nil || kept {
 		t.Fatalf("discard: kept %v, %v", kept, err)
 	}
@@ -47,8 +47,8 @@ func TestAWorktreeWhoseBranchWentIsNotMadeUp(t *testing.T) {
 func TestAWorktreeDeletedByHandComesBack(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	other, _ := w.Create(ctxT(t), repo, "other")
-	wt, _ := w.Create(ctxT(t), repo, "gone")
+	other := mustCreate(t, w, repo, "other")
+	wt := mustCreate(t, w, repo, "gone")
 	os.RemoveAll(wt.Path)
 	os.RemoveAll(other.Path)
 	if err := w.Restore(ctxT(t), wt); err != nil {
@@ -63,7 +63,7 @@ func TestAWorktreeDeletedByHandComesBack(t *testing.T) {
 func TestADetachedWorktreeComesBackAtItsBase(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "x")
+	wt := mustCreate(t, w, repo, "x")
 	w.Discard(ctxT(t), wt, false)
 	wt.Branch = ""
 	if err := w.Restore(ctxT(t), wt); err != nil {

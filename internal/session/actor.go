@@ -190,9 +190,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPinned:
 		a.meta.Pinned = m.pinned
 	case cmdHydrate:
-		if len(m.hist.Items) > 0 && (len(a.items) == 0 || (m.replace && len(m.hist.Items) > len(a.items))) {
-			start := len(a.items)
-			for _, it := range m.hist.Items[start:] {
+		if len(a.items) == 0 || m.replace {
+			add, skipped := historyToAdd(len(a.items), a.meta.HistorySkipped, m.hist)
+			a.meta.HistorySkipped = skipped
+			for _, it := range add {
 				a.appendItem(it)
 			}
 			a.syncLog()

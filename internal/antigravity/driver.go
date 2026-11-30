@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,7 +122,13 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 	// Apply initial permission mode and model/effort if requested.
 	if opts.Permission != "" {
 		if err := s.SetPermission(ctx, opts.Permission); err != nil {
-			logger(c.opts.Logger).Debug("antigravity: initial set_mode failed", "error", err)
+			// A stricter mode than the server's own it did not take would
+			// leave the agent freer than the user chose: no task may run.
+			if agent.Freedom(agent.Antigravity, opts.Permission) < agent.Freedom(agent.Antigravity, agent.PermissionAsk) {
+				_ = s.Close()
+				return nil, fmt.Errorf("antigravity: the server did not switch to %s mode: %w", opts.Permission, err)
+			}
+			logger(c.opts.Logger).Warn("antigravity: the server kept its own mode", "want", opts.Permission, "error", err)
 		}
 	}
 	model := opts.Model

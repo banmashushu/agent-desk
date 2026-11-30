@@ -1,12 +1,17 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
 )
+
+// ErrCannotFork is returned for a fork of a session whose agent keeps a
+// conversation the copy could not take: its driver cannot fork it.
+var ErrCannotFork = errors.New("session: this agent cannot fork its conversation")
 
 // Fork creates a new top-level session branched from sessionID's conversation:
 // its transcript is copied to the new session's log and, on its first turn,
@@ -33,6 +38,9 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 			}
 			break
 		}
+	}
+	if _, ok := m.opts.Drivers[snap.Provider].(agent.Forker); forkFrom != "" && !ok {
+		return "", ErrCannotFork
 	}
 
 	now := m.opts.Now()

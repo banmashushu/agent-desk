@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,16 @@ const (
 var (
 	acpTurnSeq     atomic.Int64
 	acpApprovalSeq atomic.Int64
+	// acpRunID tells this run's turns from an earlier run's: the server
+	// keeps a session's history across restarts, and items are known by
+	// ID, so a reply must not take an ID an old one had.
+	acpRunID = strings.ToLower(rand.Text())[:10]
 )
+
+// nextTurnID is a turn's ID, unique to this run of agent-desk.
+func nextTurnID() string {
+	return fmt.Sprintf("acp-turn-%s-%d", acpRunID, acpTurnSeq.Add(1))
+}
 
 type acpSession struct {
 	client  *Client
@@ -99,7 +109,7 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 		return errors.New("antigravity: a turn is already running")
 	}
 	turnCtx, cancel := context.WithCancel(context.Background())
-	turnID := fmt.Sprintf("acp-turn-%d", acpTurnSeq.Add(1))
+	turnID := nextTurnID()
 	s.turnActive = true
 	s.turnCancel = cancel
 	s.turnID = turnID
@@ -565,7 +575,7 @@ type permissionOption struct {
 }
 
 func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest) (any, error) {
-	aid := fmt.Sprintf("acp-perm-%d", acpApprovalSeq.Add(1))
+	aid := fmt.Sprintf("acp-perm-%s-%d", acpRunID, acpApprovalSeq.Add(1))
 	ch := make(chan agent.Decision, 1)
 
 	s.mu.Lock()

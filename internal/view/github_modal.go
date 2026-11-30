@@ -36,10 +36,13 @@ type githubDialogState struct {
 	creating  bool
 	noGH      bool
 	problem   string
-	query     string
-	issues    []gitx.GitHubIssue
-	pr        gitx.PRContext
-	selected  map[int64]bool
+	// prFailed is set when the pull request could not be read, though the
+	// issues could.
+	prFailed bool
+	query    string
+	issues   []gitx.GitHubIssue
+	pr       gitx.PRContext
+	selected map[int64]bool
 }
 
 // OpenGitHub opens the GitHub Issues & PR Review Comments modal for the
@@ -75,6 +78,10 @@ func (m *Model) reloadGitHub(sessionID string) {
 			m.github.problem = iErr.Error()
 			return
 		}
+		if pErr != nil {
+			slog.Warn("reading the pull request failed", "error", pErr)
+		}
+		m.github.prFailed = pErr != nil
 		m.github.issues = issues
 		m.github.pr = pr
 		m.github.selected = map[int64]bool{}
@@ -101,12 +108,9 @@ func (m *Model) reloadGitHub(sessionID string) {
 }
 
 func (m *Model) githubModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.github.open {
-		return
-	}
 	s, ok := m.Selected()
 	if !ok {
-		m.github.open = false
+		closedDialog(c, &m.github.open)
 		return
 	}
 	modalW, modalH := responsiveModalSize(c, 860, 560)
@@ -219,6 +223,10 @@ func (m *Model) githubIssueCard(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 
 func (m *Model) githubPRCommentsTab(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	pr := m.github.pr
+	if m.github.prFailed {
+		m.githubRetry(c, tk, locales.GhPRLoadFailed())
+		return
+	}
 	if pr.Number == 0 {
 		ui.Text(c, locales.GhNoPR()).TextColor(tk.TextDescription)
 		return
@@ -238,6 +246,10 @@ func (m *Model) githubPRCommentsTab(c *ui.Context, tk *theme.Tokens, s agent.Sna
 		}
 	})
 
+	if len(pr.ReviewComments) == 0 && pr.CommentsFailed {
+		m.githubRetry(c, tk, locales.GhCommentsLoadFailed())
+		return
+	}
 	if len(pr.ReviewComments) == 0 {
 		ui.Text(c, locales.GhNoPRComments()).TextColor(tk.TextDescription)
 		return
@@ -402,4 +414,14 @@ func tailLines(text string, n int) string {
 		return text
 	}
 	return strings.Join(lines[len(lines)-n:], "\n")
+}
+
+// githubRetry says what could not be read, with a button to read it again.
+func (m *Model) githubRetry(c *ui.Context, tk *theme.Tokens, problem string) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, problem).Grow(1).MinWidth(0).TextColor(tk.ErrorText)
+		if action.Button(c, locales.GhRetry(), action.ButtonProps{Size: theme.Small}).Disabled(m.github.loading).Clicked() {
+			m.reloadGitHub(m.github.sessionID)
+		}
+	})
 }

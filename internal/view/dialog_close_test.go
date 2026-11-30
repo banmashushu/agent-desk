@@ -33,6 +33,11 @@ func TestEveryDialogAnimatesAway(t *testing.T) {
 		{"palette", func(m *Model, _ *fakeCore) { m.palette.open = true }, func() string { return locales.PaletteTitle() }},
 		{"pull request", func(m *Model, _ *fakeCore) { m.prDlg.open = true }, func() string { return locales.PrCreateTitle() }},
 		{"shortcuts", func(m *Model, _ *fakeCore) { m.shortcutsOpen = true }, func() string { return locales.ShortcutsTitle() }},
+		{"handoff", func(m *Model, _ *fakeCore) {
+			m.handoff.open, m.handoff.sourceID = true, "s-claude"
+		}, func() string { return locales.HandoffTitle() }},
+		{"github", func(m *Model, _ *fakeCore) { m.OpenGitHub() }, func() string { return locales.GhTitle() }},
+		{"arena", func(m *Model, _ *fakeCore) { m.OpenArena() }, func() string { return locales.ArenaTitle() }},
 		{"diff", func(m *Model, core *fakeCore) {
 			core.changes = map[string]changes.Result{"s-claude": {State: changes.Ready, Changes: gitx.Changes{
 				Files: []gitx.FileChange{{Path: "a.go", Status: "modified", Added: 1}},

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"log/slog"
 	"strconv"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/locales"
 )
 
@@ -244,7 +246,11 @@ func (m *Model) forkSession(s agent.Snapshot) {
 	id, err := m.core.Fork(s.ID)
 	if err != nil {
 		slog.Warn("forking a session failed", "error", err)
-		m.toast(feedback.ToastProps{Title: locales.ForkFailed(), Type: feedback.ToastError})
+		why := ""
+		if errors.Is(err, app.ErrCannotFork) {
+			why = locales.ForkUnsupported()
+		}
+		m.toast(feedback.ToastProps{Title: locales.ForkFailed(), Description: why, Type: feedback.ToastError})
 		return
 	}
 	m.Refresh()

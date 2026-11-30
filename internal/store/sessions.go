@@ -33,7 +33,10 @@ type SessionMeta struct {
 	// ForkFrom is the provider session ID this session should fork from on
 	// its first turn, cleared once it receives its own ProviderID.
 	ForkFrom string
-	Cwd      string
+	// HistorySkipped is how many of an imported session's oldest items its
+	// first import left out: later syncs count the history from there.
+	HistorySkipped int
+	Cwd            string
 	// ParentID is the session that created this one, if an agent did.
 	ParentID string
 	// ModelChoice is the model the user chose, "" for the agent's default;
@@ -204,9 +207,10 @@ type indexMeta struct {
 	Title      string    `json:"title"`
 	Provider   string    `json:"provider"`
 	Model      string    `json:"model,omitempty"`
-	ProviderID string `json:"providerId,omitempty"`
-	ForkFrom   string `json:"forkFrom,omitempty"`
-	Cwd        string `json:"cwd"`
+	ProviderID string    `json:"providerId,omitempty"`
+	ForkFrom   string    `json:"forkFrom,omitempty"`
+	Skipped    int       `json:"historySkipped,omitempty"`
+	Cwd        string    `json:"cwd"`
 	ParentID   string    `json:"parentId,omitempty"`
 	Choice     string    `json:"modelChoice,omitempty"`
 	Effort     string    `json:"effort,omitempty"`
@@ -277,7 +281,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 	for _, m := range f.Sessions {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
+			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort,
 			Permission: readPermission(m), Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
@@ -291,7 +295,7 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 	for _, m := range metas {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
+			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort,
 			Permission: string(m.Permission), Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
 			Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status), Usage: writeUsage(m.Usage),

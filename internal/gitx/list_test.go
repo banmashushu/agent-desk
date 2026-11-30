@@ -50,8 +50,8 @@ func TestListFindsTheWorktreesUnderRoot(t *testing.T) {
 func TestDiscardKeepsBranchesWithWorkOfTheirOwn(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	idle, _ := w.Create(ctxT(t), repo, "idle")
-	worked, _ := w.Create(ctxT(t), repo, "worked")
+	idle := mustCreate(t, w, repo, "idle")
+	worked := mustCreate(t, w, repo, "worked")
 	write(t, filepath.Join(worked.Path, "c.txt"), "new\n")
 	gitIn(t, worked.Path, "add", "c.txt")
 	gitIn(t, worked.Path, "commit", "-q", "-m", "work")
@@ -77,7 +77,7 @@ func TestDiscardKeepsBranchesWithWorkOfTheirOwn(t *testing.T) {
 func TestDiscardRefusesWhatItMustNotTouch(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "busy")
+	wt := mustCreate(t, w, repo, "busy")
 	write(t, filepath.Join(wt.Path, "a.txt"), "changed\n")
 	if _, err := w.Discard(ctxT(t), wt, false); err == nil {
 		t.Fatal("removed a worktree with changes")
@@ -101,7 +101,7 @@ func branchExists(t *testing.T, g Git, repo, branch string) bool {
 func TestCommitsOnNoBranchAreStray(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "detached")
+	wt := mustCreate(t, w, repo, "detached")
 	gitIn(t, wt.Path, "checkout", "-q", "--detach")
 	write(t, filepath.Join(wt.Path, "c.txt"), "new\n")
 	gitIn(t, wt.Path, "add", "c.txt")
@@ -121,7 +121,7 @@ func TestAPushedBranchIsNotDeletedWithItsWorktree(t *testing.T) {
 	gitIn(t, repo, "init", "-q", "--bare", remote)
 	gitIn(t, repo, "remote", "add", "origin", remote)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "pushed")
+	wt := mustCreate(t, w, repo, "pushed")
 	write(t, filepath.Join(wt.Path, "c.txt"), "work\n")
 	gitIn(t, wt.Path, "add", "c.txt")
 	gitIn(t, wt.Path, "commit", "-q", "-m", "work")
@@ -138,7 +138,7 @@ func TestAPushedBranchIsNotDeletedWithItsWorktree(t *testing.T) {
 func TestDiscardCanKeepAMergedBranch(t *testing.T) {
 	g, repo := testGit(t), newRepo(t)
 	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
-	wt, _ := w.Create(ctxT(t), repo, "idle")
+	wt := mustCreate(t, w, repo, "idle")
 	if kept, err := w.Discard(ctxT(t), wt, true); err != nil || !kept || !branchExists(t, g, repo, wt.Branch) {
 		t.Fatalf("kept %v, %v", kept, err)
 	}
