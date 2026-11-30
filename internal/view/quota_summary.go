@@ -52,11 +52,9 @@ func (m *Model) quotaSummary(c *ui.Context, tk *theme.Tokens) {
 	}
 }
 
-// quotaModal shows the quota in full while quotaOpen is set.
+// quotaModal shows the quota in full while quotaOpen is set. It is built
+// closed too: the dialog plays its way out in the frames after it closes.
 func (m *Model) quotaModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.quotaOpen {
-		return
-	}
 	feedback.Modal(c, &m.quotaOpen, feedback.ModalProps{
 		Title:    locales.PanelQuota(),
 		Width:    quotaModalWidth,

@@ -46,3 +46,28 @@ func TestHighestUseSkipsAgentsNotRead(t *testing.T) {
 		t.Fatalf("highest = %+v", got)
 	}
 }
+
+// TestTheQuotaPopupAnimatesAway keeps the popup on screen while it fades
+// out after it is closed, as every dialog does, and gone after.
+func TestTheQuotaPopupAnimatesAway(t *testing.T) {
+	core := newFakeCore()
+	core.quotas = []quota.Snapshot{codexQuota(card("c1", quota.CardAvailable))}
+	m := NewModel(core)
+	m.now = func() time.Time { return quotaNow }
+	tt := ui.NewTester(m.Root, 1280, 900)
+	if err := tt.Click(locales.QuotaShow()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(30 * time.Millisecond)
+	if m.quotaOpen || !shows(tt, "Full reset c1") {
+		t.Fatalf("open %v; the popup left without its animation: %q", m.quotaOpen, tt.Texts())
+	}
+	tt.Advance(time.Second)
+	if shows(tt, "Full reset c1") {
+		t.Fatal("the popup stayed after closing")
+	}
+}
