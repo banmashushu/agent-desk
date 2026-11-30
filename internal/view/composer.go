@@ -56,7 +56,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					Placeholder: displayPlaceholder,
 					MinRows:     2,
 					MaxRows:     10,
-				}).Bind(handle).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
+				}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.5).
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
 				if primary && m.focusComposer {

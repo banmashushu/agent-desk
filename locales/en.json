@@ -774,5 +774,14 @@
   "codePreviewSave": "Save (⌘S)",
   "codePreviewSaved": "Saved {path}",
   "codePreviewSaveFailed": "Could not save file.",
-  "codePreviewAskSelection": "Ask Agent about selection"
+  "codePreviewAskSelection": "Ask Agent about selection",
+  "settingsAppearance": "Appearance",
+  "settingsFont": "Font",
+  "settingsFontDesc": "The interface's typeface. The system's is the one Claude's desktop app uses.",
+  "settingsFontSystem": "System default",
+  "settingsFontSize": "Interface text size",
+  "settingsFontSizeDesc": "Sidebar, panels, menus and dialogs.",
+  "settingsChatFontSize": "Conversation text size",
+  "settingsChatFontSizeDesc": "Replies, your messages and the composer.",
+  "settingsSizeDefault": "{size} (default)"
 }

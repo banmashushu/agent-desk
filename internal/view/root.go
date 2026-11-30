@@ -37,7 +37,7 @@ func WindowOptions(m *Model) mygo.WindowOptions {
 // Root builds the whole window: title bar, sessions, transcript and the side
 // panel.
 func (m *Model) Root(c *ui.Context) {
-	theme.Apply(c)
+	m.appearanceTheme().Apply(c)
 	tk := theme.TokensOf(c)
 	// Toasts noted outside the build are queued before the host is built, so
 	// it shows them in this very frame.

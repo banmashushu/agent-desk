@@ -289,7 +289,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 	case agent.ItemUser:
 		ui.Column(c).AlignItems(ui.End).Gap(4).Children(func() {
 			if it.Text != "" {
-				ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).
+				ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).FontSize(m.chatSize()).LineHeight(chatLineHeight).
 					Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
 			}
 			if len(it.Files) > 0 {

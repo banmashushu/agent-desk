@@ -7445,3 +7445,93 @@ func CodePreviewAskSelection() string { return In(i18n.Locale()).CodePreviewAskS
 func (msgs Messages) CodePreviewAskSelection() string {
 	return Catalog.Format(msgs.locale, "codePreviewAskSelection", nil)
 }
+
+// SettingsAppearance says "Appearance"
+// in the language the app shows.
+func SettingsAppearance() string { return In(i18n.Locale()).SettingsAppearance() }
+
+// SettingsAppearance says "Appearance"
+// in the language of msgs.
+func (msgs Messages) SettingsAppearance() string {
+	return Catalog.Format(msgs.locale, "settingsAppearance", nil)
+}
+
+// SettingsFont says "Font"
+// in the language the app shows.
+func SettingsFont() string { return In(i18n.Locale()).SettingsFont() }
+
+// SettingsFont says "Font"
+// in the language of msgs.
+func (msgs Messages) SettingsFont() string {
+	return Catalog.Format(msgs.locale, "settingsFont", nil)
+}
+
+// SettingsFontDesc says "The interface's typeface. The system's is the one Claude's desktop app uses."
+// in the language the app shows.
+func SettingsFontDesc() string { return In(i18n.Locale()).SettingsFontDesc() }
+
+// SettingsFontDesc says "The interface's typeface. The system's is the one Claude's desktop app uses."
+// in the language of msgs.
+func (msgs Messages) SettingsFontDesc() string {
+	return Catalog.Format(msgs.locale, "settingsFontDesc", nil)
+}
+
+// SettingsFontSystem says "System default"
+// in the language the app shows.
+func SettingsFontSystem() string { return In(i18n.Locale()).SettingsFontSystem() }
+
+// SettingsFontSystem says "System default"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSystem() string {
+	return Catalog.Format(msgs.locale, "settingsFontSystem", nil)
+}
+
+// SettingsFontSize says "Interface text size"
+// in the language the app shows.
+func SettingsFontSize() string { return In(i18n.Locale()).SettingsFontSize() }
+
+// SettingsFontSize says "Interface text size"
+// in the language of msgs.
+func (msgs Messages) SettingsFontSize() string {
+	return Catalog.Format(msgs.locale, "settingsFontSize", nil)
+}
+
+// SettingsFontSizeDesc says "Sidebar, panels, menus and dialogs."
+// in the language the app shows.
+func SettingsFontSizeDesc() string { return In(i18n.Locale()).SettingsFontSizeDesc() }
+
+// SettingsFontSizeDesc says "Sidebar, panels, menus and dialogs."
+// in the language of msgs.
+func (msgs Messages) SettingsFontSizeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsFontSizeDesc", nil)
+}
+
+// SettingsChatFontSize says "Conversation text size"
+// in the language the app shows.
+func SettingsChatFontSize() string { return In(i18n.Locale()).SettingsChatFontSize() }
+
+// SettingsChatFontSize says "Conversation text size"
+// in the language of msgs.
+func (msgs Messages) SettingsChatFontSize() string {
+	return Catalog.Format(msgs.locale, "settingsChatFontSize", nil)
+}
+
+// SettingsChatFontSizeDesc says "Replies, your messages and the composer."
+// in the language the app shows.
+func SettingsChatFontSizeDesc() string { return In(i18n.Locale()).SettingsChatFontSizeDesc() }
+
+// SettingsChatFontSizeDesc says "Replies, your messages and the composer."
+// in the language of msgs.
+func (msgs Messages) SettingsChatFontSizeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChatFontSizeDesc", nil)
+}
+
+// SettingsSizeDefault says "{size} (default)"
+// in the language the app shows.
+func SettingsSizeDefault(size string) string { return In(i18n.Locale()).SettingsSizeDefault(size) }
+
+// SettingsSizeDefault says "{size} (default)"
+// in the language of msgs.
+func (msgs Messages) SettingsSizeDefault(size string) string {
+	return Catalog.Format(msgs.locale, "settingsSizeDefault", map[string]any{"size": size})
+}

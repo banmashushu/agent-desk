@@ -29,7 +29,9 @@ func rowKey(sessionID, itemID string) string { return sessionID + "/" + itemID }
 // agentReply is the agent's reply, with a button that copies its text.
 func (m *Model) agentReply(c *ui.Context, it agent.Item, key string, streaming bool) {
 	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
-		markdown.Markdown(c, it.Text, markdown.MarkdownProps{Variant: markdown.Chat, Animated: streaming})
+		markdown.Markdown(c, it.Text, markdown.MarkdownProps{
+			Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
+		})
 		if !streaming && strings.TrimSpace(it.Text) != "" {
 			m.copyButton(c, key, it.Text)
 		}

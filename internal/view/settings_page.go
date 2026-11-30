@@ -39,6 +39,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 			ui.Scroll(c).Grow(1).Basis(0).Padding(8, 24, 32, 24).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
 					m.generalSettings(c, tk)
+					m.appearanceSettings(c, tk)
 					m.choiceSettings(c, tk)
 					m.workflowSettings(c, tk)
 					m.toolSettings(c, tk)

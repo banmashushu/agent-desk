@@ -40,6 +40,8 @@ type Settings struct {
 	// Editor names the preferred IDE ("goland", "cursor", "vscode", "zed");
 	// empty auto-detects from installed macOS applications.
 	Editor string `json:"editor,omitempty"`
+	// Appearance is how the window's text looks.
+	Appearance Appearance `json:"appearance"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.
@@ -208,6 +210,9 @@ func (s *Store) Save(next Settings) error {
 		return err
 	}
 	if err := next.checkPermissions(); err != nil {
+		return err
+	}
+	if err := next.Appearance.check(); err != nil {
 		return err
 	}
 	next.Version = Version

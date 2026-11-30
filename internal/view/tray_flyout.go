@@ -46,7 +46,7 @@ func (m *Model) TraySummary() (working, waiting int) {
 // approvals with 1-click Allow/Deny, recent/active sessions, and 3-provider
 // live quota meters.
 func (m *Model) TrayFlyoutView(c *ui.Context, hooks TrayFlyoutHooks) {
-	theme.Apply(c)
+	m.appearanceTheme().Apply(c)
 	tk := theme.TokensOf(c)
 
 	waiting, totalWaiting := waitingSessions(m.sessions)
