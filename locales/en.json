@@ -618,13 +618,17 @@
   "gitTreeConfirmForceDelete": "Force delete unmerged branch {branch}? Commits only on this branch may be lost.",
   "gitTreeConfirmRun": "Confirm",
   "gitTreeAbortOp": "Abort operation",
-  "changesStaged": "Staged ({count})",
-  "changesUnstaged": "Changes ({count})",
-  "changesCommittedSinceBase": "Committed since the start ({count})",
   "changesStageFile": "Stage {path}",
   "changesUnstageFile": "Unstage {path}",
-  "changesStageAll": "Stage all",
-  "changesUnstageAll": "Unstage all",
   "changesStageFailed": "Git did not take the change",
-  "changesCommitStagedOnly": "The commit takes only the {count} staged files."
+  "changesCommitStagedOnly": "The commit takes only the {count} staged files.",
+  "changesGroupStaged": "Staged",
+  "changesGroupChanges": "Changes",
+  "changesGroupUntracked": "Untracked files",
+  "changesGroupCommitted": "Committed since the start",
+  "changesStageGroup": "Stage all of {group}",
+  "changesUnstageGroup": "Unstage all of {group}",
+  "changesFoldGroup": "Fold or unfold {group}",
+  "changesByFolder": "Group by folder",
+  "changesFlatList": "Show as a list"
 }

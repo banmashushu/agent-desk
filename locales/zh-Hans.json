@@ -577,13 +577,17 @@
   "gitTreeConfirmForceDelete": "确定要强制删除未合并分支 {branch} 吗？仅存在于该分支的提交可能会丢失。",
   "gitTreeConfirmRun": "确认执行",
   "gitTreeAbortOp": "中止当前操作",
-  "changesStaged": "已暂存的更改（{count}）",
-  "changesUnstaged": "更改（{count}）",
-  "changesCommittedSinceBase": "相对起点已提交（{count}）",
   "changesStageFile": "暂存 {path}",
   "changesUnstageFile": "取消暂存 {path}",
-  "changesStageAll": "全部暂存",
-  "changesUnstageAll": "全部取消暂存",
   "changesStageFailed": "暂存操作没有成功",
-  "changesCommitStagedOnly": "提交只会包含这 {count} 个已暂存的文件。"
+  "changesCommitStagedOnly": "提交只会包含这 {count} 个已暂存的文件。",
+  "changesGroupStaged": "已暂存",
+  "changesGroupChanges": "更改",
+  "changesGroupUntracked": "未跟踪的文件",
+  "changesGroupCommitted": "相对起点已提交",
+  "changesStageGroup": "全部暂存：{group}",
+  "changesUnstageGroup": "全部取消暂存：{group}",
+  "changesFoldGroup": "折叠或展开：{group}",
+  "changesByFolder": "按目录分组",
+  "changesFlatList": "平铺显示"
 }

@@ -148,6 +148,10 @@ type Model struct {
 	openFiles map[string]bool
 	patches   map[string]parsed
 	diffOpen  bool
+	// changesByFolder groups the panel's changed files by folder;
+	// changesFolded are its folded groups and folders, by session.
+	changesByFolder bool
+	changesFolded   map[string]map[string]bool
 	// diffUnified shows the diff in one column, not side by side.
 	diffUnified bool
 	// diffFlat lists the changed files flat rather than as a tree;

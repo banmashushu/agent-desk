@@ -104,21 +104,26 @@ func TestTheDiffFileListFoldsAndSwitchesToFlat(t *testing.T) {
 	}
 	m := NewModel(core)
 	tt := newTester(t, m)
+	// The side panel names the files too: the window's list adds one each.
+	inPanel, inPanelModal := countText(tt, "slash_hints.go"), countText(tt, "diff_modal.go")
 	if err := tt.Click(locales.ChangesExpand()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	folder := locales.DiffFolderToggle("internal/view")
-	for _, want := range []string{locales.DiffFileCount("3"), folder, "diff_modal.go", "slash_hints.go"} {
+	for _, want := range []string{locales.DiffFileCount("3"), folder} {
 		if !shows(tt, want) {
 			t.Fatalf("the tree lacks %q: %q", want, tt.Texts())
 		}
+	}
+	if countText(tt, "slash_hints.go") != inPanel+1 || countText(tt, "diff_modal.go") != inPanelModal+1 {
+		t.Fatalf("the tree does not name its files: %q", tt.Texts())
 	}
 	if err := tt.Click(folder); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if shows(tt, "slash_hints.go") {
+	if countText(tt, "slash_hints.go") != inPanel {
 		t.Fatal("a folded folder still shows its files")
 	}
 	// The arrows follow the tree; moving on to a file in a folded folder
@@ -132,16 +137,27 @@ func TestTheDiffFileListFoldsAndSwitchesToFlat(t *testing.T) {
 	}
 	clickLastNamed(t, tt, locales.DiffNextFile())
 	tt.Frame()
-	if m.diffFile != "internal/view/diff_modal.go" || !shows(tt, "slash_hints.go") {
+	if m.diffFile != "internal/view/diff_modal.go" || countText(tt, "slash_hints.go") != inPanel+1 {
 		t.Fatalf("file %q, texts %q", m.diffFile, tt.Texts())
 	}
 	if err := tt.Click(locales.DiffShowFlat()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if shows(tt, folder) || shows(tt, "diff_modal.go") || !shows(tt, locales.DiffShowTree()) {
+	if shows(tt, folder) || countText(tt, "diff_modal.go") != inPanelModal || !shows(tt, locales.DiffShowTree()) {
 		t.Fatalf("the flat list = %q", tt.Texts())
 	}
+}
+
+// countText is how many times the last frame shows exactly s.
+func countText(tt *ui.Tester, s string) int {
+	n := 0
+	for _, t := range tt.Texts() {
+		if t == s {
+			n++
+		}
+	}
+	return n
 }
 
 // shows reports whether an element shows or is labeled exactly s.

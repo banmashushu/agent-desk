@@ -2,7 +2,6 @@ package view
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -14,7 +13,6 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
-	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
 
@@ -40,6 +38,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 				}
 			}
 			if ok && res.State == changes.Ready && len(res.Changes.Files) > 0 {
+				m.byFolderToggle(c)
 				if action.ActionIcon(c, lucide.Maximize2(), small(locales.ChangesExpand())).Label(locales.ChangesExpand()).Clicked() {
 					m.openDiffModal(res.Changes.Files)
 				}
@@ -91,9 +90,7 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 		if res.Changes.Split {
 			m.changeGroups(c, tk, s, res.Changes)
 		} else {
-			for _, f := range res.Changes.Files {
-				m.fileRow(c.Key(fileKey(f.Path)), tk, s, f, res.Changes.Patch, rowOf(groupAll))
-			}
+			m.groupFiles(c, tk, s, changeGroup{id: groupAll, files: res.Changes.Files, patch: res.Changes.Patch})
 		}
 		if res.Changes.Truncated {
 			panelNote(c, tk, locales.ChangesTruncated())
@@ -102,55 +99,6 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 			panelNote(c, tk, locales.ChangesCommitStagedOnly(strconv.Itoa(n)))
 		}
 		m.commitBar(c, tk, s)
-	}
-}
-
-// fileRow is a changed file: click it to see its patch, open it in the
-// preferred IDE, reference it with @, stage or unstage it, or revert it.
-func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, f gitx.FileChange, patch string, g groupRow) {
-	sessionID := s.ID
-	key := sessionID + "\x00" + g.group + "\x00" + f.Path
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		row := ui.ButtonBase(c).Label(f.Path).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		row.Children(func() {
-			ui.Text(c, fileMark(f)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-			ui.Text(c, f.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-			if f.Added > 0 {
-				ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(tk.FontSizeSM).TextColor(tk.SuccessText)
-			}
-			if f.Deleted > 0 {
-				ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
-			}
-		})
-		if row.Clicked() {
-			if m.openFiles == nil {
-				m.openFiles = map[string]bool{}
-			}
-			m.openFiles[key] = !m.openFiles[key]
-		}
-		if s.Cwd != "" {
-			ed := m.activeEditor()
-			openBtn := action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name) + " " + f.Path)
-			if openBtn.Clicked() {
-				m.launchEditor(filepath.Join(s.Cwd, filepath.FromSlash(f.Path)))
-			}
-		}
-		mention := action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(f.Path))).Label(locales.ChangesMention(f.Path))
-		if mention.Clicked() {
-			m.insertFileMention(sessionID, f.Path)
-			m.composerInput.Focus(c)
-		}
-		if g.revert {
-			revert := action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(f.Path))).Label(locales.ChangesRevertFile(f.Path))
-			if revert.Clicked() {
-				m.requestRevert(sessionID, f.Path)
-			}
-		}
-		m.indexButton(c, sessionID, f.Path, g.index)
-	})
-	if m.openFiles[key] {
-		lines, more := linesOf(m.parsedPatch(sessionID+"\x00"+g.group, patch), f.Path)
-		patchView(c, tk, lines, more)
 	}
 }
 

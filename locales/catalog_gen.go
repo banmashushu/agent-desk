@@ -5866,38 +5866,6 @@ func (msgs Messages) GitTreeAbortOp() string {
 	return Catalog.Format(msgs.locale, "gitTreeAbortOp", nil)
 }
 
-// ChangesStaged says "Staged ({count})"
-// in the language the app shows.
-func ChangesStaged(count string) string { return In(i18n.Locale()).ChangesStaged(count) }
-
-// ChangesStaged says "Staged ({count})"
-// in the language of msgs.
-func (msgs Messages) ChangesStaged(count string) string {
-	return Catalog.Format(msgs.locale, "changesStaged", map[string]any{"count": count})
-}
-
-// ChangesUnstaged says "Changes ({count})"
-// in the language the app shows.
-func ChangesUnstaged(count string) string { return In(i18n.Locale()).ChangesUnstaged(count) }
-
-// ChangesUnstaged says "Changes ({count})"
-// in the language of msgs.
-func (msgs Messages) ChangesUnstaged(count string) string {
-	return Catalog.Format(msgs.locale, "changesUnstaged", map[string]any{"count": count})
-}
-
-// ChangesCommittedSinceBase says "Committed since the start ({count})"
-// in the language the app shows.
-func ChangesCommittedSinceBase(count string) string {
-	return In(i18n.Locale()).ChangesCommittedSinceBase(count)
-}
-
-// ChangesCommittedSinceBase says "Committed since the start ({count})"
-// in the language of msgs.
-func (msgs Messages) ChangesCommittedSinceBase(count string) string {
-	return Catalog.Format(msgs.locale, "changesCommittedSinceBase", map[string]any{"count": count})
-}
-
 // ChangesStageFile says "Stage {path}"
 // in the language the app shows.
 func ChangesStageFile(path string) string { return In(i18n.Locale()).ChangesStageFile(path) }
@@ -5916,26 +5884,6 @@ func ChangesUnstageFile(path string) string { return In(i18n.Locale()).ChangesUn
 // in the language of msgs.
 func (msgs Messages) ChangesUnstageFile(path string) string {
 	return Catalog.Format(msgs.locale, "changesUnstageFile", map[string]any{"path": path})
-}
-
-// ChangesStageAll says "Stage all"
-// in the language the app shows.
-func ChangesStageAll() string { return In(i18n.Locale()).ChangesStageAll() }
-
-// ChangesStageAll says "Stage all"
-// in the language of msgs.
-func (msgs Messages) ChangesStageAll() string {
-	return Catalog.Format(msgs.locale, "changesStageAll", nil)
-}
-
-// ChangesUnstageAll says "Unstage all"
-// in the language the app shows.
-func ChangesUnstageAll() string { return In(i18n.Locale()).ChangesUnstageAll() }
-
-// ChangesUnstageAll says "Unstage all"
-// in the language of msgs.
-func (msgs Messages) ChangesUnstageAll() string {
-	return Catalog.Format(msgs.locale, "changesUnstageAll", nil)
 }
 
 // ChangesStageFailed says "Git did not take the change"
@@ -5958,4 +5906,94 @@ func ChangesCommitStagedOnly(count string) string {
 // in the language of msgs.
 func (msgs Messages) ChangesCommitStagedOnly(count string) string {
 	return Catalog.Format(msgs.locale, "changesCommitStagedOnly", map[string]any{"count": count})
+}
+
+// ChangesGroupStaged says "Staged"
+// in the language the app shows.
+func ChangesGroupStaged() string { return In(i18n.Locale()).ChangesGroupStaged() }
+
+// ChangesGroupStaged says "Staged"
+// in the language of msgs.
+func (msgs Messages) ChangesGroupStaged() string {
+	return Catalog.Format(msgs.locale, "changesGroupStaged", nil)
+}
+
+// ChangesGroupChanges says "Changes"
+// in the language the app shows.
+func ChangesGroupChanges() string { return In(i18n.Locale()).ChangesGroupChanges() }
+
+// ChangesGroupChanges says "Changes"
+// in the language of msgs.
+func (msgs Messages) ChangesGroupChanges() string {
+	return Catalog.Format(msgs.locale, "changesGroupChanges", nil)
+}
+
+// ChangesGroupUntracked says "Untracked files"
+// in the language the app shows.
+func ChangesGroupUntracked() string { return In(i18n.Locale()).ChangesGroupUntracked() }
+
+// ChangesGroupUntracked says "Untracked files"
+// in the language of msgs.
+func (msgs Messages) ChangesGroupUntracked() string {
+	return Catalog.Format(msgs.locale, "changesGroupUntracked", nil)
+}
+
+// ChangesGroupCommitted says "Committed since the start"
+// in the language the app shows.
+func ChangesGroupCommitted() string { return In(i18n.Locale()).ChangesGroupCommitted() }
+
+// ChangesGroupCommitted says "Committed since the start"
+// in the language of msgs.
+func (msgs Messages) ChangesGroupCommitted() string {
+	return Catalog.Format(msgs.locale, "changesGroupCommitted", nil)
+}
+
+// ChangesStageGroup says "Stage all of {group}"
+// in the language the app shows.
+func ChangesStageGroup(group string) string { return In(i18n.Locale()).ChangesStageGroup(group) }
+
+// ChangesStageGroup says "Stage all of {group}"
+// in the language of msgs.
+func (msgs Messages) ChangesStageGroup(group string) string {
+	return Catalog.Format(msgs.locale, "changesStageGroup", map[string]any{"group": group})
+}
+
+// ChangesUnstageGroup says "Unstage all of {group}"
+// in the language the app shows.
+func ChangesUnstageGroup(group string) string { return In(i18n.Locale()).ChangesUnstageGroup(group) }
+
+// ChangesUnstageGroup says "Unstage all of {group}"
+// in the language of msgs.
+func (msgs Messages) ChangesUnstageGroup(group string) string {
+	return Catalog.Format(msgs.locale, "changesUnstageGroup", map[string]any{"group": group})
+}
+
+// ChangesFoldGroup says "Fold or unfold {group}"
+// in the language the app shows.
+func ChangesFoldGroup(group string) string { return In(i18n.Locale()).ChangesFoldGroup(group) }
+
+// ChangesFoldGroup says "Fold or unfold {group}"
+// in the language of msgs.
+func (msgs Messages) ChangesFoldGroup(group string) string {
+	return Catalog.Format(msgs.locale, "changesFoldGroup", map[string]any{"group": group})
+}
+
+// ChangesByFolder says "Group by folder"
+// in the language the app shows.
+func ChangesByFolder() string { return In(i18n.Locale()).ChangesByFolder() }
+
+// ChangesByFolder says "Group by folder"
+// in the language of msgs.
+func (msgs Messages) ChangesByFolder() string {
+	return Catalog.Format(msgs.locale, "changesByFolder", nil)
+}
+
+// ChangesFlatList says "Show as a list"
+// in the language the app shows.
+func ChangesFlatList() string { return In(i18n.Locale()).ChangesFlatList() }
+
+// ChangesFlatList says "Show as a list"
+// in the language of msgs.
+func (msgs Messages) ChangesFlatList() string {
+	return Catalog.Format(msgs.locale, "changesFlatList", nil)
 }

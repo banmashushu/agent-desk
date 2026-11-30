@@ -42,14 +42,18 @@ func splitChanges() changes.Result {
 	}}
 }
 
-func TestThePanelGroupsStagedAndUnstagedChanges(t *testing.T) {
+func TestThePanelGroupsChangesAsIntelliJDoes(t *testing.T) {
 	core := &stagingCore{fakeCore: newFakeCore()}
 	core.changes = map[string]changes.Result{"s-claude": splitChanges()}
 	m := NewModel(core)
 	tt := newTester(t, m)
-	for _, want := range []string{locales.ChangesStaged("1"), locales.ChangesUnstaged("2"), locales.ChangesCommittedSinceBase("1"),
+	for _, want := range []string{
+		locales.ChangesFoldGroup(locales.ChangesGroupStaged()), locales.ChangesFoldGroup(locales.ChangesGroupChanges()),
+		locales.ChangesFoldGroup(locales.ChangesGroupUntracked()), locales.ChangesFoldGroup(locales.ChangesGroupCommitted()),
 		locales.ChangesUnstageFile("a.go"), locales.ChangesStageFile("a.go"), locales.ChangesStageFile("new.go"),
-		locales.ChangesStageAll(), locales.ChangesUnstageAll(), locales.ChangesCommitStagedOnly("1"), "U"} {
+		locales.ChangesUnstageGroup(locales.ChangesGroupStaged()), locales.ChangesStageGroup(locales.ChangesGroupUntracked()),
+		locales.ChangesCommitStagedOnly("1"), "new.go", "done.go",
+	} {
 		if !shows(tt, want) {
 			t.Fatalf("the panel lacks %q: %q", want, tt.Texts())
 		}
@@ -60,7 +64,7 @@ func TestThePanelGroupsStagedAndUnstagedChanges(t *testing.T) {
 	if err := tt.Click(locales.ChangesStageFile("new.go")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click(locales.ChangesUnstageAll()); err != nil {
+	if err := tt.Click(locales.ChangesUnstageGroup(locales.ChangesGroupStaged())); err != nil {
 		t.Fatal(err)
 	}
 	if want := "stage s-claude new.go|unstage s-claude a.go"; strings.Join(core.calls, "|") != want {
@@ -71,6 +75,40 @@ func TestThePanelGroupsStagedAndUnstagedChanges(t *testing.T) {
 	tt.Frame()
 	if !shows(tt, "+unstaged line") || shows(tt, "+staged line") {
 		t.Fatalf("the unstaged row shows the wrong patch: %q", tt.Texts())
+	}
+	// A group folds away.
+	if err := tt.Click(locales.ChangesFoldGroup(locales.ChangesGroupUntracked())); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if shows(tt, "new.go") {
+		t.Fatal("a folded group still shows its files")
+	}
+}
+
+func TestThePanelGroupsByFolder(t *testing.T) {
+	core := &stagingCore{fakeCore: newFakeCore()}
+	res := splitChanges()
+	res.Changes.Unstaged = append(res.Changes.Unstaged, gitx.FileChange{Path: "internal/view/x.go", Status: "modified", Added: 1})
+	core.changes = map[string]changes.Result{"s-claude": res}
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if shows(tt, locales.DiffFolderToggle("internal/view")) || !shows(tt, "internal/view") {
+		t.Fatalf("the flat list = %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ChangesByFolder()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !shows(tt, locales.DiffFolderToggle("internal/view")) || !shows(tt, "x.go") {
+		t.Fatalf("by folder = %q", tt.Texts())
+	}
+	if err := tt.Click(locales.DiffFolderToggle("internal/view")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if shows(tt, "x.go") || !shows(tt, locales.ChangesFlatList()) {
+		t.Fatalf("a folded folder = %q", tt.Texts())
 	}
 }
 
@@ -88,7 +126,7 @@ func TestACoreThatCannotStageShowsNoButtons(t *testing.T) {
 	core := newFakeCore()
 	core.changes = map[string]changes.Result{"s-claude": splitChanges()}
 	tt := newTester(t, NewModel(core))
-	if !shows(tt, locales.ChangesStaged("1")) || shows(tt, locales.ChangesStageAll()) || shows(tt, locales.ChangesStageFile("new.go")) {
+	if !shows(tt, locales.ChangesFoldGroup(locales.ChangesGroupStaged())) || shows(tt, locales.ChangesStageFile("new.go")) || shows(tt, locales.ChangesStageGroup(locales.ChangesGroupChanges())) {
 		t.Fatalf("texts = %q", tt.Texts())
 	}
 }
