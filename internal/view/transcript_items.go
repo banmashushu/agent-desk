@@ -49,6 +49,52 @@ func (m *Model) copyButton(c *ui.Context, key, text string) {
 	}
 }
 
+// thinkingCard shows the agent's reasoning or thinking summary: open while
+// streaming so the user sees live progress, collapsed once finished until
+// clicked.
+func (m *Model) thinkingCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming bool) {
+	if strings.TrimSpace(it.Text) == "" {
+		return
+	}
+	open, set := m.openThinking[key]
+	if !set {
+		open = streaming
+	}
+	label := locales.ThinkingLabel()
+	if streaming {
+		label = locales.ThinkingActive()
+	}
+	ui.Column(c).MaxWidth(760).Padding(6, 10).Gap(6).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			toggle := ui.ButtonBase(c).Label(label).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			toggle.Children(func() {
+				chevron := lucide.ChevronRight()
+				if open {
+					chevron = lucide.ChevronDown()
+				}
+				ui.Icon(c, chevron).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
+				ui.Icon(c, lucide.Brain()).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, label).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.TextSecondary).Shrink(0)
+				if !open {
+					if summary := firstLine(it.Text); summary != "" {
+						ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+					}
+				}
+			})
+			if toggle.Clicked() {
+				m.openThinking[key] = !open
+			}
+			if open && !streaming {
+				m.copyButton(c, key, it.Text)
+			}
+		})
+		if open {
+			ui.Text(c, it.Text).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+		}
+	})
+}
+
 // toolCard shows a tool call and its output; a long output shows its
 // first lines until the user opens it.
 func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key string) {

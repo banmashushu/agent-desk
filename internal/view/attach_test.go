@@ -1,11 +1,17 @@
 package view
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/app"
 	"agent-desk/locales"
@@ -121,5 +127,81 @@ func TestPickingRunsOffTheMainThread(t *testing.T) {
 	posted[0]()
 	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/x.go"}) {
 		t.Fatalf("attached = %v", m.attached)
+	}
+}
+
+func TestPastingImageAndFilesAttachesThem(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	dir := t.TempDir()
+	m.savePaste = func(png []byte) (string, error) { return savePastePNG(dir, png) }
+	tt := newTester(t, m)
+
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatal(err)
+	}
+	rawPNG := []byte("\x89PNG\r\n\x1a\nfake-image")
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, rawPNG))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+
+	files := m.attached["s-claude"]
+	if len(files) != 1 || filepath.Dir(files[0]) != dir || filepath.Ext(files[0]) != ".png" {
+		t.Fatalf("pasted image attached = %v", files)
+	}
+	got, err := os.ReadFile(files[0])
+	if err != nil || !bytes.Equal(got, rawPNG) {
+		t.Fatalf("saved png = %q, %v", got, err)
+	}
+	if !tt.HasText(filepath.Base(files[0])) {
+		t.Fatalf("chip missing for %s; texts = %q", files[0], tt.Texts())
+	}
+
+	// Pasting files from Finder attaches them instead of pasting their names.
+	f1 := filepath.Join(dir, "spec.md")
+	fileData, err := transfer.FileData(f1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboardData(fileData)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if len(m.attached["s-claude"]) != 2 || m.attached["s-claude"][1] != f1 {
+		t.Fatalf("pasted files attached = %v", m.attached["s-claude"])
+	}
+
+	// Pasting plain text (even alongside an image preview) pastes text normally.
+	rich := transfer.New(transfer.NewItem(
+		transfer.Bytes(transfer.Text, []byte("hello paste")),
+		transfer.Bytes(transfer.PNG, rawPNG),
+	))
+	tt.SetClipboardData(rich)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if *m.draft("s-claude") != "hello paste" || len(m.attached["s-claude"]) != 2 {
+		t.Fatalf("rich text paste: draft=%q attached=%v", *m.draft("s-claude"), m.attached["s-claude"])
+	}
+}
+
+func TestPastingImageRunsOffTheMainThread(t *testing.T) {
+	m := NewModel(newFakeCore())
+	var jobs, posted []func()
+	m.background = func(f func()) { jobs = append(jobs, f) }
+	m.post = func(f func()) { posted = append(posted, f) }
+	m.savePaste = func([]byte) (string, error) { return "/tmp/pasted.png", nil }
+	tt := newTester(t, m)
+
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, []byte("\x89PNG")))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	if len(jobs) != 1 || len(m.attached["s-claude"]) != 0 {
+		t.Fatalf("expected save to run in background: jobs=%d attached=%v", len(jobs), m.attached["s-claude"])
+	}
+	jobs[0]()
+	posted[0]()
+	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/pasted.png"}) {
+		t.Fatalf("attached = %v", m.attached["s-claude"])
 	}
 }

@@ -149,6 +149,17 @@ type ModelSwitcher interface {
 	SetModel(ctx context.Context, model, effort string) error
 }
 
+// AnswerResponder is a Session that can answer an ApprovalQuestion with the
+// user's choices, keyed by Question.ID.
+type AnswerResponder interface {
+	Answer(approvalID string, answers map[string][]string) error
+}
+
+// Compacter is a Session that can compact its conversation context via RPC.
+type Compacter interface {
+	Compact(ctx context.Context) error
+}
+
 // MCPServer is how one session reaches agent-desk's MCP server, which lets
 // its agent hand work to other agents.
 type MCPServer struct {

@@ -87,6 +87,8 @@ type Manager struct {
 	models     map[agent.Provider][]agent.Model
 	fetching   map[agent.Provider]bool
 	modelTried map[agent.Provider]time.Time
+	// skills are cached per (provider, cwd), fetched in the background.
+	skills map[skillKey]*skillCache
 	// permits are the permissions set that snapshots may not show yet.
 	permits   map[string]permit
 	permitSeq uint64
@@ -251,6 +253,11 @@ func (m *Manager) Interrupt(sessionID string) error {
 	return m.queue(sessionID, cmdInterrupt{})
 }
 
+// Compact asks a session's agent to compact its conversation context.
+func (m *Manager) Compact(sessionID string) error {
+	return m.queue(sessionID, cmdCompact{})
+}
+
 func (m *Manager) stopping(sessionID string) {
 	if m.opts.OnInterrupt != nil {
 		m.opts.OnInterrupt(sessionID)
@@ -294,6 +301,27 @@ func (m *Manager) Respond(sessionID, approvalID string, d agent.Decision) error 
 		m.stopping(sessionID) // the user stops the turn too
 	}
 	return m.queue(sessionID, cmdRespond{approvalID: approvalID, decision: d})
+}
+
+// Answer submits the user's answers to a waiting ApprovalQuestion.
+func (m *Manager) Answer(sessionID, approvalID string, answers map[string][]string) error {
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	snap := a.published.Load()
+	i := slices.IndexFunc(snap.Approvals, func(x agent.Approval) bool { return x.ID == approvalID })
+	if i < 0 {
+		return agent.ErrNoApproval
+	}
+	if snap.Approvals[i].Kind != agent.ApprovalQuestion {
+		return fmt.Errorf("session: approval %s is not a question", approvalID)
+	}
+	cp := make(map[string][]string, len(answers))
+	for k, v := range answers {
+		cp[k] = slices.Clone(v)
+	}
+	return m.queue(sessionID, cmdAnswer{approvalID: approvalID, answers: cp})
 }
 
 // Subscribe calls fn after any session changes; fn must not block.

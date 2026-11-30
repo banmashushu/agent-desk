@@ -89,6 +89,45 @@ func TestRepliesAndOutputsCopy(t *testing.T) {
 	}
 }
 
+func TestThinkingBlockShowsLiveAndCollapsesWhenDone(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusWorking
+	sessions[0].Items = []agent.Item{
+		{ID: "u", Kind: agent.ItemUser, Text: "explain"},
+		{ID: "th1", Kind: agent.ItemThinking, Text: "First line summary\nSecond hidden line"},
+	}
+	sessions[0].Live = &agent.Item{ID: "th2", Kind: agent.ItemThinking, Text: "Live reasoning\nStill thinking"}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	// Finished thinking is collapsed (shows first line, hides second line).
+	if !tt.HasText("First line summary") || tt.HasText("Second hidden line") {
+		t.Fatalf("finished thinking should start collapsed; texts = %q", tt.Texts())
+	}
+	// Streaming thinking is expanded by default.
+	if !tt.HasText("Still thinking") {
+		t.Fatalf("streaming thinking should show live; texts = %q", tt.Texts())
+	}
+	// Clicking finished thinking opens it.
+	if err := tt.Click(locales.ThinkingLabel()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Second hidden line") {
+		t.Fatal("finished thinking did not expand on click")
+	}
+	// Clicking again collapses it.
+	if err := tt.Click(locales.ThinkingLabel()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("Second hidden line") {
+		t.Fatal("finished thinking did not collapse on second click")
+	}
+}
+
 // named are the elements whose accessible name is name, in order.
 func named(tt *ui.Tester, name string) []ui.AccessInfo {
 	var out []ui.AccessInfo

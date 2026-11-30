@@ -67,6 +67,16 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		if text := usageText(s.Usage); text != "" {
 			ui.Text(c, text).FontSize(12).TextColor(tk.TextDescription).SingleLine().Shrink(1).MinWidth(0)
 		}
+		if pct, ok := s.Usage.ContextPercent(); ok {
+			var color display.TagColor
+			switch {
+			case pct >= 90:
+				color = display.TagError
+			case pct >= 75:
+				color = display.TagWarning
+			}
+			display.Tag(c, locales.ContextUsage(pct), display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
+		}
 		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
 		m.folderActions(c, s)
 		if m.standsAlone(s) {
@@ -117,6 +127,8 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, it agent.Item, key string,
 		})
 	case agent.ItemAgent:
 		m.agentReply(c, it, key, streaming)
+	case agent.ItemThinking:
+		m.thinkingCard(c, tk, it, key, streaming)
 	case agent.ItemTool:
 		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:

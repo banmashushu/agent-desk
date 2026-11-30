@@ -19,6 +19,9 @@ type wireItem struct {
 	ID   string `json:"id"`
 	// agentMessage, plan
 	Text string `json:"text"`
+	// reasoning
+	Summary []string `json:"summary"`
+	Content []string `json:"content"`
 	// commandExecution
 	Command          string          `json:"command"`
 	CommandActions   []commandAction `json:"commandActions"`
@@ -48,12 +51,18 @@ type fileChange struct {
 
 // toItem maps a thread item to a transcript item. It reports false for items
 // the transcript leaves out: the user's own messages, which agent-desk
-// records when they are sent, and the agent's hidden reasoning.
+// records when they are sent, and empty reasoning items.
 func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 	it := agent.Item{ID: w.ID, Kind: agent.ItemTool}
 	switch w.Type {
 	case "agentMessage", "plan":
 		it.Kind, it.Text = agent.ItemAgent, w.Text
+	case "reasoning":
+		text := reasoningText(w.Summary, w.Content)
+		if text == "" {
+			return agent.Item{}, false
+		}
+		it.Kind, it.Text = agent.ItemThinking, clip(text)
 	case "commandExecution":
 		it.Title = commandTitle(w.CommandActions, w.Command)
 		if w.AggregatedOutput != nil {
@@ -80,6 +89,24 @@ func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 }
 
 func failedStatus(s string) bool { return s == "failed" || s == "declined" }
+
+// reasoningText joins the non-empty summary parts (or raw content parts when
+// there is no summary) of a reasoning item.
+func reasoningText(summary, content []string) string {
+	join := func(parts []string) string {
+		kept := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if strings.TrimSpace(p) != "" {
+				kept = append(kept, strings.TrimSpace(p))
+			}
+		}
+		return strings.Join(kept, "\n\n")
+	}
+	if s := join(summary); s != "" {
+		return s
+	}
+	return join(content)
+}
 
 func toolResult(w wireItem) (string, bool) {
 	if w.Error != nil {

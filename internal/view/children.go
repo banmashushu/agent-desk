@@ -133,7 +133,7 @@ func itemLine(it agent.Item) string {
 	switch it.Kind {
 	case agent.ItemTool:
 		return firstLine(it.Title)
-	case agent.ItemAgent:
+	case agent.ItemAgent, agent.ItemThinking:
 		return firstLine(it.Text)
 	}
 	return ""

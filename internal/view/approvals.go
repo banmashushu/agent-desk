@@ -33,6 +33,10 @@ func (m *Model) approvalCards(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 }
 
 func (m *Model) approvalCard(c *ui.Context, tk *theme.Tokens, sessionID string, a agent.Approval) {
+	if a.Kind == agent.ApprovalQuestion && len(a.Questions) > 0 {
+		m.questionCard(c, tk, sessionID, a)
+		return
+	}
 	ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadiusLG).
 		Border(1, tk.WarningBorder).Background(tk.WarningBg).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -114,6 +118,8 @@ func approvalKindLabel(k agent.ApprovalKind) string {
 		return locales.ApprovalPermissions()
 	case agent.ApprovalTerminalInput:
 		return locales.ApprovalTerminalInput()
+	case agent.ApprovalQuestion:
+		return locales.ApprovalQuestion()
 	default:
 		return locales.ApprovalTool()
 	}

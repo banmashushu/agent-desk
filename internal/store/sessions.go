@@ -182,24 +182,32 @@ type indexMeta struct {
 
 // usage is a session's usage as the index keeps it.
 type usage struct {
-	Input  int64 `json:"input"`
-	Cached int64 `json:"cached"`
-	Output int64 `json:"output"`
-	WorkMS int64 `json:"workMs"`
+	Input         int64 `json:"input"`
+	Cached        int64 `json:"cached"`
+	Output        int64 `json:"output"`
+	WorkMS        int64 `json:"workMs"`
+	ContextUsed   int64 `json:"contextUsed,omitempty"`
+	ContextWindow int64 `json:"contextWindow,omitempty"`
 }
 
 func writeUsage(u agent.Usage) *usage {
 	if u == (agent.Usage{}) {
 		return nil
 	}
-	return &usage{Input: u.Input, Cached: u.Cached, Output: u.Output, WorkMS: u.Work.Milliseconds()}
+	return &usage{
+		Input: u.Input, Cached: u.Cached, Output: u.Output, WorkMS: u.Work.Milliseconds(),
+		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow,
+	}
 }
 
 func readUsage(u *usage) agent.Usage {
 	if u == nil {
 		return agent.Usage{}
 	}
-	return agent.Usage{Input: u.Input, Cached: u.Cached, Output: u.Output, Work: time.Duration(u.WorkMS) * time.Millisecond}
+	return agent.Usage{
+		Input: u.Input, Cached: u.Cached, Output: u.Output, Work: time.Duration(u.WorkMS) * time.Millisecond,
+		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow,
+	}
 }
 
 func readIndex(path string) ([]SessionMeta, error) {

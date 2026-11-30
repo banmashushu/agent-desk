@@ -57,9 +57,11 @@ type session struct {
 	model        string
 	effort       string            // the effort in force, "" for the default
 	models       []agent.Model     // offered at start
+	skills       []agent.Skill     // offered at start
 	streamMsg    string            // the message stream events belong to
 	blocks       map[string]int    // content blocks seen, by message
 	tools        map[string]string // titles of running tools, by tool_use ID
+	thinking     map[string]bool   // thinking blocks that emitted ItemStarted
 	pending      map[string]waiting
 }
 
@@ -70,8 +72,9 @@ type waiting struct {
 }
 
 var (
-	_ agent.Session       = (*session)(nil)
-	_ agent.ModelSwitcher = (*session)(nil)
+	_ agent.Session         = (*session)(nil)
+	_ agent.ModelSwitcher   = (*session)(nil)
+	_ agent.AnswerResponder = (*session)(nil)
 )
 
 func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
@@ -82,7 +85,7 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 		o.Logger = slog.Default()
 	}
 	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, effort: o.Effort,
-		blocks: map[string]int{}, tools: map[string]string{}, pending: map[string]waiting{}}
+		blocks: map[string]int{}, tools: map[string]string{}, thinking: map[string]bool{}, pending: map[string]waiting{}}
 	ready := make(chan struct{})
 	s.conn = NewConn(rwc, ConnOptions{Logger: o.Logger, OnMessage: func(m Message) { <-ready; s.onMessage(m) }})
 	close(ready)
@@ -93,14 +96,17 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 // initialize opens the control protocol, as Claude Code expects first.
 func (s *session) initialize(ctx context.Context) error {
 	var res struct {
-		Models []wireModel `json:"models"`
+		Models   []wireModel   `json:"models"`
+		Commands []wireCommand `json:"commands"`
 	}
 	if err := s.conn.Control(ctx, map[string]any{"subtype": "initialize", "hooks": nil}, &res); err != nil {
 		return fmt.Errorf("claude: initialize: %w", err)
 	}
 	models := listModels(res.Models)
+	skills := listSkills(res.Commands)
 	s.mu.Lock()
 	s.models = models
+	s.skills = skills
 	s.mu.Unlock()
 	return nil
 }
@@ -110,6 +116,13 @@ func (s *session) listedModels() []agent.Model {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.models)
+}
+
+// listedSkills are the skills/commands Claude Code offered when it started.
+func (s *session) listedSkills() []agent.Skill {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.skills)
 }
 
 // SetModel switches the model from the next turn on; an empty model is
@@ -281,6 +294,24 @@ func (s *session) Respond(approvalID string, d agent.Decision) error {
 	s.emitLocked(agent.ApprovalResolved{ID: approvalID})
 	s.mu.Unlock()
 	return s.conn.Reply(w.requestID, permissionReply(d, w.input))
+}
+
+// Answer responds to an AskUserQuestion request with the user's answers.
+func (s *session) Answer(approvalID string, answers map[string][]string) error {
+	s.mu.Lock()
+	w, ok := s.pending[approvalID]
+	if !ok {
+		s.mu.Unlock()
+		return agent.ErrNoApproval
+	}
+	if w.approval.Kind != agent.ApprovalQuestion {
+		s.mu.Unlock()
+		return fmt.Errorf("claude: approval %s is not a question", approvalID)
+	}
+	delete(s.pending, approvalID)
+	s.emitLocked(agent.ApprovalResolved{ID: approvalID})
+	s.mu.Unlock()
+	return s.conn.Reply(w.requestID, questionReply(w.input, answers))
 }
 
 func permissionReply(d agent.Decision, input json.RawMessage) map[string]any {

@@ -64,26 +64,34 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 	}
 }
 
-// fileRow is a changed file: click it to see its patch.
+// fileRow is a changed file: click it to see its patch, or click @ to
+// reference it in the composer.
 func (m *Model) fileRow(c *ui.Context, tk *theme.Tokens, sessionID string, f gitx.FileChange, patch string) {
 	key := sessionID + "\x00" + f.Path
-	row := ui.ButtonBase(c).Label(f.Path).Row().Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	row.Children(func() {
-		ui.Text(c, statusMark(f.Status)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-		ui.Text(c, f.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-		if f.Added > 0 {
-			ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(tk.FontSizeSM).TextColor(tk.SuccessText)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		row := ui.ButtonBase(c).Label(f.Path).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		row.Children(func() {
+			ui.Text(c, statusMark(f.Status)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			ui.Text(c, f.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
+			if f.Added > 0 {
+				ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(tk.FontSizeSM).TextColor(tk.SuccessText)
+			}
+			if f.Deleted > 0 {
+				ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+			}
+		})
+		if row.Clicked() {
+			if m.openFiles == nil {
+				m.openFiles = map[string]bool{}
+			}
+			m.openFiles[key] = !m.openFiles[key]
 		}
-		if f.Deleted > 0 {
-			ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+		mention := action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(f.Path))).Label(locales.ChangesMention(f.Path))
+		if mention.Clicked() {
+			m.insertFileMention(sessionID, f.Path)
+			m.composerInput.Focus(c)
 		}
 	})
-	if row.Clicked() {
-		if m.openFiles == nil {
-			m.openFiles = map[string]bool{}
-		}
-		m.openFiles[key] = !m.openFiles[key]
-	}
 	if m.openFiles[key] {
 		lines, more := linesOf(m.parsedPatch(sessionID, patch), f.Path)
 		patchView(c, tk, lines, more)

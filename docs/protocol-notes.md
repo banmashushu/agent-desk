@@ -15,7 +15,7 @@ Codex 的 JSON schema 在 `internal/codex/testdata/schema/`（用 `codex app-ser
 | 插话 | `turn/steer {threadId, expectedTurnId, input}` 返回 `{turnId}`，模型按新指令收尾 | `steer.jsonl` |
 | 每个 thread 独立的 MCP | 同一进程里两个 thread 分别带 `config.mcp_servers.probe_a` / `probe_b`，各自只启动自己的那个 → 可以给每个会话发独立 token | `per_thread_mcp.jsonl` |
 | 恢复 | 新进程 `thread/resume` 后能接着对话；`excludeTurns: false` 会收到 deprecation 提示 → **改用 `excludeTurns: true`，再用 `thread/turns/list`、`thread/items/list` 分页** | `resume.jsonl` |
-| worktree 里提交 | `workspace-write` 沙箱挡住了写 worktree 的 `index.lock`（在主仓库的 `.git/worktrees/<名字>/` 下），Codex 会申请提权，批准后能提交 → **M5 要把主仓库 `.git` 下对应目录加进 `sandboxPolicy.writableRoots`** | `worktree_commit.jsonl` |
+| worktree 里提交 | `workspace-write` 沙箱故意将 `.git` 及其指向的 worktree `gitdir`（`index.lock` 等）标为只读保护（即使把主仓库 `.git` 加进 `writableRoots` 也会被 Seatbelt 拒绝），Codex 会申请一次提权，批准后即可提交 | `worktree_commit.jsonl` |
 | 额度 | `account/rateLimits/read` 返回每周窗口和重置卡；每轮结束有稀疏的 `account/rateLimits/updated` | 多个文件 |
 
 其他注意：

@@ -37,7 +37,7 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			m.sessionList.Key = func(i int) any { return items[i].key() }
 			ui.List(c, &m.sessionList, len(items), func(i int) {
 				if items[i].row.ID == "" {
-					projectHeading(c, tk, items[i].project)
+					m.projectHeading(c, tk, items[i].project)
 					return
 				}
 				m.sessionRow(c, tk, items[i].row)

@@ -3065,3 +3065,195 @@ func AttachReveal(name string) string { return In(i18n.Locale()).AttachReveal(na
 func (msgs Messages) AttachReveal(name string) string {
 	return Catalog.Format(msgs.locale, "attachReveal", map[string]any{"name": name})
 }
+
+// ThinkingLabel says "Thought"
+// in the language the app shows.
+func ThinkingLabel() string { return In(i18n.Locale()).ThinkingLabel() }
+
+// ThinkingLabel says "Thought"
+// in the language of msgs.
+func (msgs Messages) ThinkingLabel() string {
+	return Catalog.Format(msgs.locale, "thinkingLabel", nil)
+}
+
+// ThinkingActive says "Thinking…"
+// in the language the app shows.
+func ThinkingActive() string { return In(i18n.Locale()).ThinkingActive() }
+
+// ThinkingActive says "Thinking…"
+// in the language of msgs.
+func (msgs Messages) ThinkingActive() string {
+	return Catalog.Format(msgs.locale, "thinkingActive", nil)
+}
+
+// ApprovalQuestion says "Question"
+// in the language the app shows.
+func ApprovalQuestion() string { return In(i18n.Locale()).ApprovalQuestion() }
+
+// ApprovalQuestion says "Question"
+// in the language of msgs.
+func (msgs Messages) ApprovalQuestion() string {
+	return Catalog.Format(msgs.locale, "approvalQuestion", nil)
+}
+
+// QuestionSubmit says "Submit"
+// in the language the app shows.
+func QuestionSubmit() string { return In(i18n.Locale()).QuestionSubmit() }
+
+// QuestionSubmit says "Submit"
+// in the language of msgs.
+func (msgs Messages) QuestionSubmit() string {
+	return Catalog.Format(msgs.locale, "questionSubmit", nil)
+}
+
+// QuestionDismiss says "Dismiss"
+// in the language the app shows.
+func QuestionDismiss() string { return In(i18n.Locale()).QuestionDismiss() }
+
+// QuestionDismiss says "Dismiss"
+// in the language of msgs.
+func (msgs Messages) QuestionDismiss() string {
+	return Catalog.Format(msgs.locale, "questionDismiss", nil)
+}
+
+// QuestionOtherPlaceholder says "Or type your own answer…"
+// in the language the app shows.
+func QuestionOtherPlaceholder() string { return In(i18n.Locale()).QuestionOtherPlaceholder() }
+
+// QuestionOtherPlaceholder says "Or type your own answer…"
+// in the language of msgs.
+func (msgs Messages) QuestionOtherPlaceholder() string {
+	return Catalog.Format(msgs.locale, "questionOtherPlaceholder", nil)
+}
+
+// QuestionAnswerPlaceholder says "Type your answer…"
+// in the language the app shows.
+func QuestionAnswerPlaceholder() string { return In(i18n.Locale()).QuestionAnswerPlaceholder() }
+
+// QuestionAnswerPlaceholder says "Type your answer…"
+// in the language of msgs.
+func (msgs Messages) QuestionAnswerPlaceholder() string {
+	return Catalog.Format(msgs.locale, "questionAnswerPlaceholder", nil)
+}
+
+// QuestionFailed says "Couldn't send your answers to the agent. Click again."
+// in the language the app shows.
+func QuestionFailed() string { return In(i18n.Locale()).QuestionFailed() }
+
+// QuestionFailed says "Couldn't send your answers to the agent. Click again."
+// in the language of msgs.
+func (msgs Messages) QuestionFailed() string {
+	return Catalog.Format(msgs.locale, "questionFailed", nil)
+}
+
+// AttachPasteFailed says "Couldn't attach the pasted image."
+// in the language the app shows.
+func AttachPasteFailed() string { return In(i18n.Locale()).AttachPasteFailed() }
+
+// AttachPasteFailed says "Couldn't attach the pasted image."
+// in the language of msgs.
+func (msgs Messages) AttachPasteFailed() string {
+	return Catalog.Format(msgs.locale, "attachPasteFailed", nil)
+}
+
+// ComposerMentionFile says "Reference file (@)"
+// in the language the app shows.
+func ComposerMentionFile() string { return In(i18n.Locale()).ComposerMentionFile() }
+
+// ComposerMentionFile says "Reference file (@)"
+// in the language of msgs.
+func (msgs Messages) ComposerMentionFile() string {
+	return Catalog.Format(msgs.locale, "composerMentionFile", nil)
+}
+
+// ComposerSkills says "Use a skill ($)"
+// in the language the app shows.
+func ComposerSkills() string { return In(i18n.Locale()).ComposerSkills() }
+
+// ComposerSkills says "Use a skill ($)"
+// in the language of msgs.
+func (msgs Messages) ComposerSkills() string {
+	return Catalog.Format(msgs.locale, "composerSkills", nil)
+}
+
+// CompleteFilesEmpty says "No matching files"
+// in the language the app shows.
+func CompleteFilesEmpty() string { return In(i18n.Locale()).CompleteFilesEmpty() }
+
+// CompleteFilesEmpty says "No matching files"
+// in the language of msgs.
+func (msgs Messages) CompleteFilesEmpty() string {
+	return Catalog.Format(msgs.locale, "completeFilesEmpty", nil)
+}
+
+// CompleteSkillsEmpty says "No matching skills"
+// in the language the app shows.
+func CompleteSkillsEmpty() string { return In(i18n.Locale()).CompleteSkillsEmpty() }
+
+// CompleteSkillsEmpty says "No matching skills"
+// in the language of msgs.
+func (msgs Messages) CompleteSkillsEmpty() string {
+	return Catalog.Format(msgs.locale, "completeSkillsEmpty", nil)
+}
+
+// SlashCompact says "Compact conversation context"
+// in the language the app shows.
+func SlashCompact() string { return In(i18n.Locale()).SlashCompact() }
+
+// SlashCompact says "Compact conversation context"
+// in the language of msgs.
+func (msgs Messages) SlashCompact() string {
+	return Catalog.Format(msgs.locale, "slashCompact", nil)
+}
+
+// SlashCompactStarted says "Compacting context…"
+// in the language the app shows.
+func SlashCompactStarted() string { return In(i18n.Locale()).SlashCompactStarted() }
+
+// SlashCompactStarted says "Compacting context…"
+// in the language of msgs.
+func (msgs Messages) SlashCompactStarted() string {
+	return Catalog.Format(msgs.locale, "slashCompactStarted", nil)
+}
+
+// SlashCompactFailed says "Couldn't compact this session."
+// in the language the app shows.
+func SlashCompactFailed() string { return In(i18n.Locale()).SlashCompactFailed() }
+
+// SlashCompactFailed says "Couldn't compact this session."
+// in the language of msgs.
+func (msgs Messages) SlashCompactFailed() string {
+	return Catalog.Format(msgs.locale, "slashCompactFailed", nil)
+}
+
+// ContextUsage says "{percent}% ctx"
+// in the language the app shows.
+func ContextUsage(percent int) string { return In(i18n.Locale()).ContextUsage(percent) }
+
+// ContextUsage says "{percent}% ctx"
+// in the language of msgs.
+func (msgs Messages) ContextUsage(percent int) string {
+	return Catalog.Format(msgs.locale, "contextUsage", map[string]any{"percent": percent})
+}
+
+// ChangesMention says "Reference {path} in message"
+// in the language the app shows.
+func ChangesMention(path string) string { return In(i18n.Locale()).ChangesMention(path) }
+
+// ChangesMention says "Reference {path} in message"
+// in the language of msgs.
+func (msgs Messages) ChangesMention(path string) string {
+	return Catalog.Format(msgs.locale, "changesMention", map[string]any{"path": path})
+}
+
+// SidebarNewInProject says "New session in {project}"
+// in the language the app shows.
+func SidebarNewInProject(project string) string {
+	return In(i18n.Locale()).SidebarNewInProject(project)
+}
+
+// SidebarNewInProject says "New session in {project}"
+// in the language of msgs.
+func (msgs Messages) SidebarNewInProject(project string) string {
+	return Catalog.Format(msgs.locale, "sidebarNewInProject", map[string]any{"project": project})
+}

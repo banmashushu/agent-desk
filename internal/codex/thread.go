@@ -41,11 +41,13 @@ type Driver struct {
 	// the model Codex marks as its default, as last listed.
 	efforts       map[string]string
 	listedDefault string
+	skillsByCwd   map[string][]agent.Skill
 }
 
 var (
 	_ agent.Driver      = (*Driver)(nil)
 	_ agent.ModelLister = (*Driver)(nil)
+	_ agent.SkillLister = (*Driver)(nil)
 )
 
 // NewDriver returns a driver that reaches the app server through client.
@@ -125,7 +127,7 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 		// Started on the default: the default is what it started with.
 		t.defModel, t.defEffort = res.Model, res.Effort
 	}
-	t.effortOf, t.defaults = d.defaultEffort, d.configuredDefault
+	t.effortOf, t.defaults, t.skills = d.defaultEffort, d.configuredDefault, d.cachedSkills
 	if err := c.register(t); err != nil {
 		return nil, err
 	}
@@ -152,9 +154,13 @@ type thread struct {
 	overridden          bool
 	effortOf            func(ctx context.Context, model string) string
 	defaults            func(ctx context.Context, cwd string) (model, effort string)
+	skills              func(cwd string) []agent.Skill
 	endedTurn           string // the last turn that ended
-	started             map[string]agent.Item
-	pending             map[string]*waiting
+	started   map[string]agent.Item
+	// reasoning tracks streaming reasoning items and their accumulated text
+	// so an empty final item/completed still closes the streamed thinking block.
+	reasoning map[string]string
+	pending   map[string]*waiting
 	// settled are requests the server resolved before they were handled:
 	// requests run on their own goroutines, so one can lag behind the
 	// notifications that follow it.
@@ -163,18 +169,27 @@ type thread struct {
 	permission agent.Permission
 }
 
-// waiting is an approval request blocked on the user.
+// pendingReply is the user's decision or question answers for a waiting
+// server request.
+type pendingReply struct {
+	decision agent.Decision
+	answers  map[string][]string
+}
+
+// waiting is an approval or question request blocked on the user.
 type waiting struct {
 	kind      agent.ApprovalKind
 	params    approvalParams
 	approval  agent.Approval
 	requestID string
-	answer    chan agent.Decision
+	answer    chan pendingReply
 }
 
 var (
-	_ agent.Session       = (*thread)(nil)
-	_ agent.ModelSwitcher = (*thread)(nil)
+	_ agent.Session         = (*thread)(nil)
+	_ agent.ModelSwitcher   = (*thread)(nil)
+	_ agent.AnswerResponder = (*thread)(nil)
+	_ agent.Compacter       = (*thread)(nil)
 )
 
 func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
@@ -183,7 +198,7 @@ func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
 	}
 	return &thread{
 		client: c, id: id, cwd: cwd, onEvent: onEvent,
-		started: map[string]agent.Item{}, pending: map[string]*waiting{}, settled: map[string]bool{},
+		started: map[string]agent.Item{}, reasoning: map[string]string{}, pending: map[string]*waiting{}, settled: map[string]bool{},
 	}
 }
 
@@ -274,6 +289,17 @@ func (t *thread) Interrupt(ctx context.Context) error {
 	return t.client.call(ctx, "turn/interrupt", map[string]any{"threadId": t.id, "turnId": running}, nil)
 }
 
+// Compact asks Codex to compact the thread's conversation context.
+func (t *thread) Compact(ctx context.Context) error {
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		return agent.ErrClosed
+	}
+	return t.client.call(ctx, "thread/compact/start", map[string]any{"threadId": t.id}, nil)
+}
+
 // Respond answers an approval with one of the decisions it offers.
 func (t *thread) Respond(approvalID string, d agent.Decision) error {
 	t.mu.Lock()
@@ -285,7 +311,22 @@ func (t *thread) Respond(approvalID string, d agent.Decision) error {
 	if !w.approval.Offers(d) {
 		return fmt.Errorf("codex: approval %s does not offer %q", approvalID, d)
 	}
-	t.resolveLocked(approvalID, d)
+	t.resolveLocked(approvalID, pendingReply{decision: d})
+	return nil
+}
+
+// Answer responds to a request_user_input question with the user's answers.
+func (t *thread) Answer(approvalID string, answers map[string][]string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	w, ok := t.pending[approvalID]
+	if !ok {
+		return agent.ErrNoApproval
+	}
+	if w.approval.Kind != agent.ApprovalQuestion {
+		return fmt.Errorf("codex: approval %s is not a question", approvalID)
+	}
+	t.resolveLocked(approvalID, pendingReply{answers: answers})
 	return nil
 }
 
@@ -323,19 +364,19 @@ func (t *thread) refuseAllLocked() {
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		t.resolveLocked(id, agent.DenyAndStop)
+		t.resolveLocked(id, pendingReply{decision: agent.DenyAndStop})
 	}
 }
 
-// resolveLocked hands the decision to the waiting request and tells the
-// session that the approval no longer waits.
-func (t *thread) resolveLocked(id string, d agent.Decision) {
+// resolveLocked hands the decision or answers to the waiting request and tells
+// the session that the approval no longer waits.
+func (t *thread) resolveLocked(id string, r pendingReply) {
 	w, ok := t.pending[id]
 	if !ok {
 		return
 	}
 	delete(t.pending, id)
-	w.answer <- d
+	w.answer <- r
 	t.emitLocked(agent.ApprovalResolved{ID: id})
 }
 

@@ -27,6 +27,10 @@ func (t *thread) notify(method string, params json.RawMessage) {
 		t.itemCompleted(params)
 	case "item/agentMessage/delta", "item/commandExecution/outputDelta", "item/plan/delta":
 		t.itemDelta(params)
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		t.reasoningDelta(params)
+	case "item/reasoning/summaryPartAdded":
+		t.reasoningPartAdded(params)
 	case "error":
 		t.errorNotice(params)
 	case "serverRequest/resolved":
@@ -45,6 +49,10 @@ func (t *thread) tokenUsage(params json.RawMessage) {
 				Cached int64 `json:"cachedInputTokens"`
 				Output int64 `json:"outputTokens"`
 			} `json:"total"`
+			Last struct {
+				TotalTokens int64 `json:"totalTokens"`
+			} `json:"last"`
+			ModelContextWindow int64 `json:"modelContextWindow"`
 		} `json:"tokenUsage"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -52,9 +60,14 @@ func (t *thread) tokenUsage(params json.RawMessage) {
 		return
 	}
 	total := p.TokenUsage.Total
+	u := agent.Usage{Input: total.Input, Cached: total.Cached, Output: total.Output}
+	if p.TokenUsage.ModelContextWindow > 0 {
+		u.ContextUsed = p.TokenUsage.Last.TotalTokens
+		u.ContextWindow = p.TokenUsage.ModelContextWindow
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.emitLocked(agent.UsageReported{Usage: agent.Usage{Input: total.Input, Cached: total.Cached, Output: total.Output}, Total: true})
+	t.emitLocked(agent.UsageReported{Usage: u, Total: true})
 }
 
 type wireTurn struct {
@@ -102,6 +115,7 @@ func (t *thread) turnCompleted(params json.RawMessage) {
 	}
 	t.endedTurn = p.Turn.ID
 	clear(t.started)
+	clear(t.reasoning)
 	t.refuseAllLocked()
 	t.emitLocked(end)
 }
@@ -114,18 +128,72 @@ func (t *thread) itemStarted(params json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.started[it.ID] = it
+	if it.Kind == agent.ItemThinking {
+		t.reasoning[it.ID] = it.Text
+	}
 	t.emitLocked(agent.ItemStarted{Item: it})
 }
 
 func (t *thread) itemCompleted(params json.RawMessage) {
-	it, ok := t.decodeItem(params)
+	var p struct {
+		Item wireItem `json:"item"`
+	}
+	if !t.decode(params, &p) {
+		return
+	}
+	it, ok := p.Item.toItem(t.cwd)
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if !ok {
+		if p.Item.Type == "reasoning" {
+			if streamed, had := t.reasoning[p.Item.ID]; had {
+				delete(t.reasoning, p.Item.ID)
+				delete(t.started, p.Item.ID)
+				t.emitLocked(agent.ItemCompleted{Item: agent.Item{ID: p.Item.ID, Kind: agent.ItemThinking, Text: clip(streamed)}})
+			}
+		}
+		return
+	}
+	delete(t.started, it.ID)
+	delete(t.reasoning, it.ID)
+	t.emitLocked(agent.ItemCompleted{Item: it})
+}
+
+func (t *thread) reasoningDelta(params json.RawMessage) {
+	var p struct {
+		ItemID string `json:"itemId"`
+		Delta  string `json:"delta"`
+	}
+	if !t.decode(params, &p) || p.ItemID == "" || p.Delta == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.started, it.ID)
-	t.emitLocked(agent.ItemCompleted{Item: it})
+	prev, started := t.reasoning[p.ItemID]
+	t.reasoning[p.ItemID] = clip(prev + p.Delta)
+	if !started {
+		t.emitLocked(agent.ItemStarted{Item: agent.Item{ID: p.ItemID, Kind: agent.ItemThinking, Text: p.Delta}})
+		return
+	}
+	t.emitLocked(agent.ItemDelta{ID: p.ItemID, Delta: p.Delta})
+}
+
+func (t *thread) reasoningPartAdded(params json.RawMessage) {
+	var p struct {
+		ItemID       string `json:"itemId"`
+		SummaryIndex int    `json:"summaryIndex"`
+	}
+	if !t.decode(params, &p) || p.ItemID == "" || p.SummaryIndex <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prev, started := t.reasoning[p.ItemID]
+	if !started || prev == "" {
+		return
+	}
+	t.reasoning[p.ItemID] = clip(prev + "\n\n")
+	t.emitLocked(agent.ItemDelta{ID: p.ItemID, Delta: "\n\n"})
 }
 
 func (t *thread) itemDelta(params json.RawMessage) {
@@ -165,7 +233,7 @@ func (t *thread) requestResolved(params json.RawMessage) {
 	defer t.mu.Unlock()
 	for id, w := range t.pending {
 		if w.requestID == string(p.RequestID) {
-			t.resolveLocked(id, agent.DenyAndStop)
+			t.resolveLocked(id, pendingReply{decision: agent.DenyAndStop})
 			return
 		}
 	}
@@ -204,18 +272,18 @@ func (t *thread) awaitApproval(ctx context.Context, kind agent.ApprovalKind, p a
 	w := &waiting{
 		kind: kind, params: p, requestID: requestID,
 		approval: newApproval(kind, p, id, started),
-		answer:   make(chan agent.Decision, 1),
+		answer:   make(chan pendingReply, 1),
 	}
 	t.pending[id] = w
 	t.emitLocked(agent.ApprovalRequested{Approval: w.approval})
 	t.mu.Unlock()
 
 	select {
-	case d := <-w.answer:
-		return approvalAnswer(kind, p, d), nil
+	case r := <-w.answer:
+		return approvalAnswer(kind, p, r.decision), nil
 	case <-ctx.Done():
 		t.mu.Lock()
-		t.resolveLocked(id, agent.DenyAndStop)
+		t.resolveLocked(id, pendingReply{decision: agent.DenyAndStop})
 		t.mu.Unlock()
 		return nil, ctx.Err()
 	}

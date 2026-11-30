@@ -156,6 +156,9 @@ func (c *Client) onRequest(ctx context.Context, method string, params json.RawMe
 	if method == elicitationMethod {
 		return c.onElicitation(ctx, params)
 	}
+	if method == userInputMethod {
+		return c.onUserInput(ctx, params)
+	}
 	kind, ok := approvalKinds[method]
 	if !ok {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not supported: " + method}

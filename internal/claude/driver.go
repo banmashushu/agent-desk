@@ -57,6 +57,8 @@ type Driver struct {
 	mu sync.Mutex
 	// models are those Claude Code offered last, kept for the pickers.
 	models []agent.Model
+	// skills are the commands/skills Claude Code reported at initialize.
+	skills []agent.Skill
 }
 
 // process is a running Claude Code.
@@ -70,6 +72,7 @@ type process struct {
 var (
 	_ agent.Driver      = (*Driver)(nil)
 	_ agent.ModelLister = (*Driver)(nil)
+	_ agent.SkillLister = (*Driver)(nil)
 )
 
 // Start begins a new session.
@@ -136,6 +139,7 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 		return nil, startFailed(ctx, s, p, err)
 	}
 	d.remember(s.listedModels())
+	d.rememberSkills(s.listedSkills())
 	// Claude Code has read its MCP config: the token need not wait on disk,
 	// where other agents' commands could read it.
 	cleanup()

@@ -47,10 +47,11 @@ type logItem struct {
 }
 
 var kindNames = map[agent.ItemKind]string{
-	agent.ItemUser:  "user",
-	agent.ItemAgent: "agent",
-	agent.ItemTool:  "tool",
-	agent.ItemNote:  "note",
+	agent.ItemUser:     "user",
+	agent.ItemAgent:    "agent",
+	agent.ItemTool:     "tool",
+	agent.ItemNote:     "note",
+	agent.ItemThinking: "thinking",
 }
 
 // OpenLog opens the session's log for appending, creating it if needed.

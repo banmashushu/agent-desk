@@ -26,6 +26,7 @@ type fakeCore struct {
 	subs      []func()
 	providers []agent.Provider
 	models    map[agent.Provider][]agent.Model
+	skills    map[agent.Provider][]agent.Skill
 	notRepo   bool
 	// changes are the sessions' changes, by session.
 	changes          map[string]changes.Result
@@ -199,6 +200,11 @@ type response struct {
 	decision              agent.Decision
 }
 
+type answerCall struct {
+	sessionID, approvalID string
+	answers               map[string][]string
+}
+
 type created struct {
 	provider agent.Provider
 	cwd      string
@@ -211,7 +217,9 @@ type modelSet struct{ sessionID, model, effort string }
 type controls struct {
 	created    []created
 	interrupts []string
+	compacts   []string
 	responses  []response
+	answers    []answerCall
 	modelSets  []modelSet
 	failWith   error
 }
@@ -232,6 +240,12 @@ func (f *fakeCore) Models(p agent.Provider) []agent.Model {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]agent.Model(nil), f.models[p]...)
+}
+
+func (f *fakeCore) Skills(p agent.Provider, _ string) []agent.Skill {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]agent.Skill(nil), f.skills[p]...)
 }
 
 func (f *fakeCore) SetModel(sessionID, model, effort string) error {
@@ -287,6 +301,16 @@ func (f *fakeCore) Interrupt(sessionID string) error {
 	return nil
 }
 
+func (f *fakeCore) Compact(sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctl.failWith != nil {
+		return f.ctl.failWith
+	}
+	f.ctl.compacts = append(f.ctl.compacts, sessionID)
+	return nil
+}
+
 func (f *fakeCore) Respond(sessionID, approvalID string, d agent.Decision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -297,6 +321,20 @@ func (f *fakeCore) Respond(sessionID, approvalID string, d agent.Decision) error
 	return nil
 }
 
+func (f *fakeCore) Answer(sessionID, approvalID string, answers map[string][]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctl.failWith != nil {
+		return f.ctl.failWith
+	}
+	cp := make(map[string][]string, len(answers))
+	for k, v := range answers {
+		cp[k] = append([]string(nil), v...)
+	}
+	f.ctl.answers = append(f.ctl.answers, answerCall{sessionID, approvalID, cp})
+	return nil
+}
+
 func (f *fakeCore) control() controls {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -304,7 +342,9 @@ func (f *fakeCore) control() controls {
 		created:    append([]created(nil), f.ctl.created...),
 		modelSets:  append([]modelSet(nil), f.ctl.modelSets...),
 		interrupts: append([]string(nil), f.ctl.interrupts...),
+		compacts:   append([]string(nil), f.ctl.compacts...),
 		responses:  append([]response(nil), f.ctl.responses...),
+		answers:    append([]answerCall(nil), f.ctl.answers...),
 	}
 }
 

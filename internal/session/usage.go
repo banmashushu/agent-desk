@@ -20,9 +20,13 @@ func (a *actor) timeWork(next agent.Status, now time.Time) {
 }
 
 // addUsage adds a turn's tokens, or takes the session's whole as the
-// agent counts it.
+// agent counts it, and records the latest context window fill.
 func (a *actor) addUsage(e agent.UsageReported) {
 	u := e.Usage
+	if u.ContextWindow > 0 {
+		a.meta.Usage.ContextUsed = u.ContextUsed
+		a.meta.Usage.ContextWindow = u.ContextWindow
+	}
 	if e.Total {
 		// The agent's own count; never less than kept, as one that starts
 		// again may count from nothing.

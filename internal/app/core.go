@@ -72,6 +72,10 @@ type Core interface {
 	// Models returns an agent's models as far as they are known; reading
 	// them goes on in the background, and Subscribe hears when they arrive.
 	Models(p agent.Provider) []agent.Model
+	// Skills returns skills and agent-native commands available for p in
+	// cwd; reading them goes on in the background, and Subscribe hears when
+	// they arrive.
+	Skills(p agent.Provider, cwd string) []agent.Skill
 	// SetModel chooses a session's model and reasoning effort, "" for the
 	// agent's defaults.
 	SetModel(sessionID, model, effort string) error
@@ -111,6 +115,8 @@ type Core interface {
 	SendFiles(sessionID, text string, files []string) error
 	// Interrupt stops a session's running turn.
 	Interrupt(sessionID string) error
+	// Compact asks a session's agent to compact its conversation context.
+	Compact(sessionID string) error
 	// Rename gives a session the user's title; a blank one is refused.
 	Rename(sessionID, title string) error
 	// SetPermission changes how freely a session's agent works, from its
@@ -124,6 +130,9 @@ type Core interface {
 	// Respond answers one of a session's waiting approvals. Only the
 	// user's own click may call it.
 	Respond(sessionID, approvalID string, d agent.Decision) error
+	// Answer submits the user's answers to one of a session's waiting
+	// ApprovalQuestion requests, keyed by Question.ID.
+	Answer(sessionID, approvalID string, answers map[string][]string) error
 	// Quotas returns each agent's quota, Codex first.
 	Quotas() []quota.Snapshot
 	// RefreshQuotas reads the quota again.

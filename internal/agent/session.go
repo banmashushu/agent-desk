@@ -52,6 +52,8 @@ const (
 	ItemTool
 	// ItemNote is a message from agent-desk itself, such as a child task's result.
 	ItemNote
+	// ItemThinking is the agent's reasoning or thinking summary.
+	ItemThinking
 )
 
 // Item is one finished entry of a transcript.

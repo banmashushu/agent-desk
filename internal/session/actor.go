@@ -35,9 +35,14 @@ type (
 		text  string
 	}
 	cmdInterrupt struct{}
+	cmdCompact   struct{}
 	cmdRespond   struct {
 		approvalID string
 		decision   agent.Decision
+	}
+	cmdAnswer struct {
+		approvalID string
+		answers    map[string][]string
 	}
 	cmdClose struct{}
 	// cmdArchive stops the session for good: it is being archived.
@@ -169,8 +174,12 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.onModelResult(ctx, m)
 	case cmdInterrupt:
 		a.interrupt(ctx)
+	case cmdCompact:
+		a.compact(ctx)
 	case cmdRespond:
 		a.respond(m)
+	case cmdAnswer:
+		a.answer(m)
 	case startResult:
 		a.onStarted(ctx, m)
 	case cmdClose, cmdArchive:
@@ -265,6 +274,22 @@ func (a *actor) interrupt(ctx context.Context) {
 	}
 }
 
+func (a *actor) compact(ctx context.Context) {
+	if a.sess != nil {
+		if c, ok := a.sess.(agent.Compacter); ok {
+			cctx, cancel := context.WithTimeout(ctx, interruptTimeout)
+			defer cancel()
+			if err := c.Compact(cctx); err != nil {
+				a.m.opts.Logger.Warn("session: compact failed", "session", a.id, "error", err)
+			}
+			return
+		}
+	}
+	if a.meta.Provider == agent.Claude {
+		a.send(ctx, outgoing{text: "/compact"})
+	}
+}
+
 func (a *actor) respond(c cmdRespond) {
 	if a.sess == nil {
 		a.approvals = nil
@@ -277,6 +302,26 @@ func (a *actor) respond(c cmdRespond) {
 	}
 	if err != nil {
 		a.m.opts.Logger.Warn("session: answering an approval failed", "session", a.id, "error", err)
+	}
+}
+
+func (a *actor) answer(c cmdAnswer) {
+	if a.sess == nil {
+		a.approvals = nil
+		return
+	}
+	ar, ok := a.sess.(agent.AnswerResponder)
+	if !ok {
+		a.m.opts.Logger.Warn("session: agent does not support answering questions", "session", a.id)
+		return
+	}
+	err := ar.Answer(c.approvalID, c.answers)
+	if errors.Is(err, agent.ErrNoApproval) {
+		a.approvals = agent.Snapshot{Approvals: a.approvals}.WithoutApproval(c.approvalID).Approvals
+		return
+	}
+	if err != nil {
+		a.m.opts.Logger.Warn("session: answering a question failed", "session", a.id, "error", err)
 	}
 }
 

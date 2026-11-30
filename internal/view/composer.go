@@ -2,10 +2,13 @@ package view
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -33,17 +36,32 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			placeholder := locales.ComposerPlaceholder()
 			m.attachedChips(c, tk, id)
 			// Keyed, so the text keeps the focus as files come and go.
+			svc := c.Services()
 			ui.Box(c.Key(composerKey("text"))).Margin(-1, -1, 0, -1).Children(func() {
-				field.TextArea(c, text, field.TextAreaProps{
+				area := field.TextArea(c, text, field.TextAreaProps{
 					Variant:     field.InputBorderless,
 					Placeholder: placeholder,
 					MinRows:     2,
 					MaxRows:     10,
-				}).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
-					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) })
+				}).Bind(&m.composerInput).Label(placeholder).Padding(0).FontSize(14).LineHeight(1.5).
+					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
+					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
+				if m.focusComposer {
+					m.focusComposer = false
+					m.composerInput.Focus(c)
+					_ = area
+				}
 			})
 			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 				m.attachButton(c, id)
+				if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
+					m.insertTrigger(id, '@')
+					m.composerInput.Focus(c)
+				}
+				if action.ActionIcon(c, lucide.Sparkles(), small(locales.ComposerSkills())).Label(locales.ComposerSkills()).Clicked() {
+					m.insertTrigger(id, '$')
+					m.composerInput.Focus(c)
+				}
 				m.permissionPicker(c, s)
 				m.modelPickers(c, s)
 				ui.Spacer(c)
@@ -57,22 +75,112 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		})
 }
 
-// onComposerKey sends on a plain Enter. It runs outside the build, so it
-// reads the text from the key and leaves toasts to the next frame.
+// onComposerKey handles completion navigation (Up/Down/Tab/Enter/Escape),
+// prompt history (Up/Down on an empty/single-line draft), and plain Enter to
+// send. It runs outside the build, so it reads the text from k and leaves
+// toasts to the next frame.
 func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
-	if k.Key != ui.KeyEnter || k.Mods != 0 {
+	if k.Mods != 0 {
 		return false
 	}
-	*m.draft(id) = k.Text()
+	cur := k.Text()
+	*m.draft(id) = cur
+	if s, ok := m.session(id); ok {
+		if ac, open := m.activeCompletion(s, cur); open && len(ac.items) > 0 {
+			switch k.Key {
+			case ui.KeyDown:
+				m.completeIdx = (m.completeIdx + 1) % len(ac.items)
+				return true
+			case ui.KeyUp:
+				m.completeIdx = (m.completeIdx - 1 + len(ac.items)) % len(ac.items)
+				return true
+			case ui.KeyEscape:
+				m.completeDismissed = true
+				return true
+			case ui.KeyTab:
+				item := ac.items[m.completeIdx]
+				next := applyCompletion(cur, ac.start, item.insert)
+				*m.draft(id) = next
+				k.SetText(next)
+				m.completeIdx = 0
+				return true
+			case ui.KeyEnter:
+				item := ac.items[m.completeIdx]
+				if ac.trigger != '/' || !item.exact {
+					next := applyCompletion(cur, ac.start, item.insert)
+					*m.draft(id) = next
+					k.SetText(next)
+					m.completeIdx = 0
+					return true
+				}
+			}
+		}
+		if (k.Key == ui.KeyUp || k.Key == ui.KeyDown) && !strings.Contains(cur, "\n") {
+			if m.stepHistory(s, cur, k) {
+				return true
+			}
+		}
+	}
+	if k.Key != ui.KeyEnter {
+		return false
+	}
 	if !m.canSend(id) {
 		return true
 	}
+	delete(m.historyIdx, id)
+	delete(m.historySaved, id)
 	if err := m.sendFrom(id); err != nil {
 		m.sendFailure = sendFailureMessage(err)
 		return true
 	}
 	// Empty once sent; a command short of its argument stays.
 	k.SetText(*m.draft(id))
+	return true
+}
+
+// stepHistory recalls prior user messages with Up/Down when the composer is
+// empty or already browsing history.
+func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
+	var hist []string
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemUser && strings.TrimSpace(s.Items[i].Text) != "" {
+			hist = append(hist, s.Items[i].Text)
+		}
+	}
+	if len(hist) == 0 {
+		return false
+	}
+	idx := m.historyIdx[s.ID]
+	if k.Key == ui.KeyUp {
+		if idx == 0 && strings.TrimSpace(cur) != "" {
+			return false
+		}
+		if idx == 0 {
+			m.historySaved[s.ID] = cur
+		}
+		if idx < len(hist) {
+			idx++
+		}
+		m.historyIdx[s.ID] = idx
+		next := hist[idx-1]
+		*m.draft(s.ID) = next
+		k.SetText(next)
+		return true
+	}
+	// KeyDown
+	if idx == 0 {
+		return false
+	}
+	idx--
+	m.historyIdx[s.ID] = idx
+	next := m.historySaved[s.ID]
+	if idx > 0 {
+		next = hist[idx-1]
+	} else {
+		delete(m.historySaved, s.ID)
+	}
+	*m.draft(s.ID) = next
+	k.SetText(next)
 	return true
 }
 

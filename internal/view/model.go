@@ -86,8 +86,25 @@ type Model struct {
 	background func(func())
 	// pickFolder shows the system's folder picker; "" when canceled.
 	// pickFiles shows its picker for files to attach.
+	// savePaste writes pasted clipboard PNG bytes to a file and returns its path.
+	// listFiles walks a session's folder for @ file mentions.
 	pickFolder func() (string, error)
 	pickFiles  func() ([]string, error)
+	savePaste  func([]byte) (string, error)
+	listFiles  func(string) []string
+	fileIndex  map[string]*fileCache
+
+	// Completion popup state for /, $, @ in the composer.
+	completeIdx       int
+	completeToken     string
+	completeDismissed bool
+	composerInput     ui.Handle
+	focusComposer     bool
+	// Prompt history browsing per session (0 = current draft, 1 = latest user item, ...).
+	historyIdx   map[string]int
+	historySaved map[string]string
+	// foldedProjects are sidebar project groups collapsed by the user.
+	foldedProjects map[string]bool
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
 	// in one, and waits for that to start.
 	reveal       func(string)
@@ -105,9 +122,14 @@ type Model struct {
 	patches   map[string]parsed
 
 	// openTools are the tool calls whose whole output shows, by session
-	// and item; copied is the item whose text was copied last.
-	openTools map[string]bool
-	copied    string
+	// and item; openThinking are the thinking blocks toggled by the user;
+	// copied is the item whose text was copied last.
+	openTools    map[string]bool
+	openThinking map[string]bool
+	copied       string
+	// questions holds in-progress answers for waiting ApprovalQuestion cards,
+	// keyed by approval ID.
+	questions map[string]*questionDraft
 	// foldedChildren are the sessions whose strip of children is closed.
 	foldedChildren map[string]bool
 	// delegateOpen shows the hand-off menu; delegating are the sessions
@@ -144,6 +166,8 @@ func NewModel(core app.Core) *Model {
 		sessionList:    ui.ListState{KeepOffset: true},
 		transcripts:    map[string]*ui.ListState{},
 		openTools:      map[string]bool{},
+		openThinking:   map[string]bool{},
+		questions:      map[string]*questionDraft{},
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
 		delegateOpen:   map[string]bool{},
@@ -154,10 +178,17 @@ func NewModel(core app.Core) *Model {
 		background:     func(f func()) { go f() },
 		pickFolder:     pickFolderDialog,
 		pickFiles:      pickFilesDialog,
+		listFiles:      listWorkspaceFiles,
+		fileIndex:      map[string]*fileCache{},
+		historyIdx:     map[string]int{},
+		historySaved:   map[string]string{},
+		foldedProjects: map[string]bool{},
 		reveal:         revealInFinder,
 		openTerminal:   terminalAt,
 	}
 	m.home, _ = os.UserHomeDir()
+	home := m.home
+	m.savePaste = func(png []byte) (string, error) { return savePastePNG(pasteDir(home), png) }
 	m.Refresh()
 	return m
 }

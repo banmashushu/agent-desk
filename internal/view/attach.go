@@ -1,13 +1,19 @@
 package view
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
@@ -145,4 +151,68 @@ func fileLabel(c *ui.Context, tk *theme.Tokens, path string) {
 	}
 	ui.Icon(c, icon).FontSize(12).TextColor(tk.TextSecondary)
 	ui.Text(c, filepath.Base(path)).FontSize(12).TextColor(tk.Text).SingleLine().MaxWidth(180)
+}
+
+// onComposerPaste intercepts Cmd+V / Ctrl+V in the composer: copied files are
+// attached directly, and pasted images (when no plain text is pasted) are
+// saved as private PNG files and attached.
+func (m *Model) onComposerPaste(id string, svc ui.Services, text string) bool {
+	data := svc.ReadClipboardData(transfer.FileList, transfer.PNG)
+	if files, err := data.Files(); err == nil && len(files) > 0 {
+		m.attach(id, files)
+		return true
+	}
+	if text != "" {
+		return false
+	}
+	png, err := data.Read(transfer.PNG)
+	if err != nil || len(png) == 0 {
+		return false
+	}
+	m.attachPastedImage(id, slices.Clone(png))
+	return true
+}
+
+func (m *Model) attachPastedImage(id string, png []byte) {
+	save, post := m.savePaste, m.post
+	done := func(path string, err error) {
+		if err != nil {
+			slog.Warn("saving a pasted image failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.AttachPasteFailed(), Type: feedback.ToastError})
+			return
+		}
+		m.attach(id, []string{path})
+	}
+	if post == nil {
+		done(save(png))
+		return
+	}
+	m.background(func() {
+		path, err := save(png)
+		post(func() { done(path, err) })
+	})
+}
+
+func pasteDir(home string) string {
+	if home == "" {
+		return filepath.Join(os.TempDir(), "agent-desk-pasted")
+	}
+	return filepath.Join(home, ".agent-desk", "pasted")
+}
+
+func savePastePNG(dir string, png []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("view: paste folder: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("view: paste folder: %w", err)
+	}
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	name := fmt.Sprintf("paste-%s-%s.png", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, png, 0o600); err != nil {
+		return "", fmt.Errorf("view: write pasted image: %w", err)
+	}
+	return path, nil
 }

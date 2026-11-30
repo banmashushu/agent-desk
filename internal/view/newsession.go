@@ -46,11 +46,20 @@ type newSessionForm struct {
 // openNewSession opens the dialog on the folder used last; while a session
 // is being made it only shows the dialog again.
 func (m *Model) openNewSession() {
+	m.openNewSessionAt("")
+}
+
+// openNewSessionAt opens the dialog pre-filled with dir (or the last used
+// folder when dir is empty).
+func (m *Model) openNewSessionAt(dir string) {
 	if m.newSession.creating {
 		m.newSession.open = true
 		return
 	}
-	cwd := m.lastCwd
+	cwd := dir
+	if cwd == "" {
+		cwd = m.lastCwd
+	}
 	if cwd == "" {
 		cwd = m.home
 	}

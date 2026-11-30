@@ -116,6 +116,14 @@ func (d *Demo) Models(p agent.Provider) []agent.Model {
 	return []agent.Model{{ID: "demo-smart", Name: "Demo Smart"}}
 }
 
+// Skills returns a couple of example skills for demo sessions.
+func (d *Demo) Skills(agent.Provider, string) []agent.Skill {
+	return []agent.Skill{
+		{Name: "code-review", Description: "Review changes for correctness and regressions", Source: "project"},
+		{Name: "compact", Description: "Compact conversation history", Source: "builtin"},
+	}
+}
+
 // SetModel keeps the choice on the session.
 func (d *Demo) SetModel(sessionID, model, effort string) error {
 	d.mu.Lock()
@@ -154,8 +162,19 @@ func (d *Demo) Create(spec session.Spec) (string, error) {
 // Interrupt does nothing: demo turns finish at once.
 func (d *Demo) Interrupt(sessionID string) error { return d.known(sessionID) }
 
+// Compact does nothing for demo sessions.
+func (d *Demo) Compact(sessionID string) error { return d.known(sessionID) }
+
 // Respond fails: demo sessions never wait for approval.
 func (d *Demo) Respond(sessionID, _ string, _ agent.Decision) error {
+	if err := d.known(sessionID); err != nil {
+		return err
+	}
+	return agent.ErrNoApproval
+}
+
+// Answer fails: demo sessions never ask interactive questions.
+func (d *Demo) Answer(sessionID, _ string, _ map[string][]string) error {
 	if err := d.known(sessionID); err != nil {
 		return err
 	}

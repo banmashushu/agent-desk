@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"agent-desk/internal/agent"
 )
@@ -88,14 +89,16 @@ func (s *session) onStream(raw json.RawMessage) {
 				ID string `json:"id"`
 			} `json:"message"`
 			Block struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-				ID   string `json:"id"`
-				Name string `json:"name"`
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
+				ID       string `json:"id"`
+				Name     string `json:"name"`
 			} `json:"content_block"`
 			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
 			} `json:"delta"`
 		} `json:"event"`
 	}
@@ -111,16 +114,29 @@ func (s *session) onStream(raw json.RawMessage) {
 		s.streamMsg = ev.Message.ID
 	case ev.Type == "content_block_start" && ev.Block.Type == "text":
 		s.emitLocked(agent.ItemStarted{Item: agent.Item{ID: blockID(s.streamMsg, ev.Index), Kind: agent.ItemAgent, Text: ev.Block.Text}})
+	case ev.Type == "content_block_start" && ev.Block.Type == "thinking" && ev.Block.Thinking != "":
+		id := blockID(s.streamMsg, ev.Index)
+		s.thinking[id] = true
+		s.emitLocked(agent.ItemStarted{Item: agent.Item{ID: id, Kind: agent.ItemThinking, Text: ev.Block.Thinking}})
 	case ev.Type == "content_block_start" && ev.Block.Type == "tool_use":
 		s.emitLocked(agent.ItemStarted{Item: agent.Item{ID: ev.Block.ID, Kind: agent.ItemTool, Title: ev.Block.Name}})
 	case ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" && ev.Delta.Text != "":
 		s.emitLocked(agent.ItemDelta{ID: blockID(s.streamMsg, ev.Index), Delta: ev.Delta.Text})
+	case ev.Type == "content_block_delta" && ev.Delta.Type == "thinking_delta" && ev.Delta.Thinking != "":
+		id := blockID(s.streamMsg, ev.Index)
+		if !s.thinking[id] {
+			s.thinking[id] = true
+			s.emitLocked(agent.ItemStarted{Item: agent.Item{ID: id, Kind: agent.ItemThinking, Text: ev.Delta.Thinking}})
+		} else {
+			s.emitLocked(agent.ItemDelta{ID: id, Delta: ev.Delta.Thinking})
+		}
 	}
 }
 
 type contentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
@@ -130,7 +146,7 @@ type contentBlock struct {
 }
 
 // onAssistant takes the finished blocks of the agent's message: its text,
-// and the tools it calls.
+// thinking and the tools it calls.
 func (s *session) onAssistant(raw json.RawMessage) {
 	var m struct {
 		Parent  *string `json:"parent_tool_use_id"`
@@ -151,6 +167,12 @@ func (s *session) onAssistant(raw json.RawMessage) {
 		switch b.Type {
 		case "text":
 			s.emitLocked(agent.ItemCompleted{Item: agent.Item{ID: blockID(m.Message.ID, base+i), Kind: agent.ItemAgent, Text: b.Text}})
+		case "thinking":
+			id := blockID(m.Message.ID, base+i)
+			delete(s.thinking, id)
+			if strings.TrimSpace(b.Thinking) != "" {
+				s.emitLocked(agent.ItemCompleted{Item: agent.Item{ID: id, Kind: agent.ItemThinking, Text: clip(b.Thinking)}})
+			}
 		case "tool_use":
 			title := toolTitle(b.Name, b.Input, s.roots...)
 			s.tools[b.ID] = title
@@ -190,11 +212,14 @@ func (s *session) onToolResults(raw json.RawMessage) {
 
 func (s *session) onResult(raw json.RawMessage) {
 	var m struct {
-		Subtype string     `json:"subtype"`
-		IsError bool       `json:"is_error"`
-		Result  string     `json:"result"`
-		Errors  []string   `json:"errors"`
-		Usage   *wireUsage `json:"usage"`
+		Subtype    string     `json:"subtype"`
+		IsError    bool       `json:"is_error"`
+		Result     string     `json:"result"`
+		Errors     []string   `json:"errors"`
+		Usage      *wireUsage `json:"usage"`
+		ModelUsage map[string]struct {
+			ContextWindow int64 `json:"contextWindow"`
+		} `json:"modelUsage"`
 	}
 	if !s.decode(raw, &m) {
 		return
@@ -205,12 +230,24 @@ func (s *session) onResult(raw json.RawMessage) {
 		return // no turn to end
 	}
 	if m.Usage != nil {
-		s.emitLocked(agent.UsageReported{Usage: m.Usage.usage()})
+		u := m.Usage.usage()
+		var cw int64
+		for _, mu := range m.ModelUsage {
+			if mu.ContextWindow > cw {
+				cw = mu.ContextWindow
+			}
+		}
+		if cw > 0 {
+			u.ContextUsed = u.Input
+			u.ContextWindow = cw
+		}
+		s.emitLocked(agent.UsageReported{Usage: u})
 	}
 	end := turnEnd(m.Subtype, m.IsError, m.Result, m.Errors, s.interrupting)
 	s.busy, s.interrupting = false, false
 	clear(s.blocks)
 	clear(s.tools)
+	clear(s.thinking)
 	left := s.takePendingLocked()
 	s.emitLocked(end)
 	var next any
@@ -297,18 +334,28 @@ func (s *session) onControlRequest(m Message) {
 		return
 	}
 	r := req.Request
+	var a agent.Approval
 	if r.ToolName == "AskUserQuestion" {
-		// Its answers would have to come back in the tool's input, which
-		// agent-desk cannot ask for yet.
-		go func() {
-			_ = s.conn.Reply(m.RequestID, map[string]any{
-				"behavior": "deny", "interrupt": false,
-				"message": "agent-desk cannot show interactive questions. Ask the user in your reply instead.",
-			})
-		}()
-		return
+		qs, ok := parseQuestions(r.Input)
+		if !ok {
+			go func() {
+				_ = s.conn.Reply(m.RequestID, map[string]any{
+					"behavior": "deny", "interrupt": false,
+					"message": "agent-desk cannot show interactive questions. Ask the user in your reply instead.",
+				})
+			}()
+			return
+		}
+		a = agent.Approval{
+			ID:        fmt.Sprintf("claude-%d", approvalSeq.Add(1)),
+			Kind:      agent.ApprovalQuestion,
+			Title:     qs[0].Text,
+			Questions: qs,
+			Options:   []agent.Decision{agent.Deny, agent.DenyAndStop},
+		}
+	} else {
+		a = newApproval(fmt.Sprintf("claude-%d", approvalSeq.Add(1)), r.ToolName, r.Input, s.roots...)
 	}
-	a := newApproval(fmt.Sprintf("claude-%d", approvalSeq.Add(1)), r.ToolName, r.Input, s.roots...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {

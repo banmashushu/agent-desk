@@ -36,7 +36,27 @@ const (
 	ApprovalTool        ApprovalKind = "tool"
 	// ApprovalTerminalInput is input for a command that already runs.
 	ApprovalTerminalInput ApprovalKind = "terminalInput"
+	// ApprovalQuestion asks the user structured questions whose answers go
+	// back to the agent.
+	ApprovalQuestion ApprovalKind = "question"
 )
+
+// QuestionOption is one suggested answer to a Question.
+type QuestionOption struct {
+	Label       string
+	Description string
+}
+
+// Question is one structured question an agent asks the user.
+type Question struct {
+	ID          string
+	Header      string
+	Text        string
+	Options     []QuestionOption
+	MultiSelect bool
+	AllowOther  bool
+	Secret      bool
+}
 
 // AccessKind is a kind of access outside the sandbox.
 type AccessKind string
@@ -74,6 +94,8 @@ type Approval struct {
 	// Partial marks a request asking for more than agent-desk can show;
 	// its Options are only refusals.
 	Partial bool
+	// Questions are the structured questions an ApprovalQuestion asks.
+	Questions []Question
 }
 
 // Offers reports whether the request accepts d.

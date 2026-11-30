@@ -24,12 +24,15 @@ type SessionSource interface {
 	Sessions() []agent.Snapshot
 	Providers() []agent.Provider
 	Models(p agent.Provider) []agent.Model
+	Skills(p agent.Provider, cwd string) []agent.Skill
 	SetModel(sessionID, model, effort string) error
 	Create(spec session.Spec) (string, error)
 	Send(sessionID, text string) error
 	SendFiles(sessionID, text string, files []string) error
 	Interrupt(sessionID string) error
+	Compact(sessionID string) error
 	Respond(sessionID, approvalID string, d agent.Decision) error
+	Answer(sessionID, approvalID string, answers map[string][]string) error
 	Subscribe(fn func()) (cancel func())
 	Archive(sessionID string) error
 	Unarchive(sessionID string) ([]agent.Snapshot, error)
@@ -112,6 +115,10 @@ func (d *Desk) Providers() []agent.Provider { return d.sessions.Providers() }
 
 func (d *Desk) Models(p agent.Provider) []agent.Model { return d.sessions.Models(p) }
 
+func (d *Desk) Skills(p agent.Provider, cwd string) []agent.Skill {
+	return d.sessions.Skills(p, cwd)
+}
+
 func (d *Desk) SetModel(sessionID, model, effort string) error {
 	return d.sessions.SetModel(sessionID, model, effort)
 }
@@ -161,6 +168,8 @@ func (d *Desk) SendFiles(sessionID, text string, files []string) error {
 
 func (d *Desk) Interrupt(sessionID string) error { return d.sessions.Interrupt(sessionID) }
 
+func (d *Desk) Compact(sessionID string) error { return d.sessions.Compact(sessionID) }
+
 func (d *Desk) Rename(sessionID, title string) error { return d.sessions.Rename(sessionID, title) }
 
 func (d *Desk) SetPermission(sessionID string, p agent.Permission) error {
@@ -169,6 +178,10 @@ func (d *Desk) SetPermission(sessionID string, p agent.Permission) error {
 
 func (d *Desk) Respond(sessionID, approvalID string, decision agent.Decision) error {
 	return d.sessions.Respond(sessionID, approvalID, decision)
+}
+
+func (d *Desk) Answer(sessionID, approvalID string, answers map[string][]string) error {
+	return d.sessions.Answer(sessionID, approvalID, answers)
 }
 
 func (d *Desk) Quotas() []quota.Snapshot {

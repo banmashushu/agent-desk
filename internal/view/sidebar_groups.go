@@ -2,11 +2,15 @@ package view
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/locales"
 )
 
 // projectKey keys a project's heading in the sidebar.
@@ -55,10 +59,14 @@ func (m *Model) sidebarItems() []sidebarItem {
 		}
 		groups[project] = append(groups[project], r)
 	}
+	searching := strings.TrimSpace(m.sidebarQuery) != ""
 	out := make([]sidebarItem, 0, len(rows)+len(order))
 	for _, p := range order {
 		if len(order) > 1 {
 			out = append(out, sidebarItem{project: p})
+			if !searching && m.foldedProjects[p] {
+				continue
+			}
 		}
 		for _, r := range groups[p] {
 			out = append(out, sidebarItem{row: r})
@@ -74,7 +82,28 @@ func (it sidebarItem) key() any {
 	return sessionKey(it.row.ID)
 }
 
-// projectHeading names a project above its sessions.
-func projectHeading(c *ui.Context, tk *theme.Tokens, project string) {
-	ui.Text(c, filepath.Base(project)).Padding(10, 8, 2, 8).FontSize(12).FontWeight(600).TextColor(tk.TextDescription).SingleLine()
+// projectHeading names a project above its sessions, collapses/expands the
+// group on click, and offers a quick + button to start a session in it.
+func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) {
+	name := filepath.Base(project)
+	folded := m.foldedProjects[project]
+	ui.Row(c).Padding(8, 4, 2, 4).Gap(4).AlignItems(ui.Center).Children(func() {
+		toggle := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Gap(4).Padding(2, 4).
+			AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+		toggle.Children(func() {
+			chevron := lucide.ChevronDown()
+			if folded {
+				chevron = lucide.ChevronRight()
+			}
+			ui.Icon(c, chevron).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+			ui.Text(c, name).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.TextDescription).SingleLine()
+		})
+		if toggle.Clicked() {
+			m.foldedProjects[project] = !folded
+		}
+		addLabel := locales.SidebarNewInProject(name)
+		if action.ActionIcon(c, lucide.Plus(), small(addLabel)).Label(addLabel).Clicked() {
+			m.openNewSessionAt(project)
+		}
+	})
 }

@@ -48,6 +48,7 @@ func (m *Model) slashCommands(s agent.Snapshot) []slashCommand {
 	}
 	return append(out,
 		slashCommand{name: "effort", arg: locales.SlashArgLevel(), desc: locales.SlashEffort(), run: m.slashEffort},
+		slashCommand{name: "compact", desc: locales.SlashCompact(), run: m.slashCompact},
 		slashCommand{name: "rename", arg: locales.SlashArgTitle(), desc: locales.SlashRename(), needsArg: true, run: m.slashRename},
 		slashCommand{name: "archive", desc: locales.SlashArchive(), run: func(s agent.Snapshot, _ string) { m.archive(s) }},
 		slashCommand{name: "stop", desc: locales.SlashStop(), run: m.slashStop},
@@ -117,6 +118,16 @@ func (m *Model) slashStop(s agent.Snapshot, _ string) {
 	if s.Status.Busy() {
 		m.slashDone(m.core.Interrupt(s.ID), "stopping a turn failed", locales.SlashStopFailed())
 	}
+}
+
+func (m *Model) slashCompact(s agent.Snapshot, _ string) {
+	if err := m.core.Compact(s.ID); err != nil {
+		slog.Warn("compacting a session failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.SlashCompactFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.toast(feedback.ToastProps{Title: locales.SlashCompactStarted(), Type: feedback.ToastInfo})
+	m.Refresh()
 }
 
 // slashDone shows what came of a command: the new state, or a toast that

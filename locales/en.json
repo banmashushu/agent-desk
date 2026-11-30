@@ -334,5 +334,31 @@
   "attachTooMany": "A message takes at most {count} files.",
   "attachDrop": "Drop to attach",
   "attachPickFailed": "The file picker did not open.",
-  "attachReveal": "Show {name} in the Finder"
+  "attachReveal": "Show {name} in the Finder",
+  "thinkingLabel": "Thought",
+  "thinkingActive": "Thinking…",
+  "approvalQuestion": "Question",
+  "questionSubmit": "Submit",
+  "questionDismiss": "Dismiss",
+  "questionOtherPlaceholder": "Or type your own answer…",
+  "questionAnswerPlaceholder": "Type your answer…",
+  "questionFailed": "Couldn't send your answers to the agent. Click again.",
+  "attachPasteFailed": "Couldn't attach the pasted image.",
+  "composerMentionFile": "Reference file (@)",
+  "composerSkills": "Use a skill ($)",
+  "completeFilesEmpty": "No matching files",
+  "completeSkillsEmpty": "No matching skills",
+  "slashCompact": "Compact conversation context",
+  "slashCompactStarted": "Compacting context…",
+  "slashCompactFailed": "Couldn't compact this session.",
+  "contextUsage": "{percent}% ctx",
+  "@contextUsage": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "changesMention": "Reference {path} in message",
+  "sidebarNewInProject": "New session in {project}"
 }
