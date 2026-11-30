@@ -74,9 +74,6 @@ func worktreeRow(c *ui.Context, tk *theme.Tokens, w app.WorktreeInfo) {
 
 // cleanDialog asks before removing the unused worktrees.
 func (m *Model) cleanDialog(c *ui.Context) {
-	if !m.settings.confirmingClean {
-		return
-	}
 	n := strconv.Itoa(m.unusedWorktrees())
 	ok := feedback.Modal(c, &m.settings.confirmingClean, feedback.ModalProps{
 		Title:      locales.SettingsWorktreesClean(n),

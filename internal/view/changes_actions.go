@@ -25,11 +25,8 @@ func (m *Model) requestRevert(sessionID, path string) {
 }
 
 func (m *Model) revertConfirmDialog(c *ui.Context, tk *theme.Tokens) {
-	if m.revertTarget.path == "" {
-		return
-	}
-	req := m.revertTarget
-	open := true
+	open := m.revertTarget.path != ""
+	req := linger(m, "revert", m.revertTarget, open)
 	yes := feedback.Modal(c, &open, feedback.ModalProps{
 		Title:      locales.ChangesRevertTitle(),
 		OkText:     locales.ChangesRevertConfirm(),
@@ -40,7 +37,7 @@ func (m *Model) revertConfirmDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.revertTarget = revertReq{}
 	}
-	if yes {
+	if yes && req.path != "" {
 		m.doRevertFile(req)
 	}
 }

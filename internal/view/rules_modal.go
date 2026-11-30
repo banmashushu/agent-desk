@@ -84,10 +84,7 @@ func (m *Model) saveRuleTab() {
 }
 
 func (m *Model) rulesModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.rulesDlg.open {
-		return
-	}
-	if m.rulesDlg.tab != m.rulesDlg.loaded {
+	if m.rulesDlg.open && m.rulesDlg.tab != m.rulesDlg.loaded {
 		m.loadRuleTab()
 	}
 	tabs := make([]string, len(projectRuleFiles))

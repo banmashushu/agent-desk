@@ -97,9 +97,6 @@ func (m *Model) askAgentCreatePR() {
 }
 
 func (m *Model) prModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.prDlg.open {
-		return
-	}
 	feedback.Modal(c, &m.prDlg.open, feedback.ModalProps{
 		Title:    locales.PrCreateTitle(),
 		Width:    520,

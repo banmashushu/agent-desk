@@ -31,15 +31,12 @@ func (m *Model) mergeButton(c *ui.Context, k agent.Snapshot) {
 
 // mergeDialog asks before merging, saying what a merge does.
 func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
-	if m.confirmMerge == "" {
-		return
-	}
 	k, ok := m.session(m.confirmMerge)
 	if !ok {
-		m.confirmMerge = ""
-		return
+		m.confirmMerge = "" // the agent went away
 	}
-	open := true
+	open := ok
+	k = linger(m, "merge", k, open)
 	yes := feedback.Modal(c, &open, feedback.ModalProps{
 		Title: locales.MergeTitle(sessionTitle(k)), OkText: locales.MergeConfirm(), CancelText: locales.QuitCancel(),
 	}, func() {
@@ -48,7 +45,7 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.confirmMerge = ""
 	}
-	if yes {
+	if yes && k.ID != "" {
 		m.merge(k)
 	}
 }
@@ -90,15 +87,12 @@ func (m *Model) merged(k agent.Snapshot, n int, err error) {
 // mergeConflictDialog offers to hand a conflicting branch merge to the parent
 // session's agent so it can merge and resolve conflicts cleanly.
 func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
-	if m.mergeConflict == "" {
-		return
-	}
 	k, ok := m.session(m.mergeConflict)
 	if !ok || k.ParentID == "" {
-		m.mergeConflict = ""
-		return
+		m.mergeConflict = "" // the agent went away
 	}
-	open := true
+	open := ok && k.ParentID != ""
+	k = linger(m, "mergeConflict", k, open)
 	yes := feedback.Modal(c, &open, feedback.ModalProps{
 		Title:      locales.MergeConflictTitle(),
 		OkText:     locales.MergeResolveWithAgent(),
@@ -109,7 +103,7 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.mergeConflict = ""
 	}
-	if yes {
+	if yes && k.ParentID != "" {
 		prompt := locales.MergeResolvePrompt(k.Branch, k.Worktree)
 		if err := m.core.Send(k.ParentID, prompt); err != nil {
 			slog.Warn("sending conflict resolution prompt failed", "error", err)

@@ -60,12 +60,9 @@ func (m *Model) openDiffModal(files []gitx.FileChange) {
 // changes: changed files on the left, full patch with line-level review
 // comments, open-in-IDE, copy, revert, and @-reference actions on the right.
 func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.diffOpen {
-		return
-	}
 	s, ok := m.Selected()
 	if !ok {
-		m.diffOpen = false
+		closedDialog(c, &m.diffOpen)
 		return
 	}
 	res := m.core.Changes(s)

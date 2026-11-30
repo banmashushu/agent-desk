@@ -65,9 +65,6 @@ func (m *Model) openImportDialog() {
 }
 
 func (m *Model) importModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.importDlg.open {
-		return
-	}
 	feedback.Modal(c, &m.importDlg.open, feedback.ModalProps{
 		Title:    locales.ImportTitle(),
 		Width:    importModalWidth,

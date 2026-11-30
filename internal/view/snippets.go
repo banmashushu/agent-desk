@@ -130,12 +130,9 @@ func (m *Model) addCustomSnippet() {
 }
 
 func (m *Model) snippetsModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.snippetsDlg.open {
-		return
-	}
 	store := m.snippetStore()
 	if store == nil {
-		m.snippetsDlg.open = false
+		closedDialog(c, &m.snippetsDlg.open)
 		return
 	}
 	feedback.Modal(c, &m.snippetsDlg.open, feedback.ModalProps{

@@ -226,9 +226,6 @@ func pickFolderDialog() (string, error) {
 }
 
 func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
-	if !m.newSession.open {
-		return
-	}
 	providers := m.core.Providers()
 	created := feedback.Modal(c, &m.newSession.open, feedback.ModalProps{
 		Title:      locales.NewSessionTitle(),

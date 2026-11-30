@@ -256,10 +256,7 @@ func matchTranscriptSnippet(s agent.Snapshot, q string) string {
 }
 
 func (m *Model) paletteModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.palette.open {
-		return
-	}
-	if m.palette.focusInput {
+	if m.palette.open && m.palette.focusInput {
 		m.palette.focusInput = false
 		m.palette.input.Focus(c)
 	}

@@ -18,9 +18,6 @@ type shortcutEntry struct {
 }
 
 func (m *Model) shortcutsModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.shortcutsOpen {
-		return
-	}
 	entries := []shortcutEntry{
 		{"⌘ K", locales.PaletteTitle()},
 		{"⌘ N", locales.MenuNewSession()},

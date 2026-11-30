@@ -353,12 +353,9 @@ func clampF32(v, lo, hi float32) float32 {
 }
 
 func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.gitTree.open {
-		return
-	}
 	s, ok := m.Selected()
 	if !ok {
-		m.gitTree.open = false
+		closedDialog(c, &m.gitTree.open)
 		return
 	}
 	title := locales.GitTreeTitle()

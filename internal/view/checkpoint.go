@@ -26,11 +26,8 @@ func (m *Model) requestCheckpointRevert(sessionID, ref, prompt string) {
 }
 
 func (m *Model) checkpointConfirmDialog(c *ui.Context, tk *theme.Tokens) {
-	if m.checkpointTarget.ref == "" {
-		return
-	}
-	req := m.checkpointTarget
-	open := true
+	open := m.checkpointTarget.ref != ""
+	req := linger(m, "checkpoint", m.checkpointTarget, open)
 	yes := feedback.Modal(c, &open, feedback.ModalProps{
 		Title:      locales.CheckpointRevertTitle(),
 		OkText:     locales.CheckpointRevertConfirm(),
@@ -41,7 +38,7 @@ func (m *Model) checkpointConfirmDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.checkpointTarget = checkpointReq{}
 	}
-	if yes {
+	if yes && req.ref != "" {
 		m.doRestoreCheckpoint(req)
 	}
 }

@@ -7,22 +7,25 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/quota"
 	"agent-desk/locales"
 )
 
 // confirmDialog asks before a reset credit is used, saying what it does and
 // where the quota stands now. Only its OK button uses the card.
 func (m *Model) confirmDialog(c *ui.Context, tk *theme.Tokens) {
-	if !m.confirm.open {
-		return
+	var card quota.Card
+	if m.confirm.open {
+		var ok bool
+		card, ok = m.confirmedCard()
+		if !ok || !cardUsable(card) {
+			// The card was used, or the server took it away, while the dialog was up.
+			m.confirm = confirmation{}
+		}
 	}
-	card, ok := m.confirmedCard()
-	if !ok || !cardUsable(card) {
-		// The card was used, or the server took it away, while the dialog was up.
-		m.confirm = confirmation{}
-		return
-	}
-	ok = feedback.Modal(c, &m.confirm.open, feedback.ModalProps{
+	card = linger(m, "confirm", card, m.confirm.open)
+	retry := linger(m, "confirmRetry", m.confirm.retry, m.confirm.open)
+	ok := feedback.Modal(c, &m.confirm.open, feedback.ModalProps{
 		Title:      locales.ConfirmTitle(),
 		OkText:     locales.ConfirmOk(),
 		CancelText: locales.ConfirmCancel(),
@@ -34,7 +37,7 @@ func (m *Model) confirmDialog(c *ui.Context, tk *theme.Tokens) {
 				ui.Text(c, locales.ConfirmCurrent(usage)).TextColor(tk.TextSecondary)
 			}
 			body := locales.ConfirmBody()
-			if m.confirm.retry {
+			if retry {
 				body = locales.ConfirmRetryBody()
 			}
 			ui.Text(c, body).TextColor(tk.Text)

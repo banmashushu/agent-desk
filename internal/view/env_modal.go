@@ -156,9 +156,6 @@ func (m *Model) deleteEnvironment() {
 }
 
 func (m *Model) envModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.envDlg.open {
-		return
-	}
 	title := locales.EnvAddTitle()
 	if m.envDlg.id != "" {
 		title = locales.EnvEditTitle()
