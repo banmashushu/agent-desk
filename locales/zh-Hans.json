@@ -611,5 +611,7 @@
   "handoffConfirm": "开始接力",
   "handoffDone": "已交接给 {agent} 继续执行",
   "handoffFailed": "创建接力会话失败",
-  "handoffNoOther": "没有可用的其他 Agent 引擎。"
+  "handoffNoOther": "没有可用的其他 Agent 引擎。",
+  "quotaShow": "查看额度和重置卡",
+  "quotaHighest": "{name} {percent}%"
 }

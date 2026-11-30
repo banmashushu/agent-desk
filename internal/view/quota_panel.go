@@ -13,13 +13,12 @@ import (
 	"agent-desk/locales"
 )
 
-// quotaSection is the panel's quota card: each agent's windows, and Codex's
-// reset cards.
-func (m *Model) quotaSection(c *ui.Context, tk *theme.Tokens) {
-	ui.Column(c).Padding(12).Gap(12).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
-		Border(1, tk.BorderSecondary).Children(func() {
+// quotaBody is the quota in full: each agent's windows, and Codex's reset
+// cards, as the quota popup shows it.
+func (m *Model) quotaBody(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.PanelQuota()).FontWeight(600).TextColor(tk.Text).Grow(1)
+			ui.Spacer(c)
 			if action.ActionIcon(c, lucide.RefreshCw(), small(locales.QuotaRefresh())).Clicked() {
 				m.core.RefreshQuotas()
 			}

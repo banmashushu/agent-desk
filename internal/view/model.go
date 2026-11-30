@@ -69,6 +69,8 @@ type Model struct {
 	lastResultSeq int
 	// resultToast is a reset result to show on the next frame.
 	resultToast *quota.Result
+	// quotaOpen shows the quota in full, over the window.
+	quotaOpen bool
 	// confirm is the reset credit waiting for the user's yes.
 	confirm confirmation
 	// now is the clock the panel counts down with.

@@ -65,6 +65,7 @@ func (m *Model) Root(c *ui.Context) {
 			m.sidePanel(c, tk)
 		})
 		feedback.ToastHost(c, feedback.ToastHostProps{})
+		m.quotaModal(c, tk) // under the reset card's confirmation
 		m.confirmDialog(c, tk)
 		m.newSessionDialog(c, tk)
 		m.importModal(c, tk)

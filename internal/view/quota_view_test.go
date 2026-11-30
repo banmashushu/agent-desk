@@ -37,7 +37,13 @@ func newQuotaTester(t *testing.T, core *fakeCore) (*Model, *ui.Tester) {
 	t.Helper()
 	m := NewModel(core)
 	m.now = func() time.Time { return quotaNow }
-	return m, ui.NewTester(m.Root, 1280, 900)
+	tt := ui.NewTester(m.Root, 1280, 900)
+	// The panel shows a line of quota; the rest opens from it.
+	if err := tt.Click(locales.QuotaShow()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	return m, tt
 }
 
 func TestQuotaPanelShowsWindowsAndCards(t *testing.T) {

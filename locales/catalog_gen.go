@@ -6217,3 +6217,25 @@ func HandoffNoOther() string { return In(i18n.Locale()).HandoffNoOther() }
 func (msgs Messages) HandoffNoOther() string {
 	return Catalog.Format(msgs.locale, "handoffNoOther", nil)
 }
+
+// QuotaShow says "Show quota and reset cards"
+// in the language the app shows.
+func QuotaShow() string { return In(i18n.Locale()).QuotaShow() }
+
+// QuotaShow says "Show quota and reset cards"
+// in the language of msgs.
+func (msgs Messages) QuotaShow() string {
+	return Catalog.Format(msgs.locale, "quotaShow", nil)
+}
+
+// QuotaHighest says "{name} {percent}%"
+// in the language the app shows.
+func QuotaHighest(name string, percent string) string {
+	return In(i18n.Locale()).QuotaHighest(name, percent)
+}
+
+// QuotaHighest says "{name} {percent}%"
+// in the language of msgs.
+func (msgs Messages) QuotaHighest(name string, percent string) string {
+	return Catalog.Format(msgs.locale, "quotaHighest", map[string]any{"name": name, "percent": percent})
+}

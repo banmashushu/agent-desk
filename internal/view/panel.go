@@ -6,8 +6,8 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 )
 
-// sidePanel is the right panel: quota and reset cards, and the session's
-// changes, a placeholder until sessions report them.
+// sidePanel is the right panel: a line of quota that opens it in full, and
+// the session's changes, which get the room.
 func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 	layout.DraggablePanel(c, &m.panelWidth, &m.panelOpen, layout.DraggablePanelProps{
 		Placement: layout.Right,
@@ -17,7 +17,7 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Scroll(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
-			m.quotaSection(c, tk)
+			m.quotaSummary(c, tk)
 			m.changesSection(c, tk)
 			m.mcpSection(c, tk)
 		})

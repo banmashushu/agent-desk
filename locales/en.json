@@ -652,5 +652,7 @@
   "handoffConfirm": "Switch & Continue",
   "handoffDone": "Handed off to {agent}",
   "handoffFailed": "Could not start handoff session",
-  "handoffNoOther": "No other agent engine is configured."
+  "handoffNoOther": "No other agent engine is configured.",
+  "quotaShow": "Show quota and reset cards",
+  "quotaHighest": "{name} {percent}%"
 }
