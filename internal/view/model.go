@@ -93,6 +93,8 @@ type Model struct {
 	// arena is the multi-engine parallel compare race modal.
 	arena    arenaState
 	arenaBox modalBoxSize
+	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
+	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
 	gitTree       gitTreeState
 	gitTreeBox    modalBoxSize
@@ -357,6 +359,7 @@ func (m *Model) Refresh() {
 		}
 	}
 	m.look()
+	m.advanceWorkflowCanvas()
 	if m.onSelect != nil {
 		s, ok := m.Selected()
 		m.onSelect(s, ok)

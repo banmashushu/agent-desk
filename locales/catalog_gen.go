@@ -6783,3 +6783,475 @@ func ArenaStopped(count string) string { return In(i18n.Locale()).ArenaStopped(c
 func (msgs Messages) ArenaStopped(count string) string {
 	return Catalog.Format(msgs.locale, "arenaStopped", map[string]any{"count": count})
 }
+
+// WfCanvasTitle says "Workflow Canvas"
+// in the language the app shows.
+func WfCanvasTitle() string { return In(i18n.Locale()).WfCanvasTitle() }
+
+// WfCanvasTitle says "Workflow Canvas"
+// in the language of msgs.
+func (msgs Messages) WfCanvasTitle() string {
+	return Catalog.Format(msgs.locale, "wfCanvasTitle", nil)
+}
+
+// WfCanvasOpen says "Open Workflow Canvas"
+// in the language the app shows.
+func WfCanvasOpen() string { return In(i18n.Locale()).WfCanvasOpen() }
+
+// WfCanvasOpen says "Open Workflow Canvas"
+// in the language of msgs.
+func (msgs Messages) WfCanvasOpen() string {
+	return Catalog.Format(msgs.locale, "wfCanvasOpen", nil)
+}
+
+// WfCanvasTemplates says "Workflows"
+// in the language the app shows.
+func WfCanvasTemplates() string { return In(i18n.Locale()).WfCanvasTemplates() }
+
+// WfCanvasTemplates says "Workflows"
+// in the language of msgs.
+func (msgs Messages) WfCanvasTemplates() string {
+	return Catalog.Format(msgs.locale, "wfCanvasTemplates", nil)
+}
+
+// WfCanvasBuiltIn says "Built-in templates"
+// in the language the app shows.
+func WfCanvasBuiltIn() string { return In(i18n.Locale()).WfCanvasBuiltIn() }
+
+// WfCanvasBuiltIn says "Built-in templates"
+// in the language of msgs.
+func (msgs Messages) WfCanvasBuiltIn() string {
+	return Catalog.Format(msgs.locale, "wfCanvasBuiltIn", nil)
+}
+
+// WfCanvasSavedList says "Saved workflows"
+// in the language the app shows.
+func WfCanvasSavedList() string { return In(i18n.Locale()).WfCanvasSavedList() }
+
+// WfCanvasSavedList says "Saved workflows"
+// in the language of msgs.
+func (msgs Messages) WfCanvasSavedList() string {
+	return Catalog.Format(msgs.locale, "wfCanvasSavedList", nil)
+}
+
+// WfCanvasSave says "Save"
+// in the language the app shows.
+func WfCanvasSave() string { return In(i18n.Locale()).WfCanvasSave() }
+
+// WfCanvasSave says "Save"
+// in the language of msgs.
+func (msgs Messages) WfCanvasSave() string {
+	return Catalog.Format(msgs.locale, "wfCanvasSave", nil)
+}
+
+// WfCanvasSavedToast says "Saved workflow \"{name}\""
+// in the language the app shows.
+func WfCanvasSavedToast(name string) string { return In(i18n.Locale()).WfCanvasSavedToast(name) }
+
+// WfCanvasSavedToast says "Saved workflow \"{name}\""
+// in the language of msgs.
+func (msgs Messages) WfCanvasSavedToast(name string) string {
+	return Catalog.Format(msgs.locale, "wfCanvasSavedToast", map[string]any{"name": name})
+}
+
+// WfCanvasDelete says "Delete workflow"
+// in the language the app shows.
+func WfCanvasDelete() string { return In(i18n.Locale()).WfCanvasDelete() }
+
+// WfCanvasDelete says "Delete workflow"
+// in the language of msgs.
+func (msgs Messages) WfCanvasDelete() string {
+	return Catalog.Format(msgs.locale, "wfCanvasDelete", nil)
+}
+
+// WfCanvasAddAgent says "+ Agent"
+// in the language the app shows.
+func WfCanvasAddAgent() string { return In(i18n.Locale()).WfCanvasAddAgent() }
+
+// WfCanvasAddAgent says "+ Agent"
+// in the language of msgs.
+func (msgs Messages) WfCanvasAddAgent() string {
+	return Catalog.Format(msgs.locale, "wfCanvasAddAgent", nil)
+}
+
+// WfCanvasAddShell says "+ Shell"
+// in the language the app shows.
+func WfCanvasAddShell() string { return In(i18n.Locale()).WfCanvasAddShell() }
+
+// WfCanvasAddShell says "+ Shell"
+// in the language of msgs.
+func (msgs Messages) WfCanvasAddShell() string {
+	return Catalog.Format(msgs.locale, "wfCanvasAddShell", nil)
+}
+
+// WfCanvasAddGate says "+ Gate"
+// in the language the app shows.
+func WfCanvasAddGate() string { return In(i18n.Locale()).WfCanvasAddGate() }
+
+// WfCanvasAddGate says "+ Gate"
+// in the language of msgs.
+func (msgs Messages) WfCanvasAddGate() string {
+	return Catalog.Format(msgs.locale, "wfCanvasAddGate", nil)
+}
+
+// WfCanvasAutoLayout says "Auto Layout"
+// in the language the app shows.
+func WfCanvasAutoLayout() string { return In(i18n.Locale()).WfCanvasAutoLayout() }
+
+// WfCanvasAutoLayout says "Auto Layout"
+// in the language of msgs.
+func (msgs Messages) WfCanvasAutoLayout() string {
+	return Catalog.Format(msgs.locale, "wfCanvasAutoLayout", nil)
+}
+
+// WfCanvasResetView says "Reset View"
+// in the language the app shows.
+func WfCanvasResetView() string { return In(i18n.Locale()).WfCanvasResetView() }
+
+// WfCanvasResetView says "Reset View"
+// in the language of msgs.
+func (msgs Messages) WfCanvasResetView() string {
+	return Catalog.Format(msgs.locale, "wfCanvasResetView", nil)
+}
+
+// WfCanvasRun says "Run Workflow"
+// in the language the app shows.
+func WfCanvasRun() string { return In(i18n.Locale()).WfCanvasRun() }
+
+// WfCanvasRun says "Run Workflow"
+// in the language of msgs.
+func (msgs Messages) WfCanvasRun() string {
+	return Catalog.Format(msgs.locale, "wfCanvasRun", nil)
+}
+
+// WfCanvasStop says "Stop"
+// in the language the app shows.
+func WfCanvasStop() string { return In(i18n.Locale()).WfCanvasStop() }
+
+// WfCanvasStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStop() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStop", nil)
+}
+
+// WfCanvasResetRun says "Reset"
+// in the language the app shows.
+func WfCanvasResetRun() string { return In(i18n.Locale()).WfCanvasResetRun() }
+
+// WfCanvasResetRun says "Reset"
+// in the language of msgs.
+func (msgs Messages) WfCanvasResetRun() string {
+	return Catalog.Format(msgs.locale, "wfCanvasResetRun", nil)
+}
+
+// WfCanvasNeedTask says "Enter a task in the Input node before running."
+// in the language the app shows.
+func WfCanvasNeedTask() string { return In(i18n.Locale()).WfCanvasNeedTask() }
+
+// WfCanvasNeedTask says "Enter a task in the Input node before running."
+// in the language of msgs.
+func (msgs Messages) WfCanvasNeedTask() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNeedTask", nil)
+}
+
+// WfCanvasCycleError says "Cannot connect: that edge would create a cycle."
+// in the language the app shows.
+func WfCanvasCycleError() string { return In(i18n.Locale()).WfCanvasCycleError() }
+
+// WfCanvasCycleError says "Cannot connect: that edge would create a cycle."
+// in the language of msgs.
+func (msgs Messages) WfCanvasCycleError() string {
+	return Catalog.Format(msgs.locale, "wfCanvasCycleError", nil)
+}
+
+// WfCanvasConnecting says "Connecting from \"{node}\" — click an input port on another node"
+// in the language the app shows.
+func WfCanvasConnecting(node string) string { return In(i18n.Locale()).WfCanvasConnecting(node) }
+
+// WfCanvasConnecting says "Connecting from \"{node}\" — click an input port on another node"
+// in the language of msgs.
+func (msgs Messages) WfCanvasConnecting(node string) string {
+	return Catalog.Format(msgs.locale, "wfCanvasConnecting", map[string]any{"node": node})
+}
+
+// WfCanvasCancelConnect says "Cancel"
+// in the language the app shows.
+func WfCanvasCancelConnect() string { return In(i18n.Locale()).WfCanvasCancelConnect() }
+
+// WfCanvasCancelConnect says "Cancel"
+// in the language of msgs.
+func (msgs Messages) WfCanvasCancelConnect() string {
+	return Catalog.Format(msgs.locale, "wfCanvasCancelConnect", nil)
+}
+
+// WfCanvasNodeInput says "Input"
+// in the language the app shows.
+func WfCanvasNodeInput() string { return In(i18n.Locale()).WfCanvasNodeInput() }
+
+// WfCanvasNodeInput says "Input"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeInput() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeInput", nil)
+}
+
+// WfCanvasNodeAgent says "Agent"
+// in the language the app shows.
+func WfCanvasNodeAgent() string { return In(i18n.Locale()).WfCanvasNodeAgent() }
+
+// WfCanvasNodeAgent says "Agent"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeAgent() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeAgent", nil)
+}
+
+// WfCanvasNodeShell says "Shell"
+// in the language the app shows.
+func WfCanvasNodeShell() string { return In(i18n.Locale()).WfCanvasNodeShell() }
+
+// WfCanvasNodeShell says "Shell"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeShell() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeShell", nil)
+}
+
+// WfCanvasNodeGate says "Human Gate"
+// in the language the app shows.
+func WfCanvasNodeGate() string { return In(i18n.Locale()).WfCanvasNodeGate() }
+
+// WfCanvasNodeGate says "Human Gate"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeGate() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeGate", nil)
+}
+
+// WfCanvasNodeTitle says "Node title"
+// in the language the app shows.
+func WfCanvasNodeTitle() string { return In(i18n.Locale()).WfCanvasNodeTitle() }
+
+// WfCanvasNodeTitle says "Node title"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeTitle() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeTitle", nil)
+}
+
+// WfCanvasNodeEngine says "Engine"
+// in the language the app shows.
+func WfCanvasNodeEngine() string { return In(i18n.Locale()).WfCanvasNodeEngine() }
+
+// WfCanvasNodeEngine says "Engine"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeEngine() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeEngine", nil)
+}
+
+// WfCanvasNodePermission says "Permission"
+// in the language the app shows.
+func WfCanvasNodePermission() string { return In(i18n.Locale()).WfCanvasNodePermission() }
+
+// WfCanvasNodePermission says "Permission"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodePermission() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodePermission", nil)
+}
+
+// WfCanvasNodePrompt says "Prompt template"
+// in the language the app shows.
+func WfCanvasNodePrompt() string { return In(i18n.Locale()).WfCanvasNodePrompt() }
+
+// WfCanvasNodePrompt says "Prompt template"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodePrompt() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodePrompt", nil)
+}
+
+// WfCanvasNodePromptHint says "Supports '{{task}}' and '{{upstream}}' (all upstream outputs)"
+// in the language the app shows.
+func WfCanvasNodePromptHint() string { return In(i18n.Locale()).WfCanvasNodePromptHint() }
+
+// WfCanvasNodePromptHint says "Supports '{{task}}' and '{{upstream}}' (all upstream outputs)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodePromptHint() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodePromptHint", nil)
+}
+
+// WfCanvasNodeCommand says "Shell command"
+// in the language the app shows.
+func WfCanvasNodeCommand() string { return In(i18n.Locale()).WfCanvasNodeCommand() }
+
+// WfCanvasNodeCommand says "Shell command"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeCommand() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeCommand", nil)
+}
+
+// WfCanvasNodeDelete says "Delete node"
+// in the language the app shows.
+func WfCanvasNodeDelete() string { return In(i18n.Locale()).WfCanvasNodeDelete() }
+
+// WfCanvasNodeDelete says "Delete node"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeDelete() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeDelete", nil)
+}
+
+// WfCanvasEdgesHeader says "Connections"
+// in the language the app shows.
+func WfCanvasEdgesHeader() string { return In(i18n.Locale()).WfCanvasEdgesHeader() }
+
+// WfCanvasEdgesHeader says "Connections"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgesHeader() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgesHeader", nil)
+}
+
+// WfCanvasEdgeRemove says "Disconnect"
+// in the language the app shows.
+func WfCanvasEdgeRemove() string { return In(i18n.Locale()).WfCanvasEdgeRemove() }
+
+// WfCanvasEdgeRemove says "Disconnect"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeRemove() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeRemove", nil)
+}
+
+// WfCanvasNoEdges says "Click the right port on a node and the left port on another to connect."
+// in the language the app shows.
+func WfCanvasNoEdges() string { return In(i18n.Locale()).WfCanvasNoEdges() }
+
+// WfCanvasNoEdges says "Click the right port on a node and the left port on another to connect."
+// in the language of msgs.
+func (msgs Messages) WfCanvasNoEdges() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNoEdges", nil)
+}
+
+// WfCanvasOutputHeader says "Live output"
+// in the language the app shows.
+func WfCanvasOutputHeader() string { return In(i18n.Locale()).WfCanvasOutputHeader() }
+
+// WfCanvasOutputHeader says "Live output"
+// in the language of msgs.
+func (msgs Messages) WfCanvasOutputHeader() string {
+	return Catalog.Format(msgs.locale, "wfCanvasOutputHeader", nil)
+}
+
+// WfCanvasOpenSession says "Open session"
+// in the language the app shows.
+func WfCanvasOpenSession() string { return In(i18n.Locale()).WfCanvasOpenSession() }
+
+// WfCanvasOpenSession says "Open session"
+// in the language of msgs.
+func (msgs Messages) WfCanvasOpenSession() string {
+	return Catalog.Format(msgs.locale, "wfCanvasOpenSession", nil)
+}
+
+// WfCanvasGatePending says "Paused at Human Gate — review upstream output and approve to continue"
+// in the language the app shows.
+func WfCanvasGatePending() string { return In(i18n.Locale()).WfCanvasGatePending() }
+
+// WfCanvasGatePending says "Paused at Human Gate — review upstream output and approve to continue"
+// in the language of msgs.
+func (msgs Messages) WfCanvasGatePending() string {
+	return Catalog.Format(msgs.locale, "wfCanvasGatePending", nil)
+}
+
+// WfCanvasGateNote says "Additional guidance for downstream nodes (optional)"
+// in the language the app shows.
+func WfCanvasGateNote() string { return In(i18n.Locale()).WfCanvasGateNote() }
+
+// WfCanvasGateNote says "Additional guidance for downstream nodes (optional)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasGateNote() string {
+	return Catalog.Format(msgs.locale, "wfCanvasGateNote", nil)
+}
+
+// WfCanvasGateApprove says "Approve & Continue"
+// in the language the app shows.
+func WfCanvasGateApprove() string { return In(i18n.Locale()).WfCanvasGateApprove() }
+
+// WfCanvasGateApprove says "Approve & Continue"
+// in the language of msgs.
+func (msgs Messages) WfCanvasGateApprove() string {
+	return Catalog.Format(msgs.locale, "wfCanvasGateApprove", nil)
+}
+
+// WfCanvasStatusIdle says "Ready"
+// in the language the app shows.
+func WfCanvasStatusIdle() string { return In(i18n.Locale()).WfCanvasStatusIdle() }
+
+// WfCanvasStatusIdle says "Ready"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusIdle() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusIdle", nil)
+}
+
+// WfCanvasStatusRunning says "Running"
+// in the language the app shows.
+func WfCanvasStatusRunning() string { return In(i18n.Locale()).WfCanvasStatusRunning() }
+
+// WfCanvasStatusRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusRunning() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusRunning", nil)
+}
+
+// WfCanvasStatusWaiting says "Awaiting approval"
+// in the language the app shows.
+func WfCanvasStatusWaiting() string { return In(i18n.Locale()).WfCanvasStatusWaiting() }
+
+// WfCanvasStatusWaiting says "Awaiting approval"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusWaiting() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusWaiting", nil)
+}
+
+// WfCanvasStatusDone says "Done"
+// in the language the app shows.
+func WfCanvasStatusDone() string { return In(i18n.Locale()).WfCanvasStatusDone() }
+
+// WfCanvasStatusDone says "Done"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusDone() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusDone", nil)
+}
+
+// WfCanvasStatusFailed says "Failed"
+// in the language the app shows.
+func WfCanvasStatusFailed() string { return In(i18n.Locale()).WfCanvasStatusFailed() }
+
+// WfCanvasStatusFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusFailed() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusFailed", nil)
+}
+
+// WfCanvasStatusSkipped says "Skipped"
+// in the language the app shows.
+func WfCanvasStatusSkipped() string { return In(i18n.Locale()).WfCanvasStatusSkipped() }
+
+// WfCanvasStatusSkipped says "Skipped"
+// in the language of msgs.
+func (msgs Messages) WfCanvasStatusSkipped() string {
+	return Catalog.Format(msgs.locale, "wfCanvasStatusSkipped", nil)
+}
+
+// WfCanvasProgress says "{done}/{total} done"
+// in the language the app shows.
+func WfCanvasProgress(done string, total string) string {
+	return In(i18n.Locale()).WfCanvasProgress(done, total)
+}
+
+// WfCanvasProgress says "{done}/{total} done"
+// in the language of msgs.
+func (msgs Messages) WfCanvasProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "wfCanvasProgress", map[string]any{"done": done, "total": total})
+}
+
+// WfCanvasTaskPlaceholder says "Describe the goal, architecture question, or feature to run through this workflow…"
+// in the language the app shows.
+func WfCanvasTaskPlaceholder() string { return In(i18n.Locale()).WfCanvasTaskPlaceholder() }
+
+// WfCanvasTaskPlaceholder says "Describe the goal, architecture question, or feature to run through this workflow…"
+// in the language of msgs.
+func (msgs Messages) WfCanvasTaskPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfCanvasTaskPlaceholder", nil)
+}

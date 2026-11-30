@@ -133,8 +133,8 @@ func (m *Model) paletteItems() []paletteItem {
 			m.OpenGitHub()
 		})
 		if len(m.core.Providers()) >= 2 {
-			addAction("arena", locales.ArenaTitle(), "arena race compare multi engine parallel worktree", lucide.Swords(), func(*ui.Context) {
-				m.OpenArena()
+			addAction("workflow-canvas", locales.WfCanvasTitle(), "workflow canvas graph node roundtable discuss multi agent pipeline", lucide.Workflow(), func(*ui.Context) {
+				m.OpenWorkflowCanvas()
 			})
 		}
 		addAction("pr", locales.PrCreateTitle(), "pull request github pr", lucide.GitPullRequest(), func(*ui.Context) {

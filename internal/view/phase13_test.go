@@ -92,10 +92,8 @@ func TestPhase13ArenaMultiEngineParallelRaceAndPickWinner(t *testing.T) {
 	m.post = func(f func()) { f() }
 	tt := newTester(t, m)
 
-	// Open Arena from title bar button.
-	if err := tt.Click(locales.ArenaOpen()); err != nil {
-		t.Fatalf("open arena: %v", err)
-	}
+	// Open Arena modal directly (title bar now opens the Workflow Canvas).
+	m.OpenArena()
 	tt.Frame()
 	if !m.arena.open || len(m.arena.runs) != 0 {
 		t.Fatalf("arena setup not open: %+v", m.arena)

@@ -63,6 +63,14 @@ func openSnippets(dir string, logger *slog.Logger) *config.Snippets {
 	return s
 }
 
+func openWorkflows(dir string, logger *slog.Logger) *config.Workflows {
+	w, err := config.OpenWorkflows(filepath.Join(dir, "workflows.json"))
+	if err != nil {
+		logger.Warn("visual workflows unreadable", "error", err)
+	}
+	return w
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

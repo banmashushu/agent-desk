@@ -1,0 +1,720 @@
+package view
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+	"agent-desk/locales"
+)
+
+const (
+	wfNodeW          float32 = 228
+	wfNodeH          float32 = 112
+	wfPortY          float32 = 56
+	wfInspectorWidth float32 = 340
+)
+
+type wfCanvasKey string
+
+// workflowCanvasPage renders the full-workspace 2D GPU-accelerated multi-agent
+// workflow editor and live DAG runner.
+func (m *Model) workflowCanvasPage(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Padding(0, 8, 8, 0).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadiusLG).
+			Background(tk.BgContainer).Border(1, tk.BorderSecondary).Clip().Children(func() {
+			m.wfToolbar(c, tk)
+			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+			if m.wfCanvas.connectingFrom != "" {
+				fromTitle := m.wfCanvas.connectingFrom
+				if n, _ := m.wfNodeByID(m.wfCanvas.connectingFrom); n != nil {
+					fromTitle = n.Title
+				}
+				ui.Row(c).Height(32).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).
+					Background(tk.PrimaryBg).Children(func() {
+					ui.Icon(c, lucide.Cable()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, locales.WfCanvasConnecting(fromTitle)).Grow(1).FontSize(12).TextColor(tk.Primary).SingleLine()
+					if action.Button(c, locales.WfCanvasCancelConnect(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						m.wfCanvas.connectingFrom = ""
+					}
+				})
+				ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+			}
+
+			// Main split: 2D GPU node canvas on the left, Node Inspector on the right.
+			ui.Row(c).Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+				m.wfCanvasViewport(c, tk)
+				ui.Box(c).Width(1).Shrink(0).Background(tk.BorderSecondary)
+				m.wfInspector(c, tk)
+			})
+		})
+	})
+}
+
+func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
+	ui.Row(c).Height(46).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, lucide.Workflow()).FontSize(15).TextColor(tk.Primary).Shrink(0)
+
+		// Template & saved workflows dropdown.
+		builtIns := m.builtInWorkflowGraphs()
+		saved := m.savedWorkflowGraphs()
+		var items []overlay.MenuItem
+		for _, g := range builtIns {
+			items = append(items, overlay.MenuItem{
+				Key:   "b:" + g.ID,
+				Label: g.Name,
+				Icon:  lucide.Sparkles(),
+			})
+		}
+		if len(saved) > 0 {
+			items = append(items, overlay.MenuItem{Divider: true})
+			for _, g := range saved {
+				items = append(items, overlay.MenuItem{
+					Key:   "s:" + g.ID,
+					Label: g.Name,
+					Icon:  lucide.Bookmark(),
+				})
+			}
+		}
+		open := m.wfCanvas.menuOpen
+		chosen := overlay.DropdownMenu(c.Key(wfCanvasKey("wf-menu")), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+			t.Row().Gap(4).Padding(4, 8).Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).
+				Background(tk.FillQuaternary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Children(func() {
+				ui.Text(c, locales.WfCanvasTemplates()).FontSize(12).TextColor(tk.Text).SingleLine()
+				ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextSecondary)
+			})
+		})
+		m.wfCanvas.menuOpen = open
+		if chosen != "" {
+			for _, g := range builtIns {
+				if "b:"+g.ID == chosen {
+					m.loadWorkflowGraph(g)
+					break
+				}
+			}
+			for _, g := range saved {
+				if "s:"+g.ID == chosen {
+					m.loadWorkflowGraph(g)
+					break
+				}
+			}
+		}
+
+		// Editable workflow name.
+		field.Input(c, &m.wfCanvas.graph.Name, field.InputProps{
+			Size:        theme.Small,
+			Placeholder: locales.WfCanvasTitle(),
+		}).Width(200).Shrink(1).Label(locales.WfCanvasTitle())
+
+		if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
+			if action.ActionIcon(c, lucide.Save(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Clicked() {
+				m.saveCurrentWorkflow()
+			}
+			if !m.wfCanvas.graph.BuiltIn && m.wfCanvas.graph.ID != "" {
+				if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDelete())).Label(locales.WfCanvasDelete()).Clicked() {
+					m.deleteCurrentWorkflow()
+				}
+			}
+		}
+
+		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
+		// Add node buttons.
+		if action.Button(c, locales.WfCanvasAddAgent(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			m.addWorkflowNode(config.NodeAgent)
+		}
+		if action.Button(c, locales.WfCanvasAddShell(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			m.addWorkflowNode(config.NodeShell)
+		}
+		if action.Button(c, locales.WfCanvasAddGate(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			m.addWorkflowNode(config.NodeGate)
+		}
+
+		if action.ActionIcon(c, lucide.LayoutGrid(), small(locales.WfCanvasAutoLayout())).Label(locales.WfCanvasAutoLayout()).Clicked() {
+			config.AutoLayoutWorkflow(&m.wfCanvas.graph)
+			m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
+		}
+		if action.ActionIcon(c, lucide.LocateFixed(), small(locales.WfCanvasResetView())).Label(locales.WfCanvasResetView()).Clicked() {
+			m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
+		}
+
+		ui.Spacer(c)
+
+		// Run progress badge + Run / Stop buttons.
+		if len(m.wfCanvas.runtime) > 0 {
+			done, total := m.wfProgressCounts()
+			tagColor := display.TagProcessing
+			if done == total {
+				tagColor = display.TagSuccess
+			}
+			display.Tag(c, locales.WfCanvasProgress(strconv.Itoa(done), strconv.Itoa(total)), display.TagProps{
+				Size:  theme.Small,
+				Color: tagColor,
+			}).Shrink(0)
+		}
+
+		if m.wfCanvas.running {
+			if action.Button(c, locales.WfCanvasStop(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.stopWorkflowCanvas()
+			}
+		} else {
+			if len(m.wfCanvas.runtime) > 0 {
+				if action.Button(c, locales.WfCanvasResetRun(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+					m.resetWorkflowRun()
+				}
+			}
+			if action.Button(c, locales.WfCanvasRun(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+				m.startWorkflowCanvas()
+			}
+		}
+
+		if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
+			m.wfCanvas.open = false
+		}
+	})
+}
+
+func (m *Model) wfCanvasViewport(c *ui.Context, tk *theme.Tokens) {
+	// Snapshot layout geometry for GPU painter callback.
+	nodes := make([]config.WorkflowNode, len(m.wfCanvas.graph.Nodes))
+	copy(nodes, m.wfCanvas.graph.Nodes)
+	edges := make([]config.WorkflowEdge, len(m.wfCanvas.graph.Edges))
+	copy(edges, m.wfCanvas.graph.Edges)
+	panX, panY := m.wfCanvas.panX, m.wfCanvas.panY
+	selectedID := m.wfCanvas.selectedNode
+	connectingFrom := m.wfCanvas.connectingFrom
+	statuses := make(map[string]wfNodeStatus, len(nodes))
+	for _, n := range nodes {
+		if rt := m.wfRuntimeOf(n.ID); rt != nil {
+			statuses[n.ID] = rt.status
+		}
+	}
+
+	viewport := ui.Box(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Clip().Background(tk.BgLayout).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			drawWorkflowGrid(p, r, panX, panY, tk.BorderSecondary)
+			drawWorkflowEdges(p, r, nodes, edges, statuses, panX, panY, selectedID, connectingFrom, tk)
+		})
+
+	viewport.Children(func() {
+		// Invisible background drag pan catcher behind all node cards.
+		bg := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Cursor(ui.CursorGrab)
+		if dx, dy, ok := bg.Dragged(); ok {
+			m.wfCanvas.panX += dx
+			m.wfCanvas.panY += dy
+		}
+
+		// Render each node as a draggable card with left input & right output ports.
+		for i := range m.wfCanvas.graph.Nodes {
+			m.wfNodeCard(c, tk, i)
+		}
+	})
+}
+
+func drawWorkflowGrid(p *ui.Painter, r ui.Rect, panX, panY float32, dotColor ui.Color) {
+	const step = float32(24)
+	offX := float32(math.Mod(float64(panX), float64(step)))
+	if offX < 0 {
+		offX += step
+	}
+	offY := float32(math.Mod(float64(panY), float64(step)))
+	if offY < 0 {
+		offY += step
+	}
+	for y := r.Y + offY; y < r.Y+r.H; y += step {
+		for x := r.X + offX; x < r.X+r.W; x += step {
+			p.Fill(ui.Rect{X: x - 1, Y: y - 1, W: 2, H: 2}, dotColor, 1)
+		}
+	}
+}
+
+func drawWorkflowEdges(
+	p *ui.Painter,
+	r ui.Rect,
+	nodes []config.WorkflowNode,
+	edges []config.WorkflowEdge,
+	statuses map[string]wfNodeStatus,
+	panX, panY float32,
+	selectedID, connectingFrom string,
+	tk *theme.Tokens,
+) {
+	byID := make(map[string]config.WorkflowNode, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	nowSec := float32(p.Now().UnixMilli()%10000) / 1000.0
+	anyAnimated := false
+
+	for _, e := range edges {
+		from, ok1 := byID[e.From]
+		to, ok2 := byID[e.To]
+		if !ok1 || !ok2 {
+			continue
+		}
+		x1 := r.X + from.X + panX + wfNodeW
+		y1 := r.Y + from.Y + panY + wfPortY
+		x2 := r.X + to.X + panX
+		y2 := r.Y + to.Y + panY + wfPortY
+
+		dx := float32(math.Abs(float64(x2-x1))) * 0.45
+		if dx < 48 {
+			dx = 48
+		}
+		if dx > 160 {
+			dx = 160
+		}
+
+		var path ui.Path
+		path.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+
+		fromSt, toSt := statuses[e.From], statuses[e.To]
+		color := tk.Border
+		width := float32(1.8)
+		animated := false
+		switch {
+		case toSt == wfNodeRunning || fromSt == wfNodeRunning:
+			color = tk.Primary
+			width = 2.4
+			animated = true
+		case toSt == wfNodeWaitingGate:
+			color = tk.WarningText
+			width = 2.2
+			animated = true
+		case fromSt == wfNodeDone && toSt == wfNodeDone:
+			color = tk.SuccessText
+			width = 2.0
+		case e.From == selectedID || e.To == selectedID || e.From == connectingFrom:
+			color = tk.Primary
+			width = 2.2
+		}
+
+		if animated {
+			anyAnimated = true
+			// Base translucent line + animated flowing dashes.
+			p.StrokePath(&path, width, tk.BorderSecondary)
+			var dashPath ui.Path
+			dashPath.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+			dashPath.Dash(-nowSec*36, 8, 6)
+			p.StrokePath(&dashPath, width, color)
+		} else {
+			p.StrokePath(&path, width, color)
+		}
+
+		// Crisp vector arrowhead pointing into the left port of `to`.
+		var arrow ui.Path
+		arrow.MoveTo(x2-1, y2).
+			LineTo(x2-9, y2-4.5).
+			LineTo(x2-9, y2+4.5).
+			Close()
+		p.FillPath(&arrow, color)
+	}
+	if anyAnimated {
+		p.AnimationFrame()
+	}
+}
+
+func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) {
+	n := &m.wfCanvas.graph.Nodes[idx]
+	rt := m.wfRuntimeOf(n.ID)
+	st := wfNodeIdle
+	if rt != nil {
+		st = rt.status
+	}
+	selected := m.wfCanvas.selectedNode == n.ID
+	isConnSrc := m.wfCanvas.connectingFrom == n.ID
+	canConnectTo := m.wfCanvas.connectingFrom != "" && m.wfCanvas.connectingFrom != n.ID && n.Kind != config.NodeInput
+
+	borderColor := tk.BorderSecondary
+	accentColor := tk.Primary
+	switch n.Kind {
+	case config.NodeInput:
+		accentColor = tk.InfoText
+	case config.NodeShell:
+		accentColor = tk.TextSecondary
+	case config.NodeGate:
+		accentColor = tk.WarningText
+	}
+	switch st {
+	case wfNodeRunning:
+		borderColor = tk.Primary
+	case wfNodeWaitingGate:
+		borderColor = tk.WarningText
+		accentColor = tk.WarningText
+	case wfNodeDone:
+		accentColor = tk.SuccessText
+		borderColor = tk.SuccessBorder
+	case wfNodeFailed:
+		accentColor = tk.ErrorText
+		borderColor = tk.ErrorBorder
+	}
+	if selected || isConnSrc {
+		borderColor = tk.Primary
+	}
+
+	left := n.X + m.wfCanvas.panX
+	top := n.Y + m.wfCanvas.panY
+
+	card := ui.Box(c.Key(wfCanvasKey("node:"+n.ID))).Absolute().Left(left).Top(top).Width(wfNodeW).Height(wfNodeH).
+		Radius(tk.BorderRadiusLG).Border(1.5, borderColor).Background(tk.BgElevated).Cursor(ui.CursorGrab)
+	if dx, dy, ok := card.Dragged(); ok {
+		n.X += dx
+		n.Y += dy
+		m.wfCanvas.selectedNode = n.ID
+	}
+	if card.Clicked() {
+		m.wfCanvas.selectedNode = n.ID
+	}
+
+	card.Children(func() {
+		// Top accent bar.
+		ui.Box(c).Height(3).Shrink(0).Background(accentColor).Radius(tk.BorderRadiusLG)
+
+		ui.Column(c).Grow(1).Basis(0).Padding(8, 12).Gap(6).Children(func() {
+			// Node header: icon/avatar + title + status tag.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				switch n.Kind {
+				case config.NodeInput:
+					ui.Icon(c, lucide.Play()).FontSize(14).TextColor(tk.InfoText).Shrink(0)
+				case config.NodeShell:
+					ui.Icon(c, lucide.SquareTerminal()).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
+				case config.NodeGate:
+					ui.Icon(c, lucide.ShieldCheck()).FontSize(14).TextColor(tk.WarningText).Shrink(0)
+				default:
+					agStatus := agent.StatusIdle
+					if st == wfNodeRunning {
+						agStatus = agent.StatusWorking
+					} else if st == wfNodeDone {
+						agStatus = agent.StatusDone
+					} else if st == wfNodeFailed {
+						agStatus = agent.StatusFailed
+					}
+					providerAvatar(c, tk, agent.Provider(n.Provider), agStatus, 20)
+				}
+				ui.Text(c, n.Title).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+				if rt != nil && st != wfNodeIdle {
+					label, kind := wfStatusTag(st, rt.hasExit, rt.exitCode)
+					display.Tag(c, label, display.TagProps{Size: theme.Small, Color: wfTagColor(kind)}).Shrink(0)
+				}
+			})
+
+			// Subtitle / live snippet.
+			snippet := wfNodeSnippet(*n, m.wfCanvas.task, rt)
+			ui.Text(c, snippet).Grow(1).MinHeight(0).FontSize(11).TextColor(tk.TextDescription).MaxLines(2)
+
+			// Bottom mini badge row.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				switch n.Kind {
+				case config.NodeAgent:
+					meta := providerName(agent.Provider(n.Provider))
+					if n.Permission != "" {
+						meta += " · " + n.Permission
+					}
+					ui.Text(c, meta).FontSize(10).TextColor(tk.TextQuaternary).SingleLine()
+				case config.NodeShell:
+					ui.Text(c, "Shell").Font("monospace").FontSize(10).TextColor(tk.TextQuaternary)
+				case config.NodeGate:
+					ui.Text(c, locales.WfCanvasNodeGate()).FontSize(10).TextColor(tk.WarningText)
+				case config.NodeInput:
+					ui.Text(c, locales.WfCanvasNodeInput()).FontSize(10).TextColor(tk.InfoText)
+				}
+				ui.Spacer(c)
+				if rt != nil && rt.status == wfNodeWaitingGate {
+					if action.Button(c, locales.WfCanvasGateApprove(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+						m.approveWorkflowGate(n.ID)
+					}
+				}
+			})
+		})
+
+		// Left Input Port (for non-Input nodes).
+		if n.Kind != config.NodeInput {
+			portBg := tk.BgContainer
+			portBorder := tk.Border
+			if canConnectTo {
+				portBg = tk.Primary
+				portBorder = tk.Primary
+			}
+			inPort := ui.ButtonBase(c.Key(wfCanvasKey("in:"+n.ID))).Label("in " + n.ID).
+				Absolute().Left(-7).Top(wfPortY - 7).Width(14).Height(14).
+				Radius(7).Background(portBg).Border(2, portBorder).Cursor(ui.CursorPointer)
+			if inPort.Hovered() {
+				inPort.Background(tk.Primary).Border(2, tk.Primary)
+			}
+			if inPort.Clicked() {
+				if m.wfCanvas.connectingFrom != "" && m.wfCanvas.connectingFrom != n.ID {
+					if m.connectWorkflowNodes(m.wfCanvas.connectingFrom, n.ID) {
+						m.wfCanvas.connectingFrom = ""
+					}
+				} else {
+					m.wfCanvas.selectedNode = n.ID
+				}
+			}
+		}
+
+		// Right Output Port.
+		outBg := tk.BgContainer
+		outBorder := tk.Border
+		if isConnSrc {
+			outBg = tk.Primary
+			outBorder = tk.Primary
+		}
+		outPort := ui.ButtonBase(c.Key(wfCanvasKey("out:"+n.ID))).Label("out " + n.ID).
+			Absolute().Right(-7).Top(wfPortY - 7).Width(14).Height(14).
+			Radius(7).Background(outBg).Border(2, outBorder).Cursor(ui.CursorPointer)
+		if outPort.Hovered() {
+			outPort.Background(tk.Primary).Border(2, tk.Primary)
+		}
+		if outPort.Clicked() {
+			if m.wfCanvas.connectingFrom == n.ID {
+				m.wfCanvas.connectingFrom = ""
+			} else {
+				m.wfCanvas.connectingFrom = n.ID
+				m.wfCanvas.selectedNode = n.ID
+			}
+		}
+	})
+}
+
+func wfNodeSnippet(n config.WorkflowNode, task string, rt *wfNodeRuntime) string {
+	if rt != nil && strings.TrimSpace(rt.output) != "" {
+		return strings.TrimSpace(rt.output)
+	}
+	switch n.Kind {
+	case config.NodeInput:
+		if strings.TrimSpace(task) != "" {
+			return strings.TrimSpace(task)
+		}
+		return locales.WfCanvasTaskPlaceholder()
+	case config.NodeShell:
+		if n.Command != "" {
+			return "$ " + n.Command
+		}
+		return "$ ..."
+	case config.NodeGate:
+		return locales.WfCanvasGatePending()
+	default:
+		return strings.TrimSpace(n.Prompt)
+	}
+}
+
+func wfTagColor(kind string) display.TagColor {
+	switch kind {
+	case "processing":
+		return display.TagProcessing
+	case "warning":
+		return display.TagWarning
+	case "success":
+		return display.TagSuccess
+	case "error":
+		return display.TagError
+	default:
+		var zero display.TagColor
+		return zero
+	}
+}
+
+func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
+	ui.Scroll(c).Width(wfInspectorWidth).Shrink(0).Padding(12).Gap(12).Background(tk.BgContainer).Children(func() {
+		n, _ := m.wfNodeByID(m.wfCanvas.selectedNode)
+		if n == nil {
+			ui.Text(c, locales.WfCanvasNoEdges()).FontSize(12).TextColor(tk.TextDescription)
+			return
+		}
+		rt := m.wfRuntimeOf(n.ID)
+
+		// Inspector header.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, n.Title).Grow(1).MinWidth(0).FontSize(14).FontWeight(600).TextColor(tk.Text).SingleLine()
+			if n.Kind != config.NodeInput {
+				if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasNodeDelete())).Label(locales.WfCanvasNodeDelete()).Clicked() {
+					m.deleteWorkflowNode(n.ID)
+					return
+				}
+			}
+		})
+
+		// Node title editor.
+		ui.Column(c).Gap(4).Children(func() {
+			formLabel(c, tk, locales.WfCanvasNodeTitle())
+			field.Input(c, &n.Title, field.InputProps{Size: theme.Small}).Label(locales.WfCanvasNodeTitle())
+		})
+
+		switch n.Kind {
+		case config.NodeInput:
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.NewSessionFolder())
+				field.Input(c, &m.wfCanvas.cwd, field.InputProps{Size: theme.Small, Placeholder: "/path/to/project"}).Label(locales.NewSessionFolder())
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.WfCanvasNodeInput())
+				field.TextArea(c, &m.wfCanvas.task, field.TextAreaProps{
+					Placeholder: locales.WfCanvasTaskPlaceholder(),
+					MinRows:     4,
+					MaxRows:     10,
+				}).Label(locales.WfCanvasNodeInput())
+			})
+			if !m.wfCanvas.running {
+				if action.Button(c, locales.WfCanvasRun(), action.ButtonProps{Variant: action.Primary}).Clicked() {
+					m.startWorkflowCanvas()
+				}
+			}
+
+		case config.NodeAgent:
+			// Engine selector with live quota badge.
+			providers := m.core.Providers()
+			best, hasBest := m.bestQuotaProvider(providers)
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.WfCanvasNodeEngine())
+				ui.Column(c).Gap(4).Children(func() {
+					for _, p := range providers {
+						selected := n.Provider == string(p)
+						btn := ui.ButtonBase(c.Key(wfCanvasKey("eng:"+n.ID+":"+string(p)))).Label(providerName(p)).
+							Row().Gap(8).Padding(6, 8).Radius(tk.BorderRadius).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary)
+						if selected {
+							btn.Border(1, tk.Primary).Background(tk.FillSecondary)
+						}
+						btn.Children(func() {
+							providerAvatar(c, tk, p, agent.StatusIdle, 18)
+							ui.Text(c, providerName(p)).Grow(1).FontSize(12).FontWeight(500).TextColor(tk.Text)
+							m.quotaHintTag(c, p, best, hasBest)
+						})
+						if btn.Clicked() {
+							n.Provider = string(p)
+						}
+					}
+				})
+			})
+
+			// Permission selector.
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.WfCanvasNodePermission())
+				ui.Row(c).Gap(6).Wrap().Children(func() {
+					for _, perm := range agent.Permissions(agent.Provider(n.Provider)) {
+						variant := action.ButtonVariant(0)
+						if n.Permission == string(perm) {
+							variant = action.Primary
+						}
+						if action.Button(c.Key(wfCanvasKey("perm:"+n.ID+":"+string(perm))), permissionName(perm), action.ButtonProps{
+							Size:    theme.Small,
+							Variant: variant,
+						}).Clicked() {
+							n.Permission = string(perm)
+						}
+					}
+				})
+			})
+
+			// Prompt template editor.
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					formLabel(c, tk, locales.WfCanvasNodePrompt())
+					ui.Spacer(c)
+					if action.Button(c, "+task", action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						n.Prompt += "{{task}}"
+					}
+					if action.Button(c, "+upstream", action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						n.Prompt += "{{upstream}}"
+					}
+				})
+				field.TextArea(c, &n.Prompt, field.TextAreaProps{
+					MinRows: 4,
+					MaxRows: 10,
+				}).Label(locales.WfCanvasNodePrompt())
+				ui.Text(c, locales.WfCanvasNodePromptHint()).FontSize(11).TextColor(tk.TextDescription)
+			})
+
+		case config.NodeShell:
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.WfCanvasNodeCommand())
+				field.Input(c, &n.Command, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: "go test ./...",
+				}).Label(locales.WfCanvasNodeCommand())
+			})
+
+		case config.NodeGate:
+			ui.Text(c, locales.WfCanvasGatePending()).FontSize(12).TextColor(tk.WarningText)
+			if rt != nil && rt.status == wfNodeWaitingGate {
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.WfCanvasGateNote())
+					field.TextArea(c, &rt.gateNote, field.TextAreaProps{
+						MinRows: 3,
+						MaxRows: 6,
+					}).Label(locales.WfCanvasGateNote())
+				})
+				if action.Button(c, locales.WfCanvasGateApprove(), action.ButtonProps{Variant: action.Primary}).Clicked() {
+					m.approveWorkflowGate(n.ID)
+				}
+			}
+		}
+
+		// Connections inspector (incoming + outgoing edges with 1-click disconnect).
+		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+		ui.Column(c).Gap(6).Children(func() {
+			formLabel(c, tk, locales.WfCanvasEdgesHeader())
+			foundEdge := false
+			for _, e := range m.wfCanvas.graph.Edges {
+				if e.From != n.ID && e.To != n.ID {
+					continue
+				}
+				foundEdge = true
+				fromN, _ := m.wfNodeByID(e.From)
+				toN, _ := m.wfNodeByID(e.To)
+				fromName, toName := e.From, e.To
+				if fromN != nil {
+					fromName = fromN.Title
+				}
+				if toN != nil {
+					toName = toN.Title
+				}
+				ui.Row(c.Key(wfCanvasKey("edge:"+e.From+":"+e.To))).Gap(6).Padding(4, 8).Radius(tk.BorderRadiusSM).
+					Background(tk.FillQuaternary).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("%s → %s", fromName, toName)).Grow(1).MinWidth(0).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+					if action.ActionIcon(c, lucide.Unlink(), small(locales.WfCanvasEdgeRemove())).Label(locales.WfCanvasEdgeRemove()+" "+e.From+" "+e.To).Clicked() {
+						m.disconnectWorkflowEdge(e.From, e.To)
+					}
+				})
+			}
+			if !foundEdge {
+				ui.Text(c, locales.WfCanvasNoEdges()).FontSize(11).TextColor(tk.TextDescription)
+			}
+		})
+
+		// Live output & Jump to underlying session.
+		if rt != nil && (strings.TrimSpace(rt.output) != "" || rt.sessionID != "") {
+			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					formLabel(c, tk, locales.WfCanvasOutputHeader())
+					ui.Spacer(c)
+					if rt.sessionID != "" {
+						if action.Button(c, locales.WfCanvasOpenSession(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+							m.wfCanvas.open = false
+							m.Select(rt.sessionID)
+							m.showSession()
+						}
+					}
+				})
+				if strings.TrimSpace(rt.output) != "" {
+					ui.Scroll(c).MaxHeight(260).Padding(8).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).
+						Background(tk.FillQuaternary).Children(func() {
+						ui.Text(c, rt.output).FontSize(12).TextColor(tk.Text).Selectable()
+					})
+				}
+			})
+		}
+	})
+}

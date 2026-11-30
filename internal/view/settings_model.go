@@ -38,6 +38,8 @@ type Settings struct {
 	Environments *config.Environments
 	// Snippets are the user's saved quick prompt snippets.
 	Snippets *config.Snippets
+	// Workflows are the user's saved visual multi-agent workflow graphs.
+	Workflows *config.Workflows
 }
 
 // settingsState is the settings page's own state.

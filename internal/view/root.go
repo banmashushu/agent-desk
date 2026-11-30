@@ -60,6 +60,10 @@ func (m *Model) Root(c *ui.Context) {
 				m.overviewPage(c, tk)
 				return
 			}
+			if m.wfCanvas.open {
+				m.workflowCanvasPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
@@ -127,6 +131,8 @@ func (m *Model) windowTitle() string {
 		return locales.SettingsTitle()
 	case m.overviewOpen:
 		return locales.OverviewTitle()
+	case m.wfCanvas.open:
+		return locales.WfCanvasTitle()
 	}
 	if s, ok := m.Selected(); ok {
 		return sessionTitle(s)
@@ -142,9 +148,11 @@ func (m *Model) pageButtons(c *ui.Context) {
 	if action.ActionIcon(c, lucide.Columns2(), small(locales.MenuToggleSplit())).Label(locales.MenuToggleSplit()).Clicked() {
 		m.ToggleSplit()
 	}
-	if len(m.core.Providers()) >= 2 {
-		if action.ActionIcon(c, lucide.Swords(), small(locales.ArenaOpen())).Label(locales.ArenaOpen()).Clicked() {
-			m.OpenArena()
+	if action.ActionIcon(c, lucide.Workflow(), small(locales.WfCanvasOpen())).Label(locales.WfCanvasOpen()).Clicked() {
+		if m.wfCanvas.open {
+			m.wfCanvas.open = false
+		} else {
+			m.OpenWorkflowCanvas()
 		}
 	}
 	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
