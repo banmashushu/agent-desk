@@ -2,6 +2,7 @@ package view
 
 import (
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,31 @@ func (m *Model) composer(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	m.composerInto(c, tk, s, &m.composerInput, true)
 }
 
+func (m *Model) boundDraft(id string) *string {
+	if m.composerBound == nil {
+		m.composerBound = map[string]*string{}
+	}
+	p, ok := m.composerBound[id]
+	if !ok {
+		cur := *m.draft(id)
+		p = &cur
+		m.composerBound[id] = p
+		if m.composerLast == nil {
+			m.composerLast = map[string]string{}
+		}
+		m.composerLast[id] = cur
+	}
+	return p
+}
+
+func (m *Model) queueDraftReplace(id, next string) {
+	*m.draft(id) = next
+	if m.pendingDraft == nil {
+		m.pendingDraft = map[string]string{}
+	}
+	m.pendingDraft[id] = next
+}
+
 func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle, primary bool) {
 	id := s.ID
 	edge := tk.Fill
@@ -35,12 +61,13 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 		edge = tk.FillSecondary
 	}
 	text := m.draft(id)
+	bound := m.boundDraft(id)
 	ui.Column(c.Key(sessionKey(id))).Radius(16).Border(1, edge).Background(tk.BgElevated).
 		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.04)).
 		Children(func() {
 			placeholder := locales.ComposerPlaceholder()
 			ghostSug := ""
-			if primary && *text == "" {
+			if primary && *text == "" && *bound == "" {
 				ghostSug = m.activeSuggestion(s)
 			}
 			displayPlaceholder := placeholder
@@ -51,7 +78,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			// Keyed, so the text keeps the focus as files come and go.
 			svc := c.Services()
 			ui.Box(c.Key(composerKey("text"))).Margin(-1, -1, 0, -1).Children(func() {
-				area := field.TextArea(c, text, field.TextAreaProps{
+				area := field.TextArea(c, bound, field.TextAreaProps{
 					Variant:     field.InputBorderless,
 					Placeholder: displayPlaceholder,
 					MinRows:     2,
@@ -59,10 +86,27 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.5).
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
+				if m.composerLast == nil {
+					m.composerLast = map[string]string{}
+				}
+				last := m.composerLast[id]
+				if next, ok := m.pendingDraft[id]; ok {
+					delete(m.pendingDraft, id)
+					area.ReplaceText(0, math.MaxInt, next)
+					*bound = next
+					*text = next
+					m.composerLast[id] = next
+				} else if *bound != last {
+					*text = *bound
+					m.composerLast[id] = *bound
+				} else if *text != last {
+					area.ReplaceText(0, math.MaxInt, *text)
+					*bound = *text
+					m.composerLast[id] = *bound
+				}
 				if primary && m.focusComposer {
 					m.focusComposer = false
 					handle.Focus(c)
-					_ = area
 				}
 			})
 			// The tools and pickers wrap onto more lines when the composer is
@@ -136,16 +180,14 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 			case ui.KeyTab:
 				item := ac.items[m.completeIdx]
 				next := applyCompletion(cur, ac.start, item.insert)
-				*m.draft(id) = next
-				k.SetText(next)
+				m.queueDraftReplace(id, next)
 				m.completeIdx = 0
 				return true
 			case ui.KeyEnter:
 				item := ac.items[m.completeIdx]
 				if ac.trigger != '/' || !item.exact {
 					next := applyCompletion(cur, ac.start, item.insert)
-					*m.draft(id) = next
-					k.SetText(next)
+					m.queueDraftReplace(id, next)
 					m.completeIdx = 0
 					return true
 				}
@@ -161,8 +203,7 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 			if sug := m.activeSuggestion(s); sug != "" {
 				switch k.Key {
 				case ui.KeyTab, ui.KeyRight:
-					*m.draft(id) = sug
-					k.SetText(sug)
+					m.queueDraftReplace(id, sug)
 					return true
 				case ui.KeyEscape:
 					m.dismissSuggestion(s)
@@ -184,7 +225,14 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 		return true
 	}
 	// Empty once sent; a command short of its argument stays.
-	k.SetText(*m.draft(id))
+	after := *m.draft(id)
+	k.SetText(after)
+	*m.boundDraft(id) = after
+	if m.composerLast == nil {
+		m.composerLast = map[string]string{}
+	}
+	m.composerLast[id] = after
+	delete(m.pendingDraft, id)
 	return true
 }
 
@@ -213,8 +261,7 @@ func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
 		}
 		m.historyIdx[s.ID] = idx
 		next := hist[idx-1]
-		*m.draft(s.ID) = next
-		k.SetText(next)
+		m.queueDraftReplace(s.ID, next)
 		return true
 	}
 	// KeyDown
@@ -229,8 +276,7 @@ func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
 	} else {
 		delete(m.historySaved, s.ID)
 	}
-	*m.draft(s.ID) = next
-	k.SetText(next)
+	m.queueDraftReplace(s.ID, next)
 	return true
 }
 

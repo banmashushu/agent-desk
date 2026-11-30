@@ -234,6 +234,12 @@ type Model struct {
 	// suggestions stores per-session ghost-text follow-up predictions.
 	suggestions map[string]*sugState
 	suggester   func(ctx context.Context, prompt string) (string, error)
+	// composerBound/composerLast/pendingDraft keep programmatic composer
+	// insertions (Tab ghost text, @ mentions, snippets, completions) routed
+	// through ReplaceText so Cmd+Z / Shift+Cmd+Z undo & redo always work.
+	composerBound map[string]*string
+	composerLast  map[string]string
+	pendingDraft  map[string]string
 }
 
 // NewModel returns the model of a window showing core's sessions, with the
