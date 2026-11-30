@@ -2100,11 +2100,21 @@ func (msgs Messages) PermissionEditClaude() string {
 	return Catalog.Format(msgs.locale, "permissionEditClaude", nil)
 }
 
-// PermissionEditCodex says "Edits files in the session's folder on its own; asks before anything else"
+// PermissionEditAntigravity says "Approves workspace file edits automatically; asks before commands"
+// in the language the app shows.
+func PermissionEditAntigravity() string { return In(i18n.Locale()).PermissionEditAntigravity() }
+
+// PermissionEditAntigravity says "Approves workspace file edits automatically; asks before commands"
+// in the language of msgs.
+func (msgs Messages) PermissionEditAntigravity() string {
+	return Catalog.Format(msgs.locale, "permissionEditAntigravity", nil)
+}
+
+// PermissionEditCodex says "Edits files and runs commands inside the workspace sandbox; asks before leaving it"
 // in the language the app shows.
 func PermissionEditCodex() string { return In(i18n.Locale()).PermissionEditCodex() }
 
-// PermissionEditCodex says "Edits files in the session's folder on its own; asks before anything else"
+// PermissionEditCodex says "Edits files and runs commands inside the workspace sandbox; asks before leaving it"
 // in the language of msgs.
 func (msgs Messages) PermissionEditCodex() string {
 	return Catalog.Format(msgs.locale, "permissionEditCodex", nil)
@@ -2458,6 +2468,16 @@ func PermissionAutoClaude() string { return In(i18n.Locale()).PermissionAutoClau
 // in the language of msgs.
 func (msgs Messages) PermissionAutoClaude() string {
 	return Catalog.Format(msgs.locale, "permissionAutoClaude", nil)
+}
+
+// PermissionAutoAntigravity says "Approves edits and safe commands automatically; asks before irreversible actions"
+// in the language the app shows.
+func PermissionAutoAntigravity() string { return In(i18n.Locale()).PermissionAutoAntigravity() }
+
+// PermissionAutoAntigravity says "Approves edits and safe commands automatically; asks before irreversible actions"
+// in the language of msgs.
+func (msgs Messages) PermissionAutoAntigravity() string {
+	return Catalog.Format(msgs.locale, "permissionAutoAntigravity", nil)
 }
 
 // PermissionAutoCodex says "Codex's reviewing agent approves or declines its requests for you; Codex is told what was declined"

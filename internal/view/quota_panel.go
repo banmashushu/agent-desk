@@ -77,7 +77,7 @@ func (m *Model) windowRow(c *ui.Context, tk *theme.Tokens, w quota.Window) {
 			Size:   theme.Small,
 			Status: usageStatus(w.UsedPercent),
 		})
-		if !w.ResetsAt.IsZero() {
+		if !w.ResetsAt.IsZero() && w.ResetsAt.After(m.now()) {
 			ui.Text(c, resetsText(w, m.now())).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		}
 	})

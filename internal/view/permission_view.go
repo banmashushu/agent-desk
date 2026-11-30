@@ -39,12 +39,16 @@ func permissionDetail(p agent.Provider, perm agent.Permission) string {
 	switch {
 	case perm == agent.PermissionPlan:
 		return locales.PermissionPlanDetail()
-	case perm == agent.PermissionEdit && (p == agent.Claude || p == agent.Antigravity):
+	case perm == agent.PermissionEdit && p == agent.Claude:
 		return locales.PermissionEditClaude()
+	case perm == agent.PermissionEdit && p == agent.Antigravity:
+		return locales.PermissionEditAntigravity()
 	case perm == agent.PermissionEdit:
 		return locales.PermissionEditCodex()
-	case perm == agent.PermissionAuto && (p == agent.Claude || p == agent.Antigravity):
+	case perm == agent.PermissionAuto && p == agent.Claude:
 		return locales.PermissionAutoClaude()
+	case perm == agent.PermissionAuto && p == agent.Antigravity:
+		return locales.PermissionAutoAntigravity()
 	case perm == agent.PermissionAuto:
 		return locales.PermissionAutoCodex()
 	default:
