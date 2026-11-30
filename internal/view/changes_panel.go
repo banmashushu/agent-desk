@@ -34,6 +34,11 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 		Border(1, tk.BorderSecondary).Children(func() {
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, locales.PanelChanges()).Grow(1).FontWeight(600).TextColor(tk.Text)
+			if ok && res.State != changes.NotRepo {
+				if action.ActionIcon(c, lucide.GitBranch(), small(locales.GitTreeOpen())).Label(locales.GitTreeOpen()).Clicked() {
+					m.OpenGitTree()
+				}
+			}
 			if ok && res.State == changes.Ready && len(res.Changes.Files) > 0 {
 				if action.ActionIcon(c, lucide.Maximize2(), small(locales.ChangesExpand())).Label(locales.ChangesExpand()).Clicked() {
 					m.openDiffModal(res.Changes.Files)
@@ -47,8 +52,26 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 			panelNote(c, tk, locales.PanelChangesEmpty())
 			return
 		}
-		if s.Branch != "" {
-			ui.Text(c, locales.ChangesBranch(s.Branch)).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).SingleLine()
+		if branch, ahead, behind := liveBranchOf(s, res); branch != "" {
+			label := locales.ChangesBranch(branch)
+			if ahead > 0 {
+				label += " ↑" + strconv.Itoa(ahead)
+			}
+			if behind > 0 {
+				label += " ↓" + strconv.Itoa(behind)
+			}
+			row := ui.ButtonBase(c).Label(locales.GitTreeOpen() + " " + branch).Row().Gap(6).Padding(3, 6).
+				Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if row.Hovered() {
+				row.Background(tk.FillQuaternary)
+			}
+			row.Children(func() {
+				ui.Icon(c, lucide.GitBranch()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, label).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).SingleLine()
+			})
+			if row.Clicked() {
+				m.OpenGitTree()
+			}
 		}
 		m.changesBody(c, tk, s, res)
 	})

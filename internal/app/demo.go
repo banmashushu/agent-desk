@@ -394,6 +394,42 @@ func (d *Demo) CreatePR(sessionID string, req gitx.CreatePRRequest) (string, err
 	return "https://github.com/example/repo/pull/1", nil
 }
 
+// LoadGitTree returns a sample git tree for demo sessions.
+func (d *Demo) LoadGitTree(sessionID string) (gitx.GitTree, error) {
+	if err := d.known(sessionID); err != nil {
+		return gitx.GitTree{}, err
+	}
+	return gitx.GitTree{
+		Branch: "main",
+		Branches: []gitx.BranchInfo{
+			{Name: "main", Current: true, Commit: "a1b2c3d", Subject: "Initial commit", RelDate: "10m ago"},
+		},
+		Graph: []gitx.GraphRow{
+			{Graph: "* ", Hash: "a1b2c3d", Refs: []string{"HEAD -> main"}, Subject: "Initial commit", Author: "Demo", RelDate: "10m ago"},
+		},
+	}, nil
+}
+
+// CommitDetail returns a sample commit detail for demo sessions.
+func (d *Demo) CommitDetail(sessionID, hash string) (gitx.CommitDetail, error) {
+	if err := d.known(sessionID); err != nil {
+		return gitx.CommitDetail{}, err
+	}
+	return gitx.CommitDetail{Hash: hash, Subject: "Demo commit", Author: "Demo", Patch: "+hello\n"}, nil
+}
+
+// SwitchBranch is a no-op for demo sessions.
+func (d *Demo) SwitchBranch(sessionID, _ string) error { return d.known(sessionID) }
+
+// CreateBranch is a no-op for demo sessions.
+func (d *Demo) CreateBranch(sessionID, _ string) error { return d.known(sessionID) }
+
+// DeleteBranch is a no-op for demo sessions.
+func (d *Demo) DeleteBranch(sessionID, _ string) error { return d.known(sessionID) }
+
+// MergeBranch is a no-op for demo sessions.
+func (d *Demo) MergeBranch(sessionID, _ string) error { return d.known(sessionID) }
+
 // SetPinned pins or unpins a demo session.
 func (d *Demo) SetPinned(sessionID string, pinned bool) error {
 	d.mu.Lock()

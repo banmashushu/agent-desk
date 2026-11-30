@@ -100,6 +100,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		{Label: locales.MenuTogglePanel(), Accelerator: "Alt+CmdOrCtrl+B", Click: run(m.TogglePanel)},
 		{Label: locales.MenuToggleSplit(), Accelerator: "CmdOrCtrl+\\", Click: run(m.ToggleSplit)},
 		{Label: locales.MenuToggleTerminal(), Accelerator: "CmdOrCtrl+J", Click: run(m.ToggleTerminal)},
+		{Label: locales.MenuGitTree(), Accelerator: "Shift+CmdOrCtrl+G", Click: run(m.OpenGitTree)},
 		mygo.Separator(),
 		{Role: mygo.RoleToggleFullScreen},
 		mygo.Separator(),

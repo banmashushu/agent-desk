@@ -77,6 +77,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.checkpointConfirmDialog(c, tk)
 		m.paletteModal(c, tk)
 		m.prModal(c, tk)
+		m.gitTreeModal(c, tk)
 		m.rulesModal(c, tk)
 		m.shortcutsModal(c, tk)
 		m.snippetsModal(c, tk)

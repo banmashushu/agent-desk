@@ -2,6 +2,7 @@ package view
 
 import (
 	"log/slog"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -67,22 +68,26 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		if s.ParentID != "" {
 			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 		}
-		if s.Branch != "" {
-			copyKey := "branch:" + s.ID + ":" + s.Branch
-			icon := lucide.GitBranch()
-			if m.copied == copyKey {
-				icon = lucide.Check()
+		if branch, ahead, behind := m.liveBranchInfo(s); branch != "" {
+			label := branch
+			if ahead > 0 {
+				label += " ↑" + strconv.Itoa(ahead)
 			}
-			btn := ui.ButtonBase(c).Label(locales.CopyBranch(s.Branch)).Row().Gap(4).Padding(0, 6).Height(22).
-				MaxWidth(150).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).
+			if behind > 0 {
+				label += " ↓" + strconv.Itoa(behind)
+			}
+			btn := ui.ButtonBase(c).Label(locales.GitTreeOpen()).Row().Gap(4).Padding(0, 6).Height(22).
+				MaxWidth(170).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+			if btn.Hovered() {
+				btn.Background(tk.FillTertiary)
+			}
 			btn.Children(func() {
-				ui.Icon(c, icon).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
-				ui.Text(c, s.Branch).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+				ui.Icon(c, lucide.GitBranch()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, label).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
 			})
 			if btn.Clicked() {
-				c.WriteClipboard(s.Branch)
-				m.copied = copyKey
+				m.OpenGitTree()
 			}
 		}
 		ui.Spacer(c).MinWidth(8)
@@ -137,6 +142,7 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		}
 		ed := m.activeEditor()
 		items = append(items,
+			overlay.MenuItem{Key: "git-tree", Label: locales.GitTreeTitle(), Icon: lucide.GitBranch(), Hotkey: "shift+mod+g"},
 			overlay.MenuItem{Key: "editor", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
 			overlay.MenuItem{Key: "reveal", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
 			overlay.MenuItem{Key: "terminal-app", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
@@ -180,6 +186,8 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		m.forkSession(s)
 	case "export":
 		m.exportTranscript(s)
+	case "git-tree":
+		m.OpenGitTree()
 	case "editor":
 		m.launchEditor(s.Cwd)
 	case "reveal":

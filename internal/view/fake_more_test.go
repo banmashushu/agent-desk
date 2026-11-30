@@ -236,3 +236,73 @@ func (f *fakeCore) CreatePR(_ string, req gitx.CreatePRRequest) (string, error) 
 	f.prs = append(f.prs, req)
 	return "https://github.com/example/repo/pull/42", nil
 }
+
+func (f *fakeCore) LoadGitTree(_ string) (gitx.GitTree, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return gitx.GitTree{}, f.gitErr
+	}
+	return f.gitTree, nil
+}
+
+func (f *fakeCore) CommitDetail(_, hash string) (gitx.CommitDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return gitx.CommitDetail{}, f.gitErr
+	}
+	if d, ok := f.commitInfo[hash]; ok {
+		return d, nil
+	}
+	return gitx.CommitDetail{Hash: hash, Subject: "Commit " + hash}, nil
+}
+
+func (f *fakeCore) SwitchBranch(sessionID, branch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.switched = append(f.switched, sessionID+":"+branch)
+	f.gitTree.Branch = branch
+	for i := range f.gitTree.Branches {
+		f.gitTree.Branches[i].Current = f.gitTree.Branches[i].Name == branch
+	}
+	return nil
+}
+
+func (f *fakeCore) CreateBranch(sessionID, branch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.createdBr = append(f.createdBr, sessionID+":"+branch)
+	f.gitTree.Branch = branch
+	for i := range f.gitTree.Branches {
+		f.gitTree.Branches[i].Current = false
+	}
+	f.gitTree.Branches = append([]gitx.BranchInfo{{Name: branch, Current: true}}, f.gitTree.Branches...)
+	return nil
+}
+
+func (f *fakeCore) DeleteBranch(sessionID, branch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.deletedBr = append(f.deletedBr, sessionID+":"+branch)
+	return nil
+}
+
+func (f *fakeCore) MergeBranch(sessionID, branch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.mergedBr = append(f.mergedBr, sessionID+":"+branch)
+	return nil
+}

@@ -134,6 +134,19 @@ type Core interface {
 	CommitChanges(sessionID, message string) (string, error)
 	// CreatePR pushes sessionID's branch and creates a GitHub pull request via gh.
 	CreatePR(sessionID string, req gitx.CreatePRRequest) (string, error)
+	// LoadGitTree reads local branches, worktrees, and the commit graph for
+	// sessionID's repository.
+	LoadGitTree(sessionID string) (gitx.GitTree, error)
+	// CommitDetail returns metadata and unified patch for commit hash.
+	CommitDetail(sessionID, hash string) (gitx.CommitDetail, error)
+	// SwitchBranch checks out branch in sessionID's repository.
+	SwitchBranch(sessionID, branch string) error
+	// CreateBranch creates and checks out a new local branch at HEAD.
+	CreateBranch(sessionID, branch string) error
+	// DeleteBranch safely deletes a merged local branch.
+	DeleteBranch(sessionID, branch string) error
+	// MergeBranch merges branch into the checked-out branch without an editor.
+	MergeBranch(sessionID, branch string) error
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

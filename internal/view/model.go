@@ -84,6 +84,8 @@ type Model struct {
 	palette paletteState
 	// prDlg is the GitHub Pull Request creation modal.
 	prDlg prDialogState
+	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
+	gitTree gitTreeState
 	// termOpen toggles the built-in shell drawer; terms keeps per-session state.
 	termOpen      bool
 	terms         map[string]*termState

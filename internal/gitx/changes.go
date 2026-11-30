@@ -28,6 +28,9 @@ type Changes struct {
 	// it was cut short.
 	Patch     string
 	Truncated bool
+	// Branch is the checked-out branch name (or short SHA if detached).
+	Branch        string
+	Ahead, Behind int
 }
 
 // FileChange is one changed file.
@@ -70,7 +73,11 @@ func (g Git) Changes(ctx context.Context, dir, base string) (Changes, error) {
 	if err != nil {
 		return Changes{}, err
 	}
-	out := Changes{Files: append(files, extra...), Patch: patch + extraPatch, Truncated: truncated}
+	branch, ahead, behind, _ := s.CurrentBranch(ctx, root)
+	out := Changes{
+		Files: append(files, extra...), Patch: patch + extraPatch, Truncated: truncated,
+		Branch: branch, Ahead: ahead, Behind: behind,
+	}
 	if len(out.Patch) > maxPatch {
 		out.Patch, out.Truncated = out.Patch[:maxPatch], true
 	}

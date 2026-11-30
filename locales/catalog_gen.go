@@ -5165,3 +5165,235 @@ func DiffFolderToggle(path string) string { return In(i18n.Locale()).DiffFolderT
 func (msgs Messages) DiffFolderToggle(path string) string {
 	return Catalog.Format(msgs.locale, "diffFolderToggle", map[string]any{"path": path})
 }
+
+// GitTreeTitle says "Git Tree & Branches"
+// in the language the app shows.
+func GitTreeTitle() string { return In(i18n.Locale()).GitTreeTitle() }
+
+// GitTreeTitle says "Git Tree & Branches"
+// in the language of msgs.
+func (msgs Messages) GitTreeTitle() string {
+	return Catalog.Format(msgs.locale, "gitTreeTitle", nil)
+}
+
+// GitTreeOpen says "Open Git Tree"
+// in the language the app shows.
+func GitTreeOpen() string { return In(i18n.Locale()).GitTreeOpen() }
+
+// GitTreeOpen says "Open Git Tree"
+// in the language of msgs.
+func (msgs Messages) GitTreeOpen() string {
+	return Catalog.Format(msgs.locale, "gitTreeOpen", nil)
+}
+
+// GitTreeLoading says "Loading Git tree…"
+// in the language the app shows.
+func GitTreeLoading() string { return In(i18n.Locale()).GitTreeLoading() }
+
+// GitTreeLoading says "Loading Git tree…"
+// in the language of msgs.
+func (msgs Messages) GitTreeLoading() string {
+	return Catalog.Format(msgs.locale, "gitTreeLoading", nil)
+}
+
+// GitTreeNotRepo says "This folder is not a Git repository."
+// in the language the app shows.
+func GitTreeNotRepo() string { return In(i18n.Locale()).GitTreeNotRepo() }
+
+// GitTreeNotRepo says "This folder is not a Git repository."
+// in the language of msgs.
+func (msgs Messages) GitTreeNotRepo() string {
+	return Catalog.Format(msgs.locale, "gitTreeNotRepo", nil)
+}
+
+// GitTreeBranches says "Branches"
+// in the language the app shows.
+func GitTreeBranches() string { return In(i18n.Locale()).GitTreeBranches() }
+
+// GitTreeBranches says "Branches"
+// in the language of msgs.
+func (msgs Messages) GitTreeBranches() string {
+	return Catalog.Format(msgs.locale, "gitTreeBranches", nil)
+}
+
+// GitTreeWorktrees says "Worktrees"
+// in the language the app shows.
+func GitTreeWorktrees() string { return In(i18n.Locale()).GitTreeWorktrees() }
+
+// GitTreeWorktrees says "Worktrees"
+// in the language of msgs.
+func (msgs Messages) GitTreeWorktrees() string {
+	return Catalog.Format(msgs.locale, "gitTreeWorktrees", nil)
+}
+
+// GitTreeCommits says "Commit Graph"
+// in the language the app shows.
+func GitTreeCommits() string { return In(i18n.Locale()).GitTreeCommits() }
+
+// GitTreeCommits says "Commit Graph"
+// in the language of msgs.
+func (msgs Messages) GitTreeCommits() string {
+	return Catalog.Format(msgs.locale, "gitTreeCommits", nil)
+}
+
+// GitTreeSearch says "Filter branches…"
+// in the language the app shows.
+func GitTreeSearch() string { return In(i18n.Locale()).GitTreeSearch() }
+
+// GitTreeSearch says "Filter branches…"
+// in the language of msgs.
+func (msgs Messages) GitTreeSearch() string {
+	return Catalog.Format(msgs.locale, "gitTreeSearch", nil)
+}
+
+// GitTreeNewBranch says "New branch name…"
+// in the language the app shows.
+func GitTreeNewBranch() string { return In(i18n.Locale()).GitTreeNewBranch() }
+
+// GitTreeNewBranch says "New branch name…"
+// in the language of msgs.
+func (msgs Messages) GitTreeNewBranch() string {
+	return Catalog.Format(msgs.locale, "gitTreeNewBranch", nil)
+}
+
+// GitTreeCreateBranch says "Create"
+// in the language the app shows.
+func GitTreeCreateBranch() string { return In(i18n.Locale()).GitTreeCreateBranch() }
+
+// GitTreeCreateBranch says "Create"
+// in the language of msgs.
+func (msgs Messages) GitTreeCreateBranch() string {
+	return Catalog.Format(msgs.locale, "gitTreeCreateBranch", nil)
+}
+
+// GitTreeSwitch says "Switch"
+// in the language the app shows.
+func GitTreeSwitch() string { return In(i18n.Locale()).GitTreeSwitch() }
+
+// GitTreeSwitch says "Switch"
+// in the language of msgs.
+func (msgs Messages) GitTreeSwitch() string {
+	return Catalog.Format(msgs.locale, "gitTreeSwitch", nil)
+}
+
+// GitTreeSwitched says "Switched to {branch}"
+// in the language the app shows.
+func GitTreeSwitched(branch string) string { return In(i18n.Locale()).GitTreeSwitched(branch) }
+
+// GitTreeSwitched says "Switched to {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeSwitched(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeSwitched", map[string]any{"branch": branch})
+}
+
+// GitTreeCreated says "Created and switched to {branch}"
+// in the language the app shows.
+func GitTreeCreated(branch string) string { return In(i18n.Locale()).GitTreeCreated(branch) }
+
+// GitTreeCreated says "Created and switched to {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeCreated(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeCreated", map[string]any{"branch": branch})
+}
+
+// GitTreeMerge says "Merge into {current}"
+// in the language the app shows.
+func GitTreeMerge(current string) string { return In(i18n.Locale()).GitTreeMerge(current) }
+
+// GitTreeMerge says "Merge into {current}"
+// in the language of msgs.
+func (msgs Messages) GitTreeMerge(current string) string {
+	return Catalog.Format(msgs.locale, "gitTreeMerge", map[string]any{"current": current})
+}
+
+// GitTreeMerged says "Merged {branch} into {current}"
+// in the language the app shows.
+func GitTreeMerged(branch string, current string) string {
+	return In(i18n.Locale()).GitTreeMerged(branch, current)
+}
+
+// GitTreeMerged says "Merged {branch} into {current}"
+// in the language of msgs.
+func (msgs Messages) GitTreeMerged(branch string, current string) string {
+	return Catalog.Format(msgs.locale, "gitTreeMerged", map[string]any{"branch": branch, "current": current})
+}
+
+// GitTreeDelete says "Delete branch {branch}"
+// in the language the app shows.
+func GitTreeDelete(branch string) string { return In(i18n.Locale()).GitTreeDelete(branch) }
+
+// GitTreeDelete says "Delete branch {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeDelete(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeDelete", map[string]any{"branch": branch})
+}
+
+// GitTreeDeleted says "Deleted branch {branch}"
+// in the language the app shows.
+func GitTreeDeleted(branch string) string { return In(i18n.Locale()).GitTreeDeleted(branch) }
+
+// GitTreeDeleted says "Deleted branch {branch}"
+// in the language of msgs.
+func (msgs Messages) GitTreeDeleted(branch string) string {
+	return Catalog.Format(msgs.locale, "gitTreeDeleted", map[string]any{"branch": branch})
+}
+
+// GitTreeActionFailed says "Git action failed"
+// in the language the app shows.
+func GitTreeActionFailed() string { return In(i18n.Locale()).GitTreeActionFailed() }
+
+// GitTreeActionFailed says "Git action failed"
+// in the language of msgs.
+func (msgs Messages) GitTreeActionFailed() string {
+	return Catalog.Format(msgs.locale, "gitTreeActionFailed", nil)
+}
+
+// GitTreeInWorktree says "In another worktree"
+// in the language the app shows.
+func GitTreeInWorktree() string { return In(i18n.Locale()).GitTreeInWorktree() }
+
+// GitTreeInWorktree says "In another worktree"
+// in the language of msgs.
+func (msgs Messages) GitTreeInWorktree() string {
+	return Catalog.Format(msgs.locale, "gitTreeInWorktree", nil)
+}
+
+// GitTreeSelectCommit says "Click any commit to inspect its diff"
+// in the language the app shows.
+func GitTreeSelectCommit() string { return In(i18n.Locale()).GitTreeSelectCommit() }
+
+// GitTreeSelectCommit says "Click any commit to inspect its diff"
+// in the language of msgs.
+func (msgs Messages) GitTreeSelectCommit() string {
+	return Catalog.Format(msgs.locale, "gitTreeSelectCommit", nil)
+}
+
+// GitTreeAskAgent says "Ask agent"
+// in the language the app shows.
+func GitTreeAskAgent() string { return In(i18n.Locale()).GitTreeAskAgent() }
+
+// GitTreeAskAgent says "Ask agent"
+// in the language of msgs.
+func (msgs Messages) GitTreeAskAgent() string {
+	return Catalog.Format(msgs.locale, "gitTreeAskAgent", nil)
+}
+
+// GitTreeCurrent says "current"
+// in the language the app shows.
+func GitTreeCurrent() string { return In(i18n.Locale()).GitTreeCurrent() }
+
+// GitTreeCurrent says "current"
+// in the language of msgs.
+func (msgs Messages) GitTreeCurrent() string {
+	return Catalog.Format(msgs.locale, "gitTreeCurrent", nil)
+}
+
+// MenuGitTree says "Git Tree & Branches"
+// in the language the app shows.
+func MenuGitTree() string { return In(i18n.Locale()).MenuGitTree() }
+
+// MenuGitTree says "Git Tree & Branches"
+// in the language of msgs.
+func (msgs Messages) MenuGitTree() string {
+	return Catalog.Format(msgs.locale, "menuGitTree", nil)
+}

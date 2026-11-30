@@ -74,6 +74,12 @@ type Worktrees interface {
 	RestoreCheckpoint(ctx context.Context, dir, ref string) error
 	CommitAll(ctx context.Context, dir, message string) (string, error)
 	CreatePR(ctx context.Context, dir string, req gitx.CreatePRRequest) (string, error)
+	LoadTree(ctx context.Context, dir string, maxCommits int) (gitx.GitTree, error)
+	CommitDetail(ctx context.Context, dir, hash string) (gitx.CommitDetail, error)
+	SwitchBranch(ctx context.Context, dir, branch string) error
+	CreateBranch(ctx context.Context, dir, branch string) error
+	DeleteBranch(ctx context.Context, dir, branch string) error
+	MergeBranch(ctx context.Context, dir, branch string) error
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.
@@ -293,6 +299,96 @@ func (d *Desk) CreatePR(sessionID string, req gitx.CreatePRRequest) (string, err
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
 	return d.worktrees.CreatePR(ctx, s.Cwd, req)
+}
+
+func (d *Desk) LoadGitTree(sessionID string) (gitx.GitTree, error) {
+	if d.worktrees == nil {
+		return gitx.GitTree{}, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return gitx.GitTree{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.LoadTree(ctx, s.Cwd, 80)
+}
+
+func (d *Desk) CommitDetail(sessionID, hash string) (gitx.CommitDetail, error) {
+	if d.worktrees == nil {
+		return gitx.CommitDetail{}, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return gitx.CommitDetail{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.CommitDetail(ctx, s.Cwd, hash)
+}
+
+func (d *Desk) SwitchBranch(sessionID, branch string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.SwitchBranch(ctx, s.Cwd, branch); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
+}
+
+func (d *Desk) CreateBranch(sessionID, branch string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.CreateBranch(ctx, s.Cwd, branch); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
+}
+
+func (d *Desk) DeleteBranch(sessionID, branch string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.DeleteBranch(ctx, s.Cwd, branch)
+}
+
+func (d *Desk) MergeBranch(sessionID, branch string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.MergeBranch(ctx, s.Cwd, branch); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
 }
 
 func (d *Desk) findSession(id string) (agent.Snapshot, bool) {

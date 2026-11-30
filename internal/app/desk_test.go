@@ -189,6 +189,19 @@ func (f fakeWorktrees) CreatePR(_ context.Context, _ string, _ gitx.CreatePRRequ
 	return "https://github.com/example/repo/pull/1", f.err
 }
 
+func (f fakeWorktrees) LoadTree(_ context.Context, _ string, _ int) (gitx.GitTree, error) {
+	return gitx.GitTree{Branch: "main"}, f.err
+}
+
+func (f fakeWorktrees) CommitDetail(_ context.Context, _, hash string) (gitx.CommitDetail, error) {
+	return gitx.CommitDetail{Hash: hash}, f.err
+}
+
+func (f fakeWorktrees) SwitchBranch(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) CreateBranch(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) DeleteBranch(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) MergeBranch(_ context.Context, _, _ string) error  { return f.err }
+
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {
 		return errors.New("no repository")
