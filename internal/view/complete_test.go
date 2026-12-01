@@ -84,6 +84,12 @@ func TestSkillAutocompleteAndCompactAndContextBadge(t *testing.T) {
 	if !tt.HasText(wantCtx) {
 		t.Fatalf("expected context meter %q; texts = %q", wantCtx, tt.Texts())
 	}
+	// Clicking the context ring is read-only and must NOT trigger compact.
+	_ = tt.Click(wantCtx)
+	tt.Frame()
+	if len(core.control().compacts) != 0 {
+		t.Fatalf("clicking context ring unexpectedly triggered compact: %v", core.control().compacts)
+	}
 
 	// Typing '$' shows skills; Tab accepts. For Claude at start of message, inserts '/mygo-maintenance '.
 	typeInComposer(t, tt, "$mygo")

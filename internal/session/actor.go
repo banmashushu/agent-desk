@@ -94,8 +94,9 @@ type actor struct {
 	gen int
 	// cancelStart stops the agent's session from starting; nil unless one
 	// is starting. queued holds the messages that wait for it.
-	cancelStart context.CancelFunc
-	queued      []outgoing
+	cancelStart    context.CancelFunc
+	queued         []outgoing
+	pendingCompact bool
 	// pendingQueue holds user messages waiting for a busy Claude turn to
 	// finish so the UI can show, edit or cancel them before they go out.
 	pendingQueue []queuedEntry
@@ -423,16 +424,34 @@ func (a *actor) waitingBetweenTurns() bool {
 func (a *actor) compact(ctx context.Context) {
 	if a.sess != nil {
 		if c, ok := a.sess.(agent.Compacter); ok {
-			cctx, cancel := context.WithTimeout(ctx, interruptTimeout)
-			defer cancel()
-			if err := c.Compact(cctx); err != nil {
-				a.m.opts.Logger.Warn("session: compact failed", "session", a.id, "error", err)
-			}
+			a.runCompact(ctx, c)
 			return
 		}
-	}
-	if a.meta.Provider == agent.Claude {
 		a.send(ctx, outgoing{text: "/compact"})
+		return
+	}
+	if a.meta.Provider == agent.Claude || a.meta.Provider == agent.Antigravity {
+		a.send(ctx, outgoing{text: "/compact"})
+		return
+	}
+	// Codex compacts via an RPC on the resumed thread: start/resume first,
+	// then invoke Compact once the session is attached.
+	a.pendingCompact = true
+	a.setStatus(agent.StatusWorking)
+	if a.cancelStart == nil {
+		a.beginStart(ctx)
+	}
+}
+
+func (a *actor) runCompact(ctx context.Context, c agent.Compacter) {
+	cctx, cancel := context.WithTimeout(ctx, interruptTimeout)
+	defer cancel()
+	if err := c.Compact(cctx); err != nil {
+		a.m.opts.Logger.Warn("session: compact failed", "session", a.id, "error", err)
+		a.noteAgentError(err.Error())
+		if a.meta.Status.Busy() {
+			a.setStatus(agent.StatusFailed)
+		}
 	}
 }
 

@@ -608,15 +608,10 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 			color = tk.TextSecondary
 		}
 	}
-	disabled := !ok || s.Status.Busy()
-	btn := ui.ButtonBase(c).Label(tip).Size(24, 24).Radius(12).Center().Shrink(0).
-		Disabled(disabled).Cursor(ui.CursorPointer)
-	if btn.Hovered() && !disabled {
-		btn.Background(tk.FillQuaternary)
-	}
+	ringBox := ui.Box(c).Label(tip).Size(24, 24).Radius(12).Center().Shrink(0)
 	frac := float32(min(max(pct, 0), 100)) / 100
 	track := tk.BorderSecondary
-	btn.Children(func() {
+	ringBox.Children(func() {
 		ui.Box(c).Size(15, 15).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
 			const stroke = float32(1.5)
 			cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-stroke
@@ -639,10 +634,7 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 			pt.StrokePath(arc.Cap(ui.RoundCap), stroke, color)
 		})
 	})
-	overlay.Tooltip(c, btn, tip, overlay.TooltipProps{})
-	if btn.Clicked() && !disabled {
-		m.slashCompact(s, "")
-	}
+	overlay.Tooltip(c, ringBox, tip, overlay.TooltipProps{})
 }
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
