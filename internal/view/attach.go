@@ -103,7 +103,7 @@ func (m *Model) detach(id, path string) {
 
 // canSend reports whether the composer holds something to send.
 func (m *Model) canSend(id string) bool {
-	return strings.TrimSpace(*m.draft(id)) != "" || len(m.attached[id]) > 0
+	return strings.TrimSpace(*m.draft(id)) != "" || len(m.attached[id]) > 0 || len(m.pastedBlocks[id]) > 0
 }
 
 // attachButton picks files to attach with the system's picker, off the
@@ -140,22 +140,65 @@ func pickFilesDialog() ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{Title: locales.AttachFiles(), Multiple: true})
 }
 
-// attachedChips show the files of the next message, each with a button
-// that takes it off.
+// attachedChips show the files and collapsed large-text pastes of the next
+// message. Real image files render as crisp thumbnails with click-to-preview.
 func (m *Model) attachedChips(c *ui.Context, tk *theme.Tokens, id string) {
 	files := m.attached[id]
-	if len(files) == 0 && !m.fileOver {
+	pastes := m.pastedBlocks[id]
+	if len(files) == 0 && len(pastes) == 0 && !m.fileOver {
 		return
 	}
-	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
+	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).AlignItems(ui.Center).Children(func() {
 		if m.fileOver {
 			ui.Text(c, locales.AttachDrop()).FontSize(12).TextColor(tk.Primary).Padding(2, 4)
 		}
+		for _, pb := range pastes {
+			block := pb
+			lbl := locales.PasteChipLabel(strconv.Itoa(block.Lines))
+			ui.Row(c.Key(itemKey(block.ID))).Gap(4).Padding(2, 2, 2, 8).Radius(tk.BorderRadiusSM).
+				Background(tk.FillTertiary).Border(1, tk.BorderSecondary).AlignItems(ui.Center).Children(func() {
+				openBtn := ui.ButtonBase(c).Label(lbl).Row().Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				openBtn.Children(func() {
+					ui.Icon(c, lucide.FileText()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
+				})
+				if openBtn.Clicked() {
+					m.openPastePreview(id, block)
+				}
+				if action.ActionIcon(c, lucide.X(), small(locales.AttachRemove(lbl))).Label(locales.AttachRemove(lbl)).Clicked() {
+					m.removePastedBlock(id, block.ID)
+				}
+			})
+		}
 		for _, f := range files {
+			name := filepath.Base(f)
+			if agent.ImageType(f) != "" {
+				if src, w, h, ok := m.cachedImage(f); ok {
+					tw, th := fitImageSize(w, h, 72, 52)
+					card := ui.Box(c.Key(itemKey(f))).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).
+						Background(tk.FillTertiary).Clip().Shrink(0)
+					card.Children(func() {
+						thumb := ui.ButtonBase(c).Label(name).Size(tw, th).Center().Cursor(ui.CursorPointer)
+						thumb.Children(func() {
+							ui.Image(c, src).Size(tw, th)
+						})
+						if thumb.Clicked() {
+							m.openImagePreview(f)
+						}
+						rm := ui.ButtonBase(c).Label(locales.AttachRemove(name)).Absolute().Top(2).Right(2).
+							Size(16, 16).Radius(8).Center().Background(ui.RGBA(0, 0, 0, 0.58)).
+							TextColor(ui.RGB(255, 255, 255)).Cursor(ui.CursorPointer)
+						rm.Children(func() { ui.Icon(c, lucide.X()).FontSize(10) })
+						if rm.Clicked() {
+							m.detach(id, f)
+						}
+					})
+					continue
+				}
+			}
 			ui.Row(c.Key(itemKey(f))).Gap(4).Padding(2, 2, 2, 8).Radius(tk.BorderRadiusSM).
 				Background(tk.FillTertiary).AlignItems(ui.Center).Children(func() {
 				fileLabel(c, tk, f)
-				name := filepath.Base(f)
 				if action.ActionIcon(c, lucide.X(), small(locales.AttachRemove(name))).Label(locales.AttachRemove(name)).Clicked() {
 					m.detach(id, f)
 				}
@@ -164,12 +207,32 @@ func (m *Model) attachedChips(c *ui.Context, tk *theme.Tokens, id string) {
 	})
 }
 
-// sentFiles show the files a message carried; a click shows one in the
-// Finder.
+// sentFiles show the files a message carried: real image attachments render as
+// crisp inline thumbnails that open a full-size lightbox on click; other files
+// open in Finder.
 func (m *Model) sentFiles(c *ui.Context, tk *theme.Tokens, it agent.Item) {
-	ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(560).Children(func() {
+	ui.Row(c).Wrap().Gap(6).Justify(ui.End).MaxWidth(560).AlignItems(ui.End).Children(func() {
 		for _, f := range it.Files {
 			name := filepath.Base(f)
+			if agent.ImageType(f) != "" {
+				if src, w, h, ok := m.cachedImage(f); ok {
+					tw, th := fitImageSize(w, h, 220, 156)
+					btn := ui.ButtonBase(c.Key(itemKey(f))).Label(locales.ImagePreviewTitle() + " " + name).
+						Size(tw, th).Radius(10).Border(1, tk.BorderSecondary).Background(tk.FillTertiary).
+						Clip().Cursor(ui.CursorPointer)
+					btn.Children(func() {
+						ui.Image(c, src).Size(tw, th)
+					})
+					if btn.Clicked() {
+						if btn.ClickModifiers()&ui.Super != 0 && m.reveal != nil {
+							m.reveal(f)
+						} else {
+							m.openImagePreview(f)
+						}
+					}
+					continue
+				}
+			}
 			chip := ui.ButtonBase(c.Key(itemKey(f))).Label(locales.AttachReveal(name)).Row().Gap(4).Padding(4, 8).
 				Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			chip.Children(func() { fileLabel(c, tk, f) })
@@ -191,8 +254,8 @@ func fileLabel(c *ui.Context, tk *theme.Tokens, path string) {
 }
 
 // onComposerPaste intercepts Cmd+V / Ctrl+V in the composer: copied files are
-// attached directly, and pasted images (when no plain text is pasted) are
-// saved as private PNG files and attached.
+// attached directly, large pasted text blocks collapse into Codex-style chips,
+// and pasted images (when no plain text is pasted) are saved as private PNGs.
 func (m *Model) onComposerPaste(id string, svc ui.Services, text string) bool {
 	data := svc.ReadClipboardData(transfer.FileList, transfer.PNG)
 	if files, err := data.Files(); err == nil && len(files) > 0 {
@@ -200,6 +263,10 @@ func (m *Model) onComposerPaste(id string, svc ui.Services, text string) bool {
 		return true
 	}
 	if text != "" {
+		if shouldCollapsePaste(text) {
+			m.addPastedBlock(id, text)
+			return true
+		}
 		return false
 	}
 	png, err := data.Read(transfer.PNG)

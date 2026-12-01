@@ -936,5 +936,12 @@
   "activityGroupWorking": "思考与执行中 · {thoughts} 段思考 · {tools} 项操作…",
   "statusBackground": "后台运行 {count} 个",
   "backgroundTasksTitle": "后台任务",
-  "taskToolUses": "{count} 次工具调用"
+  "taskToolUses": "{count} 次工具调用",
+  "pasteChipLabel": "粘贴文本 · {lines} 行",
+  "pastePreviewTitle": "粘贴文本预览（共 {lines} 行）",
+  "userMsgExpand": "展开全部（共 {lines} 行）",
+  "userMsgCollapse": "收起",
+  "imagePreviewTitle": "图片预览",
+  "appRelaunch": "重启应用",
+  "appNewBuildReady": "新构建就绪 · 重启"
 }

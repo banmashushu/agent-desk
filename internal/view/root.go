@@ -96,6 +96,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.rulesModal(c, tk)
 		m.shortcutsModal(c, tk)
 		m.snippetsModal(c, tk)
+		m.pastePreviewModal(c, tk)
+		m.imagePreviewModal(c, tk)
 	})
 }
 
@@ -146,10 +148,29 @@ func (m *Model) windowTitle() string {
 	return locales.AppName()
 }
 
+// SetNewBuildReady toggles the title-bar Relaunch pill when a newer binary is
+// detected on disk (great for self-hosted agent-desk development).
+func (m *Model) SetNewBuildReady(ready bool) {
+	m.newBuildReady = ready
+}
+
 // pageButtons keep only essential window/workspace controls in the title bar
 // (Command Palette, Split View, Approvals Inbox); feature hubs live cleanly in
 // the left sidebar navigation rail like Codex Desktop.
 func (m *Model) pageButtons(c *ui.Context) {
+	if m.newBuildReady && m.settings.hooks != nil && m.settings.hooks.Relaunch != nil {
+		tk := theme.TokensOf(c)
+		pill := ui.ButtonBase(c).Label(locales.AppNewBuildReady()).Row().Height(24).Padding(0, 8).Gap(5).
+			AlignItems(ui.Center).Radius(12).Background(tk.Primary).TextColor(tk.BgContainer).
+			Cursor(ui.CursorPointer).Shrink(0)
+		pill.Children(func() {
+			ui.Icon(c, lucide.RotateCw()).FontSize(11).Shrink(0)
+			ui.Text(c, locales.AppNewBuildReady()).FontSize(11).FontWeight(500).SingleLine()
+		})
+		if pill.Clicked() {
+			m.settings.hooks.Relaunch()
+		}
+	}
 	if action.ActionIcon(c, lucide.Search(), small(locales.PaletteTitle())).Label(locales.PaletteTitle()).Clicked() {
 		m.OpenPalette()
 	}

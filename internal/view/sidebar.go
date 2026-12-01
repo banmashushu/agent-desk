@@ -175,9 +175,6 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			if inSplit {
 				ui.Icon(c, lucide.Columns2()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			}
-			if s.Pinned {
-				ui.Icon(c, lucide.Pin()).FontSize(12).TextColor(tk.Primary).Shrink(0)
-			}
 			if m.unread(s) {
 				ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
 			}
@@ -199,6 +196,15 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 				if action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
 					m.archive(s)
 				}
+			}
+		}
+		if s.Pinned {
+			pinIcon := lucide.Pin()
+			if outer.Hovered() {
+				pinIcon = lucide.PinOff()
+			}
+			if action.ActionIcon(c.Key(menuKey{"pin", s.ID}), pinIcon, small(locales.UnpinSession())).Label(locales.UnpinSession() + " " + s.ID).Clicked() {
+				m.togglePin(s)
 			}
 		}
 	})

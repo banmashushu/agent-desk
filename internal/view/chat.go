@@ -290,8 +290,27 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 	case agent.ItemUser:
 		ui.Column(c).AlignItems(ui.End).Gap(4).Children(func() {
 			if it.Text != "" {
-				ui.Text(c, it.Text).Selectable().Padding(8, 12).Radius(14).FontSize(m.chatSize()).LineHeight(chatLineHeight).
-					Background(tk.FillTertiary).TextColor(tk.Text).MaxWidth(560)
+				preview, totalLines, long := userMessagePreview(it.Text)
+				expanded := m.openUserMsgs[key]
+				shown := it.Text
+				if long && !expanded {
+					shown = preview
+				}
+				ui.Column(c).Padding(8, 12).Gap(4).Radius(14).Background(tk.FillTertiary).MaxWidth(560).Children(func() {
+					ui.Text(c, shown).Selectable().FontSize(m.chatSize()).LineHeight(chatLineHeight).TextColor(tk.Text)
+					if long {
+						lbl := locales.UserMsgExpand(strconv.Itoa(totalLines))
+						if expanded {
+							lbl = locales.UserMsgCollapse()
+						}
+						if action.Button(c, lbl, action.ButtonProps{Variant: action.Link, Size: theme.Small}).AlignSelf(ui.Start).Clicked() {
+							if m.openUserMsgs == nil {
+								m.openUserMsgs = map[string]bool{}
+							}
+							m.openUserMsgs[key] = !expanded
+						}
+					}
+				})
 			}
 			if len(it.Files) > 0 {
 				m.sentFiles(c, tk, it)

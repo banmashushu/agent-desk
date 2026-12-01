@@ -172,6 +172,11 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("settings", locales.SettingsTitle(), "settings preferences config", lucide.Settings(), func(*ui.Context) {
 			m.OpenSettings()
 		})
+		if m.settings.hooks.Relaunch != nil {
+			addAction("relaunch", locales.AppRelaunch(), "restart relaunch reload rebuild app", lucide.RotateCw(), func(*ui.Context) {
+				m.settings.hooks.Relaunch()
+			})
+		}
 	}
 
 	// Sessions (matching title, folder, provider, or transcript items).

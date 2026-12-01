@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -92,6 +95,7 @@ func (s *shell) install() {
 		go s.eng.start()
 		go s.alerter.run(s.eng.ctx)
 		go s.automations.run(s.eng.ctx)
+		go s.watchBinaryRebuild(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
 		s.eng.desk.Subscribe(s.sleep.sync)
 	})
@@ -204,4 +208,39 @@ func askToQuit(busy int, restart bool) bool {
 		return true
 	}
 	return res.Button == 0
+}
+
+// watchBinaryRebuild polls our own executable's mtime every 4 seconds and
+// lights up a 1-click "New build · Restart" pill in the title bar whenever a
+// fresh `mygo build` replaces the app bundle on disk.
+func (s *shell) watchBinaryRebuild(ctx context.Context) {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return
+	}
+	bootMod := info.ModTime()
+	bootSize := info.Size()
+	t := time.NewTicker(4 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			cur, err := os.Stat(exe)
+			if err != nil {
+				continue
+			}
+			if cur.ModTime().After(bootMod) || cur.Size() != bootSize {
+				if s.win != nil {
+					s.win.Update(func() { s.model.SetNewBuildReady(true) })
+				}
+				return
+			}
+		}
+	}
 }

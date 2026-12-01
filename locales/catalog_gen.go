@@ -9509,3 +9509,73 @@ func TaskToolUses(count string) string { return In(i18n.Locale()).TaskToolUses(c
 func (msgs Messages) TaskToolUses(count string) string {
 	return Catalog.Format(msgs.locale, "taskToolUses", map[string]any{"count": count})
 }
+
+// PasteChipLabel says "Pasted text · {lines} lines"
+// in the language the app shows.
+func PasteChipLabel(lines string) string { return In(i18n.Locale()).PasteChipLabel(lines) }
+
+// PasteChipLabel says "Pasted text · {lines} lines"
+// in the language of msgs.
+func (msgs Messages) PasteChipLabel(lines string) string {
+	return Catalog.Format(msgs.locale, "pasteChipLabel", map[string]any{"lines": lines})
+}
+
+// PastePreviewTitle says "Pasted Text ({lines} lines)"
+// in the language the app shows.
+func PastePreviewTitle(lines string) string { return In(i18n.Locale()).PastePreviewTitle(lines) }
+
+// PastePreviewTitle says "Pasted Text ({lines} lines)"
+// in the language of msgs.
+func (msgs Messages) PastePreviewTitle(lines string) string {
+	return Catalog.Format(msgs.locale, "pastePreviewTitle", map[string]any{"lines": lines})
+}
+
+// UserMsgExpand says "Show all ({lines} lines)"
+// in the language the app shows.
+func UserMsgExpand(lines string) string { return In(i18n.Locale()).UserMsgExpand(lines) }
+
+// UserMsgExpand says "Show all ({lines} lines)"
+// in the language of msgs.
+func (msgs Messages) UserMsgExpand(lines string) string {
+	return Catalog.Format(msgs.locale, "userMsgExpand", map[string]any{"lines": lines})
+}
+
+// UserMsgCollapse says "Collapse"
+// in the language the app shows.
+func UserMsgCollapse() string { return In(i18n.Locale()).UserMsgCollapse() }
+
+// UserMsgCollapse says "Collapse"
+// in the language of msgs.
+func (msgs Messages) UserMsgCollapse() string {
+	return Catalog.Format(msgs.locale, "userMsgCollapse", nil)
+}
+
+// ImagePreviewTitle says "Image Preview"
+// in the language the app shows.
+func ImagePreviewTitle() string { return In(i18n.Locale()).ImagePreviewTitle() }
+
+// ImagePreviewTitle says "Image Preview"
+// in the language of msgs.
+func (msgs Messages) ImagePreviewTitle() string {
+	return Catalog.Format(msgs.locale, "imagePreviewTitle", nil)
+}
+
+// AppRelaunch says "Restart App"
+// in the language the app shows.
+func AppRelaunch() string { return In(i18n.Locale()).AppRelaunch() }
+
+// AppRelaunch says "Restart App"
+// in the language of msgs.
+func (msgs Messages) AppRelaunch() string {
+	return Catalog.Format(msgs.locale, "appRelaunch", nil)
+}
+
+// AppNewBuildReady says "New build · Restart"
+// in the language the app shows.
+func AppNewBuildReady() string { return In(i18n.Locale()).AppNewBuildReady() }
+
+// AppNewBuildReady says "New build · Restart"
+// in the language of msgs.
+func (msgs Messages) AppNewBuildReady() string {
+	return Catalog.Format(msgs.locale, "appNewBuildReady", nil)
+}

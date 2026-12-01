@@ -35,10 +35,19 @@ type Model struct {
 	sessions []agent.Snapshot
 	selected string
 
-	// drafts are the composers' texts, one per session, and attached the
-	// files to send with them.
-	drafts   map[string]*string
-	attached map[string][]string
+	// drafts are the composers' texts, one per session, attached the files
+	// to send with them, and pastedBlocks large pasted text snippets collapsed
+	// into Codex-style chips until sent.
+	drafts       map[string]*string
+	attached     map[string][]string
+	pastedBlocks map[string][]pastedBlock
+	pastedSeq    int
+	pastePreview pastePreviewState
+	imagePreview imagePreviewState
+	imageCache   map[string]cachedImgEntry
+	// newBuildReady lights up a subtle 1-click Relaunch pill in the title bar
+	// when the running agent-desk binary has been rebuilt on disk.
+	newBuildReady bool
 	// fileOver is set while files are dragged over the session.
 	fileOver bool
 	// sendFailure is shown as a toast on the next frame, then cleared.
@@ -216,6 +225,7 @@ type Model struct {
 	openTools      map[string]bool
 	openToolGroups map[string]bool
 	openThinking   map[string]bool
+	openUserMsgs   map[string]bool
 	copied         string
 	// Per-item caches avoid repeating regex scans and os.Stat checks on every
 	// frame while scrolling long transcripts.
@@ -280,6 +290,8 @@ func NewModel(core app.Core) *Model {
 		core:           core,
 		drafts:         map[string]*string{},
 		attached:       map[string][]string{},
+		pastedBlocks:   map[string][]pastedBlock{},
+		imageCache:     map[string]cachedImgEntry{},
 		sidebarWidth:   defaultSidebarWidth,
 		sidebarOpen:    true,
 		panelWidth:     defaultPanelWidth,
@@ -289,6 +301,7 @@ func NewModel(core app.Core) *Model {
 		openTools:      map[string]bool{},
 		openToolGroups: map[string]bool{},
 		openThinking:   map[string]bool{},
+		openUserMsgs:   map[string]bool{},
 		replyCache:     map[string]replyLinkCache{},
 		toolURLCache:   map[string]toolURLCacheEntry{},
 		questions:      map[string]*questionDraft{},
@@ -399,6 +412,7 @@ func (m *Model) Refresh() {
 	pruneBySessionPrefix(m.openTools, live)
 	pruneBySessionPrefix(m.openToolGroups, live)
 	pruneBySessionPrefix(m.openThinking, live)
+	pruneBySessionPrefix(m.openUserMsgs, live)
 	pruneBySessionPrefix(m.replyCache, live)
 	pruneBySessionPrefix(m.toolURLCache, live)
 	m.stopVoiceIfGone(live)
@@ -445,17 +459,19 @@ func (m *Model) sendFrom(id string) error {
 		return nil
 	}
 	text, files := m.draft(id), m.attached[id]
+	composed := m.composeMessageText(id, *text)
 	var err error
 	if len(files) > 0 {
-		err = m.core.SendFiles(id, *text, files)
+		err = m.core.SendFiles(id, composed, files)
 	} else {
-		err = m.core.Send(id, *text)
+		err = m.core.Send(id, composed)
 	}
 	if err != nil {
 		return err
 	}
 	*text = ""
 	delete(m.attached, id)
+	delete(m.pastedBlocks, id)
 	m.Refresh()
 	return nil
 }
