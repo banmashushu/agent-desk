@@ -95,11 +95,7 @@ func (m *Model) sendComposed(id string) error {
 	if !ok {
 		return m.sendFrom(id)
 	}
-	draft := m.draft(id)
-	task := strings.TrimSpace(*draft)
-	*draft = w.fill(task)
-	if err := m.sendFrom(id); err != nil {
-		*draft = task
+	if err := m.sendThrough(id, w); err != nil {
 		return err
 	}
 	m.setTarget(id, composerTarget{})

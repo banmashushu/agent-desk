@@ -65,8 +65,6 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	a.cancelStart = nil
 	waiting := a.queued
 	a.queued = nil
-	wantCompact := a.pendingCompact
-	a.pendingCompact = false
 	if r.err != nil {
 		a.releaseMCP()
 		a.fail(ctx, "start", r.err)
@@ -83,22 +81,7 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	if a.startedServiceTier != a.meta.ServiceTier {
 		a.switchServiceTier(ctx) // chosen while the agent started
 	}
-	if wantCompact {
-		if c, ok := a.sess.(agent.Compacter); ok {
-			a.runCompact(ctx, c)
-		}
-	}
-	running := false
-	for _, out := range waiting {
-		if a.sess == nil {
-			return
-		}
-		if running && a.queuesWhileBusy() {
-			a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out})
-			continue
-		}
-		running = a.deliver(ctx, out, running) || running
-	}
+	a.dispatch(ctx, waiting, false)
 }
 
 // switchServiceTier asks the started agent for the chosen speed tier.
@@ -122,7 +105,6 @@ func (a *actor) stopStart() {
 	a.cancelStart()
 	a.cancelStart = nil
 	a.queued = nil
-	a.pendingCompact = false
 	a.gen++
 	a.releaseMCP()
 }

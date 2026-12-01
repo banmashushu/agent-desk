@@ -25,7 +25,7 @@ const bothAgents = "both"
 // to it.
 func (m *Model) delegateMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	providers := m.core.Providers()
-	empty := strings.TrimSpace(*m.draft(s.ID)) == ""
+	empty := m.draftEmpty(s.ID)
 	if len(providers) == 0 {
 		return
 	}
@@ -65,21 +65,28 @@ func (m *Model) delegate(s agent.Snapshot, providers []agent.Provider) {
 }
 
 // handedDraft is the message a hand-off took from the composer: its text,
-// its files and its tags, to give back as they were if no agent took it.
+// its pastes, its files and its tags, to give back as they were if no
+// agent took it, and the message they made.
 type handedDraft struct {
-	text  string
-	files []string
-	tags  composerTarget
+	text    string
+	pastes  []pastedBlock
+	files   []string
+	tags    composerTarget
+	message string
 }
 
 // delegateFrom hands the draft on, as delegate does, noting the tags that
 // sent it.
 func (m *Model) delegateFrom(s agent.Snapshot, providers []agent.Provider, tags composerTarget) {
 	draft := m.draft(s.ID)
-	sent := handedDraft{text: strings.TrimSpace(*draft), files: m.attached[s.ID], tags: tags}
-	task := agent.WithFiles(sent.text, sent.files)
+	sent := handedDraft{
+		text: *draft, pastes: m.pastedBlocks[s.ID], files: m.attached[s.ID], tags: tags,
+		message: strings.TrimSpace(m.composeMessageText(s.ID, *draft)),
+	}
+	task := agent.WithFiles(sent.message, sent.files)
 	*draft = ""
 	delete(m.attached, s.ID)
+	m.dropPastes(s.ID)
 	if m.post == nil {
 		went, err := m.core.Delegate(s.ID, providers, task)
 		m.delegated(s.ID, sent, went, err)
@@ -119,7 +126,8 @@ func (m *Model) delegated(id string, sent handedDraft, went []agent.Provider, er
 	if !restored {
 		// The composer holds something new: say what did not go, as its
 		// text cannot come back there.
-		desc = strings.TrimSpace(desc + "\n" + sent.text)
+		preview, _, _ := userMessagePreview(sent.message)
+		desc = strings.TrimSpace(desc + "\n" + preview)
 	}
 	m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: desc, Type: feedback.ToastError})
 }
@@ -137,18 +145,22 @@ func delegateProblem(err error) string {
 }
 
 // giveBack puts a message no agent took back in the composer as it was:
-// its text, its files and its tags together, and only while the composer
-// is still empty. Once the user has typed, attached or tagged something
+// its text, its pastes, its files and its tags together, and only while
+// the composer is still empty. Once the user has typed, pasted, attached
+// or tagged something
 // new, that is a new message: the old files and recipients stay off it,
 // or the next send would take it to the agent the old one was for. It
 // reports whether the message came back.
 func (m *Model) giveBack(id string, sent handedDraft) bool {
 	draft := m.draft(id)
 	_, tagged := m.composerTargets[id]
-	if strings.TrimSpace(*draft) != "" || len(m.attached[id]) > 0 || tagged {
+	if !m.draftEmpty(id) || len(m.attached[id]) > 0 || tagged {
 		return false
 	}
 	*draft = sent.text
+	if len(sent.pastes) > 0 {
+		m.pastedBlocks[id] = slices.Clone(sent.pastes)
+	}
 	if len(sent.files) > 0 {
 		m.attached[id] = slices.Clone(sent.files)
 	}

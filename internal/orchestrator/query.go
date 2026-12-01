@@ -71,9 +71,18 @@ func (o *Orchestrator) info(s agent.Snapshot) AgentInfo {
 	o.mu.Unlock()
 	return AgentInfo{
 		ID: s.ID, Title: s.Title, ParentID: s.ParentID, Agent: string(s.Provider),
-		Status: progressWord(s.Status), Worktree: s.Worktree, Branch: s.Branch,
+		Status: progressWord(snapshotStatus(s)), Worktree: s.Worktree, Branch: s.Branch,
 		Reporting: owed || s.Reporting, Approvals: len(s.Approvals),
 	}
+}
+
+// snapshotStatus is a session's status, as working while tasks its turn
+// left run in the background: what it said is not its result yet.
+func snapshotStatus(s agent.Snapshot) agent.Status {
+	if !s.Status.Busy() && (s.BackgroundRunning() > 0 || s.ReportDue) {
+		return agent.StatusWorking
+	}
+	return s.Status
 }
 
 // progressWord says what a session is doing, for an agent to read.

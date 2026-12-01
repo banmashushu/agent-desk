@@ -91,7 +91,8 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 
 					// Keyed, so the text keeps the focus as files come and go.
 					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(28).
-						Justify(ui.Center).Padding(0, 4).Children(func() {
+						Justify(ui.Center).Padding(0, 4).
+						ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(func() {
 						area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
 							Placeholder(displayPlaceholder).PlaceholderColor(tk.TextPlaceholder).
 							Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
@@ -109,6 +110,10 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 							*text = next
 							m.composerLast[id] = next
 						} else if *bound != last {
+							// The user's edit: an undo or redo of a paste
+							// takes it back or brings it again; pastes keep
+							// their place in the text around them.
+							m.followPasteEdit(id, last, *bound)
 							*text = *bound
 							m.composerLast[id] = *bound
 						} else if *text != last {
@@ -116,6 +121,9 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 							*bound = *text
 							m.composerLast[id] = *bound
 						}
+						m.placePastes(id, area, bound, text)
+						// An Undo or Redo that changed nothing is over.
+						delete(m.historyEdits, id)
 						if primary && m.focusComposer {
 							m.focusComposer = false
 							handle.Focus(c)

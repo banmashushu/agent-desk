@@ -36,8 +36,15 @@ var (
 	// ErrStashGone is returned when the stash named by an ID is no longer in
 	// the stash list (dropped or popped elsewhere since it was listed).
 	ErrStashGone = errors.New("gitx: that stash is no longer in the stash list; refresh and try again")
-	stashRefRE   = regexp.MustCompile(`^stash@\{[0-9]{1,4}\}$`)
-	shaRE        = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	// ErrStashMoved is returned when the stash list kept changing, or was
+	// changed by another git client, while a stash was being dropped.
+	ErrStashMoved = errors.New("gitx: the stash list changed while dropping; refresh and try again")
+	// ErrStashAppliedNotDropped is returned when a pop applied the stash
+	// but could not then drop it: the changes are in the working tree and
+	// the stash is still listed, so it must be dropped, not popped again.
+	ErrStashAppliedNotDropped = errors.New("gitx: the stash was applied but is still in the stash list; drop it rather than pop it again")
+	stashRefRE                = regexp.MustCompile(`^stash@\{[0-9]{1,4}\}$`)
+	shaRE                     = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 func (g Git) listStashes(ctx context.Context, root string) []StashEntry {
@@ -81,8 +88,10 @@ func (g Git) resolveStash(ctx context.Context, root, sha string) (string, error)
 	return "", ErrStashGone
 }
 
-// stashOp checks id, opens dir's repository, and finds id's current place in
-// the stash list before running `git stash <verb>` on it.
+// stashOp checks id, opens dir's repository, and checks id is still in the
+// stash list before running verb ("apply", "pop" or "drop") on it. Apply
+// names the stash by its SHA, so it cannot pick up another entry; drop
+// (and pop's drop) goes through dropStash, which removes that entry only.
 func (g Git) stashOp(ctx context.Context, dir, id, verb string) error {
 	if !shaRE.MatchString(id) {
 		return ErrBadStashRef
@@ -95,12 +104,24 @@ func (g Git) stashOp(ctx context.Context, dir, id, verb string) error {
 	if err != nil {
 		return err
 	}
-	ref, err := s.resolveStash(ctx, root, id)
-	if err != nil {
+	if _, err := s.resolveStash(ctx, root, id); err != nil {
 		return err
 	}
-	_, err = s.run(ctx, root, "stash", verb, ref)
-	return err
+	if verb == "apply" || verb == "pop" {
+		// On a conflict git keeps the stash, and so does pop here.
+		if _, err := s.run(ctx, root, "stash", "apply", id); err != nil {
+			return err
+		}
+	}
+	switch verb {
+	case "drop":
+		return s.dropStash(ctx, root, id)
+	case "pop":
+		if err := s.dropStash(ctx, root, id); err != nil {
+			return fmt.Errorf("%w: %w", ErrStashAppliedNotDropped, err)
+		}
+	}
+	return nil
 }
 
 // Fetch runs `git fetch --all --prune`.

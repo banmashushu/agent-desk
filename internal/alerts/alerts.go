@@ -59,7 +59,7 @@ func (w *Watcher) Look(sessions []agent.Snapshot) []Alert {
 			}
 		}
 		busy[s.ID] = s.AtWork() // done once its background work is too
-		if w.primed && w.busy[s.ID] && s.ParentID == "" {
+		if w.primed && w.busy[s.ID] && !busy[s.ID] && s.ParentID == "" {
 			if a, ok := finished(s); ok {
 				out = append(out, a)
 			}

@@ -61,6 +61,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.addUsage(e)
 	case agent.TurnStarted:
 		a.turns++
+		a.reportDue = false
 		a.turnError = ""
 		a.suggestion = ""
 		if a.meta.Status == agent.StatusWaiting {
@@ -188,10 +189,7 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	}
 	a.setStatus(status)
 	a.syncLog()
-	if status == agent.StatusDone && len(a.pendingQueue) > 0 && ctx.Err() == nil {
-		next := a.pendingQueue[0]
-		a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
-		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: next.out.text, Files: next.out.files}}, next.out)
+	if status == agent.StatusDone && a.releaseHeld(ctx) {
 		return
 	}
 	if status != agent.StatusDone {
@@ -240,6 +238,9 @@ func head(s string, n int) string {
 func (a *actor) disconnected(e agent.Disconnected) {
 	a.m.opts.Logger.Warn("session: the agent went away", "session", a.id, "error", e.Err)
 	inBackground := a.backgroundRunning() > 0 // its background work went with it
+	// Work that ended waits on a report no turn will now give.
+	reportDue := a.reportDue
+	a.reportDue = false
 	a.pendingQueue = nil
 	a.stopStart()
 	a.dropSession()
@@ -252,8 +253,13 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		a.turnOver()
 		return
 	}
-	a.syncLog()
 	if inBackground {
+		// Its tasks were lost, not done: dropSession noted them stopped.
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
+		a.setStatus(agent.StatusInterrupted)
+	}
+	a.syncLog()
+	if inBackground || reportDue {
 		a.turnOver()
 	}
 }

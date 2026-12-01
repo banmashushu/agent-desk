@@ -170,8 +170,14 @@ func (o *Orchestrator) adopt() {
 // reports to its parent once the child settles: idle a moment later, with
 // no results still to come from children of its own. An agent may start
 // its next turn right away, as one that queued a message does, and then
-// that turn's end is what reports.
+// that turn's end is what reports. A turn that left tasks running in the
+// background is not the child's last: the session ends its turn again once
+// they end and its agent reported on them, or no report came, and that end
+// is what reports, even when the tasks end within the settle delay.
 func (o *Orchestrator) TurnEnded(s agent.Snapshot) {
+	if s.BackgroundRunning() > 0 || s.ReportDue {
+		return
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.settleLaterLocked(s.ID, s.ParentID)

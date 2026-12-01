@@ -93,10 +93,15 @@ type actor struct {
 	// gen numbers connections, so a dropped one's events are ignored.
 	gen int
 	// cancelStart stops the agent's session from starting; nil unless one
-	// is starting. queued holds the messages that wait for it.
-	cancelStart    context.CancelFunc
-	queued         []outgoing
-	pendingCompact bool
+	// is starting. queued holds the messages, and compactions, that wait
+	// for it, in the order they were asked for.
+	cancelStart context.CancelFunc
+	queued      []outgoing
+	// afterTurn holds what waits for the agent's turn to end, in order:
+	// a compaction asked while a turn runs, and the messages after one.
+	// compacting is set while the agent compacts in a turn of its own.
+	afterTurn  []outgoing
+	compacting bool
 	// pendingQueue holds user messages waiting for a busy Claude turn to
 	// finish so the UI can show, edit or cancel them before they go out.
 	pendingQueue []queuedEntry
@@ -108,9 +113,11 @@ type actor struct {
 	suggestion string
 	// background are the tasks the agent runs in the background, and those
 	// that ended since the user's last turn; turns counts the turns its
-	// agents started.
+	// agents started; reportDue is set while the turn that reports the
+	// background work that ended has yet to come.
 	background []agent.BackgroundTask
 	turns      int
+	reportDue  bool
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -141,9 +148,12 @@ type actor struct {
 	idleTimer *time.Timer
 }
 
+// queuedEntry is a message that waits to go out: items are what the
+// transcript records of it then, none when it holds it already.
 type queuedEntry struct {
-	id  string
-	out outgoing
+	id    string
+	out   outgoing
+	items []agent.Item
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -212,7 +222,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSend:
 		a.send(ctx, outgoing(m))
 	case cmdDeliver:
-		a.post(ctx, m.notes, outgoing{text: m.text})
+		a.deliverNotes(ctx, m.notes, outgoing{text: m.text})
 	case cmdSetModel:
 		a.setModel(ctx, m.model, m.effort)
 	case cmdSetServiceTier:
@@ -256,6 +266,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
 		a.permitSeq = m.seq
+		a.releaseHeld(ctx)
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
@@ -268,6 +279,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.cancelQueued(m.queueID)
 	case cmdBackgroundSettled:
 		a.backgroundSettled(m)
+		a.releaseHeld(ctx) // an agent its tasks held up may start again now
 	case cmdEvict:
 		if m.gen == a.gen && a.canEvictIdle() {
 			a.m.opts.Logger.Debug("session: stopping idle Claude process; will resume on next message", "session", a.id)
@@ -286,22 +298,13 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		if m.gen == a.gen {
 			a.apply(ctx, m.e)
 		}
+		a.releaseAfterTurn(ctx)
 	}
 	return false
 }
 
 func (a *actor) queuesWhileBusy() bool {
 	return a.meta.Provider == agent.Claude || a.meta.Provider == agent.Antigravity
-}
-
-func (a *actor) send(ctx context.Context, out outgoing) {
-	// Claude and Antigravity run one turn at a time (no mid-turn steering), so
-	// keep follow-up user messages in a visible queue until the turn finishes.
-	if a.queuesWhileBusy() && a.meta.Status.Busy() {
-		a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out})
-		return
-	}
-	a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
 }
 
 func (a *actor) cancelQueued(queueID string) {
@@ -348,6 +351,7 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 		a.setStatus(agent.StatusWorking)
 	}
 	if a.sess == nil {
+		a.background = nil // the user's turn: what ended was shown until now
 		a.queued = append(a.queued, out)
 		switch {
 		case a.cancelStart != nil:
@@ -357,6 +361,10 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 		default:
 			a.beginStart(ctx)
 		}
+		return
+	}
+	if a.compacting || len(a.afterTurn) > 0 {
+		a.afterTurn = append(a.afterTurn, out) // a compaction takes no steer
 		return
 	}
 	a.deliver(ctx, out, running)
@@ -384,8 +392,9 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 
 func (a *actor) interrupt(ctx context.Context) {
 	a.pendingQueue = nil
+	a.dropAfterTurn()
 	if a.cancelStart != nil {
-		if len(a.queued) > 0 {
+		if hasMessage(a.queued) {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		}
 		a.stopStart()
@@ -398,7 +407,7 @@ func (a *actor) interrupt(ctx context.Context) {
 	if a.sess == nil {
 		return
 	}
-	if a.waitingBetweenTurns() || (a.backgroundRunning() > 0 && !a.meta.Status.Busy()) {
+	if a.waitingBetweenTurns() || ((a.backgroundRunning() > 0 || a.reportDue) && !a.meta.Status.Busy()) {
 		a.stopBetweenTurns()
 		return
 	}
@@ -415,6 +424,7 @@ func (a *actor) interrupt(ctx context.Context) {
 // next message starts the agent again.
 func (a *actor) stopBetweenTurns() {
 	a.dropSession()
+	a.background = nil // the user stopped them
 	a.finishInflight()
 	a.approvals = nil
 	a.setStatus(agent.StatusInterrupted)
@@ -426,40 +436,6 @@ func (a *actor) stopBetweenTurns() {
 // the agent's turn ended.
 func (a *actor) waitingBetweenTurns() bool {
 	return a.meta.Status == agent.StatusWaiting && !a.beforeWaiting.Busy()
-}
-
-func (a *actor) compact(ctx context.Context) {
-	if a.sess != nil {
-		if c, ok := a.sess.(agent.Compacter); ok {
-			a.runCompact(ctx, c)
-			return
-		}
-		a.send(ctx, outgoing{text: "/compact"})
-		return
-	}
-	if a.meta.Provider == agent.Claude || a.meta.Provider == agent.Antigravity {
-		a.send(ctx, outgoing{text: "/compact"})
-		return
-	}
-	// Codex compacts via an RPC on the resumed thread: start/resume first,
-	// then invoke Compact once the session is attached.
-	a.pendingCompact = true
-	a.setStatus(agent.StatusWorking)
-	if a.cancelStart == nil {
-		a.beginStart(ctx)
-	}
-}
-
-func (a *actor) runCompact(ctx context.Context, c agent.Compacter) {
-	cctx, cancel := context.WithTimeout(ctx, interruptTimeout)
-	defer cancel()
-	if err := c.Compact(cctx); err != nil {
-		a.m.opts.Logger.Warn("session: compact failed", "session", a.id, "error", err)
-		a.noteAgentError(err.Error())
-		if a.meta.Status.Busy() {
-			a.setStatus(agent.StatusFailed)
-		}
-	}
 }
 
 func (a *actor) respond(c cmdRespond) {
@@ -540,9 +516,10 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 // subprocess so a slow child exit can never lose transcript or status updates.
 func (a *actor) shutdown() {
 	a.pendingQueue = nil
+	a.afterTurn, a.compacting = nil, false
 	a.stopStart()
 	a.approvals = nil
-	if a.meta.Status.Busy() {
+	if a.meta.Status.Busy() || a.backgroundRunning() > 0 { // its background work goes with it
 		a.finishInflight()
 		a.setStatus(agent.StatusInterrupted)
 	}
@@ -581,7 +558,8 @@ func (a *actor) dropSession() {
 		a.m.opts.Logger.Debug("session: closing the agent's session failed", "session", a.id, "error", err)
 	}
 	a.sess = nil
-	a.background = nil // they went with the agent's process
+	a.background = stopBackground(a.background) // they went with the agent's process
+	a.reportDue = false                         // nor will a report come
 	a.gen++
 	a.releaseMCP()
 }
@@ -589,7 +567,8 @@ func (a *actor) dropSession() {
 func (a *actor) canEvictIdle() bool {
 	return a.meta.Provider == agent.Claude && a.sess != nil && a.meta.ProviderID != "" &&
 		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0 &&
-		a.backgroundRunning() == 0 // letting it go would end its background tasks
+		a.backgroundRunning() == 0 && // letting it go would end its background tasks
+		!a.reportDue // or the turn that reports them
 }
 
 func (a *actor) stopIdleTimer() {
@@ -640,6 +619,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Usage:      a.meta.Usage,
 		Suggestion: a.suggestion,
 		Background: a.background,
+		ReportDue:  a.reportDue,
 	}
 	if n := len(a.pendingQueue); n > 0 {
 		s.Queued = make([]agent.QueuedMessage, n)

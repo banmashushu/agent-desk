@@ -111,6 +111,12 @@ func (g Git) fileChanges(ctx context.Context, root string, revs ...string) ([]Fi
 	if err != nil {
 		return nil, err
 	}
+	return parseFileChanges(status, counts), nil
+}
+
+// parseFileChanges reads the -z output of a diff's --name-status and
+// --numstat into the files it changes.
+func parseFileChanges(status, counts string) []FileChange {
 	stats := map[string][3]int{} // added, deleted, binary
 	for _, rec := range strings.Split(counts, "\x00") {
 		parts := strings.SplitN(rec, "\t", 3)
@@ -133,7 +139,7 @@ func (g Git) fileChanges(ctx context.Context, root string, revs ...string) ([]Fi
 		s := stats[path]
 		out = append(out, FileChange{Path: path, Status: statusOf(code), Added: s[0], Deleted: s[1], Binary: s[2] == 1})
 	}
-	return out, nil
+	return out
 }
 
 func statusOf(code string) string {

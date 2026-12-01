@@ -41,10 +41,17 @@ type Model struct {
 	drafts       map[string]*string
 	attached     map[string][]string
 	pastedBlocks map[string][]pastedBlock
+	// undonePastes are the pastes an undo took back, the last on top, for
+	// a redo to bring back.
+	undonePastes map[string][]pastedBlock
+	// historyEdits note an Undo or Redo of a composer seen before the frame
+	// that applies it.
+	historyEdits map[string]historyEdit
 	pastedSeq    int
 	pastePreview pastePreviewState
 	imagePreview imagePreviewState
 	imageCache   map[string]cachedImgEntry
+	imageUse     uint64
 	// newBuildReady lights up a subtle 1-click Relaunch pill in the title bar
 	// when the running agent-desk binary has been rebuilt on disk.
 	newBuildReady bool
@@ -417,14 +424,20 @@ func (m *Model) Refresh() {
 	pruneBySessionPrefix(m.toolURLCache, live)
 	m.stopVoiceIfGone(live)
 	for id, d := range m.drafts {
-		// A draft of an archived session waits for it to come back.
-		if !live[id] && strings.TrimSpace(*d) == "" {
+		// A draft of an archived session waits for it to come back: its
+		// text, its pastes and its files.
+		if !live[id] && strings.TrimSpace(*d) == "" && len(m.pastedBlocks[id]) == 0 && len(m.attached[id]) == 0 {
 			delete(m.drafts, id)
 		}
 	}
 	for id := range m.attached {
 		if _, kept := m.drafts[id]; !live[id] && !kept {
 			delete(m.attached, id)
+		}
+	}
+	for id := range m.pastedBlocks {
+		if _, kept := m.drafts[id]; !live[id] && !kept {
+			m.dropPastes(id)
 		}
 	}
 	if !live[m.selected] {
@@ -471,7 +484,7 @@ func (m *Model) sendFrom(id string) error {
 	}
 	*text = ""
 	delete(m.attached, id)
-	delete(m.pastedBlocks, id)
+	m.dropPastes(id)
 	m.Refresh()
 	return nil
 }

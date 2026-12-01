@@ -178,7 +178,10 @@ func (m *Model) attachedChips(c *ui.Context, tk *theme.Tokens, id string) {
 					card := ui.Box(c.Key(itemKey(f))).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).
 						Background(tk.FillTertiary).Clip().Shrink(0)
 					card.Children(func() {
-						thumb := ui.ButtonBase(c).Label(name).Size(tw, th).Center().Cursor(ui.CursorPointer)
+						// A small picture sits in a card as high as the row,
+						// so that its middle opens it, clear of the corner's
+						// remove button.
+						thumb := ui.ButtonBase(c).Label(name).Size(max(tw, 52), max(th, 52)).Center().Cursor(ui.CursorPointer)
 						thumb.Children(func() {
 							ui.Image(c, src).Size(tw, th)
 						})

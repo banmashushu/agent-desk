@@ -3,6 +3,7 @@ package view
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -90,6 +91,11 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	if rangeDays > 0 {
 		cutoff = now.AddDate(0, 0, -rangeDays)
 	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	firstDay := ""
+	if rangeDays > 0 {
+		firstDay = today.AddDate(0, 0, 1-rangeDays).Format(agent.DayLayout)
+	}
 
 	provMap := map[agent.Provider]*providerAnalytics{
 		agent.Claude:      {provider: agent.Claude},
@@ -101,7 +107,6 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	// Prepare trailing 7-day buckets.
 	dayBuckets := make([]dayAnalytics, 7)
 	dayIdx := map[string]int{}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	for i := range 7 {
 		d := today.AddDate(0, 0, i-6)
 		key := d.Format(agent.DayLayout)
@@ -114,13 +119,14 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 			continue
 		}
 		// Input already holds the cached tokens: count them once.
-		tok := s.Usage.Tokens()
+		u := usageSince(s.Usage, firstDay)
+		tok := u.Tokens()
 		res.sessions++
-		res.input += s.Usage.Input
-		res.cached += s.Usage.Cached
-		res.output += s.Usage.Output
+		res.input += u.Input
+		res.cached += u.Cached
+		res.output += u.Output
 		res.total += tok
-		res.work += s.Usage.Work
+		res.work += u.Work
 
 		pa := provMap[s.Provider]
 		if pa == nil {
@@ -128,11 +134,11 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 			provMap[s.Provider] = pa
 		}
 		pa.sessions++
-		pa.input += s.Usage.Input
-		pa.cached += s.Usage.Cached
-		pa.output += s.Usage.Output
+		pa.input += u.Input
+		pa.cached += u.Cached
+		pa.output += u.Output
 		pa.total += tok
-		pa.work += s.Usage.Work
+		pa.work += u.Work
 
 		if s.Cwd != "" {
 			prj := projMap[s.Cwd]
@@ -146,7 +152,7 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 			}
 			prj.sessions++
 			prj.total += tok
-			prj.work += s.Usage.Work
+			prj.work += u.Work
 		}
 
 		// Each day gets what the session used that day. Usage kept before
@@ -180,6 +186,41 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	}
 	res.byDay = dayBuckets
 	return res
+}
+
+// usageSince returns the part of u used on firstDay (DayLayout) or later,
+// summed from its per-day tokens; "" is all of u. Usage on no day (kept
+// before days were, or taken whole from an agent's history) cannot be
+// placed in a range, so it is left out of every range but all time, as the
+// daily trend leaves it out. Only the day totals are kept per day, so the
+// in/cached/out split and the work time are taken in the same share as the
+// whole history's.
+func usageSince(u agent.Usage, firstDay string) agent.Usage {
+	if firstDay == "" {
+		return u
+	}
+	var tok int64
+	for day, n := range u.DailyTokens() {
+		if day >= firstDay {
+			tok += n
+		}
+	}
+	if tok <= 0 {
+		return agent.Usage{}
+	}
+	// The range's total is its days' tokens, even where those add up to
+	// more than the lifetime counts.
+	share := 1.0
+	if all := u.Tokens(); all > tok {
+		share = float64(tok) / float64(all)
+	}
+	in := min(tok, int64(math.Round(float64(u.Input)*share)))
+	return agent.Usage{
+		Input:  in,
+		Cached: min(in, int64(math.Round(float64(u.Cached)*share))),
+		Output: tok - in,
+		Work:   time.Duration(float64(u.Work) * share),
+	}
 }
 
 func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {

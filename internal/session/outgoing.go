@@ -19,9 +19,12 @@ const MaxAttachments = 20
 var ErrBadAttachment = errors.New("session: attached files must be at most 20 absolute paths")
 
 // outgoing is a message for the agent: text, and files the user attached.
+// One with compact set is no message but the user's ask that the agent
+// compact its context, kept in line with the messages around it.
 type outgoing struct {
-	text  string
-	files []string
+	text    string
+	files   []string
+	compact bool
 }
 
 func newOutgoing(text string, files []string) (outgoing, error) {

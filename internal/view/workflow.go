@@ -60,7 +60,7 @@ func (m *Model) templates() []config.Template {
 // workflowMenu sends the composer's task wrapped in a template, so the
 // session's agent works through it, handing work on as it says.
 func (m *Model) workflowMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	empty := strings.TrimSpace(*m.draft(s.ID)) == ""
+	empty := m.draftEmpty(s.ID)
 	list := m.workflows()
 	items := make([]overlay.MenuItem, len(list))
 	for i, w := range list {
@@ -84,13 +84,27 @@ func (m *Model) workflowMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 // runWorkflow sends the template, filled with the draft, as the user's
 // message; on failure the draft stays as it was.
 func (m *Model) runWorkflow(id string, w workflow) {
-	draft := m.draft(id)
-	task := strings.TrimSpace(*draft)
-	*draft = w.fill(task)
-	if err := m.sendFrom(id); err != nil {
-		*draft = task
+	if err := m.sendThrough(id, w); err != nil {
 		m.sendFailure = sendFailureMessage(err)
 	}
+}
+
+// sendThrough sends the template of w filled with session id's draft, its
+// pastes in their places, as the user's message. On failure the draft and
+// its pastes stay as they were.
+func (m *Model) sendThrough(id string, w workflow) error {
+	draft := m.draft(id)
+	typed, pastes := *draft, m.pastedBlocks[id]
+	*draft = w.fill(strings.TrimSpace(m.composeMessageText(id, typed)))
+	m.dropPastes(id)
+	if err := m.sendFrom(id); err != nil {
+		*draft = typed
+		if len(pastes) > 0 {
+			m.pastedBlocks[id] = pastes
+		}
+		return err
+	}
+	return nil
 }
 
 // menuKey keeps the composer's menus apart from each other.

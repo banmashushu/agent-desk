@@ -218,6 +218,10 @@ type Snapshot struct {
 	// Background are the tasks the agent runs in the background, as agents
 	// it left running past its turn, and those that ended since.
 	Background []BackgroundTask
+	// ReportDue is set once its background work ended between turns, while
+	// the turn in which the agent reports on that work may yet come: what
+	// it said before is not its result.
+	ReportDue bool
 	// Suggestion is an optional predicted next user follow-up prompt emitted
 	// natively by the agent (e.g. Claude Code --prompt-suggestions).
 	Suggestion string
