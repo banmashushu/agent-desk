@@ -142,6 +142,21 @@ func (d *Demo) SetModel(sessionID, model, effort string) error {
 	return nil
 }
 
+func (d *Demo) SetServiceTier(sessionID, tier string) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	s := d.sessions[i]
+	s.ServiceTier = tier
+	d.sessions[i] = s
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
 // Create adds an idle session.
 func (d *Demo) Create(spec session.Spec) (string, error) {
 	p, cwd, model := spec.Provider, spec.Cwd, spec.Model

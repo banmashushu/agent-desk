@@ -283,6 +283,22 @@ func (f *fakeCore) SetModel(sessionID, model, effort string) error {
 	return nil
 }
 
+func (f *fakeCore) SetServiceTier(sessionID, tier string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	for i := range f.sessions {
+		if f.sessions[i].ID == sessionID {
+			f.sessions[i].ServiceTier = tier
+		}
+	}
+	f.mu.Unlock()
+	return nil
+}
+
 func (f *fakeCore) Providers() []agent.Provider {
 	f.mu.Lock()
 	defer f.mu.Unlock()

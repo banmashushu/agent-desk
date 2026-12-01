@@ -87,6 +87,8 @@ type Core interface {
 	// SetModel chooses a session's model and reasoning effort, "" for the
 	// agent's defaults.
 	SetModel(sessionID, model, effort string) error
+	// SetServiceTier switches a session's speed tier (e.g. Codex Fast Mode).
+	SetServiceTier(sessionID, tier string) error
 	// Changes returns what is known of a session's changes in its folder;
 	// reading them goes on in the background.
 	Changes(s agent.Snapshot) changes.Result

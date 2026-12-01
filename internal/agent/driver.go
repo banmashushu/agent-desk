@@ -26,8 +26,9 @@ type Event interface{ isEvent() }
 // SessionStarted reports the provider's ID for the session, to resume it
 // with, and the model it runs.
 type SessionStarted struct {
-	ProviderID string
-	Model      string
+	ProviderID  string
+	Model       string
+	ServiceTier string
 }
 
 // PermissionChanged reports the permission the agent says it works with,
@@ -138,6 +139,8 @@ type StartOptions struct {
 	Effort string
 	// Permission is how freely the agent works; one the agent offers.
 	Permission Permission
+	// ServiceTier is the optional speed/service tier (e.g. "priority"/"fast" or "default").
+	ServiceTier string
 	// Env are optional extra KEY=VALUE environment variables from the
 	// session's project environment.
 	Env []string
@@ -152,6 +155,8 @@ type Model struct {
 	// Efforts are the reasoning efforts it takes, for agents that have them.
 	Efforts       []string
 	DefaultEffort string
+	// FastTier is the service tier ID used for Fast Mode when supported (e.g. "priority" or "fast").
+	FastTier string
 	// Runs is the full model it stands for, as the agent reports it while
 	// it runs; IsDefault marks the one the agent runs by default.
 	Runs      string
@@ -172,6 +177,12 @@ type ModelLister interface {
 // without one.
 type ModelSwitcher interface {
 	SetModel(ctx context.Context, model, effort string) error
+}
+
+// ServiceTierSwitcher is a Session that can switch speed tiers (e.g. Codex
+// Fast Mode "priority"/"fast" vs "default") from the next turn on.
+type ServiceTierSwitcher interface {
+	SetServiceTier(ctx context.Context, tier string) error
 }
 
 // AnswerResponder is a Session that can answer an ApprovalQuestion with the

@@ -18,7 +18,7 @@ func (a *actor) beginStart(ctx context.Context) {
 		env = strings.Split(a.meta.EnvText, "\n")
 	}
 	opts := agent.StartOptions{
-		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, Permission: a.meta.Permission, Env: env,
+		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier, Permission: a.meta.Permission, Env: env,
 		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
 	}
 	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom

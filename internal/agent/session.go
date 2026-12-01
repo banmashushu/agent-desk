@@ -225,6 +225,8 @@ type Snapshot struct {
 	// effort, "" for the default.
 	ModelChoice string
 	Effort      string
+	// ServiceTier is the session's active speed tier ("priority"/"fast" for Fast Mode, "default" for standard, "" for server default).
+	ServiceTier string
 	// Permission is how freely the session's agent works.
 	Permission Permission
 	// Reporting is set while a child still owes its parent its result.

@@ -35,6 +35,15 @@ func (m *Manager) SetModel(sessionID, model, effort string) error {
 	return m.queue(sessionID, cmdSetModel{model: model, effort: effort})
 }
 
+// SetServiceTier chooses a session's speed tier (e.g. "priority"/"fast" for
+// Codex Fast Mode or "default" for standard speed).
+func (m *Manager) SetServiceTier(sessionID, tier string) error {
+	if tier != "" && !effortRE.MatchString(tier) {
+		return fmt.Errorf("session: %q is not a service tier", tier)
+	}
+	return m.queue(sessionID, cmdSetServiceTier{tier: tier})
+}
+
 // Models returns a provider's models as far as they are known. The first
 // call starts reading them in the background; subscribers hear when they
 // arrive.

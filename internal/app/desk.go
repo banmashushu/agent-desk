@@ -30,6 +30,7 @@ type SessionSource interface {
 	Models(p agent.Provider) []agent.Model
 	Skills(p agent.Provider, cwd string) []agent.Skill
 	SetModel(sessionID, model, effort string) error
+	SetServiceTier(sessionID, tier string) error
 	Create(spec session.Spec) (string, error)
 	Send(sessionID, text string) error
 	SendFiles(sessionID, text string, files []string) error
@@ -158,6 +159,10 @@ func (d *Desk) Skills(p agent.Provider, cwd string) []agent.Skill {
 
 func (d *Desk) SetModel(sessionID, model, effort string) error {
 	return d.sessions.SetModel(sessionID, model, effort)
+}
+
+func (d *Desk) SetServiceTier(sessionID, tier string) error {
+	return d.sessions.SetServiceTier(sessionID, tier)
 }
 
 // WithWorktrees returns d, able to start sessions in their own worktrees.

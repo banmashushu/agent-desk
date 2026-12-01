@@ -52,6 +52,9 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		if e.Model != "" {
 			a.meta.Model = e.Model
 		}
+		if e.ServiceTier != "" && a.meta.ServiceTier == "" {
+			a.meta.ServiceTier = e.ServiceTier
+		}
 	case agent.PermissionChanged:
 		a.onPermissionChanged(e)
 	case agent.UsageReported:

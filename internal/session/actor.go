@@ -21,7 +21,8 @@ const (
 
 type (
 	cmdSend     outgoing
-	cmdSetModel struct{ model, effort string }
+	cmdSetModel       struct{ model, effort string }
+	cmdSetServiceTier struct{ tier string }
 	cmdReported  struct{}
 	cmdRename    struct{ title string }
 	cmdSetPinned struct{ pinned bool }
@@ -186,6 +187,11 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.post(ctx, m.notes, outgoing{text: m.text})
 	case cmdSetModel:
 		a.setModel(ctx, m.model, m.effort)
+	case cmdSetServiceTier:
+		a.meta.ServiceTier = m.tier
+		if sw, ok := a.sess.(agent.ServiceTierSwitcher); ok {
+			_ = sw.SetServiceTier(ctx, m.tier)
+		}
 	case cmdReported:
 		a.meta.Reporting = false
 	case cmdRename:
@@ -535,7 +541,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		ID: a.meta.ID, Title: a.meta.Title, Provider: a.meta.Provider, Model: a.meta.Model,
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
-		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort,
+		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Usage: a.meta.Usage,

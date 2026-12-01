@@ -7858,6 +7858,36 @@ func (msgs Messages) ComposerSessionSettings() string {
 	return Catalog.Format(msgs.locale, "composerSessionSettings", nil)
 }
 
+// ComposerFastMode says "Fast mode"
+// in the language the app shows.
+func ComposerFastMode() string { return In(i18n.Locale()).ComposerFastMode() }
+
+// ComposerFastMode says "Fast mode"
+// in the language of msgs.
+func (msgs Messages) ComposerFastMode() string {
+	return Catalog.Format(msgs.locale, "composerFastMode", nil)
+}
+
+// ComposerFastOn says "Fast mode: On"
+// in the language the app shows.
+func ComposerFastOn() string { return In(i18n.Locale()).ComposerFastOn() }
+
+// ComposerFastOn says "Fast mode: On"
+// in the language of msgs.
+func (msgs Messages) ComposerFastOn() string {
+	return Catalog.Format(msgs.locale, "composerFastOn", nil)
+}
+
+// ComposerFastOff says "Fast mode: Off"
+// in the language the app shows.
+func ComposerFastOff() string { return In(i18n.Locale()).ComposerFastOff() }
+
+// ComposerFastOff says "Fast mode: Off"
+// in the language of msgs.
+func (msgs Messages) ComposerFastOff() string {
+	return Catalog.Format(msgs.locale, "composerFastOff", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

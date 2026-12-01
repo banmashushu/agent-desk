@@ -20,6 +20,11 @@ type wireModel struct {
 		Effort string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
 	DefaultEffort string `json:"defaultReasoningEffort"`
+	ServiceTiers  []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"serviceTiers"`
+	AdditionalSpeedTiers []string `json:"additionalSpeedTiers"`
 }
 
 // Models lists the models the app server offers the user.
@@ -132,10 +137,24 @@ func (c *Client) listModels(ctx context.Context) (out []agent.Model, def string,
 func (m wireModel) toModel() agent.Model {
 	// Codex is asked for a model by its model name; the ID only keys lists.
 	name := firstNonEmpty(m.Model, m.ID)
-	out := agent.Model{ID: name, Name: firstNonEmpty(m.DisplayName, name), DefaultEffort: m.DefaultEffort}
+	out := agent.Model{ID: name, Name: firstNonEmpty(m.DisplayName, name), DefaultEffort: m.DefaultEffort, IsDefault: m.IsDefault}
 	for _, e := range m.Efforts {
 		if e.Effort != "" {
 			out.Efforts = append(out.Efforts, e.Effort)
+		}
+	}
+	for _, st := range m.ServiceTiers {
+		if st.ID != "" && st.ID != "default" && st.ID != "standard" && st.ID != "flex" {
+			out.FastTier = st.ID
+			break
+		}
+	}
+	if out.FastTier == "" {
+		for _, id := range m.AdditionalSpeedTiers {
+			if id != "" && id != "default" && id != "standard" && id != "flex" {
+				out.FastTier = id
+				break
+			}
 		}
 	}
 	return out

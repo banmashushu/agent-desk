@@ -135,3 +135,28 @@ func TestAClaudeSessionOnItsDefaultModelOffersEfforts(t *testing.T) {
 		t.Fatalf("no effort controls in settings popover: %q", tt.Texts())
 	}
 }
+
+func TestCodexComposerTogglesFastModeServiceTier(t *testing.T) {
+	core := modelCore()
+	m := NewModel(core)
+	m.Select("s-codex")
+	tt := newTester(t, m)
+
+	// Toggle Fast Mode ON via the pill ⚡ button.
+	if err := tt.Click(locales.ComposerFastMode()); err != nil {
+		t.Fatalf("click fast toggle on: %v", err)
+	}
+	tt.Frame()
+	if s, _ := m.Selected(); !isFastServiceTier(s.ServiceTier) {
+		t.Fatalf("expected fast serviceTier after toggle on, got %q", s.ServiceTier)
+	}
+
+	// Toggle Fast Mode OFF -> explicitly sets "default".
+	if err := tt.Click(locales.ComposerFastMode()); err != nil {
+		t.Fatalf("click fast toggle off: %v", err)
+	}
+	tt.Frame()
+	if s, _ := m.Selected(); s.ServiceTier != "default" {
+		t.Fatalf("expected serviceTier='default' after toggle off, got %q", s.ServiceTier)
+	}
+}

@@ -97,6 +97,9 @@ func threadParams(opts agent.StartOptions) map[string]any {
 	if opts.Model != "" {
 		params["model"] = opts.Model
 	}
+	if opts.ServiceTier != "" {
+		params["serviceTier"] = opts.ServiceTier
+	}
 	if m := opts.MCP; m != nil {
 		// The thread alone gets this server, with the session's own token.
 		params["config"] = map[string]any{"mcp_servers": map[string]any{
@@ -119,9 +122,10 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 			ID  string `json:"id"`
 			Cwd string `json:"cwd"`
 		} `json:"thread"`
-		Model  string `json:"model"`
-		Effort string `json:"reasoningEffort"`
-		Cwd    string `json:"cwd"`
+		Model       string `json:"model"`
+		Effort      string `json:"reasoningEffort"`
+		ServiceTier string `json:"serviceTier"`
+		Cwd         string `json:"cwd"`
 	}
 	if err := c.call(ctx, method, params, &res); err != nil {
 		return nil, err
@@ -133,6 +137,7 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 	t := newThread(c, res.Thread.ID, cwd, opts.OnEvent)
 	// thread/start took the model; only the effort goes with each turn.
 	t.effort = opts.Effort
+	t.serviceTier = firstNonEmpty(opts.ServiceTier, res.ServiceTier)
 	t.overridden = opts.Model != "" || opts.Effort != ""
 	if opts.Model == "" {
 		// Started on the default: the default is what it started with.
@@ -142,7 +147,7 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 	if err := c.register(t); err != nil {
 		return nil, err
 	}
-	t.emit(agent.SessionStarted{ProviderID: t.id, Model: res.Model})
+	t.emit(agent.SessionStarted{ProviderID: t.id, Model: res.Model, ServiceTier: t.serviceTier})
 	return t, nil
 }
 
@@ -156,8 +161,9 @@ type thread struct {
 	mu     sync.Mutex
 	closed bool
 	turnID string // the running turn, if any
-	model  string // asked for on each turn; the default when empty
-	effort string
+	model       string // asked for on each turn; the default when empty
+	effort      string
+	serviceTier string
 	// defModel and defEffort are what the thread started with; overridden
 	// is set once a turn asked for something else, which holds for the
 	// turns after it, so going back to the default must ask for it.
@@ -197,10 +203,11 @@ type waiting struct {
 }
 
 var (
-	_ agent.Session         = (*thread)(nil)
-	_ agent.ModelSwitcher   = (*thread)(nil)
-	_ agent.AnswerResponder = (*thread)(nil)
-	_ agent.Compacter       = (*thread)(nil)
+	_ agent.Session             = (*thread)(nil)
+	_ agent.ModelSwitcher       = (*thread)(nil)
+	_ agent.ServiceTierSwitcher = (*thread)(nil)
+	_ agent.AnswerResponder     = (*thread)(nil)
+	_ agent.Compacter           = (*thread)(nil)
 )
 
 func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
@@ -224,6 +231,9 @@ func (t *thread) turnParams(input []map[string]any) map[string]any {
 	}
 	if t.effort != "" {
 		params["effort"] = t.effort
+	}
+	if t.serviceTier != "" {
+		params["serviceTier"] = t.serviceTier
 	}
 	if t.permission != "" {
 		params["approvalPolicy"], params["sandboxPolicy"] = turnPolicy(t.permission)
@@ -260,7 +270,17 @@ func (t *thread) SetModel(ctx context.Context, model, effort string) error {
 	return nil
 }
 
-// resolve turns "" into the model and effort the default stands for.
+// SetServiceTier switches the thread's speed tier (e.g. "priority"/"fast" for
+// Fast Mode or "default" for standard speed) from the next turn onward.
+func (t *thread) SetServiceTier(_ context.Context, tier string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return agent.ErrClosed
+	}
+	t.serviceTier = tier
+	return nil
+}
 func (t *thread) resolve(ctx context.Context, model, effort string) (string, string) {
 	t.mu.Lock()
 	m, e := model, effort

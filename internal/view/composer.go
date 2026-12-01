@@ -19,6 +19,8 @@ import (
 
 var stopGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>`))
 
+var fastBoltFilled = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></svg>`))
+
 // composer is the message box of session s: Enter sends, Shift+Enter
 // starts a new line. Each session has its own text and undo history. While
 // the agent works, a stop button ends its turn; sending then adds to it.
@@ -59,8 +61,8 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 	}
 	text := m.draft(id)
 	bound := m.boundDraft(id)
-	ui.Column(c.Key(sessionKey(id))).Radius(24).Border(1, edge).Background(tk.BgElevated).
-		Padding(8, 10, 8, 10).Gap(6).
+	ui.Column(c.Key(sessionKey(id))).Radius(21).Border(1, edge).Background(tk.BgElevated).
+		Padding(6, 8, 6, 8).Gap(6).
 		Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04)).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.05)).
 		Children(func() {
 			placeholder := locales.ComposerPlaceholder()
@@ -75,23 +77,23 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			m.attachedChips(c, tk, id)
 
 			// Sleek Codex-style single-pill row:
-			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ Model Effort ] [ ↑ / ■ ]
-			// Keeping [+ input] grouped ensures '+' never orphans onto its own line
-			// while right-side controls wrap cleanly on ultra-narrow panes.
+			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
+			// Every single-line element shares exact 28px height so icons and text
+			// sit mathematically centered vertically inside the pill.
 			svc := c.Services()
-			ui.Row(c.Key(composerKey("row"))).Gap(8).Wrap().AlignItems(ui.End).Children(func() {
-				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.Row(c.Key(composerKey("row"))).Gap(6).Wrap().AlignItems(ui.End).Children(func() {
+				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(6).AlignItems(ui.End).Children(func() {
 					m.composerPlusMenu(c, tk, s, handle)
 
 					// Keyed, so the text keeps the focus as files come and go.
-					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(32).
-						Justify(ui.Center).Padding(3, 2, 3, 2).Children(func() {
+					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(28).
+						Justify(ui.Center).Padding(0, 2).Children(func() {
 						area := field.TextArea(c, bound, field.TextAreaProps{
 							Variant:     field.InputBorderless,
 							Placeholder: displayPlaceholder,
 							MinRows:     1,
 							MaxRows:     10,
-						}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.45).
+						}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
 							OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 							OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
 						if m.composerLast == nil {
@@ -119,8 +121,11 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					})
 				})
 
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Height(32).Margin(0, 0, 0, ui.Auto).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
 					m.contextMeter(c, tk, s)
+					if s.Provider == agent.Codex {
+						m.composerFastToggle(c, tk, s)
+					}
 					m.composerSettingsMenu(c, tk, s)
 					if s.Status.Busy() {
 						m.stopButton(c, tk, id)
@@ -142,14 +147,14 @@ func (m *Model) composerPlusMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 	}
 	open := m.plusOpen[id]
 	trigger := ui.ButtonBase(c.Key(menuKey{"plus-btn", id})).Label(locales.ComposerMoreTools()).
-		Size(32, 32).Radius(16).Center().Shrink(0).Cursor(ui.CursorPointer)
+		Size(28, 28).Radius(14).Center().Shrink(0).Cursor(ui.CursorPointer)
 	if trigger.Hovered() || open {
 		trigger.Background(tk.FillQuaternary).TextColor(tk.Text)
 	} else {
 		trigger.TextColor(tk.TextSecondary)
 	}
 	trigger.Children(func() {
-		ui.Icon(c, lucide.Plus()).FontSize(17)
+		ui.Icon(c, lucide.Plus()).FontSize(14)
 	})
 	overlay.Tooltip(c, trigger, locales.ComposerMoreTools(), overlay.TooltipProps{})
 	overlay.Popover(c.Key(menuKey{"plus", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
@@ -288,6 +293,66 @@ func compactChip(c *ui.Context, tk *theme.Tokens, label string, active, disabled
 	return chip.Clicked() && !disabled
 }
 
+func isFastServiceTier(tier string) bool {
+	t := strings.ToLower(strings.TrimSpace(tier))
+	return t != "" && t != "default" && t != "standard" && t != "flex"
+}
+
+func (m *Model) fastTierID(s agent.Snapshot) string {
+	models := m.core.Models(s.Provider)
+	chosen := s.ModelChoice
+	if chosen == "" {
+		chosen = s.Model
+	}
+	for _, md := range models {
+		if md.FastTier != "" && (chosen == "" && md.IsDefault || md.ID == chosen || md.Runs == chosen) {
+			return md.FastTier
+		}
+	}
+	for _, md := range models {
+		if md.FastTier != "" {
+			return md.FastTier
+		}
+	}
+	return "priority"
+}
+
+func (m *Model) toggleFastMode(c *ui.Context, s agent.Snapshot) {
+	next := m.fastTierID(s)
+	if isFastServiceTier(s.ServiceTier) {
+		next = "default"
+	}
+	if err := m.core.SetServiceTier(s.ID, next); err != nil {
+		m.showModelError(c, err)
+		return
+	}
+	m.Refresh()
+}
+
+func (m *Model) composerFastToggle(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	fastOn := isFastServiceTier(s.ServiceTier)
+	tip := locales.ComposerFastOff()
+	if fastOn {
+		tip = locales.ComposerFastOn()
+	}
+	btn := ui.ButtonBase(c.Key(menuKey{"fast-btn", s.ID})).Label(locales.ComposerFastMode()).
+		Size(24, 24).Radius(12).Center().Shrink(0).Cursor(ui.CursorPointer)
+	if btn.Hovered() {
+		btn.Background(tk.FillQuaternary)
+	}
+	btn.Children(func() {
+		if fastOn {
+			ui.Icon(c, fastBoltFilled).FontSize(12).TextColor(tk.Text)
+		} else {
+			ui.Icon(c, lucide.Zap()).FontSize(12).TextColor(tk.TextTertiary)
+		}
+	})
+	overlay.Tooltip(c, btn, tip, overlay.TooltipProps{})
+	if btn.Clicked() {
+		m.toggleFastMode(c, s)
+	}
+}
+
 func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	id := s.ID
 	if m.modelMenuOpen == nil {
@@ -298,15 +363,14 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 	modelLabel, effortLabel := modelSummary(models, s)
 
 	trigger := ui.ButtonBase(c.Key(menuKey{"model-btn", id})).Label(locales.ComposerSessionSettings()).
-		Row().Gap(5).Padding(0, 8).Height(28).Radius(14).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+		Row().Gap(4).Padding(0, 6).Height(24).Radius(12).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
 	if trigger.Hovered() || open {
 		trigger.Background(tk.FillQuaternary)
 	}
 	trigger.Children(func() {
-		ui.Icon(c, lucide.Zap()).FontSize(13).TextColor(tk.Text).Shrink(0)
-		ui.Text(c, modelLabel).FontSize(13).FontWeight(500).TextColor(tk.Text).SingleLine()
+		ui.Text(c, modelLabel).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
 		if effortLabel != "" {
-			ui.Text(c, effortLabel).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			ui.Text(c, effortLabel).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		}
 	})
 	overlay.Popover(c.Key(menuKey{"model", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
@@ -341,6 +405,15 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 						}
 					})
 				})
+			}
+
+			// 2b. Fast Mode toggle (Codex serviceTier).
+			if s.Provider == agent.Codex {
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+				fastOn := isFastServiceTier(s.ServiceTier)
+				if settingsChoiceRow(c.Key(menuKey{"fast-row", id}), tk, locales.ComposerFastMode(), "", fastOn) {
+					m.toggleFastMode(c, s)
+				}
 			}
 
 			// 3. Permission mode (direct 1-click selection with description).
@@ -531,16 +604,34 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 		}
 	}
 	disabled := !ok || s.Status.Busy()
-	btn := ui.ButtonBase(c).Label(tip).Size(28, 28).Radius(14).Center().Shrink(0).
+	btn := ui.ButtonBase(c).Label(tip).Size(24, 24).Radius(12).Center().Shrink(0).
 		Disabled(disabled).Cursor(ui.CursorPointer)
 	if btn.Hovered() && !disabled {
 		btn.Background(tk.FillQuaternary)
 	}
+	frac := float32(min(max(pct, 0), 100)) / 100
+	track := tk.BorderSecondary
 	btn.Children(func() {
-		feedback.Progress(c, float32(pct), feedback.ProgressProps{
-			Type:  feedback.ProgressCircle,
-			Size:  theme.Small,
-			Color: color,
+		ui.Box(c).Size(15, 15).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+			const stroke = float32(1.5)
+			cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-stroke
+			var ring ui.Path
+			pt.StrokePath(ring.Circle(cx, cy, rad), stroke, track)
+			if frac <= 0 {
+				return
+			}
+			var arc ui.Path
+			steps := max(2, int(64*frac))
+			for i := 0; i <= steps; i++ {
+				a := float64(frac) * 2 * math.Pi * float64(i) / float64(steps)
+				x, y := cx+rad*float32(math.Sin(a)), cy-rad*float32(math.Cos(a))
+				if i == 0 {
+					arc.MoveTo(x, y)
+				} else {
+					arc.LineTo(x, y)
+				}
+			}
+			pt.StrokePath(arc.Cap(ui.RoundCap), stroke, color)
 		})
 	})
 	overlay.Tooltip(c, btn, tip, overlay.TooltipProps{})
@@ -551,13 +642,13 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 	empty := !m.canSend(id)
-	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(32, 32).Radius(16).Center().Shrink(0).
+	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(28, 28).Radius(14).Center().Shrink(0).
 		Disabled(empty).Cursor(ui.CursorPointer)
 	b.Background(tk.Primary).TextColor(tk.BgLayout)
 	if empty {
 		b.Opacity(0.35).Cursor(ui.CursorNotAllowed)
 	}
-	b.Children(func() { ui.Icon(c, lucide.ArrowUp()).FontSize(16) })
+	b.Children(func() { ui.Icon(c, lucide.ArrowUp()).FontSize(14) })
 	if b.Clicked() && !empty {
 		if err := m.sendFrom(id); err != nil {
 			m.sendFailure = sendFailureMessage(err)
@@ -568,9 +659,9 @@ func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 // stopButton ends the running turn: a round button with a filled square, as
 // the agents' own clients draw it.
 func (m *Model) stopButton(c *ui.Context, tk *theme.Tokens, id string) {
-	stop := ui.ButtonBase(c).Label(locales.ComposerStop()).Size(32, 32).Radius(16).Center().
+	stop := ui.ButtonBase(c).Label(locales.ComposerStop()).Size(28, 28).Radius(14).Center().Shrink(0).
 		Border(1, tk.Border).Background(tk.BgContainer).TextColor(tk.Text).Cursor(ui.CursorPointer)
-	stop.Children(func() { ui.Icon(c, stopGlyph).FontSize(11) })
+	stop.Children(func() { ui.Icon(c, stopGlyph).FontSize(10) })
 	overlay.Tooltip(c, stop, locales.ComposerStop(), overlay.TooltipProps{})
 	if !stop.Clicked() {
 		return
