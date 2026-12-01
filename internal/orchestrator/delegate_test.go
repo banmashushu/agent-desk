@@ -57,3 +57,46 @@ func TestAHandOffWakesAStoppedSession(t *testing.T) {
 		t.Fatalf("the user's own hand-off after a stop = %v", err)
 	}
 }
+
+func TestUserHandOffIncludesParentConversationContext(t *testing.T) {
+	o, f, _ := newOrch(t)
+	s := f.snaps["root"]
+	s.Title = "Review 当前项目"
+	s.Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "请 review 当前项目代码"},
+		{ID: "t1", Kind: agent.ItemTool, Title: "git diff", Text: "very noisy raw tool output"},
+		{ID: "th1", Kind: agent.ItemThinking, Text: "internal reasoning should not leak"},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "发现 2 个问题：\n1. internal/store/log.go 漏存 GenTokens\n2. internal/session/usage.go 未处理单块返回"},
+	}
+	f.snaps["root"] = s
+
+	res, err := o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "处理一下这些问题"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := f.deliveries()
+	if len(d) != 1 || d[0].id != res.ID {
+		t.Fatalf("deliveries = %+v", d)
+	}
+	msg := d[0].text
+	if !strings.Contains(msg, "处理一下这些问题") {
+		t.Fatalf("missing user prompt in %q", msg)
+	}
+	if !strings.Contains(msg, "internal/store/log.go 漏存 GenTokens") || !strings.Contains(msg, "请 review 当前项目代码") {
+		t.Fatalf("missing parent conversation context in %q", msg)
+	}
+	if strings.Contains(msg, "very noisy raw tool output") || strings.Contains(msg, "internal reasoning should not leak") {
+		t.Fatalf("tool/thinking noise should be omitted from parent context: %q", msg)
+	}
+
+	// Agent-to-agent CreateAgent stays self-contained without duplicating transcript.
+	res2, err := o.CreateAgent("root", CreateRequest{Agent: "codex", Prompt: "independent task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = f.deliveries()
+	msg2 := d[len(d)-1].text
+	if d[len(d)-1].id != res2.ID || strings.Contains(msg2, "internal/store/log.go 漏存 GenTokens") {
+		t.Fatalf("agent CreateAgent should not auto-inject parent transcript: %q", msg2)
+	}
+}
