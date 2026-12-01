@@ -188,13 +188,21 @@ func (o *Orchestrator) interruptAll(ids []string) {
 }
 
 // Forget drops what the orchestrator kept of sessions that were put away
-// together, as when the user archives a tree: none of them owes or awaits
-// a result any more, and their tree's clock stops. Who the user stopped is
-// kept, so no agent starts those again once the tree comes back.
+// together, as when the user archives a session or tree: none of them owes
+// or awaits a result any more, and their tree's clock stops. Who the user
+// stopped is kept, so no agent starts those again once they come back.
 func (o *Orchestrator) Forget(ids []string) {
+	dropped := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		dropped[id] = true
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	var liveParents []string
 	for _, id := range ids {
+		if p := o.parentOf[id]; p != "" && !dropped[p] {
+			liveParents = append(liveParents, p)
+		}
 		delete(o.awaiting, id)
 		delete(o.parentOf, id)
 		delete(o.settling, id)
@@ -209,6 +217,12 @@ func (o *Orchestrator) Forget(ids []string) {
 		if b, ok := o.budgets[id]; ok {
 			// A new generation leaves the old clock's timer nothing to do.
 			o.budgets[id] = budget{gen: b.gen + 1}
+		}
+	}
+	// A mid-level child that waited only on an archived child can settle now.
+	for _, p := range liveParents {
+		if o.awaiting[p] {
+			o.settleLaterLocked(p, o.parentOf[p])
 		}
 	}
 }

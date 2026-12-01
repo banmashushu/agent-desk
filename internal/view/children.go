@@ -67,7 +67,8 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	m.foldedChildren[s.ID] = !open
 }
 
-// childRow is one agent: a click opens it, and one at work has a stop
+// childRow is one agent: a click opens it and focuses its composer, an idle
+// child can be continued, merged or archived, and one at work has a stop
 // button of its own beside it.
 func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -88,16 +89,36 @@ func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 			display.Tag(c, sessionStatus(k), display.TagProps{Size: theme.Small, Color: sessionStatusColor(k)})
 		})
 		if open.Clicked() {
-			m.OpenSession(k.ID)
+			m.openAndFocusChild(k.ID)
+		}
+		if !atWork(k) {
+			cont := action.ActionIcon(c.Key(menuKey{"child-continue", k.ID}), lucide.MessageSquarePlus(), small(locales.ChildContinue())).
+				Label(locales.ChildContinue() + " " + sessionTitle(k))
+			if cont.Clicked() {
+				m.openAndFocusChild(k.ID)
+			}
 		}
 		m.mergeButton(c, k)
 		if atWork(k) {
-			stop := action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + sessionTitle(k))
+			stop := action.ActionIcon(c.Key(menuKey{"child-stop", k.ID}), lucide.Square(), small(locales.ComposerStop())).
+				Label(locales.ComposerStop() + " " + sessionTitle(k))
 			if stop.Clicked() {
 				m.stopChild(c, k)
 			}
+		} else {
+			arch := action.ActionIcon(c.Key(menuKey{"child-archive", k.ID}), lucide.Archive(), small(locales.ChildArchive())).
+				Label(locales.ChildArchive() + " " + sessionTitle(k)).
+				Disabled(treeBusy(m.sessions, k.ID))
+			if arch.Clicked() {
+				m.archive(k)
+			}
 		}
 	})
+}
+
+func (m *Model) openAndFocusChild(id string) {
+	m.OpenSession(id)
+	m.focusComposer = true
 }
 
 func (m *Model) stopChild(c *ui.Context, k agent.Snapshot) {

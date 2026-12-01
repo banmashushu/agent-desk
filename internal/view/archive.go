@@ -3,7 +3,6 @@ package view
 import (
 	"errors"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -15,20 +14,13 @@ import (
 	"agent-desk/locales"
 )
 
-// ArchiveSelected archives the selected session, when it is one the user
-// started and it shows.
+// ArchiveSelected archives the selected session, when it shows.
 func (m *Model) ArchiveSelected() {
 	s, ok := m.Selected()
-	if !ok || !m.standsAlone(s) || m.pageOpen() {
+	if !ok || m.pageOpen() {
 		return
 	}
 	m.archive(s)
-}
-
-// standsAlone reports whether s is listed as a session of its own: one the
-// user started, or one whose parent is gone.
-func (m *Model) standsAlone(s agent.Snapshot) bool {
-	return s.ParentID == "" || !slices.ContainsFunc(m.sessions, func(p agent.Snapshot) bool { return p.ID == s.ParentID })
 }
 
 // archive puts away a session with the agents it started, off the main
@@ -48,8 +40,14 @@ func (m *Model) archive(s agent.Snapshot) {
 func (m *Model) archived(s agent.Snapshot, err error) {
 	switch {
 	case err == nil:
+		wasSelected := m.selected == s.ID
 		m.toast(feedback.ToastProps{Title: locales.Archived(sessionTitle(s)), Description: locales.ArchivedDetail(), Type: feedback.ToastSuccess})
 		m.Refresh()
+		if wasSelected && s.ParentID != "" {
+			if _, ok := m.session(s.ParentID); ok {
+				m.Select(s.ParentID)
+			}
+		}
 	case errors.Is(err, app.ErrBusy):
 		m.toast(feedback.ToastProps{Title: locales.ArchiveBusy(), Type: feedback.ToastWarning})
 	default:

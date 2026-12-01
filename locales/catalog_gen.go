@@ -2200,6 +2200,36 @@ func (msgs Messages) ChildOpen() string {
 	return Catalog.Format(msgs.locale, "childOpen", nil)
 }
 
+// ChildContinue says "Open & continue"
+// in the language the app shows.
+func ChildContinue() string { return In(i18n.Locale()).ChildContinue() }
+
+// ChildContinue says "Open & continue"
+// in the language of msgs.
+func (msgs Messages) ChildContinue() string {
+	return Catalog.Format(msgs.locale, "childContinue", nil)
+}
+
+// ChildArchive says "Archive sub-agent"
+// in the language the app shows.
+func ChildArchive() string { return In(i18n.Locale()).ChildArchive() }
+
+// ChildArchive says "Archive sub-agent"
+// in the language of msgs.
+func (msgs Messages) ChildArchive() string {
+	return Catalog.Format(msgs.locale, "childArchive", nil)
+}
+
+// ChildBackToParent says "Back to parent session"
+// in the language the app shows.
+func ChildBackToParent() string { return In(i18n.Locale()).ChildBackToParent() }
+
+// ChildBackToParent says "Back to parent session"
+// in the language of msgs.
+func (msgs Messages) ChildBackToParent() string {
+	return Catalog.Format(msgs.locale, "childBackToParent", nil)
+}
+
 // ChildWaiting says "{count} waiting"
 // in the language the app shows.
 func ChildWaiting(count string) string { return In(i18n.Locale()).ChildWaiting(count) }

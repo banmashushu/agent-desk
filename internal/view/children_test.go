@@ -72,6 +72,42 @@ func TestTheStripFoldsAndResultsLinkToTheirAgent(t *testing.T) {
 	}
 }
 
+func TestCompletedChildCanBeContinuedOrArchivedFromParentStrip(t *testing.T) {
+	core := newFakeCore()
+	core.replace(append(core.Sessions(),
+		agent.Snapshot{ID: "kid-done", ParentID: "s-claude", Title: "Review fixes", Provider: agent.Claude, Status: agent.StatusDone},
+	))
+	m := NewModel(core)
+	tt := newTester(t, m)
+	// Clicking "continue" opens the child session and focuses its composer.
+	if err := tt.Click(locales.ChildContinue() + " Review fixes"); err != nil {
+		t.Fatalf("click continue: %v", err)
+	}
+	if m.selected != "kid-done" {
+		t.Fatalf("selected = %q, want kid-done", m.selected)
+	}
+	// Clicking the child header badge returns to the parent session.
+	tt.Frame()
+	if err := tt.Click(locales.ChildBackToParent()); err != nil {
+		t.Fatalf("click back to parent: %v", err)
+	}
+	if m.selected != "s-claude" {
+		t.Fatalf("back to parent selected = %q, want s-claude", m.selected)
+	}
+	// Clicking "archive" removes the completed child while keeping the parent active.
+	tt.Frame()
+	if err := tt.Click(locales.ChildArchive() + " Review fixes"); err != nil {
+		t.Fatalf("click archive child: %v", err)
+	}
+	tt.Frame()
+	if inSnapshotList(core.Sessions(), "kid-done") || !inSnapshotList(core.ArchivedSessions(), "kid-done") {
+		t.Fatalf("child not archived: sessions=%+v archived=%+v", core.Sessions(), core.ArchivedSessions())
+	}
+	if m.selected != "s-claude" {
+		t.Fatalf("parent should remain selected, got %q", m.selected)
+	}
+}
+
 func TestActivitySaysWhatASessionDoesNow(t *testing.T) {
 	cases := []struct {
 		s    agent.Snapshot

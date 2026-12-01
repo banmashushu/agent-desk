@@ -39,20 +39,25 @@ func TestTheHeaderArchivesAUserSession(t *testing.T) {
 	}
 }
 
-func TestOnlyAnIdleUserSessionIsArchived(t *testing.T) {
+func TestOnlyAnIdleSessionIsArchived(t *testing.T) {
 	core := newFakeCore()
-	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid"}))
+	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid", Status: agent.StatusDone}))
 	m := NewModel(core)
 	m.Select("kid")
 	tt := newTester(t, m)
-	if _, ok := tt.Find(locales.ArchiveSession()); ok {
-		t.Fatal("an agent's session offers archiving on its own")
-	}
+	// An idle child can be archived on its own and returns selection to its parent.
 	m.ArchiveSelected()
+	tt.Frame()
+	if inSnapshotList(core.Sessions(), "kid") || !inSnapshotList(core.ArchivedSessions(), "kid") {
+		t.Fatalf("child was not archived: sessions=%+v archived=%+v", core.Sessions(), core.ArchivedSessions())
+	}
+	if m.selected != "s-claude" {
+		t.Fatalf("archiving selected child moved selection to %q, want parent s-claude", m.selected)
+	}
 	m.Select("s-codex") // at work
 	m.ArchiveSelected()
 	tt.Frame()
-	if len(core.ArchivedSessions()) != 0 || !tt.HasText(locales.ArchiveBusy()) {
+	if len(core.ArchivedSessions()) != 1 || !tt.HasText(locales.ArchiveBusy()) {
 		t.Fatalf("archived %+v, texts %q", core.ArchivedSessions(), tt.Texts())
 	}
 	m.Select("s-claude")

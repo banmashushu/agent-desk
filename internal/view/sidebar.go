@@ -188,12 +188,12 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 		}
 		if outer.Hovered() {
 			if !active {
-				if action.ActionIcon(c, lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere()+" "+s.ID).Clicked() {
+				if action.ActionIcon(c.Key(menuKey{"split", s.ID}), lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere()+" "+s.ID).Clicked() {
 					m.OpenSplit(s.ID)
 				}
 			}
-			if m.standsAlone(s) && !treeBusy(m.sessions, s.ID) {
-				if action.ActionIcon(c, lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
+			if !treeBusy(m.sessions, s.ID) {
+				if action.ActionIcon(c.Key(menuKey{"archive", s.ID}), lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
 					m.archive(s)
 				}
 			}
@@ -240,18 +240,16 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			overlay.MenuItem{Key: "term", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
 		)
 	}
-	if m.standsAlone(s) {
-		if len(items) > 0 {
-			items = append(items, overlay.MenuItem{Divider: true})
-		}
-		items = append(items, overlay.MenuItem{
-			Key:      "archive",
-			Label:    locales.ArchiveSession(),
-			Icon:     lucide.Archive(),
-			Danger:   true,
-			Disabled: treeBusy(m.sessions, s.ID),
-		})
+	if len(items) > 0 {
+		items = append(items, overlay.MenuItem{Divider: true})
 	}
+	items = append(items, overlay.MenuItem{
+		Key:      "archive",
+		Label:    locales.ArchiveSession(),
+		Icon:     lucide.Archive(),
+		Danger:   true,
+		Disabled: treeBusy(m.sessions, s.ID),
+	})
 	switch overlay.ContextMenu(c.Key(menuKey{"sidebar-ctx", s.ID}), outer, overlay.DropdownMenuProps{Items: items}) {
 	case "split":
 		m.OpenSplit(s.ID)

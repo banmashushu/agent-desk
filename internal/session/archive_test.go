@@ -63,9 +63,6 @@ func TestArchivingPutsAwayTheWholeTree(t *testing.T) {
 	kid := h.child(root)
 	other := h.newSession()
 
-	if err := h.m.Archive(kid); !errors.Is(err, ErrNotRoot) {
-		t.Fatalf("archiving an agent's session alone = %v", err)
-	}
 	if err := h.m.Archive(root); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +83,36 @@ func TestArchivingPutsAwayTheWholeTree(t *testing.T) {
 	}
 	if err := h.m.Archive("nobody"); !errors.Is(err, agent.ErrUnknownSession) {
 		t.Fatalf("archiving nothing = %v", err)
+	}
+}
+
+func TestAnIdleChildCanBeArchivedAndRestoredAlone(t *testing.T) {
+	h := newHarness(t)
+	root := h.newSession()
+	kid := h.child(root)
+	if err := h.m.Archive(kid); err != nil {
+		t.Fatalf("archiving an idle child alone = %v", err)
+	}
+	if !listed(h.m, root) || listed(h.m, kid) {
+		t.Fatalf("listed root=%v kid=%v", listed(h.m, root), listed(h.m, kid))
+	}
+	h.archivedIDs(kid)
+	back, err := h.m.Unarchive(kid)
+	if err != nil || len(back) != 1 || back[0].ID != kid {
+		t.Fatalf("Unarchive(kid) = %+v, %v", back, err)
+	}
+	if !listed(h.m, kid) || len(h.m.Archived()) != 0 {
+		t.Fatalf("kid did not return: listed=%v archived=%+v", listed(h.m, kid), h.m.Archived())
+	}
+	if err := h.m.Archive(kid); err != nil {
+		t.Fatal(err)
+	}
+	h.archivedIDs(kid)
+	if err := h.m.DeleteArchived(kid); err != nil {
+		t.Fatalf("DeleteArchived(kid) = %v", err)
+	}
+	if len(h.m.Archived()) != 0 || !listed(h.m, root) {
+		t.Fatalf("after DeleteArchived(kid): archived=%+v rootListed=%v", h.m.Archived(), listed(h.m, root))
 	}
 }
 

@@ -71,7 +71,17 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 		m.titleEditor(c, tk, s)
 		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
 		if s.ParentID != "" {
-			display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+			if parent, ok := m.session(s.ParentID); ok {
+				back := ui.ButtonBase(c).Label(locales.ChildBackToParent()).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+				back.Children(func() {
+					display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing, Icon: lucide.CornerUpLeft()}).Shrink(0)
+				})
+				if back.Clicked() {
+					m.OpenSession(parent.ID)
+				}
+			} else {
+				display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+			}
 		}
 		if branch, ahead, behind := m.liveBranchInfo(s); branch != "" {
 			label := branch
@@ -156,18 +166,16 @@ func (m *Model) sessionMoreMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		)
 		hasSessionOps = true
 	}
-	if m.standsAlone(s) {
-		if hasSessionOps {
-			items = append(items, overlay.MenuItem{Divider: true})
-		}
-		items = append(items, overlay.MenuItem{
-			Key:      "archive",
-			Label:    locales.ArchiveSession(),
-			Icon:     lucide.Archive(),
-			Danger:   true,
-			Disabled: treeBusy(m.sessions, s.ID),
-		})
+	if hasSessionOps {
+		items = append(items, overlay.MenuItem{Divider: true})
 	}
+	items = append(items, overlay.MenuItem{
+		Key:      "archive",
+		Label:    locales.ArchiveSession(),
+		Icon:     lucide.Archive(),
+		Danger:   true,
+		Disabled: treeBusy(m.sessions, s.ID),
+	})
 	if len(items) == 0 {
 		return
 	}

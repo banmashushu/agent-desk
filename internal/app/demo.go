@@ -237,8 +237,7 @@ func (d *Demo) known(sessionID string) error {
 	return nil
 }
 
-// Archive moves an idle session the user started, with those under it, to
-// the archived ones.
+// Archive moves an idle session, with those under it, to the archived ones.
 func (d *Demo) Archive(sessionID string) error {
 	d.mu.Lock()
 	tree := archivedTree(d.sessions, sessionID)
@@ -246,9 +245,6 @@ func (d *Demo) Archive(sessionID string) error {
 	case len(tree) == 0:
 		d.mu.Unlock()
 		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
-	case tree[0].ParentID != "":
-		d.mu.Unlock()
-		return session.ErrNotRoot
 	case slices.ContainsFunc(tree, func(s agent.Snapshot) bool { return s.Status.Busy() }):
 		d.mu.Unlock()
 		return session.ErrBusy
@@ -264,7 +260,7 @@ func (d *Demo) Archive(sessionID string) error {
 func (d *Demo) Unarchive(sessionID string) ([]agent.Snapshot, error) {
 	d.mu.Lock()
 	tree := archivedTree(d.archived, sessionID)
-	if len(tree) == 0 || tree[0].ParentID != "" {
+	if len(tree) == 0 || (tree[0].ParentID != "" && inTree(d.archived, tree[0].ParentID)) {
 		d.mu.Unlock()
 		return nil, session.ErrNotArchived
 	}

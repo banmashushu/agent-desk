@@ -24,10 +24,9 @@ var (
 	ErrStillStopping = errors.New("session: archived sessions are still stopping")
 )
 
-// Archive puts away a session the user started, and every session under
-// it: they leave the list and their agents stop. Their transcripts stay,
-// and Unarchive brings them back. A tree at work, or with work queued for
-// it, is not archived.
+// Archive puts away a session, and every session under it: they leave the
+// list and their agents stop. Their transcripts stay, and Unarchive brings
+// them back. A tree at work, or with work queued for it, is not archived.
 func (m *Manager) Archive(id string) error {
 	m.archiving.Lock()
 	defer m.archiving.Unlock()
@@ -48,13 +47,8 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	if m.closed {
 		return nil, agent.ErrClosed
 	}
-	root, ok := m.actors[id]
-	if !ok {
+	if _, ok := m.actors[id]; !ok {
 		return nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, id)
-	}
-	// One whose parent is gone stands for itself, as the list shows it.
-	if p := root.published.Load().ParentID; p != "" && m.actors[p] != nil {
-		return nil, ErrNotRoot
 	}
 	tree := m.treeLocked(id)
 	for _, a := range tree {

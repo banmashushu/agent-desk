@@ -65,8 +65,18 @@ func TestArchivingRefusesWhatItMustNot(t *testing.T) {
 			kid = s.ID
 		}
 	}
-	if err := d.Archive(kid); !errors.Is(err, session.ErrNotRoot) {
-		t.Fatalf("an agent's session alone = %v", err)
+	// An idle child can be archived and restored on its own while its parent stays active.
+	if err := d.Archive(kid); err != nil {
+		t.Fatalf("archiving an idle child alone = %v", err)
+	}
+	if byID(d.Sessions(), root).ID == "" || byID(d.Sessions(), kid).ID != "" || len(d.ArchivedSessions()) != 1 {
+		t.Fatalf("after child archive: sessions=%+v archived=%+v", d.Sessions(), d.ArchivedSessions())
+	}
+	if err := d.Unarchive(kid); err != nil && !errors.Is(err, ErrWorktreeNotRestored) {
+		t.Fatalf("restoring an archived child alone = %v", err)
+	}
+	if byID(d.Sessions(), kid).ID == "" {
+		t.Fatal("the child did not come back")
 	}
 	if err := d.Archive("nobody"); !errors.Is(err, agent.ErrUnknownSession) {
 		t.Fatalf("nothing = %v", err)
