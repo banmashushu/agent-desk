@@ -239,13 +239,15 @@ type indexMeta struct {
 
 // usage is a session's usage as the index keeps it.
 type usage struct {
-	Input         int64  `json:"input"`
-	Cached        int64  `json:"cached"`
-	Output        int64  `json:"output"`
-	WorkMS        int64  `json:"workMs"`
-	ContextUsed   int64  `json:"contextUsed,omitempty"`
-	ContextWindow int64  `json:"contextWindow,omitempty"`
-	Daily         string `json:"daily,omitempty"`
+	Input            int64  `json:"input"`
+	Cached           int64  `json:"cached"`
+	Output           int64  `json:"output"`
+	WorkMS           int64  `json:"workMs"`
+	ContextUsed      int64  `json:"contextUsed,omitempty"`
+	ContextWindow    int64  `json:"contextWindow,omitempty"`
+	StreamOutput     int64  `json:"streamOutput,omitempty"`
+	StreamDurationMS int64  `json:"streamDurationMs,omitempty"`
+	Daily            string `json:"daily,omitempty"`
 }
 
 func writeUsage(u agent.Usage) *usage {
@@ -254,7 +256,9 @@ func writeUsage(u agent.Usage) *usage {
 	}
 	return &usage{
 		Input: u.Input, Cached: u.Cached, Output: u.Output, WorkMS: u.Work.Milliseconds(),
-		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow, Daily: u.Daily,
+		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow,
+		StreamOutput: u.StreamOutput, StreamDurationMS: u.StreamDuration.Milliseconds(),
+		Daily: u.Daily,
 	}
 }
 
@@ -264,7 +268,9 @@ func readUsage(u *usage) agent.Usage {
 	}
 	return agent.Usage{
 		Input: u.Input, Cached: u.Cached, Output: u.Output, Work: time.Duration(u.WorkMS) * time.Millisecond,
-		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow, Daily: u.Daily,
+		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow,
+		StreamOutput: u.StreamOutput, StreamDuration: time.Duration(u.StreamDurationMS) * time.Millisecond,
+		Daily: u.Daily,
 	}
 }
 

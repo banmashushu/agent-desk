@@ -1,0 +1,20 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+
+	"agent-desk/internal/buildinfo"
+)
+
+//go:embed mygo.json
+var embeddedManifest []byte
+
+func init() {
+	var m struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(embeddedManifest, &m) == nil && m.Version != "" {
+		buildinfo.SetAppVersion(m.Version)
+	}
+}

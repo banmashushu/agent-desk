@@ -50,6 +50,8 @@ func (m *Model) approvalCard(c *ui.Context, tk *theme.Tokens, sessionID string, 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			display.Tag(c, approvalKindLabel(a.Kind), display.TagProps{Size: theme.Small, Color: display.TagWarning})
 			ui.Text(c, locales.ApprovalWaiting()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			ui.Spacer(c)
+			ui.Text(c, locales.ApprovalShortcutHint()).Font("monospace").FontSize(11).TextColor(tk.TextTertiary)
 		})
 		if a.Title != "" || a.Detail != "" {
 			ui.Scroll(c).MaxHeight(approvalTextHeight).Gap(8).Children(func() {
@@ -115,6 +117,84 @@ func (m *Model) respond(c *ui.Context, sessionID, approvalID string, d agent.Dec
 	if err != nil {
 		slog.Warn("answering an approval failed", "error", err)
 		feedback.ShowToast(c, feedback.ToastProps{Title: locales.ApprovalFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.Refresh()
+}
+
+// ApproveNext approves the first pending approval in the selected session
+// (or across all sessions if the selected session has none).
+func (m *Model) ApproveNext() { m.decideNextApproval(true) }
+
+// DenyNext denies the first pending approval in the selected session
+// (or across all sessions if the selected session has none).
+func (m *Model) DenyNext() { m.decideNextApproval(false) }
+
+func (m *Model) nextPendingApproval() (sessionID string, a agent.Approval, ok bool) {
+	pick := func(s agent.Snapshot) (agent.Approval, bool) {
+		for _, ap := range s.Approvals {
+			if ap.Kind != agent.ApprovalQuestion && len(ap.Options) > 0 {
+				return ap, true
+			}
+		}
+		return agent.Approval{}, false
+	}
+	if s, has := m.Selected(); has {
+		if ap, found := pick(s); found {
+			return s.ID, ap, true
+		}
+	}
+	for _, s := range m.sessions {
+		if ap, found := pick(s); found {
+			return s.ID, ap, true
+		}
+	}
+	return "", agent.Approval{}, false
+}
+
+func (m *Model) decideNextApproval(allow bool) {
+	sid, ap, ok := m.nextPendingApproval()
+	if !ok {
+		return
+	}
+	var chosen agent.Decision
+	if allow {
+		for _, d := range ap.Options {
+			if d == agent.Allow {
+				chosen = d
+				break
+			}
+		}
+		if chosen == "" {
+			for _, d := range ap.Options {
+				if d != agent.Deny && d != agent.DenyAndStop {
+					chosen = d
+					break
+				}
+			}
+		}
+	} else {
+		for _, d := range ap.Options {
+			if d == agent.Deny {
+				chosen = d
+				break
+			}
+		}
+		if chosen == "" {
+			for _, d := range ap.Options {
+				if d == agent.DenyAndStop {
+					chosen = d
+					break
+				}
+			}
+		}
+	}
+	if chosen == "" {
+		return
+	}
+	if err := m.core.Respond(sid, ap.ID, chosen); err != nil && !errors.Is(err, agent.ErrNoApproval) {
+		slog.Warn("answering approval via shortcut failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.ApprovalFailed(), Type: feedback.ToastError})
 		return
 	}
 	m.Refresh()

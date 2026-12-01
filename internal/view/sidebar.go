@@ -11,6 +11,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/buildinfo"
 	"agent-desk/locales"
 )
 
@@ -111,6 +112,18 @@ func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
 					m.OpenSettings()
 				}
 			}
+		}
+		ver := buildinfo.Current().Label()
+		verBtn := ui.ButtonBase(c).Label(ver).Row().FillWidth().Padding(2, 8).AlignItems(ui.Center).
+			Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+		if verBtn.Hovered() {
+			verBtn.Background(tk.FillQuaternary)
+		}
+		verBtn.Children(func() {
+			ui.Text(c, ver).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+		})
+		if verBtn.Clicked() && m.settings.hooks != nil {
+			m.OpenSettings()
 		}
 	})
 }

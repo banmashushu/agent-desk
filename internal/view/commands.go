@@ -126,6 +126,8 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 	}
 	sessionSub := []*mygo.MenuItem{
 		{Label: locales.MenuStop(), Accelerator: "CmdOrCtrl+.", Click: run(m.StopSelected)},
+		{Label: locales.MenuApproveNext(), Accelerator: "Shift+CmdOrCtrl+Y", Click: run(m.ApproveNext)},
+		{Label: locales.MenuDenyNext(), Accelerator: "Shift+CmdOrCtrl+N", Click: run(m.DenyNext)},
 		mygo.Separator(),
 		{Label: locales.MenuPreviousSession(), Accelerator: "Alt+CmdOrCtrl+Up", Click: run(func() { m.SelectAdjacent(-1) })},
 		{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},

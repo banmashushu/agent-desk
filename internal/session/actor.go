@@ -152,6 +152,7 @@ type actor struct {
 	streamSpans      map[string]*streamSpan
 	turnStreamDur    time.Duration
 	turnStreamEstTok int64
+	lastActivityAt   time.Time
 	// idleTimer drops an idle Claude subprocess after IdleTimeout.
 	idleTimer *time.Timer
 }

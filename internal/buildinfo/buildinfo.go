@@ -1,0 +1,121 @@
+// Package buildinfo reports Agent Desk's semantic version and VCS build
+// metadata embedded by the Go toolchain.
+package buildinfo
+
+import (
+	"fmt"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"sync"
+)
+
+// DefaultVersion matches mygo.json and is updated by scripts/release.sh.
+const DefaultVersion = "0.2.0"
+
+// Info describes the running Agent Desk build.
+type Info struct {
+	Version     string
+	Commit      string
+	ShortCommit string
+	BuildTime   string
+	Dirty       bool
+	GoVersion   string
+	OS          string
+	Arch        string
+}
+
+var (
+	mu         sync.RWMutex
+	appVersion = DefaultVersion
+)
+
+// SetAppVersion overrides the semantic version (e.g. from embedded mygo.json).
+func SetAppVersion(v string) {
+	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
+	if v == "" {
+		return
+	}
+	mu.Lock()
+	appVersion = v
+	mu.Unlock()
+}
+
+// Current returns the running binary's version and embedded VCS metadata.
+func Current() Info {
+	mu.RLock()
+	ver := appVersion
+	mu.RUnlock()
+	info := Info{
+		Version:   ver,
+		GoVersion: runtime.Version(),
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				info.Commit = s.Value
+				if len(s.Value) >= 7 {
+					info.ShortCommit = s.Value[:7]
+				} else {
+					info.ShortCommit = s.Value
+				}
+			case "vcs.time":
+				info.BuildTime = s.Value
+			case "vcs.modified":
+				info.Dirty = s.Value == "true"
+			}
+		}
+	}
+	return info
+}
+
+// Label returns a concise version badge such as "v0.2.0 · 066527d".
+func (i Info) Label() string {
+	v := "v" + strings.TrimPrefix(i.Version, "v")
+	if i.ShortCommit == "" {
+		return v
+	}
+	suffix := i.ShortCommit
+	if i.Dirty {
+		suffix += "*"
+	}
+	return v + " · " + suffix
+}
+
+// ShortBuildTime formats BuildTime as "YYYY-MM-DD HH:MM" when available.
+func (i Info) ShortBuildTime() string {
+	if i.BuildTime == "" {
+		return "—"
+	}
+	t := strings.Replace(i.BuildTime, "T", " ", 1)
+	if len(t) >= 16 {
+		return t[:16] + " UTC"
+	}
+	return t
+}
+
+// Diagnostics returns a copy-ready diagnostics block for bug reports.
+func (i Info) Diagnostics(claudePath, codexPath, agyPath, gitPath string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Agent Desk %s\n", i.Label())
+	if i.Commit != "" {
+		fmt.Fprintf(&b, "Commit: %s (dirty=%v)\n", i.Commit, i.Dirty)
+	}
+	if i.BuildTime != "" {
+		fmt.Fprintf(&b, "Built: %s\n", i.BuildTime)
+	}
+	fmt.Fprintf(&b, "Runtime: %s (%s/%s)\n", i.GoVersion, i.OS, i.Arch)
+	fmt.Fprintf(&b, "Claude: %s\nCodex: %s\nAntigravity: %s\nGit: %s\n",
+		nonEmptyOrDash(claudePath), nonEmptyOrDash(codexPath), nonEmptyOrDash(agyPath), nonEmptyOrDash(gitPath))
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func nonEmptyOrDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "(PATH)"
+	}
+	return s
+}

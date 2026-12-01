@@ -49,23 +49,38 @@ func (a *actor) touchStreamSpan(id string, fullText string) (tokens, durationMs 
 }
 
 func (a *actor) finishStreamSpan(it *agent.Item) {
-	if a.streamSpans == nil {
+	if it.Kind != agent.ItemAgent && it.Kind != agent.ItemThinking {
 		return
 	}
-	sp, ok := a.streamSpans[it.ID]
-	if !ok {
-		return
+	var sp *streamSpan
+	if a.streamSpans != nil {
+		sp = a.streamSpans[it.ID]
+		delete(a.streamSpans, it.ID)
 	}
-	delete(a.streamSpans, it.ID)
-	if sp.startedAt.IsZero() || sp.deltas < 2 {
-		return
+	var dur time.Duration
+	usedFallback := false
+	if sp != nil && !sp.startedAt.IsZero() && sp.deltas >= 2 {
+		dur = sp.lastDeltaAt.Sub(sp.startedAt)
 	}
-	dur := sp.lastDeltaAt.Sub(sp.startedAt)
+	if dur < 250*time.Millisecond && !a.lastActivityAt.IsZero() {
+		if cand := a.m.opts.Now().Sub(a.lastActivityAt); cand >= 250*time.Millisecond && cand <= 120*time.Second {
+			dur = cand
+			usedFallback = true
+		}
+	}
 	if dur < 250*time.Millisecond {
 		return
 	}
 	est := agent.EstimateTokens(it.Text)
-	if est < 10 {
+	minTok := int64(10)
+	if usedFallback {
+		minTok = 20
+	}
+	if est < minTok {
+		return
+	}
+	tps := float64(est) / dur.Seconds()
+	if tps < 1 || tps > 3000 {
 		return
 	}
 	it.GenTokens = est
@@ -97,6 +112,7 @@ func (a *actor) resetStreamTiming() {
 	a.streamSpans = nil
 	a.turnStreamDur = 0
 	a.turnStreamEstTok = 0
+	a.lastActivityAt = time.Time{}
 }
 
 // timeWork adds up how long the agent works: while it is working, not

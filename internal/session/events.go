@@ -65,6 +65,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.turnError = ""
 		a.suggestion = ""
 		a.resetStreamTiming()
+		a.lastActivityAt = a.m.opts.Now()
 		if a.meta.Status == agent.StatusWaiting {
 			a.beforeWaiting = agent.StatusWorking
 		} else {
@@ -77,10 +78,12 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 	case agent.ItemCompleted:
 		a.inflight = slices.DeleteFunc(slices.Clone(a.inflight), func(it agent.Item) bool { return it.ID == e.Item.ID })
 		a.finishStreamSpan(&e.Item)
+		a.lastActivityAt = a.m.opts.Now()
 		a.appendItem(e.Item)
 	case agent.ApprovalRequested:
 		a.approvalRequested(e.Approval)
 	case agent.ApprovalResolved:
+		a.lastActivityAt = a.m.opts.Now()
 		a.approvalResolved(e.ID)
 	case agent.TurnEnded:
 		a.endTurn(ctx, e)
@@ -284,6 +287,7 @@ func (a *actor) finishInflight() {
 	pending := a.inflight
 	a.inflight = nil
 	for _, it := range pending {
+		a.finishStreamSpan(&it)
 		a.appendItem(it)
 	}
 }

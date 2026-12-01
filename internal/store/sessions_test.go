@@ -278,3 +278,55 @@ func TestSessionsStoredBeforePermissionsKeepAsking(t *testing.T) {
 		t.Fatalf("permissions = %v", got)
 	}
 }
+
+func TestStreamSpeedSurvivesReopen(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenSessions(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := meta("speed", sessT0)
+	m.Usage = agent.Usage{
+		Input:          2000,
+		Cached:         500,
+		Output:         300,
+		Work:           5 * time.Second,
+		StreamOutput:   240,
+		StreamDuration: 2 * time.Second,
+	}
+	if err := s.Put(m); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.OpenLog("speed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(agent.Item{
+		ID: "a1", Kind: agent.ItemAgent, Text: "streamed reply",
+		GenTokens: 120, GenDurationMs: 1250,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := OpenSessions(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotMeta := again.List()
+	if len(gotMeta) != 1 {
+		t.Fatalf("list = %+v", gotMeta)
+	}
+	if gotMeta[0].Usage.StreamOutput != 240 || gotMeta[0].Usage.StreamDuration != 2*time.Second {
+		t.Fatalf("reloaded stream usage = %+v", gotMeta[0].Usage)
+	}
+	items, skipped, err := again.Items("speed")
+	if err != nil || skipped != 0 || len(items) != 1 {
+		t.Fatalf("items=%+v skipped=%d err=%v", items, skipped, err)
+	}
+	if items[0].GenTokens != 120 || items[0].GenDurationMs != 1250 {
+		t.Fatalf("reloaded item speed = %+v", items[0])
+	}
+}

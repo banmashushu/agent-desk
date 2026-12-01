@@ -10116,6 +10116,138 @@ func (msgs Messages) AnalyticsColSpeed() string {
 	return Catalog.Format(msgs.locale, "analyticsColSpeed", nil)
 }
 
+// SettingsAbout says "About Agent Desk"
+// in the language the app shows.
+func SettingsAbout() string { return In(i18n.Locale()).SettingsAbout() }
+
+// SettingsAbout says "About Agent Desk"
+// in the language of msgs.
+func (msgs Messages) SettingsAbout() string {
+	return Catalog.Format(msgs.locale, "settingsAbout", nil)
+}
+
+// AboutVersion says "Version"
+// in the language the app shows.
+func AboutVersion() string { return In(i18n.Locale()).AboutVersion() }
+
+// AboutVersion says "Version"
+// in the language of msgs.
+func (msgs Messages) AboutVersion() string {
+	return Catalog.Format(msgs.locale, "aboutVersion", nil)
+}
+
+// AboutCommit says "Commit"
+// in the language the app shows.
+func AboutCommit() string { return In(i18n.Locale()).AboutCommit() }
+
+// AboutCommit says "Commit"
+// in the language of msgs.
+func (msgs Messages) AboutCommit() string {
+	return Catalog.Format(msgs.locale, "aboutCommit", nil)
+}
+
+// AboutBuildTime says "Built"
+// in the language the app shows.
+func AboutBuildTime() string { return In(i18n.Locale()).AboutBuildTime() }
+
+// AboutBuildTime says "Built"
+// in the language of msgs.
+func (msgs Messages) AboutBuildTime() string {
+	return Catalog.Format(msgs.locale, "aboutBuildTime", nil)
+}
+
+// AboutGoVersion says "Runtime"
+// in the language the app shows.
+func AboutGoVersion() string { return In(i18n.Locale()).AboutGoVersion() }
+
+// AboutGoVersion says "Runtime"
+// in the language of msgs.
+func (msgs Messages) AboutGoVersion() string {
+	return Catalog.Format(msgs.locale, "aboutGoVersion", nil)
+}
+
+// AboutCopyDiag says "Copy diagnostics"
+// in the language the app shows.
+func AboutCopyDiag() string { return In(i18n.Locale()).AboutCopyDiag() }
+
+// AboutCopyDiag says "Copy diagnostics"
+// in the language of msgs.
+func (msgs Messages) AboutCopyDiag() string {
+	return Catalog.Format(msgs.locale, "aboutCopyDiag", nil)
+}
+
+// AboutCopiedDiag says "Diagnostics copied"
+// in the language the app shows.
+func AboutCopiedDiag() string { return In(i18n.Locale()).AboutCopiedDiag() }
+
+// AboutCopiedDiag says "Diagnostics copied"
+// in the language of msgs.
+func (msgs Messages) AboutCopiedDiag() string {
+	return Catalog.Format(msgs.locale, "aboutCopiedDiag", nil)
+}
+
+// CompanionImportPet says "Import Codex pet ({name})"
+// in the language the app shows.
+func CompanionImportPet(name string) string { return In(i18n.Locale()).CompanionImportPet(name) }
+
+// CompanionImportPet says "Import Codex pet ({name})"
+// in the language of msgs.
+func (msgs Messages) CompanionImportPet(name string) string {
+	return Catalog.Format(msgs.locale, "companionImportPet", map[string]any{"name": name})
+}
+
+// CompanionImportPetDone says "Imported avatar from {name}"
+// in the language the app shows.
+func CompanionImportPetDone(name string) string {
+	return In(i18n.Locale()).CompanionImportPetDone(name)
+}
+
+// CompanionImportPetDone says "Imported avatar from {name}"
+// in the language of msgs.
+func (msgs Messages) CompanionImportPetDone(name string) string {
+	return Catalog.Format(msgs.locale, "companionImportPetDone", map[string]any{"name": name})
+}
+
+// CompanionImportPetFailed says "Could not import pet avatar"
+// in the language the app shows.
+func CompanionImportPetFailed() string { return In(i18n.Locale()).CompanionImportPetFailed() }
+
+// CompanionImportPetFailed says "Could not import pet avatar"
+// in the language of msgs.
+func (msgs Messages) CompanionImportPetFailed() string {
+	return Catalog.Format(msgs.locale, "companionImportPetFailed", nil)
+}
+
+// MenuApproveNext says "Approve Pending Request"
+// in the language the app shows.
+func MenuApproveNext() string { return In(i18n.Locale()).MenuApproveNext() }
+
+// MenuApproveNext says "Approve Pending Request"
+// in the language of msgs.
+func (msgs Messages) MenuApproveNext() string {
+	return Catalog.Format(msgs.locale, "menuApproveNext", nil)
+}
+
+// MenuDenyNext says "Deny Pending Request"
+// in the language the app shows.
+func MenuDenyNext() string { return In(i18n.Locale()).MenuDenyNext() }
+
+// MenuDenyNext says "Deny Pending Request"
+// in the language of msgs.
+func (msgs Messages) MenuDenyNext() string {
+	return Catalog.Format(msgs.locale, "menuDenyNext", nil)
+}
+
+// ApprovalShortcutHint says "⇧⌘Y allow · ⇧⌘N deny"
+// in the language the app shows.
+func ApprovalShortcutHint() string { return In(i18n.Locale()).ApprovalShortcutHint() }
+
+// ApprovalShortcutHint says "⇧⌘Y allow · ⇧⌘N deny"
+// in the language of msgs.
+func (msgs Messages) ApprovalShortcutHint() string {
+	return Catalog.Format(msgs.locale, "approvalShortcutHint", nil)
+}
+
 // PasteChipLabel says "Pasted text · {lines} lines"
 // in the language the app shows.
 func PasteChipLabel(lines string) string { return In(i18n.Locale()).PasteChipLabel(lines) }

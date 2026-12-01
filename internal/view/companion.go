@@ -261,6 +261,11 @@ func (m *Model) companionModal(c *ui.Context, tk *theme.Tokens) {
 					if action.Button(c, locales.CompanionAvatarPick(), action.ButtonProps{Size: theme.Small}).Clicked() {
 						m.pickCompanionAvatar()
 					}
+					if petName, petSheet, ok := detectCodexPet(m.home); ok {
+						if action.Button(c, locales.CompanionImportPet(petName), action.ButtonProps{Size: theme.Small}).Clicked() {
+							m.importCompanionPet(petName, petSheet)
+						}
+					}
 					if m.companionDlg.avatarPath != "" {
 						if action.Button(c, locales.CompanionAvatarClear(), action.ButtonProps{Size: theme.Small}).Clicked() {
 							m.companionDlg.avatarPath = ""
@@ -350,16 +355,95 @@ func (m *Model) pickCompanionAvatar() {
 	})
 }
 
+func (m *Model) importCompanionPet(petName, petSheet string) {
+	home := m.home
+	apply := func(out string, err error) {
+		if err != nil {
+			slog.Warn("importing codex pet avatar failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.CompanionImportPetFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.companionDlg.avatarPath = out
+		if m.imageCache != nil {
+			delete(m.imageCache, out)
+		}
+		m.toast(feedback.ToastProps{Title: locales.CompanionImportPetDone(petName), Type: feedback.ToastSuccess})
+	}
+	if m.post == nil {
+		out, err := importCodexPetAvatar(home, petSheet)
+		apply(out, err)
+		return
+	}
+	m.background(func() {
+		out, err := importCodexPetAvatar(home, petSheet)
+		m.relay.post(func() { apply(out, err) })
+	})
+}
+
 // applyCompanionInstructions prefixes the user's configured Companion persona
-// instructions on the very first turn of a fresh Companion thread.
+// instructions and a concise local workspace summary on the very first turn of
+// a fresh Companion thread.
 func (m *Model) applyCompanionInstructions(id, composed string) string {
 	cfg := m.companionConfig()
-	if cfg.SessionID == "" || cfg.SessionID != id || strings.TrimSpace(cfg.Instructions) == "" {
+	if cfg.SessionID == "" || cfg.SessionID != id {
 		return composed
 	}
 	s, ok := m.session(id)
 	if !ok || len(s.Items) > 0 {
 		return composed
 	}
-	return "[Assistant Instructions]\n" + strings.TrimSpace(cfg.Instructions) + "\n\n[User Request]\n" + composed
+	var sections []string
+	if inst := strings.TrimSpace(cfg.Instructions); inst != "" {
+		sections = append(sections, "[Assistant Instructions]\n"+inst)
+	}
+	if ctxBlock := m.companionWorkspaceContext(id); ctxBlock != "" {
+		sections = append(sections, ctxBlock)
+	}
+	if len(sections) == 0 {
+		return composed
+	}
+	return strings.Join(sections, "\n\n") + "\n\n[User Request]\n" + composed
+}
+
+func (m *Model) companionWorkspaceContext(companionID string) string {
+	seenProj := map[string]bool{}
+	var projects []string
+	addProj := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || p == m.home || seenProj[p] || len(projects) >= 12 {
+			return
+		}
+		seenProj[p] = true
+		projects = append(projects, "- "+filepath.Base(p)+" ("+p+")")
+	}
+	if envs := m.environments(); envs != nil {
+		for _, env := range envs.List() {
+			addProj(env.Path)
+		}
+	}
+	var active []string
+	for _, sn := range m.sessions {
+		if sn.ID == companionID || sn.ParentID != "" {
+			continue
+		}
+		addProj(projectOf(sn))
+		if len(active) < 8 {
+			active = append(active, "- "+sessionTitle(sn)+" ["+providerName(sn.Provider)+", "+sessionStatus(sn)+"]")
+		}
+	}
+	if len(projects) == 0 && len(active) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Local Agent Desk Context]\n")
+	if len(projects) > 0 {
+		b.WriteString("Known local projects:\n")
+		b.WriteString(strings.Join(projects, "\n"))
+		b.WriteByte('\n')
+	}
+	if len(active) > 0 {
+		b.WriteString("Recent sessions:\n")
+		b.WriteString(strings.Join(active, "\n"))
+	}
+	return strings.TrimSpace(b.String())
 }

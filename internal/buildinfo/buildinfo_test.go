@@ -1,0 +1,34 @@
+package buildinfo
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLabelAndDiagnostics(t *testing.T) {
+	info := Info{
+		Version:     "0.2.0",
+		Commit:      "066527d1234567890",
+		ShortCommit: "066527d",
+		BuildTime:   "2026-12-01T11:22:08Z",
+		GoVersion:   "go1.27.4",
+		OS:          "darwin",
+		Arch:        "arm64",
+	}
+	if got := info.Label(); got != "v0.2.0 · 066527d" {
+		t.Fatalf("Label() = %q", got)
+	}
+	info.Dirty = true
+	if got := info.Label(); got != "v0.2.0 · 066527d*" {
+		t.Fatalf("dirty Label() = %q", got)
+	}
+	if got := info.ShortBuildTime(); got != "2026-12-01 11:22 UTC" {
+		t.Fatalf("ShortBuildTime() = %q", got)
+	}
+	diag := info.Diagnostics("/usr/local/bin/claude", "", "/usr/local/bin/agy", "/usr/bin/git")
+	for _, want := range []string{"Agent Desk v0.2.0 · 066527d*", "066527d1234567890", "Codex: (PATH)"} {
+		if !strings.Contains(diag, want) {
+			t.Errorf("Diagnostics missing %q:\n%s", want, diag)
+		}
+	}
+}

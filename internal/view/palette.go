@@ -99,6 +99,14 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 	if hasSel {
+		if _, _, hasAp := m.nextPendingApproval(); hasAp {
+			addAction("approve-next", locales.MenuApproveNext(), "approve allow permit yes shortcut", lucide.Check(), func(*ui.Context) {
+				m.ApproveNext()
+			})
+			addAction("deny-next", locales.MenuDenyNext(), "deny reject block no shortcut", lucide.X(), func(*ui.Context) {
+				m.DenyNext()
+			})
+		}
 		if m.prevSelected != "" && m.prevSelected != m.selected {
 			addAction("last-session", locales.CmdLastSession(), "previous last back switch toggle session ctrl+tab", lucide.ArrowLeftRight(), func(*ui.Context) {
 				m.SelectPreviousSession()
