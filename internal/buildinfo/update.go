@@ -3,20 +3,30 @@ package buildinfo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// DefaultReleaseRepo is the GitHub owner/repo checked for new releases when
-// neither AGENT_DESK_RELEASE_REPO nor a local GitHub remote overrides it.
+// DefaultReleaseRepo is the GitHub owner/repo checked for new releases unless
+// AGENT_DESK_RELEASE_REPO names another one.
 const DefaultReleaseRepo = "banmashushu/agent-desk"
 
-// UpdateResult summarizes an update check against GitHub Releases or local git tags.
+// ReleaseRepoEnv names the environment variable that points the update check
+// at another owner/repo on github.com, such as a fork's releases.
+const ReleaseRepoEnv = "AGENT_DESK_RELEASE_REPO"
+
+// errNoRelease says the repository has no published (non-prerelease) release.
+var errNoRelease = errors.New("no published release")
+
+// UpdateResult summarizes an update check against GitHub Releases or tags.
 type UpdateResult struct {
 	Current    string
 	Latest     string
@@ -24,137 +34,301 @@ type UpdateResult struct {
 	HasUpdate  bool
 }
 
-// CompareVersions compares two semantic versions ("v0.3.0" vs "0.2.1"),
-// returning -1 if a < b, 0 if equal, and +1 if a > b.
-func CompareVersions(a, b string) int {
-	pa, pb := parseSemver(a), parseSemver(b)
+// semver is a parsed MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD] version.
+type semver struct {
+	core [3]int
+	pre  []string
+}
+
+var semverRE = regexp.MustCompile(`^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
+// parseSemver parses raw, with or without a leading "v". Tags that are not
+// versions, such as "version-notes", do not parse.
+func parseSemver(raw string) (semver, bool) {
+	m := semverRE.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
+		return semver{}, false
+	}
+	var v semver
 	for i := range 3 {
-		if pa[i] < pb[i] {
-			return -1
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return semver{}, false
 		}
-		if pa[i] > pb[i] {
+		v.core[i] = n
+	}
+	if m[4] != "" {
+		v.pre = strings.Split(m[4], ".")
+	}
+	return v, true
+}
+
+func (v semver) prerelease() bool { return len(v.pre) > 0 }
+
+// compare orders versions by semantic-versioning precedence: a prerelease
+// comes before its release.
+func (v semver) compare(o semver) int {
+	for i := range 3 {
+		if v.core[i] != o.core[i] {
+			if v.core[i] < o.core[i] {
+				return -1
+			}
 			return 1
 		}
+	}
+	switch {
+	case len(v.pre) == 0 && len(o.pre) == 0:
+		return 0
+	case len(v.pre) == 0:
+		return 1
+	case len(o.pre) == 0:
+		return -1
+	}
+	for i := 0; i < len(v.pre) && i < len(o.pre); i++ {
+		if c := comparePreID(v.pre[i], o.pre[i]); c != 0 {
+			return c
+		}
+	}
+	switch {
+	case len(v.pre) < len(o.pre):
+		return -1
+	case len(v.pre) > len(o.pre):
+		return 1
 	}
 	return 0
 }
 
-func parseSemver(raw string) [3]int {
-	s := strings.TrimSpace(strings.TrimPrefix(raw, "v"))
-	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
-		s = s[:idx]
+func comparePreID(a, b string) int {
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	switch {
+	case errA == nil && errB == nil:
+		switch {
+		case na < nb:
+			return -1
+		case na > nb:
+			return 1
+		}
+		return 0
+	case errA == nil:
+		return -1 // numeric identifiers sort before alphanumeric ones
+	case errB == nil:
+		return 1
 	}
-	parts := strings.Split(s, ".")
-	var out [3]int
-	for i := 0; i < len(parts) && i < 3; i++ {
-		n, _ := strconv.Atoi(parts[i])
-		out[i] = n
-	}
-	return out
+	return strings.Compare(a, b)
 }
 
-// ParseGitHubRepo extracts "owner/repo" from a GitHub HTTPS URL, standard SSH
-// URL (git@github.com:owner/repo.git), or personal SSH host alias such as
-// git@gh-personal:owner/repo.git.
-func ParseGitHubRepo(rawURL string) (string, bool) {
-	u := strings.TrimSpace(rawURL)
-	u = strings.TrimSuffix(u, ".git")
+// CompareVersions compares two semantic versions ("v0.3.0" vs "0.4.0-rc.1"),
+// returning -1 if a < b, 0 if equal, and +1 if a > b. A prerelease sorts
+// before its release; a string that is not a version sorts before every
+// version.
+func CompareVersions(a, b string) int {
+	va, okA := parseSemver(a)
+	vb, okB := parseSemver(b)
 	switch {
-	case strings.HasPrefix(u, "https://github.com/"):
-		slug := strings.TrimPrefix(u, "https://github.com/")
-		if strings.Count(slug, "/") == 1 {
-			return slug, true
+	case !okA && !okB:
+		return 0
+	case !okA:
+		return -1
+	case !okB:
+		return 1
+	}
+	return va.compare(vb)
+}
+
+// ParseGitHubRepo extracts "owner/repo" from a github.com remote: an HTTPS
+// URL, an SSH URL (git@github.com:owner/repo.git or
+// ssh://git@github.com/owner/repo.git), or a personal SSH alias whose name
+// starts with "gh-" (git@gh-personal:owner/repo.git). Hosts that merely
+// contain "github", such as GitHub Enterprise servers, are not github.com and
+// are not parsed.
+func ParseGitHubRepo(rawURL string) (string, bool) {
+	u := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	u = strings.TrimSuffix(u, ".git")
+	var host, slug string
+	switch {
+	case strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "ssh://"):
+		parsed, err := url.Parse(u)
+		if err != nil {
+			return "", false
 		}
+		host, slug = parsed.Hostname(), strings.TrimPrefix(parsed.Path, "/")
 	case strings.HasPrefix(u, "git@"):
-		host, slug, ok := strings.Cut(strings.TrimPrefix(u, "git@"), ":")
+		var ok bool
+		host, slug, ok = strings.Cut(strings.TrimPrefix(u, "git@"), ":")
 		if !ok {
 			return "", false
 		}
-		lowerHost := strings.ToLower(host)
-		if (lowerHost == "github.com" || strings.Contains(lowerHost, "github") || strings.HasPrefix(lowerHost, "gh-")) && strings.Count(slug, "/") == 1 {
-			return slug, true
-		}
+	default:
+		return "", false
 	}
-	return "", false
+	host = strings.ToLower(host)
+	if host != "github.com" && !strings.HasPrefix(host, "gh-") {
+		return "", false
+	}
+	if !validSlug(slug) {
+		return "", false
+	}
+	return slug, true
 }
 
-// CheckForUpdates checks for a newer release via GitHub Releases (using
-// AGENT_DESK_RELEASE_REPO, the repository's origin remote, or DefaultReleaseRepo),
-// falling back to local git v* tags if the GitHub release is not published yet
-// or unreachable from a local checkout.
-func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (UpdateResult, error) {
-	cur := "v" + strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
-	slug := strings.TrimSpace(os.Getenv("AGENT_DESK_RELEASE_REPO"))
-	if slug == "" && repoDir != "" {
-		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "remote", "get-url", "origin").Output(); err == nil {
-			if parsed, ok := ParseGitHubRepo(string(out)); ok {
-				slug = parsed
-			}
-		}
-	}
+var slugRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$`)
+
+func validSlug(slug string) bool { return slugRE.MatchString(slug) && !strings.Contains(slug, "..") }
+
+// ReleaseRepo is the github.com owner/repo whose releases are Agent Desk's:
+// AGENT_DESK_RELEASE_REPO when it names one, else DefaultReleaseRepo. The
+// directory the app was started in plays no part: it is usually another
+// project.
+func ReleaseRepo() (string, error) {
+	slug := strings.TrimSpace(os.Getenv(ReleaseRepoEnv))
 	if slug == "" {
-		slug = DefaultReleaseRepo
+		return DefaultReleaseRepo, nil
 	}
-	var ghErr error
-	if slug != "" {
-		res, err := checkGitHubRelease(ctx, cur, slug)
-		if err == nil {
-			return res, nil
-		}
-		ghErr = err
+	if parsed, ok := ParseGitHubRepo(slug); ok {
+		return parsed, nil
 	}
-	if repoDir != "" {
-		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "tag", "--list", "v*", "--sort=-v:refname").Output(); err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				tag := strings.TrimSpace(line)
-				if tag != "" {
-					return UpdateResult{
-						Current:   cur,
-						Latest:    tag,
-						HasUpdate: CompareVersions(cur, tag) < 0,
-					}, nil
-				}
-			}
-		}
+	if !validSlug(slug) {
+		return "", fmt.Errorf("%s=%q is not an owner/repo on github.com", ReleaseRepoEnv, slug)
 	}
-	if ghErr != nil {
-		return UpdateResult{}, ghErr
-	}
-	return UpdateResult{Current: cur, Latest: cur, HasUpdate: false}, nil
+	return slug, nil
 }
 
-func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, error) {
-	c, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(c, http.MethodGet, "https://api.github.com/repos/"+slug+"/releases/latest", nil)
+// CheckForUpdates checks Agent Desk's releases on GitHub (ReleaseRepo) for a
+// version newer than currentVersion. When the repository has no published
+// release yet, it looks at the release repository's version tags: those of
+// repoDir when repoDir is a checkout of that very repository, else those on
+// GitHub. Tags of any other project in repoDir are never read, and a release
+// service failure is reported rather than hidden.
+func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (UpdateResult, error) {
+	curVersion := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
+	cur := "v" + curVersion
+	curSemver, curOK := parseSemver(curVersion)
+	slug, err := ReleaseRepo()
 	if err != nil {
 		return UpdateResult{}, err
+	}
+	latest, releaseURL, err := latestGitHubRelease(ctx, cur, slug)
+	if errors.Is(err, errNoRelease) {
+		includePre := curOK && curSemver.prerelease()
+		if repoDir != "" && checkoutOf(ctx, repoDir) == slug {
+			latest, err = latestLocalTag(ctx, repoDir, includePre)
+		} else {
+			latest, err = latestGitHubTag(ctx, cur, slug, includePre)
+		}
+		releaseURL = ""
+		if err == nil && latest != "" {
+			releaseURL = "https://github.com/" + slug + "/releases/tag/" + url.PathEscape(latest)
+		}
+	}
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	return newResult(cur, latest, releaseURL), nil
+}
+
+// newResult reports latest as an update only when it is newer than cur; it
+// never offers an older or equal version, and then names the version running.
+func newResult(cur, latest, releaseURL string) UpdateResult {
+	if latest == "" || CompareVersions(cur, latest) >= 0 {
+		return UpdateResult{Current: cur, Latest: cur}
+	}
+	return UpdateResult{Current: cur, Latest: latest, ReleaseURL: releaseURL, HasUpdate: true}
+}
+
+// checkoutOf is the github.com owner/repo of dir's origin remote, if any.
+func checkoutOf(ctx context.Context, dir string) string {
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	slug, _ := ParseGitHubRepo(string(out))
+	return slug
+}
+
+// latestLocalTag is the highest version among dir's tags, skipping tags
+// that are not versions and, unless includePre, prereleases.
+func latestLocalTag(ctx context.Context, dir string, includePre bool) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "tag", "--list", "v*").Output()
+	if err != nil {
+		return "", fmt.Errorf("listing tags: %w", err)
+	}
+	return highestVersion(strings.Split(string(out), "\n"), includePre), nil
+}
+
+// highestVersion is the highest of tags that are versions with a "v".
+func highestVersion(tags []string, includePre bool) string {
+	best, bestTag := semver{}, ""
+	for _, raw := range tags {
+		tag := strings.TrimSpace(raw)
+		if !strings.HasPrefix(tag, "v") {
+			continue
+		}
+		v, ok := parseSemver(tag)
+		if !ok || (v.prerelease() && !includePre) {
+			continue
+		}
+		if bestTag == "" || v.compare(best) > 0 {
+			best, bestTag = v, tag
+		}
+	}
+	return bestTag
+}
+
+func githubGet(ctx context.Context, cur, path string, into any) error {
+	c, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(c, http.MethodGet, "https://api.github.com"+path, nil)
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return UpdateResult{}, err
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return UpdateResult{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+	if resp.StatusCode == http.StatusNotFound {
+		return errNoRelease
 	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(into)
+}
+
+// latestGitHubRelease is the tag and page of slug's latest published
+// release; errNoRelease when it has none.
+func latestGitHubRelease(ctx context.Context, cur, slug string) (string, string, error) {
 	var payload struct {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return UpdateResult{}, err
+	if err := githubGet(ctx, cur, "/repos/"+slug+"/releases/latest", &payload); err != nil {
+		return "", "", err
 	}
-	latest := strings.TrimSpace(payload.TagName)
-	if latest == "" {
-		latest = cur
+	tag := strings.TrimSpace(payload.TagName)
+	if _, ok := parseSemver(tag); !ok {
+		return "", "", fmt.Errorf("latest release tag %q is not a version", tag)
 	}
-	return UpdateResult{
-		Current:    cur,
-		Latest:     latest,
-		ReleaseURL: payload.HTMLURL,
-		HasUpdate:  CompareVersions(cur, latest) < 0,
-	}, nil
+	return tag, payload.HTMLURL, nil
+}
+
+// latestGitHubTag is the highest version tag of slug on GitHub.
+func latestGitHubTag(ctx context.Context, cur, slug string, includePre bool) (string, error) {
+	var payload []struct {
+		Name string `json:"name"`
+	}
+	if err := githubGet(ctx, cur, "/repos/"+slug+"/tags?per_page=100", &payload); err != nil {
+		if errors.Is(err, errNoRelease) {
+			return "", fmt.Errorf("%s: %w", slug, err)
+		}
+		return "", err
+	}
+	tags := make([]string, len(payload))
+	for i, t := range payload {
+		tags[i] = t.Name
+	}
+	return highestVersion(tags, includePre), nil
 }
