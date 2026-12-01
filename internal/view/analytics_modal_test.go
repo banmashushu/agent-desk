@@ -84,3 +84,39 @@ func TestUsageAnalyticsCountsCacheOnceAndPerDay(t *testing.T) {
 		t.Fatalf("3 days ago = %d, want 9000 (days %+v)", got, st.byDay)
 	}
 }
+
+func TestAnalyticsAndReplyShowOutputSpeed(t *testing.T) {
+	now := time.Date(2026, 12, 1, 18, 0, 0, 0, time.Local)
+	fast := agent.Snapshot{
+		ID: "s-fast", Title: "Refactor parser", Provider: agent.Claude, UpdatedAt: now,
+		Usage: agent.Usage{
+			Input: 140_000, Cached: 140_000, Output: 7539,
+			StreamOutput: 1100, StreamDuration: 10 * time.Second,
+		},
+		Items: []agent.Item{
+			{ID: "a1", Kind: agent.ItemAgent, Text: "Done refactoring.", GenTokens: 220, GenDurationMs: 2000},
+		},
+	}
+	tiny := agent.Snapshot{
+		ID: "s-tiny", Title: "Quick check", Provider: agent.Codex, UpdatedAt: now.Add(-time.Minute),
+		Usage: agent.Usage{Input: 144_000, Cached: 144_000, Output: 130, StreamOutput: 130, StreamDuration: time.Second},
+	}
+	core := newFakeCore()
+	core.replace([]agent.Snapshot{fast, tiny})
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	// Per-reply speed badge appears under the completed assistant reply.
+	if !tt.HasText("≈110 tok/s · 2.0s") {
+		t.Fatalf("reply speed missing from chat view: %q", tt.Texts())
+	}
+
+	// Analytics modal shows comma-formatted output, ≈110 tok/s for fast, and — for tiny.
+	m.OpenAnalytics()
+	tt.Frame()
+	for _, want := range []string{"7,539", "≈110 tok/s", "—", locales.AnalyticsSessionTable()} {
+		if !tt.HasText(want) {
+			t.Errorf("analytics modal missing %q: %q", want, tt.Texts())
+		}
+	}
+}

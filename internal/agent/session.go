@@ -82,6 +82,19 @@ type Item struct {
 	// agent's history lacks it, so a sync with that history does not count
 	// it.
 	Local bool
+	// GenTokens and GenDurationMs record output token throughput for a
+	// streamed assistant reply (0 when unknown or not streamed).
+	GenTokens     int64 `json:"genTokens,omitempty"`
+	GenDurationMs int64 `json:"genDurationMs,omitempty"`
+}
+
+// TokensPerSecond returns the reply's streaming output speed (tok/s) when
+// enough streamed text and duration were recorded.
+func (it Item) TokensPerSecond() (float64, bool) {
+	if it.GenTokens < 20 || it.GenDurationMs < 250 {
+		return 0, false
+	}
+	return float64(it.GenTokens) * 1000.0 / float64(it.GenDurationMs), true
 }
 
 // NoteCode names a note agent-desk adds to a transcript.

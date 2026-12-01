@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -39,7 +40,14 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 				m.HandleMarkdownLink(s, u, c.Modifiers()&ui.Super != 0)
 			},
 		})
-		if !streaming && strings.TrimSpace(it.Text) != "" {
+		if streaming {
+			if tps, ok := it.TokensPerSecond(); ok {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Zap()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, formatSpeed(tps)).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+				})
+			}
+		} else if strings.TrimSpace(it.Text) != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				m.copyButton(c, key, it.Text)
 				if s.ID != "" {
@@ -63,6 +71,11 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 					if btn.Clicked() {
 						m.HandleWebHTMLClick(htmlSnippet, btn.ClickModifiers()&ui.Super != 0)
 					}
+				}
+				if tps, ok := it.TokensPerSecond(); ok {
+					durSec := float64(it.GenDurationMs) / 1000.0
+					ui.Text(c, fmt.Sprintf("%s · %.1fs", formatSpeed(tps), durSec)).
+						Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 				}
 			})
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -35,13 +36,27 @@ func (m *Model) OpenAnalytics() {
 }
 
 type providerAnalytics struct {
-	provider agent.Provider
-	sessions int
-	input    int64
-	cached   int64
-	output   int64
-	total    int64
-	work     time.Duration
+	provider  agent.Provider
+	sessions  int
+	input     int64
+	cached    int64
+	output    int64
+	total     int64
+	work      time.Duration
+	streamOut int64
+	streamDur time.Duration
+}
+
+type sessionAnalytics struct {
+	id        string
+	title     string
+	provider  agent.Provider
+	output    int64
+	cached    int64
+	tps       float64
+	hasSpeed  bool
+	updatedAt time.Time
+	active    bool
 }
 
 type projectAnalytics struct {
@@ -65,14 +80,31 @@ type usageAnalytics struct {
 	total       int64
 	cacheHitPct int
 	work        time.Duration
+	streamOut   int64
+	streamDur   time.Duration
 	byProvider  []providerAnalytics
 	byProject   []projectAnalytics
+	bySession   []sessionAnalytics
 	byDay       []dayAnalytics
+}
+
+func (u usageAnalytics) avgSpeed() (float64, bool) {
+	return agent.Usage{StreamOutput: u.streamOut, StreamDuration: u.streamDur}.TokensPerSecond()
+}
+
+func (p providerAnalytics) avgSpeed() (float64, bool) {
+	return agent.Usage{StreamOutput: p.streamOut, StreamDuration: p.streamDur}.TokensPerSecond()
 }
 
 func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now time.Time) usageAnalytics {
 	var res usageAnalytics
 	seen := map[string]bool{}
+	activeIDs := map[string]bool{}
+	for _, s := range active {
+		if s.ID != "" {
+			activeIDs[s.ID] = true
+		}
+	}
 	var all []agent.Snapshot
 	for _, list := range [][]agent.Snapshot{active, archived} {
 		for _, s := range list {
@@ -121,6 +153,8 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		res.output += s.Usage.Output
 		res.total += tok
 		res.work += s.Usage.Work
+		res.streamOut += s.Usage.StreamOutput
+		res.streamDur += s.Usage.StreamDuration
 
 		pa := provMap[s.Provider]
 		if pa == nil {
@@ -133,6 +167,23 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		pa.output += s.Usage.Output
 		pa.total += tok
 		pa.work += s.Usage.Work
+		pa.streamOut += s.Usage.StreamOutput
+		pa.streamDur += s.Usage.StreamDuration
+
+		if tok > 0 {
+			tps, ok := s.Usage.TokensPerSecond()
+			res.bySession = append(res.bySession, sessionAnalytics{
+				id:        s.ID,
+				title:     sessionTitle(s),
+				provider:  s.Provider,
+				output:    s.Usage.Output,
+				cached:    s.Usage.Cached,
+				tps:       tps,
+				hasSpeed:  ok,
+				updatedAt: s.UpdatedAt,
+				active:    activeIDs[s.ID],
+			})
+		}
 
 		if s.Cwd != "" {
 			prj := projMap[s.Cwd]
@@ -178,6 +229,15 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	if len(res.byProject) > 8 {
 		res.byProject = res.byProject[:8]
 	}
+	slices.SortFunc(res.bySession, func(a, b sessionAnalytics) int {
+		if c := b.updatedAt.Compare(a.updatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.output, a.output)
+	})
+	if len(res.bySession) > 15 {
+		res.bySession = res.bySession[:15]
+	}
 	res.byDay = dayBuckets
 	return res
 }
@@ -219,15 +279,15 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 				})
 
 				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(12).Children(func() {
-					// 1. Top 4 KPI summary cards.
+					// 1. Top KPI summary cards.
 					ui.Row(c).Gap(8).Children(func() {
 						analyticsKPI(c, tk, locales.AnalyticsTotalTokens(), compactCount(stats.total), fmt.Sprintf("In %s · Out %s", compactCount(stats.input), compactCount(stats.output)))
 						analyticsKPI(c, tk, locales.AnalyticsCacheHit(), strconv.Itoa(stats.cacheHitPct)+"%", compactCount(stats.cached)+" cached")
-						workStr := "0m"
-						if stats.work > 0 {
-							workStr = humanDuration(stats.work)
+						speedStr := "—"
+						if tps, ok := stats.avgSpeed(); ok {
+							speedStr = formatSpeed(tps)
 						}
-						analyticsKPI(c, tk, locales.AnalyticsWorkTime(), workStr, locales.AnalyticsSessionsCount(strconv.Itoa(stats.sessions)))
+						analyticsKPI(c, tk, locales.AnalyticsAvgSpeed(), speedStr, locales.AnalyticsWorkTime()+" "+humanDuration(stats.work))
 						analyticsKPI(c, tk, locales.AnalyticsSessions(), strconv.Itoa(stats.sessions), "Claude · Codex · Antigravity")
 					})
 
@@ -276,6 +336,9 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 									ui.Text(c, locales.AnalyticsSessionsCount(strconv.Itoa(pa.sessions))).FontSize(11).TextColor(tk.TextDescription)
 									ui.Spacer(c)
 									ui.Text(c, compactCount(pa.total)+" tokens").Font("monospace").FontSize(12).TextColor(tk.Text)
+									if tps, ok := pa.avgSpeed(); ok {
+										ui.Text(c, "· "+formatSpeed(tps)).Font("monospace").FontSize(11).TextColor(tk.Primary)
+									}
 									if pa.work > 0 {
 										ui.Text(c, "· "+humanDuration(pa.work)).FontSize(11).TextColor(tk.TextDescription)
 									}
@@ -285,7 +348,56 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 						}
 					})
 
-					// 4. Breakdown by Project.
+					// 4. Session Output & Speed Table (Output | Cache Hit | Speed).
+					if len(stats.bySession) > 0 {
+						ui.Column(c).Padding(12, 14).Gap(6).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+							ui.Text(c, locales.AnalyticsSessionTable()).FontSize(13).FontWeight(600).TextColor(tk.Text)
+							// Table header
+							ui.Row(c).FillWidth().Padding(4, 6).Gap(8).AlignItems(ui.Center).Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
+								ui.Text(c, locales.AnalyticsColSession()).Grow(1).MinWidth(0).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary)
+								ui.Text(c, locales.AnalyticsColOutput()).Width(84).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary)
+								ui.Text(c, locales.AnalyticsColCache()).Width(84).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary)
+								ui.Row(c).Width(112).Gap(4).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, locales.AnalyticsColSpeed()).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary)
+									hint := ui.Box(c).Size(14, 14).Center().Children(func() {
+										ui.Icon(c, lucide.CircleHelp()).FontSize(11).TextColor(tk.TextDescription)
+									})
+									overlay.Tooltip(c, hint, locales.AnalyticsSpeedHint(), overlay.TooltipProps{})
+								})
+							})
+							for _, sr := range stats.bySession {
+								row := ui.ButtonBase(c.Key(analyticsKey("sess:"+sr.id))).Label(sr.title).Row().FillWidth().
+									Padding(5, 6).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM)
+								if sr.active {
+									row.Cursor(ui.CursorPointer)
+									if row.Hovered() {
+										row.Background(tk.FillTertiary)
+									}
+								}
+								row.Children(func() {
+									ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+										providerAvatar(c, tk, sr.provider, agent.StatusIdle, 16)
+										ui.Text(c, sr.title).FontSize(12).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+									})
+									ui.Text(c, commaCount(sr.output)).Width(84).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine()
+									ui.Text(c, compactCount(sr.cached)).Width(84).Font("monospace").FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+									speedVal := "—"
+									speedColor := tk.TextDescription
+									if sr.hasSpeed {
+										speedVal = formatSpeed(sr.tps)
+										speedColor = tk.Text
+									}
+									ui.Text(c, speedVal).Width(112).Font("monospace").FontSize(12).TextColor(speedColor).SingleLine()
+								})
+								if sr.active && row.Clicked() {
+									m.analyticsDlg.open = false
+									m.OpenSession(sr.id)
+								}
+							}
+						})
+					}
+
+					// 5. Breakdown by Project.
 					if len(stats.byProject) > 0 {
 						ui.Column(c).Padding(12, 14).Gap(8).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 							ui.Text(c, locales.AnalyticsByProject()).FontSize(13).FontWeight(600).TextColor(tk.Text)

@@ -10046,6 +10046,76 @@ func (msgs Messages) DiffHunkRevertFailed() string {
 	return Catalog.Format(msgs.locale, "diffHunkRevertFailed", nil)
 }
 
+// AnalyticsAvgSpeed says "Output Speed"
+// in the language the app shows.
+func AnalyticsAvgSpeed() string { return In(i18n.Locale()).AnalyticsAvgSpeed() }
+
+// AnalyticsAvgSpeed says "Output Speed"
+// in the language of msgs.
+func (msgs Messages) AnalyticsAvgSpeed() string {
+	return Catalog.Format(msgs.locale, "analyticsAvgSpeed", nil)
+}
+
+// AnalyticsSpeedHint says "Estimated from streaming generation spans (excludes tool execution and wait time; shown once >=150 tokens)"
+// in the language the app shows.
+func AnalyticsSpeedHint() string { return In(i18n.Locale()).AnalyticsSpeedHint() }
+
+// AnalyticsSpeedHint says "Estimated from streaming generation spans (excludes tool execution and wait time; shown once >=150 tokens)"
+// in the language of msgs.
+func (msgs Messages) AnalyticsSpeedHint() string {
+	return Catalog.Format(msgs.locale, "analyticsSpeedHint", nil)
+}
+
+// AnalyticsSessionTable says "Session Output & Speed"
+// in the language the app shows.
+func AnalyticsSessionTable() string { return In(i18n.Locale()).AnalyticsSessionTable() }
+
+// AnalyticsSessionTable says "Session Output & Speed"
+// in the language of msgs.
+func (msgs Messages) AnalyticsSessionTable() string {
+	return Catalog.Format(msgs.locale, "analyticsSessionTable", nil)
+}
+
+// AnalyticsColSession says "Session"
+// in the language the app shows.
+func AnalyticsColSession() string { return In(i18n.Locale()).AnalyticsColSession() }
+
+// AnalyticsColSession says "Session"
+// in the language of msgs.
+func (msgs Messages) AnalyticsColSession() string {
+	return Catalog.Format(msgs.locale, "analyticsColSession", nil)
+}
+
+// AnalyticsColOutput says "Output"
+// in the language the app shows.
+func AnalyticsColOutput() string { return In(i18n.Locale()).AnalyticsColOutput() }
+
+// AnalyticsColOutput says "Output"
+// in the language of msgs.
+func (msgs Messages) AnalyticsColOutput() string {
+	return Catalog.Format(msgs.locale, "analyticsColOutput", nil)
+}
+
+// AnalyticsColCache says "Cache Hit"
+// in the language the app shows.
+func AnalyticsColCache() string { return In(i18n.Locale()).AnalyticsColCache() }
+
+// AnalyticsColCache says "Cache Hit"
+// in the language of msgs.
+func (msgs Messages) AnalyticsColCache() string {
+	return Catalog.Format(msgs.locale, "analyticsColCache", nil)
+}
+
+// AnalyticsColSpeed says "Speed"
+// in the language the app shows.
+func AnalyticsColSpeed() string { return In(i18n.Locale()).AnalyticsColSpeed() }
+
+// AnalyticsColSpeed says "Speed"
+// in the language of msgs.
+func (msgs Messages) AnalyticsColSpeed() string {
+	return Catalog.Format(msgs.locale, "analyticsColSpeed", nil)
+}
+
 // PasteChipLabel says "Pasted text · {lines} lines"
 // in the language the app shows.
 func PasteChipLabel(lines string) string { return In(i18n.Locale()).PasteChipLabel(lines) }

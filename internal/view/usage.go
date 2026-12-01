@@ -1,12 +1,43 @@
 package view
 
 import (
+	"fmt"
+	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
+
+// formatSpeed formats output generation throughput as "≈110 tok/s".
+func formatSpeed(tps float64) string {
+	if tps >= 10 {
+		return fmt.Sprintf("≈%d tok/s", int64(math.Round(tps)))
+	}
+	return fmt.Sprintf("≈%.1f tok/s", tps)
+}
+
+// commaCount formats an integer with thousands separators, e.g. 7,539.
+func commaCount(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+	}
+	for i := rem; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
 
 // compactCount writes a token count short: 950, 12k, 3.4M.
 func compactCount(n int64) string {
@@ -33,7 +64,11 @@ func usageText(u agent.Usage) string {
 	if u.Work >= time.Minute {
 		work = humanDuration(u.Work)
 	}
-	return locales.TokenUsage(compactCount(u.Input), compactCount(u.Output), work)
+	base := locales.TokenUsage(compactCount(u.Input), compactCount(u.Output), work)
+	if tps, ok := u.TokensPerSecond(); ok {
+		return base + " · " + formatSpeed(tps)
+	}
+	return base
 }
 
 // treeUsage adds up what the sessions of a tree used.

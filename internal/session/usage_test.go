@@ -1,6 +1,7 @@
 package session
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -92,5 +93,51 @@ func TestUsageIsKeptPerDay(t *testing.T) {
 	h.open()
 	if got := h.session(id, status(agent.StatusDone)).Usage; got.Daily != s.Usage.Daily {
 		t.Fatalf("after a restart daily = %q, want %q", got.Daily, s.Usage.Daily)
+	}
+}
+
+func TestStreamingOutputSpeedIsMeasuredAccurately(t *testing.T) {
+	h := newHarness(t)
+	var clockNano atomic.Int64
+	base := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
+	clockNano.Store(base.UnixNano())
+	h.m.opts.Now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
+
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "write code")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	agentSide.emit(agent.ItemStarted{Item: agent.Item{ID: "a1", Kind: agent.ItemAgent}})
+	// First delta starts the generation clock (TTFT excluded).
+	clockNano.Store(base.Add(2 * time.Second).UnixNano())
+	firstPart := "Here is a detailed explanation of the architecture "
+	agentSide.emit(agent.ItemDelta{ID: "a1", Delta: firstPart})
+	h.session(id, func(s agent.Snapshot) bool { return s.Live != nil && s.Live.Text == firstPart })
+	// Stream over 2 seconds.
+	clockNano.Store(base.Add(4 * time.Second).UnixNano())
+	secondPart := "and implementation details with tests and benchmarks across every package."
+	full := firstPart + secondPart
+	agentSide.emit(agent.ItemDelta{ID: "a1", Delta: secondPart})
+	h.session(id, func(s agent.Snapshot) bool { return s.Live != nil && s.Live.Text == full })
+	agentSide.emit(agent.ItemCompleted{Item: agent.Item{ID: "a1", Kind: agent.ItemAgent, Text: full}})
+	// Provider reports 220 output tokens -> 220 / 2s = 110 tok/s.
+	agentSide.emit(agent.UsageReported{Usage: agent.Usage{Input: 1000, Cached: 800, Output: 220}})
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+
+	s := h.session(id, status(agent.StatusDone))
+	tps, ok := s.Usage.TokensPerSecond()
+	if !ok || tps < 105 || tps > 115 {
+		t.Fatalf("session tok/s = %.2f (ok=%v), usage=%+v; want ~110 tok/s", tps, ok, s.Usage)
+	}
+	var foundReply bool
+	for _, it := range s.Items {
+		if it.ID == "a1" {
+			foundReply = true
+			if rtps, rok := it.TokensPerSecond(); !rok || rtps <= 0 {
+				t.Fatalf("reply item speed = %.2f (ok=%v), item=%+v", rtps, rok, it)
+			}
+		}
+	}
+	if !foundReply {
+		t.Fatalf("missing completed reply a1 in %+v", s.Items)
 	}
 }

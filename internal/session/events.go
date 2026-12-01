@@ -63,6 +63,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.turns++
 		a.turnError = ""
 		a.suggestion = ""
+		a.resetStreamTiming()
 		if a.meta.Status == agent.StatusWaiting {
 			a.beforeWaiting = agent.StatusWorking
 		} else {
@@ -74,6 +75,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.growItem(e.ID, e.Delta)
 	case agent.ItemCompleted:
 		a.inflight = slices.DeleteFunc(slices.Clone(a.inflight), func(it agent.Item) bool { return it.ID == e.Item.ID })
+		a.finishStreamSpan(&e.Item)
 		a.appendItem(e.Item)
 	case agent.ApprovalRequested:
 		a.approvalRequested(e.Approval)
@@ -150,6 +152,7 @@ func (a *actor) updateMCP(e agent.MCPStatusUpdated) {
 // that run side by side do; each keeps its own text until it finishes.
 func (a *actor) startItem(it agent.Item) {
 	it.Text = tail(it.Text)
+	a.beginStreamSpan(it)
 	out := slices.DeleteFunc(slices.Clone(a.inflight), func(x agent.Item) bool { return x.ID == it.ID })
 	a.inflight = append(out, it)
 }
@@ -161,6 +164,10 @@ func (a *actor) growItem(id, delta string) {
 	}
 	out := slices.Clone(a.inflight)
 	out[i].Text = tail(out[i].Text + delta)
+	if toks, ms := a.touchStreamSpan(id, out[i].Text); toks > 0 {
+		out[i].GenTokens = toks
+		out[i].GenDurationMs = ms
+	}
 	a.inflight = out
 }
 
@@ -178,6 +185,8 @@ func tail(s string) string {
 
 func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	a.finishInflight()
+	a.flushStreamSpeed(0)
+	a.resetStreamTiming()
 	if e.Message != "" {
 		a.noteAgentError(e.Message)
 	}
@@ -248,6 +257,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	inBackground := a.backgroundRunning() > 0 // its background work went with it
 	a.pendingQueue = nil
 	a.sendAfterInterrupt = nil
+	a.resetStreamTiming()
 	a.stopStart()
 	a.dropSession()
 	a.approvals = nil

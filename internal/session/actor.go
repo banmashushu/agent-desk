@@ -141,6 +141,10 @@ type actor struct {
 	permitSeq uint64
 	// workingSince is when the agent began the turn it is on.
 	workingSince time.Time
+	// streamSpans times active streaming replies/thinking blocks for tok/s.
+	streamSpans      map[string]*streamSpan
+	turnStreamDur    time.Duration
+	turnStreamEstTok int64
 	// idleTimer drops an idle Claude subprocess after IdleTimeout.
 	idleTimer *time.Timer
 }
