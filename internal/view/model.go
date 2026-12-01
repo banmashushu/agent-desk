@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
@@ -115,6 +116,7 @@ type Model struct {
 	memDlg        memoryModalState
 	analyticsDlg  analyticsModalState
 	voice         voiceState
+	webPreview    webPreviewState
 	quickAsk      quickAskState
 	scriptCache   map[string]scriptCacheEntry
 	handoff       handoffDialogState
@@ -164,6 +166,7 @@ type Model struct {
 	reveal       func(string)
 	openTerminal func(string) error
 	openEditor   func(editorID, target string) error
+	openExternal func(string) error
 
 	// findOpen shows the find bar; findQuery is what it finds, findMatch
 	// the match shown, and foundQuery the query last scrolled to.
@@ -296,6 +299,7 @@ func NewModel(core app.Core) *Model {
 		reveal:         revealInFinder,
 		openTerminal:   terminalAt,
 		openEditor:     openInIDE,
+		openExternal:   mygo.Shell.OpenExternal,
 		diffComments:   map[string][]diffComment{},
 	}
 	m.home, _ = os.UserHomeDir()

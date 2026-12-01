@@ -87,6 +87,14 @@ func openMemories(dir string, logger *slog.Logger) *config.MemoryStore {
 	return m
 }
 
+func openPreviewAuth(dir string, logger *slog.Logger) *config.PreviewAuthStore {
+	p, err := config.OpenPreviewAuth(filepath.Join(dir, "preview_auth.json"))
+	if err != nil {
+		logger.Warn("preview auth profiles unreadable", "error", err)
+	}
+	return p
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

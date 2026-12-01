@@ -46,7 +46,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	newShell(eng, settings, openTemplates(dir, logger), openEnvironments(dir, logger), openSnippets(dir, logger), openWorkflows(dir, logger), openAutomations(dir, logger), openMemories(dir, logger)).install()
+	newShell(eng, settings, openTemplates(dir, logger), openEnvironments(dir, logger), openSnippets(dir, logger), openWorkflows(dir, logger), openAutomations(dir, logger), openMemories(dir, logger), openPreviewAuth(dir, logger)).install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()
 		log.Fatal(err)

@@ -44,6 +44,8 @@ type Settings struct {
 	Automations *config.Automations
 	// Memories holds shared per-project engineering knowledge synced across engines.
 	Memories *config.MemoryStore
+	// PreviewAuth holds per-origin external browser keys/cookies for Web Preview.
+	PreviewAuth *config.PreviewAuthStore
 }
 
 // settingsState is the settings page's own state.

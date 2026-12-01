@@ -9025,3 +9025,281 @@ func ImportBatchPartial(count string, failed string) string {
 func (msgs Messages) ImportBatchPartial(count string, failed string) string {
 	return Catalog.Format(msgs.locale, "importBatchPartial", map[string]any{"count": count, "failed": failed})
 }
+
+// PanelTabPreview says "Preview"
+// in the language the app shows.
+func PanelTabPreview() string { return In(i18n.Locale()).PanelTabPreview() }
+
+// PanelTabPreview says "Preview"
+// in the language of msgs.
+func (msgs Messages) PanelTabPreview() string {
+	return Catalog.Format(msgs.locale, "panelTabPreview", nil)
+}
+
+// WebPreviewTitle says "Web Preview"
+// in the language the app shows.
+func WebPreviewTitle() string { return In(i18n.Locale()).WebPreviewTitle() }
+
+// WebPreviewTitle says "Web Preview"
+// in the language of msgs.
+func (msgs Messages) WebPreviewTitle() string {
+	return Catalog.Format(msgs.locale, "webPreviewTitle", nil)
+}
+
+// WebPreviewURLPlaceholder says "http://localhost:3000"
+// in the language the app shows.
+func WebPreviewURLPlaceholder() string { return In(i18n.Locale()).WebPreviewURLPlaceholder() }
+
+// WebPreviewURLPlaceholder says "http://localhost:3000"
+// in the language of msgs.
+func (msgs Messages) WebPreviewURLPlaceholder() string {
+	return Catalog.Format(msgs.locale, "webPreviewURLPlaceholder", nil)
+}
+
+// WebPreviewBack says "Back"
+// in the language the app shows.
+func WebPreviewBack() string { return In(i18n.Locale()).WebPreviewBack() }
+
+// WebPreviewBack says "Back"
+// in the language of msgs.
+func (msgs Messages) WebPreviewBack() string {
+	return Catalog.Format(msgs.locale, "webPreviewBack", nil)
+}
+
+// WebPreviewForward says "Forward"
+// in the language the app shows.
+func WebPreviewForward() string { return In(i18n.Locale()).WebPreviewForward() }
+
+// WebPreviewForward says "Forward"
+// in the language of msgs.
+func (msgs Messages) WebPreviewForward() string {
+	return Catalog.Format(msgs.locale, "webPreviewForward", nil)
+}
+
+// WebPreviewReload says "Reload"
+// in the language the app shows.
+func WebPreviewReload() string { return In(i18n.Locale()).WebPreviewReload() }
+
+// WebPreviewReload says "Reload"
+// in the language of msgs.
+func (msgs Messages) WebPreviewReload() string {
+	return Catalog.Format(msgs.locale, "webPreviewReload", nil)
+}
+
+// WebPreviewOpenExternal says "Open in external browser"
+// in the language the app shows.
+func WebPreviewOpenExternal() string { return In(i18n.Locale()).WebPreviewOpenExternal() }
+
+// WebPreviewOpenExternal says "Open in external browser"
+// in the language of msgs.
+func (msgs Messages) WebPreviewOpenExternal() string {
+	return Catalog.Format(msgs.locale, "webPreviewOpenExternal", nil)
+}
+
+// WebPreviewInspect says "Inspect element"
+// in the language the app shows.
+func WebPreviewInspect() string { return In(i18n.Locale()).WebPreviewInspect() }
+
+// WebPreviewInspect says "Inspect element"
+// in the language of msgs.
+func (msgs Messages) WebPreviewInspect() string {
+	return Catalog.Format(msgs.locale, "webPreviewInspect", nil)
+}
+
+// WebPreviewInspecting says "Click element…"
+// in the language the app shows.
+func WebPreviewInspecting() string { return In(i18n.Locale()).WebPreviewInspecting() }
+
+// WebPreviewInspecting says "Click element…"
+// in the language of msgs.
+func (msgs Messages) WebPreviewInspecting() string {
+	return Catalog.Format(msgs.locale, "webPreviewInspecting", nil)
+}
+
+// WebPreviewPicked says "Captured <{tag}> into composer"
+// in the language the app shows.
+func WebPreviewPicked(tag string) string { return In(i18n.Locale()).WebPreviewPicked(tag) }
+
+// WebPreviewPicked says "Captured <{tag}> into composer"
+// in the language of msgs.
+func (msgs Messages) WebPreviewPicked(tag string) string {
+	return Catalog.Format(msgs.locale, "webPreviewPicked", map[string]any{"tag": tag})
+}
+
+// WebPreviewAuthButton says "Import Key"
+// in the language the app shows.
+func WebPreviewAuthButton() string { return In(i18n.Locale()).WebPreviewAuthButton() }
+
+// WebPreviewAuthButton says "Import Key"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthButton() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthButton", nil)
+}
+
+// WebPreviewAuthBadge says "Key ({count})"
+// in the language the app shows.
+func WebPreviewAuthBadge(count string) string { return In(i18n.Locale()).WebPreviewAuthBadge(count) }
+
+// WebPreviewAuthBadge says "Key ({count})"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthBadge(count string) string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthBadge", map[string]any{"count": count})
+}
+
+// WebPreviewAuthTitle says "Import External Browser Keys"
+// in the language the app shows.
+func WebPreviewAuthTitle() string { return In(i18n.Locale()).WebPreviewAuthTitle() }
+
+// WebPreviewAuthTitle says "Import External Browser Keys"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthTitle() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthTitle", nil)
+}
+
+// WebPreviewAuthDesc says "Bring cookies, localStorage, sessionStorage, or auth headers from Chrome, Arc, or Safari into the embedded preview."
+// in the language the app shows.
+func WebPreviewAuthDesc() string { return In(i18n.Locale()).WebPreviewAuthDesc() }
+
+// WebPreviewAuthDesc says "Bring cookies, localStorage, sessionStorage, or auth headers from Chrome, Arc, or Safari into the embedded preview."
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthDesc() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthDesc", nil)
+}
+
+// WebPreviewAuthGuideTitle says "How to export from your external browser"
+// in the language the app shows.
+func WebPreviewAuthGuideTitle() string { return In(i18n.Locale()).WebPreviewAuthGuideTitle() }
+
+// WebPreviewAuthGuideTitle says "How to export from your external browser"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthGuideTitle() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthGuideTitle", nil)
+}
+
+// WebPreviewAuthGuideBody says "Method A: Copy the 1-line script below and run it in DevTools Console (copies full cookies + storage).\nMethod B: Righ…"
+// in the language the app shows.
+func WebPreviewAuthGuideBody() string { return In(i18n.Locale()).WebPreviewAuthGuideBody() }
+
+// WebPreviewAuthGuideBody says "Method A: Copy the 1-line script below and run it in DevTools Console (copies full cookies + storage).\nMethod B: Righ…"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthGuideBody() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthGuideBody", nil)
+}
+
+// WebPreviewAuthCopyScript says "Copy export script"
+// in the language the app shows.
+func WebPreviewAuthCopyScript() string { return In(i18n.Locale()).WebPreviewAuthCopyScript() }
+
+// WebPreviewAuthCopyScript says "Copy export script"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthCopyScript() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthCopyScript", nil)
+}
+
+// WebPreviewAuthScriptCopied says "Copied DevTools export script — paste & run in Chrome/Arc/Safari Console"
+// in the language the app shows.
+func WebPreviewAuthScriptCopied() string { return In(i18n.Locale()).WebPreviewAuthScriptCopied() }
+
+// WebPreviewAuthScriptCopied says "Copied DevTools export script — paste & run in Chrome/Arc/Safari Console"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthScriptCopied() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthScriptCopied", nil)
+}
+
+// WebPreviewAuthInputLabel says "Paste DevTools JSON, Copy as cURL, Cookie, or KEY=VALUE"
+// in the language the app shows.
+func WebPreviewAuthInputLabel() string { return In(i18n.Locale()).WebPreviewAuthInputLabel() }
+
+// WebPreviewAuthInputLabel says "Paste DevTools JSON, Copy as cURL, Cookie, or KEY=VALUE"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthInputLabel() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthInputLabel", nil)
+}
+
+// WebPreviewAuthInputPlaceholder says "Paste JSON from Console, cURL command, Cookie: sid=..., or Authorization: Bearer ..."
+// in the language the app shows.
+func WebPreviewAuthInputPlaceholder() string {
+	return In(i18n.Locale()).WebPreviewAuthInputPlaceholder()
+}
+
+// WebPreviewAuthInputPlaceholder says "Paste JSON from Console, cURL command, Cookie: sid=..., or Authorization: Bearer ..."
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthInputPlaceholder() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthInputPlaceholder", nil)
+}
+
+// WebPreviewAuthImport says "Import & Reload"
+// in the language the app shows.
+func WebPreviewAuthImport() string { return In(i18n.Locale()).WebPreviewAuthImport() }
+
+// WebPreviewAuthImport says "Import & Reload"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthImport() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthImport", nil)
+}
+
+// WebPreviewAuthImported says "Imported {count} keys for {origin}"
+// in the language the app shows.
+func WebPreviewAuthImported(count string, origin string) string {
+	return In(i18n.Locale()).WebPreviewAuthImported(count, origin)
+}
+
+// WebPreviewAuthImported says "Imported {count} keys for {origin}"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthImported(count string, origin string) string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthImported", map[string]any{"count": count, "origin": origin})
+}
+
+// WebPreviewAuthClear says "Clear site keys"
+// in the language the app shows.
+func WebPreviewAuthClear() string { return In(i18n.Locale()).WebPreviewAuthClear() }
+
+// WebPreviewAuthClear says "Clear site keys"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthClear() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthClear", nil)
+}
+
+// WebPreviewAuthCleared says "Cleared saved keys for {origin}"
+// in the language the app shows.
+func WebPreviewAuthCleared(origin string) string {
+	return In(i18n.Locale()).WebPreviewAuthCleared(origin)
+}
+
+// WebPreviewAuthCleared says "Cleared saved keys for {origin}"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthCleared(origin string) string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthCleared", map[string]any{"origin": origin})
+}
+
+// WebPreviewAuthSummary says "{cookies} Cookies · {local} localStorage · {session} sessionStorage · {headers} Headers"
+// in the language the app shows.
+func WebPreviewAuthSummary(cookies string, local string, session string, headers string) string {
+	return In(i18n.Locale()).WebPreviewAuthSummary(cookies, local, session, headers)
+}
+
+// WebPreviewAuthSummary says "{cookies} Cookies · {local} localStorage · {session} sessionStorage · {headers} Headers"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthSummary(cookies string, local string, session string, headers string) string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthSummary", map[string]any{"cookies": cookies, "local": local, "session": session, "headers": headers})
+}
+
+// WebPreviewAuthEmpty says "No saved keys for this origin yet"
+// in the language the app shows.
+func WebPreviewAuthEmpty() string { return In(i18n.Locale()).WebPreviewAuthEmpty() }
+
+// WebPreviewAuthEmpty says "No saved keys for this origin yet"
+// in the language of msgs.
+func (msgs Messages) WebPreviewAuthEmpty() string {
+	return Catalog.Format(msgs.locale, "webPreviewAuthEmpty", nil)
+}
+
+// WebPreviewUnavailable says "Native web preview is unavailable in this environment."
+// in the language the app shows.
+func WebPreviewUnavailable() string { return In(i18n.Locale()).WebPreviewUnavailable() }
+
+// WebPreviewUnavailable says "Native web preview is unavailable in this environment."
+// in the language of msgs.
+func (msgs Messages) WebPreviewUnavailable() string {
+	return Catalog.Format(msgs.locale, "webPreviewUnavailable", nil)
+}

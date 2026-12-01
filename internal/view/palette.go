@@ -79,6 +79,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("memory", locales.MemoryTitle(), "memory rules claude.md agents.md gemini.md distill knowledge", lucide.Brain(), func(*ui.Context) {
 		m.OpenMemoryHub()
 	})
+	addAction("web-preview", locales.WebPreviewTitle(), "web preview browser localhost inspect dom element cookies auth key external", lucide.Globe(), func(*ui.Context) {
+		m.OpenWebPreview()
+	})
 	addAction("analytics", locales.AnalyticsTitle(), "analytics usage tokens stats dashboard efficiency", lucide.BarChart3(), func(*ui.Context) {
 		m.OpenAnalytics()
 	})

@@ -30,7 +30,7 @@ type shell struct {
 	unfollow    func()
 }
 
-func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore) *shell {
+func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -46,6 +46,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		Workflows:    workflows,
 		Automations:  automations,
 		Memories:     memories,
+		PreviewAuth:  previewAuth,
 		InUse:        eng.tools,
 		Relaunch:     s.guard.restart,
 		Locale:       mygo.App.ChosenLocale,
@@ -57,6 +58,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger)
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.model.SetVoiceRecognizer(newNativeVoice())
+	s.model.SetWebPreviewFactory(newNativeWebPreview)
 	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
 	s.alerter.quotas = eng.desk.Quotas
 	s.alerter.active = mygo.App.IsActive

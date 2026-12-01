@@ -6,27 +6,34 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 )
 
-// sidePanel is the right panel: a line of quota that opens it in full, and
-// the session's changes, which get the room.
+// sidePanel is the right panel: a line of quota that opens it in full, plus
+// tabbed changes, workspace files, and live embedded web preview.
 func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 	layout.DraggablePanel(c, &m.panelWidth, &m.panelOpen, layout.DraggablePanelProps{
 		Placement: layout.Right,
 		MinSize:   260,
-		MaxSize:   520,
+		MaxSize:   820,
 		NoToggle:  true,
 		NoBorder:  true,
 	}, func() {
-		ui.Scroll(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
-			m.quotaSummary(c, tk)
-			if s, ok := m.Selected(); ok && s.Cwd != "" {
+		ui.Column(c).Fill().Padding(0, 8, 8, 0).Gap(8).Children(func() {
+			s, _ := m.Selected()
+			ui.Column(c).Shrink(0).Gap(8).Children(func() {
+				m.quotaSummary(c, tk)
 				m.panelTabBar(c, tk, s)
+			})
+			if m.fileTree.tab == panelTabPreview {
+				m.webPreviewSection(c, tk)
+				return
+			}
+			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(8).Children(func() {
 				if m.fileTree.tab == panelTabFiles {
 					m.fileTreeSection(c, tk, s)
 					return
 				}
-			}
-			m.changesSection(c, tk)
-			m.mcpSection(c, tk)
+				m.changesSection(c, tk)
+				m.mcpSection(c, tk)
+			})
 		})
 	})
 }

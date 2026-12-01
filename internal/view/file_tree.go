@@ -26,6 +26,7 @@ import (
 const (
 	panelTabChanges   = 0
 	panelTabFiles     = 1
+	panelTabPreview   = 2
 	maxTreeDepth      = 12
 	maxTreeVisibleRow = 1200
 )
@@ -82,6 +83,7 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		}{
 			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel},
 			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles()},
+			{panelTabPreview, lucide.Globe(), locales.PanelTabPreview()},
 		}
 		for _, tb := range tabs {
 			active := m.fileTree.tab == tb.idx
@@ -106,6 +108,9 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			})
 			if btn.Clicked() {
 				m.fileTree.tab = tb.idx
+				if tb.idx == panelTabPreview && m.panelWidth < previewMinPanelWidth {
+					m.panelWidth = previewMinPanelWidth
+				}
 			}
 		}
 	})

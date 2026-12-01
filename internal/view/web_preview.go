@@ -1,0 +1,544 @@
+package view
+
+import (
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/native"
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/config"
+	"agent-desk/locales"
+)
+
+const (
+	defaultPreviewURL     = "http://localhost:3000"
+	previewMinPanelWidth  = 500
+	previewAuthModalWidth = 580
+)
+
+// WebPreviewElement describes a DOM element selected inside the embedded web preview.
+type WebPreviewElement struct {
+	URL      string
+	Selector string
+	Tag      string
+	ID       string
+	Classes  string
+	Text     string
+	Width    int
+	Height   int
+	Styles   string
+	HTML     string
+	PNG      []byte
+}
+
+// WebPreviewBrowser abstracts the native WKWebView host so internal/view stays
+// pure-Go testable with CGO_ENABLED=0.
+type WebPreviewBrowser interface {
+	View() native.View
+	Navigate(rawURL string)
+	Reload()
+	GoBack()
+	GoForward()
+	SetInspecting(enabled bool)
+	ApplyAuth(profile config.BrowserAuthProfile)
+	ClearAuth(origin string)
+	SetCallbacks(onURL func(url string), onPick func(el WebPreviewElement))
+}
+
+type webPreviewState struct {
+	factory     func() (WebPreviewBrowser, error)
+	browser     WebPreviewBrowser
+	initErr     string
+	started     bool
+	urlInput    string
+	currentURL  string
+	inspecting  bool
+	authOpen    bool
+	authInput   string
+	authErr     string
+	lastAuthNum int
+}
+
+// SetWebPreviewFactory registers the lazy constructor for the native web preview.
+func (m *Model) SetWebPreviewFactory(fn func() (WebPreviewBrowser, error)) {
+	m.webPreview.factory = fn
+}
+
+// OpenWebPreview opens the right side panel on the Web Preview tab and expands
+// it wide enough to browse web apps comfortably.
+func (m *Model) OpenWebPreview() {
+	m.showSession()
+	m.panelOpen = true
+	m.fileTree.tab = panelTabPreview
+	if m.panelWidth < previewMinPanelWidth {
+		m.panelWidth = previewMinPanelWidth
+	}
+	m.ensureWebPreview()
+}
+
+func (m *Model) previewAuthStore() *config.PreviewAuthStore {
+	if m.settings.hooks == nil {
+		return nil
+	}
+	return m.settings.hooks.PreviewAuth
+}
+
+func (m *Model) activePreviewURL() string {
+	if u := strings.TrimSpace(m.webPreview.currentURL); u != "" {
+		return u
+	}
+	return normalizePreviewURL(m.webPreview.urlInput)
+}
+
+func normalizePreviewURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return defaultPreviewURL
+	}
+	if strings.HasPrefix(s, ":") {
+		return "http://localhost" + s
+	}
+	if !strings.Contains(s, "://") {
+		return "http://" + s
+	}
+	return s
+}
+
+func (m *Model) ensureWebPreview() WebPreviewBrowser {
+	if m.webPreview.urlInput == "" {
+		m.webPreview.urlInput = defaultPreviewURL
+	}
+	if m.webPreview.currentURL == "" {
+		m.webPreview.currentURL = normalizePreviewURL(m.webPreview.urlInput)
+	}
+	if m.webPreview.browser != nil {
+		return m.webPreview.browser
+	}
+	if m.webPreview.factory == nil || m.webPreview.initErr != "" {
+		return nil
+	}
+	b, err := m.webPreview.factory()
+	if err != nil {
+		slog.Warn("creating native web preview failed", "error", err)
+		m.webPreview.initErr = err.Error()
+		return nil
+	}
+	m.webPreview.browser = b
+	b.SetCallbacks(
+		func(u string) {
+			apply := func() {
+				if u == "" || u == "about:blank" {
+					return
+				}
+				m.webPreview.currentURL = u
+				m.webPreview.urlInput = u
+			}
+			if m.post != nil {
+				m.post(apply)
+			} else {
+				apply()
+			}
+		},
+		func(el WebPreviewElement) {
+			apply := func() { m.handleWebPreviewPick(el) }
+			if m.post != nil {
+				m.post(apply)
+			} else {
+				apply()
+			}
+		},
+	)
+	if !m.webPreview.started {
+		m.webPreview.started = true
+		m.navigateWebPreview(m.webPreview.currentURL)
+	}
+	return b
+}
+
+func (m *Model) navigateWebPreview(rawURL string) {
+	target := normalizePreviewURL(rawURL)
+	m.webPreview.urlInput = target
+	m.webPreview.currentURL = target
+	b := m.ensureWebPreview()
+	if b == nil {
+		return
+	}
+	if store := m.previewAuthStore(); store != nil {
+		if prof, ok := store.Get(target); ok && prof.KeyCount() > 0 {
+			b.ApplyAuth(prof)
+		}
+	}
+	b.Navigate(target)
+}
+
+func (m *Model) toggleWebPreviewInspect() {
+	b := m.ensureWebPreview()
+	m.webPreview.inspecting = !m.webPreview.inspecting
+	if b != nil {
+		b.SetInspecting(m.webPreview.inspecting)
+	}
+}
+
+func (m *Model) openExternalPreview() {
+	target := m.activePreviewURL()
+	if m.openExternal == nil {
+		return
+	}
+	if err := m.openExternal(target); err != nil {
+		slog.Warn("opening preview URL in external browser failed", "url", target, "error", err)
+	}
+}
+
+func (m *Model) handleWebPreviewPick(el WebPreviewElement) {
+	m.webPreview.inspecting = false
+	s, ok := m.Selected()
+	if !ok {
+		return
+	}
+	block := formatPickedElementPrompt(el)
+	cur := strings.TrimSpace(*m.draft(s.ID))
+	next := block
+	if cur != "" {
+		next = cur + "\n\n" + block
+	}
+	m.queueDraftReplace(s.ID, next)
+	m.focusComposer = true
+
+	if len(el.PNG) > 0 && m.savePaste != nil {
+		pngCopy := append([]byte(nil), el.PNG...)
+		m.attachPastedImage(s.ID, pngCopy)
+	}
+
+	tag := el.Tag
+	if tag == "" {
+		tag = "element"
+	}
+	m.toast(feedback.ToastProps{
+		Title:       locales.WebPreviewPicked(tag),
+		Description: el.Selector,
+		Type:        feedback.ToastSuccess,
+	})
+}
+
+func formatPickedElementPrompt(el WebPreviewElement) string {
+	var b strings.Builder
+	b.WriteString("[Web Preview Element]\n")
+	if el.URL != "" {
+		fmt.Fprintf(&b, "- URL: %s\n", el.URL)
+	}
+	if el.Selector != "" {
+		fmt.Fprintf(&b, "- Selector: `%s`\n", el.Selector)
+	}
+	if el.Width > 0 || el.Height > 0 {
+		fmt.Fprintf(&b, "- Size: %d×%dpx\n", el.Width, el.Height)
+	}
+	if t := strings.TrimSpace(el.Text); t != "" {
+		fmt.Fprintf(&b, "- Text: %q\n", t)
+	}
+	if st := strings.TrimSpace(el.Styles); st != "" {
+		fmt.Fprintf(&b, "- Styles: %s\n", st)
+	}
+	if html := strings.TrimSpace(el.HTML); html != "" {
+		fmt.Fprintf(&b, "- HTML:\n```html\n%s\n```", html)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (m *Model) openWebPreviewAuthModal() {
+	m.webPreview.authOpen = true
+	m.webPreview.authErr = ""
+}
+
+func (m *Model) submitWebPreviewAuth() bool {
+	prof, err := config.ParseBrowserAuthImport(m.webPreview.authInput, m.activePreviewURL())
+	if err != nil {
+		m.webPreview.authErr = err.Error()
+		return false
+	}
+	merged := prof
+	if store := m.previewAuthStore(); store != nil {
+		saved, err := store.Merge(prof)
+		if err != nil {
+			m.webPreview.authErr = err.Error()
+			return false
+		}
+		merged = saved
+	}
+	b := m.ensureWebPreview()
+	if b != nil {
+		b.ApplyAuth(merged)
+		curOrigin := config.NormalizeOrigin(m.activePreviewURL())
+		if curOrigin != merged.Origin {
+			m.navigateWebPreview(merged.Origin)
+		} else {
+			b.Reload()
+		}
+	} else if config.NormalizeOrigin(m.activePreviewURL()) != merged.Origin {
+		m.webPreview.urlInput = merged.Origin
+		m.webPreview.currentURL = merged.Origin
+	}
+	m.webPreview.authOpen = false
+	m.webPreview.authInput = ""
+	m.webPreview.authErr = ""
+	m.webPreview.lastAuthNum = prof.KeyCount()
+	m.toast(feedback.ToastProps{
+		Title: locales.WebPreviewAuthImported(strconv.Itoa(prof.KeyCount()), merged.Origin),
+		Type:  feedback.ToastSuccess,
+	})
+	return true
+}
+
+func (m *Model) clearWebPreviewAuth() {
+	origin := config.NormalizeOrigin(m.activePreviewURL())
+	if origin == "" {
+		return
+	}
+	if store := m.previewAuthStore(); store != nil {
+		if err := store.Delete(origin); err != nil {
+			slog.Warn("clearing preview auth failed", "origin", origin, "error", err)
+		}
+	}
+	if b := m.webPreview.browser; b != nil {
+		b.ClearAuth(origin)
+		b.Reload()
+	}
+	m.toast(feedback.ToastProps{
+		Title: locales.WebPreviewAuthCleared(origin),
+		Type:  feedback.ToastInfo,
+	})
+}
+
+func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
+	b := m.ensureWebPreview()
+	activeURL := m.activePreviewURL()
+	savedCount := 0
+	if store := m.previewAuthStore(); store != nil {
+		if prof, ok := store.Get(activeURL); ok {
+			savedCount = prof.KeyCount()
+		}
+	}
+
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(10).Gap(8).
+		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		// Row 1: Navigation + URL input + Open in External Browser.
+		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			if action.ActionIcon(c, lucide.ChevronLeft(), small(locales.WebPreviewBack())).Label(locales.WebPreviewBack()).Clicked() {
+				if b != nil {
+					b.GoBack()
+				}
+			}
+			if action.ActionIcon(c, lucide.ChevronRight(), small(locales.WebPreviewForward())).Label(locales.WebPreviewForward()).Clicked() {
+				if b != nil {
+					b.GoForward()
+				}
+			}
+			if action.ActionIcon(c, lucide.RefreshCw(), small(locales.WebPreviewReload())).Label(locales.WebPreviewReload()).Clicked() {
+				if b != nil {
+					b.Reload()
+				}
+			}
+			field.Input(c, &m.webPreview.urlInput, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.WebPreviewURLPlaceholder(),
+			}).Grow(1).MinWidth(0).Label(locales.WebPreviewURLPlaceholder()).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter && k.Mods == 0 {
+					m.navigateWebPreview(k.Text())
+					return true
+				}
+				return false
+			})
+			if action.ActionIcon(c, lucide.ExternalLink(), small(locales.WebPreviewOpenExternal())).Label(locales.WebPreviewOpenExternal()).Clicked() {
+				m.openExternalPreview()
+			}
+		})
+
+		// Row 2: Click-to-Inspect DOM Picker + Import External Browser Keys.
+		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			inspectLabel := locales.WebPreviewInspect()
+			if m.webPreview.inspecting {
+				inspectLabel = locales.WebPreviewInspecting()
+			}
+			inspectBtn := ui.ButtonBase(c).Label(inspectLabel).Row().Height(26).Padding(0, 10).Gap(5).
+				AlignItems(ui.Center).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
+			if m.webPreview.inspecting {
+				inspectBtn.Background(tk.Primary).TextColor(tk.BgContainer)
+			} else {
+				inspectBtn.Background(tk.FillTertiary).TextColor(tk.Text)
+				if inspectBtn.Hovered() {
+					inspectBtn.Background(tk.FillSecondary)
+				}
+			}
+			inspectBtn.Children(func() {
+				ui.Icon(c, lucide.MousePointerClick()).FontSize(12).Shrink(0)
+				ui.Text(c, inspectLabel).FontSize(12).FontWeight(500).SingleLine()
+			})
+			overlay.Tooltip(c, inspectBtn, locales.WebPreviewInspect(), overlay.TooltipProps{})
+			if inspectBtn.Clicked() {
+				m.toggleWebPreviewInspect()
+			}
+
+			authLabel := locales.WebPreviewAuthButton()
+			if savedCount > 0 {
+				authLabel = locales.WebPreviewAuthBadge(strconv.Itoa(savedCount))
+			}
+			authBtn := ui.ButtonBase(c).Label(authLabel).Row().Height(26).Padding(0, 10).Gap(5).
+				AlignItems(ui.Center).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
+			if savedCount > 0 {
+				authBtn.Background(tk.SuccessBg).Border(1, tk.SuccessBorder).TextColor(tk.SuccessText)
+			} else {
+				authBtn.Background(tk.FillTertiary).TextColor(tk.Text)
+				if authBtn.Hovered() {
+					authBtn.Background(tk.FillSecondary)
+				}
+			}
+			authBtn.Children(func() {
+				ui.Icon(c, lucide.KeyRound()).FontSize(12).Shrink(0)
+				ui.Text(c, authLabel).FontSize(12).FontWeight(500).SingleLine()
+			})
+			overlay.Tooltip(c, authBtn, locales.WebPreviewAuthTitle(), overlay.TooltipProps{})
+			if authBtn.Clicked() {
+				m.openWebPreviewAuthModal()
+			}
+
+			ui.Spacer(c)
+
+			if action.Button(c, locales.WebPreviewOpenExternal(), action.ButtonProps{
+				Size: theme.Small,
+			}).Shrink(0).Clicked() {
+				m.openExternalPreview()
+			}
+		})
+
+		// Native WKWebView container (or test placeholder).
+		viewport := ui.Box(c).Grow(1).Basis(0).MinHeight(200).
+			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgLayout).Clip()
+		viewport.Children(func() {
+			if b != nil && b.View() != nil {
+				ui.NativeView(c, b.View()).Fill()
+				return
+			}
+			ui.Column(c).Fill().Center().Padding(20).Gap(8).Children(func() {
+				ui.Icon(c, lucide.Globe()).FontSize(28).TextColor(tk.TextDescription)
+				ui.Text(c, activeURL).Font("monospace").FontSize(12).TextColor(tk.TextSecondary)
+				msg := locales.WebPreviewUnavailable()
+				if m.webPreview.initErr != "" {
+					msg = m.webPreview.initErr
+				}
+				ui.Text(c, msg).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			})
+		})
+	})
+}
+
+func (m *Model) webPreviewAuthModal(c *ui.Context, tk *theme.Tokens) {
+	if !m.webPreview.authOpen {
+		closedDialog(c, &m.webPreview.authOpen)
+		return
+	}
+	activeURL := m.activePreviewURL()
+	origin := config.NormalizeOrigin(activeURL)
+	var saved config.BrowserAuthProfile
+	hasSaved := false
+	if store := m.previewAuthStore(); store != nil {
+		saved, hasSaved = store.Get(activeURL)
+	}
+
+	feedback.Modal(c, &m.webPreview.authOpen, feedback.ModalProps{
+		Title:    locales.WebPreviewAuthTitle(),
+		Width:    previewAuthModalWidth,
+		NoFooter: true,
+	}, func() {
+		ui.Column(c).Gap(12).Children(func() {
+			ui.Text(c, locales.WebPreviewAuthDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
+
+			// Current origin & saved keys status bar.
+			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).
+				Radius(tk.BorderRadius).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Icon(c, lucide.Globe()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, origin).Font("monospace").FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+					if hasSaved && saved.KeyCount() > 0 {
+						ui.Text(c, locales.WebPreviewAuthSummary(
+							strconv.Itoa(len(saved.Cookies)),
+							strconv.Itoa(len(saved.LocalStorage)),
+							strconv.Itoa(len(saved.SessionStorage)),
+							strconv.Itoa(len(saved.Headers)),
+						)).FontSize(11).TextColor(tk.SuccessText).SingleLine()
+					} else {
+						ui.Text(c, locales.WebPreviewAuthEmpty()).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+					}
+				})
+				if hasSaved && saved.KeyCount() > 0 {
+					if action.Button(c, locales.WebPreviewAuthClear(), action.ButtonProps{
+						Size: theme.Small,
+					}).TextColor(tk.ErrorText).Shrink(0).Clicked() {
+						m.clearWebPreviewAuth()
+					}
+				}
+			})
+
+			// Step 1: Copy one-liner export script or jump to external browser.
+			ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+				Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Terminal()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, locales.WebPreviewAuthGuideTitle()).FontSize(12).FontWeight(600).TextColor(tk.Text)
+				})
+				ui.Text(c, locales.WebPreviewAuthGuideBody()).FontSize(12).TextColor(tk.TextSecondary)
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					if action.Button(c, locales.WebPreviewAuthCopyScript(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						c.WriteClipboard(config.BrowserExportSnippet)
+						m.toast(feedback.ToastProps{
+							Title: locales.WebPreviewAuthScriptCopied(),
+							Type:  feedback.ToastSuccess,
+						})
+					}
+					if action.Button(c, locales.WebPreviewOpenExternal(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.openExternalPreview()
+					}
+					display.Tag(c, "Chrome · Arc · Safari · Edge", display.TagProps{Size: theme.Small})
+				})
+			})
+
+			// Step 2: Paste area for JSON / cURL / Cookie / KEY=VALUE.
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, locales.WebPreviewAuthInputLabel()).FontSize(12).FontWeight(500).TextColor(tk.Text)
+				field.TextArea(c, &m.webPreview.authInput, field.TextAreaProps{
+					Placeholder: locales.WebPreviewAuthInputPlaceholder(),
+					MinRows:     5,
+					MaxRows:     8,
+				}).Label(locales.WebPreviewAuthInputLabel())
+				if m.webPreview.authErr != "" {
+					ui.Text(c, m.webPreview.authErr).FontSize(12).TextColor(tk.ErrorText)
+				}
+			})
+
+			// Footer actions.
+			ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+				if action.Button(c, locales.QuitCancel(), action.ButtonProps{}).Clicked() {
+					m.webPreview.authOpen = false
+					m.webPreview.authErr = ""
+				}
+				if action.Button(c, locales.WebPreviewAuthImport(), action.ButtonProps{
+					Variant: action.Primary,
+				}).Disabled(strings.TrimSpace(m.webPreview.authInput) == "").Clicked() {
+					m.submitWebPreviewAuth()
+				}
+			})
+		})
+	})
+}
