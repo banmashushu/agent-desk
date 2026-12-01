@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,43 +70,130 @@ func (w Worktrees) Create(ctx context.Context, dir, title string) (Worktree, err
 	return Worktree{Repo: root, Path: path, Cwd: filepath.Join(path, within(root, dir)), Branch: branch, Base: head, SourceDirty: dirty}, nil
 }
 
-// CarryDirty snapshots uncommitted tracked and untracked changes from fromDir
-// into wt as a base commit, advancing wt.Base so the child sees the parent's
-// working state immediately while its own diff and subsequent Merge stay
-// strictly incremental against that snapshot.
+// snapshotSubject and snapshotEmail mark a commit that holds a parent
+// checkout's uncommitted changes. Such a commit is private working state: it
+// is a child branch's base, never something to publish; see publishable.
+const (
+	snapshotSubject = "agent-desk: snapshot uncommitted parent changes"
+	snapshotEmail   = "agent-desk@local"
+)
+
+// CarryDirty snapshots fromDir's working state, tracked edits, deletions,
+// untracked files and files staged though ignored, into a commit on top of
+// wt.Base, and moves wt onto it, so the child starts with the parent's
+// working state while its own diff and later Merge stay strictly incremental
+// against that snapshot. The snapshot is built in a temporary index and
+// written with commit-tree, so neither its size nor commit signing nor hooks
+// can leave it half made. On any error wt's checkout is put back on its
+// original base, clean, and the error is returned: the caller must not start
+// the child on a working state that is not the parent's.
 func (w Worktrees) CarryDirty(ctx context.Context, wt Worktree, fromDir string) (Worktree, error) {
 	if wt.Path == "" || wt.Base == "" || fromDir == "" {
 		return wt, nil
 	}
-	patch, err := w.Git.Patch(ctx, fromDir, wt.Base)
-	if err != nil || len(patch) == 0 {
-		return wt, err
-	}
-	if err := w.Git.apply(ctx, wt.Path, patch); err != nil {
+	commit, err := w.Git.snapshotCommit(ctx, fromDir, wt.Base)
+	if err != nil || commit == "" {
 		return wt, err
 	}
 	s, err := w.Git.sealed(ctx, wt.Path)
 	if err != nil {
 		return wt, err
 	}
-	if _, err := s.run(ctx, wt.Path, "add", "-A"); err != nil {
-		return wt, err
+	if _, err := s.run(ctx, wt.Path, "reset", "--hard", "-q", commit); err != nil {
+		return wt, errors.Join(err, w.Git.resetClean(ctx, wt.Path, wt.Base))
 	}
-	if _, err := s.run(ctx, wt.Path,
-		"-c", "user.name=agent-desk",
-		"-c", "user.email=agent-desk@local",
-		"commit", "--no-verify", "-m", "agent-desk: snapshot uncommitted parent changes",
-	); err != nil {
-		return wt, err
-	}
-	head, err := w.Git.Head(ctx, wt.Path)
-	if err != nil {
-		return wt, err
-	}
-	wt.Base = head
+	wt.Base = commit
 	wt.CarriedDirty = true
 	wt.SourceDirty = false
 	return wt, nil
+}
+
+// snapshotCommit writes dir's working state as a commit whose parent is
+// base, without touching dir's index, HEAD or files. It returns "" when the
+// working state's tree is base's own.
+func (g Git) snapshotCommit(ctx context.Context, dir, base string) (string, error) {
+	if !revRE.MatchString(base) {
+		return "", fmt.Errorf("gitx: bad base %q", base)
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	tmpIdx, cleanup, err := tempIndexPath()
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	// Starting from a copy of the real index keeps what git tracks though
+	// ignored, as `git add -f` leaves it, and its stat data spares hashing
+	// every file again; add -A then records the working tree over it.
+	if err := s.copyIndex(ctx, root, tmpIdx); err != nil {
+		return "", err
+	}
+	idx := s.withEnv(
+		"GIT_INDEX_FILE="+tmpIdx,
+		"GIT_AUTHOR_NAME=agent-desk", "GIT_AUTHOR_EMAIL="+snapshotEmail,
+		"GIT_COMMITTER_NAME=agent-desk", "GIT_COMMITTER_EMAIL="+snapshotEmail,
+	)
+	if _, err := idx.run(ctx, root, "add", "-A", "--", "."); err != nil {
+		return "", err
+	}
+	tree, err := idx.run(ctx, root, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	tree = strings.TrimSpace(tree)
+	baseTree, err := s.run(ctx, root, "rev-parse", "--verify", base+"^{tree}")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(baseTree) == tree {
+		return "", nil
+	}
+	commit, err := idx.run(ctx, root, "commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", snapshotSubject)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(commit), nil
+}
+
+// copyIndex copies root's index to path; an absent index leaves path absent,
+// which git reads as an empty index.
+func (g Git) copyIndex(ctx context.Context, root, path string) error {
+	out, err := g.run(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(strings.TrimSpace(out))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitx: read the index: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("gitx: copy the index: %w", err)
+	}
+	return nil
+}
+
+// resetClean puts the checkout at dir back on commit, with nothing else in
+// it: only for a worktree agent-desk just cut, which holds nothing of the
+// user's.
+func (g Git) resetClean(ctx context.Context, dir, commit string) error {
+	s, err := g.sealed(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if _, err := s.run(ctx, dir, "reset", "--hard", "-q", commit); err != nil {
+		return err
+	}
+	_, err = s.run(ctx, dir, "clean", "-fdxq")
+	return err
 }
 
 // Remove takes back a worktree nothing was done in, as when the session it

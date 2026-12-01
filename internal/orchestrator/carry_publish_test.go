@@ -1,0 +1,433 @@
+package orchestrator
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/gitx"
+	"agent-desk/internal/session"
+)
+
+// These tests run real git on temporary repositories, with a local bare
+// repository as the remote and a stub gh: a child started on the parent's
+// uncommitted changes must publish, merge and report only its own.
+
+type carrySessions struct {
+	*fakeSessions
+	specs []session.Spec
+}
+
+func (s *carrySessions) Create(req session.Spec) (string, error) {
+	id, err := s.fakeSessions.Create(req)
+	if err == nil {
+		s.specs = append(s.specs, req)
+	}
+	return id, err
+}
+
+type carryHarness struct {
+	repo string
+	env  []string
+	wt   gitx.Worktrees
+	s    *carrySessions
+	o    *Orchestrator
+	log  bytes.Buffer
+}
+
+func carryEnv() []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C"}
+}
+
+func carryWrite(t *testing.T, dir, name, data string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func carryRead(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (h *carryHarness) git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := h.try(dir, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v (%s)", args, err, out)
+	}
+	return out
+}
+
+func (h *carryHarness) try(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=tester", "-c", "user.email=tester@example.invalid"}, args...)...)
+	cmd.Dir, cmd.Env = dir, h.env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func newCarryHarness(t *testing.T) *carryHarness {
+	t.Helper()
+	h := &carryHarness{repo: t.TempDir(), env: carryEnv()}
+	h.git(t, h.repo, "init", "-q", "-b", "main")
+	carryWrite(t, h.repo, "a.txt", "base a\n")
+	carryWrite(t, h.repo, ".gitignore", "*.log\n")
+	carryWrite(t, h.repo, "services/billing/b.txt", "base b\n")
+	h.git(t, h.repo, "add", ".")
+	h.git(t, h.repo, "commit", "-qm", "init")
+	p, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wt = gitx.Worktrees{Git: gitx.Git{Path: p, Env: h.env}, Root: filepath.Join(t.TempDir(), "worktrees")}
+	h.s = &carrySessions{fakeSessions: newFake()}
+	root := h.s.snaps["root"]
+	root.Cwd = h.repo
+	h.s.snaps["root"] = root
+	h.o = New(Options{Sessions: h.s, Worktrees: h.wt, Logger: slog.New(slog.NewTextHandler(&h.log, nil)), After: (&timers{}).after})
+	return h
+}
+
+func (h *carryHarness) delegate(t *testing.T, parentID string) (CreateResult, gitx.Worktree) {
+	t.Helper()
+	res, err := h.o.Delegate(parentID, CreateRequest{Agent: "codex", Prompt: "work on the draft", CarryDirty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := h.s.specs[len(h.s.specs)-1]
+	return res, gitx.Worktree{Repo: req.Repo, Path: req.Worktree, Cwd: req.Cwd, Branch: req.Branch, Base: req.Base}
+}
+
+// withRemote gives the repository a bare origin holding main, and a gh on
+// PATH that only says it made a pull request.
+func (h *carryHarness) withRemote(t *testing.T) string {
+	t.Helper()
+	remote := t.TempDir()
+	h.git(t, remote, "init", "--bare", "-q", "-b", "main")
+	h.git(t, h.repo, "remote", "add", "origin", remote)
+	h.git(t, h.repo, "push", "-q", "-u", "origin", "main")
+	stub := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stub, "gh"), []byte("#!/bin/sh\necho https://example.invalid/pr/1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := slices.Clone(h.env)
+	for i, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			env[i] = "PATH=" + stub + ":" + strings.TrimPrefix(kv, "PATH=")
+		}
+	}
+	h.wt.Git.Env = env
+	return remote
+}
+
+// remoteHasBlob reports whether any object the remote holds is data's blob.
+func (h *carryHarness) remoteHasBlob(t *testing.T, remote, data string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "hash-object", "--stdin")
+	cmd.Stdin, cmd.Env = strings.NewReader(data), h.env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.try(remote, "cat-file", "-e", strings.TrimSpace(string(out)))
+	return err == nil
+}
+
+func TestCreatePRFromCarriedChildPublishesOnlyItsChanges(t *testing.T) {
+	h := newCarryHarness(t)
+	remote := h.withRemote(t)
+	const draft = "untracked local draft\n"
+	carryWrite(t, h.repo, "personal-draft.txt", draft)
+	_, w := h.delegate(t, "root")
+	if got := carryRead(t, w.Path, "personal-draft.txt"); got != draft {
+		t.Fatalf("child does not start on the parent's draft: %q", got)
+	}
+	carryWrite(t, w.Path, "task.txt", "child's deliverable\n")
+	h.git(t, w.Path, "add", "task.txt")
+	h.git(t, w.Path, "commit", "-qm", "fix task")
+	ch, err := h.wt.Git.Changes(context.Background(), w.Cwd, w.Base)
+	if err != nil || len(ch.Files) != 1 || ch.Files[0].Path != "task.txt" {
+		t.Fatalf("child's changes = %+v, %v", ch.Files, err)
+	}
+	url, err := h.wt.CreatePR(context.Background(), w.Cwd, gitx.CreatePRRequest{Title: "Fix task", Base: "main"})
+	if err != nil || url == "" {
+		t.Fatalf("CreatePR = %q, %v", url, err)
+	}
+	if got := h.git(t, remote, "diff", "--name-only", "main..."+w.Branch); got != "task.txt" {
+		t.Fatalf("published PR changes = %q, want only task.txt", got)
+	}
+	if h.remoteHasBlob(t, remote, draft) {
+		t.Fatal("the parent's private draft reached the remote")
+	}
+	if got := h.git(t, remote, "log", "--format=%s", "main.."+w.Branch); got != "fix task" {
+		t.Fatalf("published history = %q, want the child's commit alone", got)
+	}
+	if got := h.git(t, remote, "log", "-1", "--format=%an <%ae>", w.Branch); got != "tester <tester@example.invalid>" {
+		t.Fatalf("published author = %q", got)
+	}
+	// The branch tracks what went out: a plain push of the local history,
+	// which still holds the snapshot, is refused rather than sent.
+	if _, err := h.try(w.Path, "push"); err == nil {
+		t.Fatal("a plain git push sent the local history with the snapshot")
+	}
+	if h.remoteHasBlob(t, remote, draft) {
+		t.Fatal("the parent's private draft reached the remote")
+	}
+
+	// A later commit goes out through Push as a fast-forward of the same
+	// published history.
+	published := h.git(t, remote, "rev-parse", w.Branch)
+	carryWrite(t, w.Path, "task.txt", "child's deliverable, revised\n")
+	h.git(t, w.Path, "commit", "-qam", "revise task")
+	if err := h.wt.Push(context.Background(), w.Cwd); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := h.git(t, remote, "rev-parse", w.Branch+"^"); got != published {
+		t.Fatalf("second push did not fast-forward: parent %s, want %s", got, published)
+	}
+	if got := h.git(t, remote, "show", w.Branch+":task.txt"); got != "child's deliverable, revised" {
+		t.Fatalf("remote task.txt = %q", got)
+	}
+	if h.remoteHasBlob(t, remote, draft) || h.git(t, remote, "ls-tree", "-r", "--name-only", w.Branch) != ".gitignore\na.txt\nservices/billing/b.txt\ntask.txt" {
+		t.Fatal("the parent's private draft reached the remote")
+	}
+}
+
+func TestCreatePRFromParentRepositoryPushesItsHistoryAsIs(t *testing.T) {
+	h := newCarryHarness(t)
+	remote := h.withRemote(t)
+	h.git(t, h.repo, "checkout", "-q", "-b", "feature")
+	carryWrite(t, h.repo, "feature.txt", "feature\n")
+	h.git(t, h.repo, "add", "feature.txt")
+	h.git(t, h.repo, "commit", "-qm", "feature")
+	head := h.git(t, h.repo, "rev-parse", "HEAD")
+	if _, err := h.wt.CreatePR(context.Background(), h.repo, gitx.CreatePRRequest{Title: "Feature"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, remote, "rev-parse", "feature"); got != head {
+		t.Fatalf("remote feature = %s, want the local commit %s", got, head)
+	}
+	if got := h.git(t, h.repo, "rev-parse", "--abbrev-ref", "feature@{u}"); got != "origin/feature" {
+		t.Fatalf("upstream = %q", got)
+	}
+}
+
+func TestPublishingRefusesChildCommitsThatNeedTheParentsDraft(t *testing.T) {
+	h := newCarryHarness(t)
+	remote := h.withRemote(t)
+	const draft = "private notes\n"
+	carryWrite(t, h.repo, "notes.txt", draft)
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "notes.txt", "private notes\nchild's addition\n")
+	h.git(t, w.Path, "commit", "-qam", "extend notes")
+	_, err := h.wt.CreatePR(context.Background(), w.Cwd, gitx.CreatePRRequest{Title: "Notes"})
+	if !errors.Is(err, gitx.ErrSnapshotDependency) {
+		t.Fatalf("CreatePR = %v, want ErrSnapshotDependency", err)
+	}
+	if _, err := h.try(remote, "rev-parse", "--verify", "-q", w.Branch); err == nil || h.remoteHasBlob(t, remote, draft) {
+		t.Fatal("something of the parent's draft was pushed")
+	}
+}
+
+func TestNestedDelegationPublishesWithoutEitherSnapshot(t *testing.T) {
+	h := newCarryHarness(t)
+	remote := h.withRemote(t)
+	carryWrite(t, h.repo, "services/billing/local.txt", "root draft\n")
+	first, mid := h.delegate(t, "root")
+	carryWrite(t, mid.Cwd, "mid.txt", "child's own commit\n")
+	h.git(t, mid.Path, "add", "mid.txt")
+	h.git(t, mid.Path, "commit", "-qm", "child commit")
+	carryWrite(t, mid.Path, "services/billing/b.txt", "child's uncommitted change\n")
+	_, nested := h.delegate(t, first.ID)
+	if carryRead(t, nested.Path, "services/billing/local.txt") != "root draft\n" || carryRead(t, nested.Path, "services/billing/b.txt") != "child's uncommitted change\n" {
+		t.Fatal("nested child is missing inherited working state")
+	}
+	carryWrite(t, nested.Path, "grand.txt", "grandchild\n")
+	h.git(t, nested.Path, "add", "grand.txt")
+	h.git(t, nested.Path, "commit", "-qm", "grandchild commit")
+	if _, err := h.wt.CreatePR(context.Background(), nested.Cwd, gitx.CreatePRRequest{Title: "Nested"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, remote, "diff", "--name-only", "main..."+nested.Branch); got != "grand.txt\nmid.txt" {
+		t.Fatalf("published = %q, want the two agents' committed files", got)
+	}
+	if h.remoteHasBlob(t, remote, "root draft\n") || h.remoteHasBlob(t, remote, "child's uncommitted change\n") {
+		t.Fatal("a snapshot of uncommitted changes reached the remote")
+	}
+
+	// Merging back stays incremental at every level.
+	if n, err := h.wt.Merge(context.Background(), nested, mid.Cwd); err != nil || n != 1 {
+		t.Fatalf("grandchild -> child = %d, %v", n, err)
+	}
+	if carryRead(t, mid.Path, "grand.txt") != "grandchild\n" {
+		t.Fatal("grandchild's file did not merge into the child")
+	}
+}
+
+func TestCarryFailureDoesNotStartTheChild(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads unreadable files")
+	}
+	h := newCarryHarness(t)
+	carryWrite(t, h.repo, "a.txt", "parent draft\n")
+	carryWrite(t, h.repo, "locked.txt", "unreadable\n")
+	if err := os.Chmod(filepath.Join(h.repo, "locked.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.repo, "locked.txt"), 0o644) })
+	_, err := h.o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "work on the draft", CarryDirty: true})
+	if err == nil {
+		t.Fatal("the child started without the parent's working state")
+	}
+	if len(h.s.specs) != 0 || len(h.s.deliveries()) != 0 {
+		t.Fatalf("a child was created: %+v", h.s.specs)
+	}
+	left, lerr := h.wt.List(context.Background())
+	if lerr != nil || len(left) != 0 {
+		t.Fatalf("worktrees left = %+v, %v", left, lerr)
+	}
+	if got := h.git(t, h.repo, "branch", "--list", "agent-desk/*"); got != "" {
+		t.Fatalf("branches left = %q", got)
+	}
+	if got := h.git(t, h.repo, "status", "--short"); !strings.Contains(got, "M a.txt") || !strings.Contains(got, "?? locked.txt") {
+		t.Fatalf("parent status changed: %q", got)
+	}
+}
+
+func TestCarryIgnoresSigningAndSizeAndKeepsForceAddedFiles(t *testing.T) {
+	h := newCarryHarness(t)
+	h.git(t, h.repo, "config", "commit.gpgsign", "true")
+	h.git(t, h.repo, "config", "gpg.format", "ssh")
+	large := strings.Repeat("generated working input\n", 750000) // over 16 MiB
+	carryWrite(t, h.repo, "large.txt", large)
+	carryWrite(t, h.repo, "a.txt", "parent's smaller draft\n")
+	carryWrite(t, h.repo, "fixtures/golden.log", "test fixture draft\n")
+	h.git(t, h.repo, "add", "-f", "fixtures/golden.log")
+	parentIndex := h.git(t, h.repo, "status", "--short")
+	head := h.git(t, h.repo, "rev-parse", "HEAD")
+
+	res, w := h.delegate(t, "root")
+	if res.SourceDirty || w.Base == head {
+		t.Fatalf("child did not start on the parent's working state: %+v", res)
+	}
+	if carryRead(t, w.Path, "a.txt") != "parent's smaller draft\n" || carryRead(t, w.Path, "large.txt") != large {
+		t.Fatal("child is missing some of the parent's changes")
+	}
+	if got := h.git(t, w.Path, "status", "--short"); got != "" {
+		t.Fatalf("child starts with changes of its own: %q", got)
+	}
+	if got := h.git(t, w.Path, "ls-tree", "-r", "--name-only", w.Base, "--", "fixtures/golden.log"); got != "fixtures/golden.log" {
+		t.Fatalf("force-added file not in the child's base: %q", got)
+	}
+	if got := h.git(t, h.repo, "status", "--short"); got != parentIndex {
+		t.Fatalf("parent's index changed: %q, was %q", got, parentIndex)
+	}
+	if strings.Contains(h.s.deliveries()[0].text, "not in this worktree") {
+		t.Fatal("the task says the parent's edits were left behind")
+	}
+
+	carryWrite(t, w.Path, "fixtures/golden.log", "child's fixture correction\n")
+	ch, err := h.wt.Git.Changes(context.Background(), w.Cwd, w.Base)
+	if err != nil || len(ch.Files) != 1 || ch.Files[0].Path != "fixtures/golden.log" {
+		t.Fatalf("child's changes = %+v, %v", ch.Files, err)
+	}
+	if n, err := h.wt.Merge(context.Background(), w, h.repo); err != nil || n != 1 {
+		t.Fatalf("Merge = %d, %v", n, err)
+	}
+	if carryRead(t, h.repo, "fixtures/golden.log") != "child's fixture correction\n" {
+		t.Fatal("the child's fixture edit did not merge")
+	}
+}
+
+func TestDelegationCarriesDeletionsAndSubfolderWork(t *testing.T) {
+	h := newCarryHarness(t)
+	root := h.s.snaps["root"]
+	root.Cwd = filepath.Join(h.repo, "services/billing")
+	h.s.snaps["root"] = root
+	if err := os.Remove(filepath.Join(h.repo, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	carryWrite(t, h.repo, "services/billing/new.txt", "new file\n")
+	_, w := h.delegate(t, "root")
+	if w.Cwd != filepath.Join(w.Path, "services/billing") || carryRead(t, w.Cwd, "new.txt") != "new file\n" {
+		t.Fatalf("child = %+v", w)
+	}
+	if _, err := os.Stat(filepath.Join(w.Path, "a.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the parent's deletion was not carried")
+	}
+	carryWrite(t, w.Cwd, "new.txt", "child builds here\n")
+	if n, err := h.wt.Merge(context.Background(), w, root.Cwd); err != nil || n != 1 {
+		t.Fatalf("Merge = %d, %v", n, err)
+	}
+	if carryRead(t, h.repo, "services/billing/new.txt") != "child builds here\n" {
+		t.Fatal("merge did not bring the child's edit")
+	}
+}
+
+func TestSameEngineChildKeepsTheParentsProjectEnvironment(t *testing.T) {
+	s := newFake()
+	root := s.snaps["root"]
+	root.Env = []string{"ANTHROPIC_BASE_URL=https://fixture.invalid/project-a", "OPENAI_BASE_URL=https://fixture.invalid/openai", "HTTPS_PROXY=http://proxy.invalid"}
+	s.snaps["root"] = root
+	cs := &carrySessions{fakeSessions: s}
+	o := New(Options{Sessions: cs, After: (&timers{}).after})
+	if _, err := o.Delegate("root", CreateRequest{Agent: "claude", Prompt: "same engine"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "other engine"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cs.specs[0].Env; !slices.Equal(got, root.Env) {
+		t.Fatalf("same-engine child env = %v, want %v", got, root.Env)
+	}
+	if got, want := cs.specs[1].Env, []string{"OPENAI_BASE_URL=https://fixture.invalid/openai", "HTTPS_PROXY=http://proxy.invalid"}; !slices.Equal(got, want) {
+		t.Fatalf("cross-engine child env = %v, want %v", got, want)
+	}
+}
+
+func TestUserHandOffIncludesTheStreamingReplyAndReviewsLeaveContextOut(t *testing.T) {
+	s := newFake()
+	root := s.snaps["root"]
+	root.Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "find problems in the parser C-8821"},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "Earlier finished reply."},
+	}
+	root.Live = &agent.Item{ID: "a2", Kind: agent.ItemAgent, Text: "visible review findings LIVE-2846"}
+	s.snaps["root"] = root
+	o := New(Options{Sessions: s, After: (&timers{}).after})
+	if _, err := o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "handle the findings just shown"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "review this fixed patch", NoContext: true}); err != nil {
+		t.Fatal(err)
+	}
+	d := s.deliveries()
+	for _, want := range []string{"C-8821", "Earlier finished reply.", "LIVE-2846"} {
+		if !strings.Contains(d[0].text, want) {
+			t.Fatalf("hand-off is missing %q:\n%s", want, d[0].text)
+		}
+	}
+	if strings.Index(d[0].text, "Earlier finished reply.") > strings.Index(d[0].text, "LIVE-2846") {
+		t.Fatal("the streaming reply is not the latest entry")
+	}
+	if strings.Contains(d[1].text, "C-8821") || strings.Contains(d[1].text, "LIVE-2846") {
+		t.Fatalf("review task carries the parent's conversation:\n%s", d[1].text)
+	}
+}

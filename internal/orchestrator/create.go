@@ -44,8 +44,13 @@ type CreateRequest struct {
 	Prompt string
 	Title  string
 	// CarryDirty snapshots uncommitted parent changes into the child's worktree
-	// base commit when the parent checkout is dirty.
+	// base commit when the parent checkout is dirty. When that fails the
+	// child is not started.
 	CarryDirty bool
+	// NoContext leaves the parent's recent conversation out of a task the
+	// user hands on, for a task that says all it needs, as a review of a
+	// fixed diff does.
+	NoContext bool
 }
 
 // CreateAgent starts a child of the caller's session on a task: in its own
@@ -90,6 +95,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: o.childModel(provider),
 		Permission: childPermission(caller, provider), Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
+		Env: childEnv(caller, provider),
 	})
 	if err != nil {
 		o.dropWorktree(wt)
@@ -97,6 +103,11 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 	}
 	o.adoptChild(tree, callerID, id, req.Prompt, byUser)
 	task := agent.Item{Kind: agent.ItemNote, Code: agent.NoteTask, Text: req.Prompt}
+	if byUser && req.NoContext {
+		// Nothing of the conversation goes, not even the title its first
+		// message gave the session.
+		caller.Items, caller.Live, caller.Title = nil, nil, ""
+	}
 	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, req.Prompt, newNonce(), wt, byUser)); err != nil {
 		o.unassign(id)
 		return CreateResult{}, err
@@ -176,14 +187,39 @@ func (o *Orchestrator) worktree(dir, title string, carryDirty bool) (gitx.Worktr
 	}
 	if carryDirty && wt.SourceDirty {
 		if carrier, ok := o.wt.(dirtyCarrier); ok {
-			if synced, cerr := carrier.CarryDirty(ctx, wt, dir); cerr == nil {
-				wt = synced
-			} else {
-				o.log.Warn("orchestrator: carrying parent uncommitted changes failed; keeping clean base", "worktree", wt.Path, "error", cerr)
+			synced, cerr := carrier.CarryDirty(ctx, wt, dir)
+			if cerr != nil {
+				// The child would work on a state that is not the
+				// parent's, and its first changes would be the parent's.
+				o.dropWorktree(wt)
+				return gitx.Worktree{}, fmt.Errorf("orchestrator: could not bring the uncommitted changes into the agent's worktree: %w", cerr)
 			}
+			wt = synced
 		}
 	}
 	return wt, nil
+}
+
+// childEnv is the project environment a child starts with. A child on the
+// caller's own agent uses the caller's, so it reaches the same service and
+// account the caller's conversation, which its task may quote, went to. A
+// child on another agent gets the caller's minus the settings only the
+// caller's agent reads, as a session of its agent in the project does.
+func childEnv(caller agent.Snapshot, child agent.Provider) []string {
+	if caller.Env == nil {
+		return nil
+	}
+	if caller.Provider == child {
+		return slices.Clone(caller.Env)
+	}
+	out := []string{}
+	for _, kv := range caller.Env {
+		k, _, _ := strings.Cut(kv, "=")
+		if !agent.OwnsEnv(caller.Provider, k) || agent.OwnsEnv(child, k) {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // childPermission is how freely a child works: as its parent does, as

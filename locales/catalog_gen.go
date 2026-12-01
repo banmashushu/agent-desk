@@ -3944,11 +3944,11 @@ func (msgs Messages) MergeConflictTitle() string {
 	return Catalog.Format(msgs.locale, "mergeConflictTitle", nil)
 }
 
-// MergeConflictBody says "Merging branch {branch} conflicted with your current checkout. Ask the parent session's agent to merge and resolve th…"
+// MergeConflictBody says "This agent's changes (branch {branch}) conflict with your current checkout. Ask the parent session's agent to apply e…"
 // in the language the app shows.
 func MergeConflictBody(branch string) string { return In(i18n.Locale()).MergeConflictBody(branch) }
 
-// MergeConflictBody says "Merging branch {branch} conflicted with your current checkout. Ask the parent session's agent to merge and resolve th…"
+// MergeConflictBody says "This agent's changes (branch {branch}) conflict with your current checkout. Ask the parent session's agent to apply e…"
 // in the language of msgs.
 func (msgs Messages) MergeConflictBody(branch string) string {
 	return Catalog.Format(msgs.locale, "mergeConflictBody", map[string]any{"branch": branch})
@@ -3964,16 +3964,16 @@ func (msgs Messages) MergeResolveWithAgent() string {
 	return Catalog.Format(msgs.locale, "mergeResolveWithAgent", nil)
 }
 
-// MergeResolvePrompt says "Please merge branch {branch} (from worktree {worktree}) into this checkout, carefully resolve all merge conflicts, ru…"
+// MergeResolvePrompt says "The changes of the agent that worked in {worktree} conflict with this checkout. Apply exactly the patch in {patch}, n…"
 // in the language the app shows.
-func MergeResolvePrompt(branch string, worktree string) string {
-	return In(i18n.Locale()).MergeResolvePrompt(branch, worktree)
+func MergeResolvePrompt(worktree string, patch string, files string) string {
+	return In(i18n.Locale()).MergeResolvePrompt(worktree, patch, files)
 }
 
-// MergeResolvePrompt says "Please merge branch {branch} (from worktree {worktree}) into this checkout, carefully resolve all merge conflicts, ru…"
+// MergeResolvePrompt says "The changes of the agent that worked in {worktree} conflict with this checkout. Apply exactly the patch in {patch}, n…"
 // in the language of msgs.
-func (msgs Messages) MergeResolvePrompt(branch string, worktree string) string {
-	return Catalog.Format(msgs.locale, "mergeResolvePrompt", map[string]any{"branch": branch, "worktree": worktree})
+func (msgs Messages) MergeResolvePrompt(worktree string, patch string, files string) string {
+	return Catalog.Format(msgs.locale, "mergeResolvePrompt", map[string]any{"worktree": worktree, "patch": patch, "files": files})
 }
 
 // MenuPalette says "Command Palette…"
@@ -10368,6 +10368,16 @@ func MergeCheckConflictHint() string { return In(i18n.Locale()).MergeCheckConfli
 // in the language of msgs.
 func (msgs Messages) MergeCheckConflictHint() string {
 	return Catalog.Format(msgs.locale, "mergeCheckConflictHint", nil)
+}
+
+// MergeCheckFailed says "Couldn't check for conflicts"
+// in the language the app shows.
+func MergeCheckFailed() string { return In(i18n.Locale()).MergeCheckFailed() }
+
+// MergeCheckFailed says "Couldn't check for conflicts"
+// in the language of msgs.
+func (msgs Messages) MergeCheckFailed() string {
+	return Catalog.Format(msgs.locale, "mergeCheckFailed", nil)
 }
 
 // GlobalSearchTitle says "Search All Sessions (⌥⌘F)"

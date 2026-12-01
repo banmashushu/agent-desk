@@ -137,6 +137,10 @@ type Core interface {
 	// CheckMergeChild dry-runs merging childID's worktree into its parent's
 	// working tree without modifying files, returning conflicting paths if any.
 	CheckMergeChild(childID string) ([]string, error)
+	// ChildPatchFile writes exactly the changes MergeChild would bring from
+	// childID's worktree to a read-only file, and returns it and the files
+	// it changes. It runs git.
+	ChildPatchFile(childID string) (string, []string, error)
 	// SearchSessions searches across active and optionally archived sessions'
 	// titles and transcripts for query (case-insensitive).
 	SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit
@@ -228,6 +232,10 @@ type Core interface {
 	// callers on the main thread run it in the background. It returns the
 	// agents the task went to, and why it did not go to the others.
 	Delegate(sessionID string, agents []agent.Provider, task string) ([]agent.Provider, error)
+	// DelegateReview hands reviewer an independent review of what the
+	// session changed: the fixed patch and the commits holding it, without
+	// the session's conversation. It runs git and may cut a worktree.
+	DelegateReview(sessionID string, reviewer agent.Provider) error
 	// Respond answers one of a session's waiting approvals. Only the
 	// user's own click may call it.
 	Respond(sessionID, approvalID string, d agent.Decision) error

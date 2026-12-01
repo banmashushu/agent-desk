@@ -56,7 +56,9 @@ func (g Git) CreatePR(ctx context.Context, dir string, req CreatePRRequest) (str
 	if branch == "" || branch == "HEAD" {
 		return "", ErrDetachedHEAD
 	}
-	if _, err := g.run(ctx, root, "push", "-u", "origin", "HEAD"); err != nil {
+	// Only the branch's own commits go out: a snapshot of a parent's
+	// uncommitted changes that the branch was started on stays local.
+	if err := g.pushPublishable(ctx, root, "origin", "refs/heads/"+branch, branch, "push", "-u", "origin", "HEAD"); err != nil {
 		return "", err
 	}
 	args := []string{"pr", "create", "--title", title, "--body", req.Body}

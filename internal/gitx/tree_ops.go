@@ -162,16 +162,29 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.run(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil {
-		_, err = s.run(ctx, root, "push")
-		return err
-	}
 	branch, _, _, err := s.CurrentBranch(ctx, root)
+	if _, uerr := s.run(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); uerr == nil {
+		remote, ref := "", ""
+		if err == nil && validBranchName(branch) {
+			r, _ := s.run(ctx, root, "config", "--get", "branch."+branch+".remote")
+			m, _ := s.run(ctx, root, "config", "--get", "branch."+branch+".merge")
+			remote, ref = strings.TrimSpace(r), strings.TrimSpace(m)
+		}
+		if remote == "" || ref == "" {
+			// No branch to say where it goes: push what git would, unless
+			// that carries a parent's private snapshot.
+			if _, rewritten, perr := s.publishable(ctx, root); perr != nil || rewritten {
+				return errors.Join(perr, ErrSnapshotDependency)
+			}
+			_, err = s.run(ctx, root, "push")
+			return err
+		}
+		return s.pushPublishable(ctx, root, remote, ref, branch, "push")
+	}
 	if err != nil || !validBranchName(branch) {
 		return ErrBadBranchName
 	}
-	_, err = s.run(ctx, root, "push", "-u", "origin", branch)
-	return err
+	return s.pushPublishable(ctx, root, "origin", "refs/heads/"+branch, branch, "push", "-u", "origin", branch)
 }
 
 // CreateBranchAt creates and checks out a new branch starting at startPoint

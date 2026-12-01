@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -676,6 +677,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
+		Env:        splitEnvText(a.meta.EnvText),
 		Usage:      a.meta.Usage,
 		Suggestion: a.suggestion,
 		Background: a.background,
@@ -698,4 +700,14 @@ func (a *actor) snapshot() agent.Snapshot {
 		s.Live = &live
 	}
 	return s
+}
+
+// splitEnvText is a session's stored newline-separated KEY=VALUE overrides,
+// as the agent starts with them; non-nil, so an empty set is told apart
+// from an unknown one.
+func splitEnvText(text string) []string {
+	if text == "" {
+		return []string{}
+	}
+	return strings.Split(text, "\n")
 }
