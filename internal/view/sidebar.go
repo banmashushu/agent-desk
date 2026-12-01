@@ -76,6 +76,9 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 		if sidebarNavItem(c, tk, lucide.Plug(), locales.McpManagerOpen(), m.mcpMgr.open) {
 			m.OpenMCPManager()
 		}
+		if sidebarNavItem(c, tk, lucide.Brain(), locales.MemoryTitle(), m.memDlg.open) {
+			m.OpenMemoryHub()
+		}
 		if sidebarNavItem(c, tk, lucide.Network(), locales.OverviewTitle(), m.overviewOpen) {
 			if m.overviewOpen {
 				m.overviewOpen = false

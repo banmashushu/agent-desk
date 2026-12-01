@@ -82,6 +82,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.codeSearchModal(c, tk)
 		m.mcpModal(c, tk)
 		m.automationsModal(c, tk)
+		m.memoryModal(c, tk)
 		m.analyticsModal(c, tk)
 		m.revertConfirmDialog(c, tk)
 		m.checkpointConfirmDialog(c, tk)

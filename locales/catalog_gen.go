@@ -8290,6 +8290,196 @@ func (msgs Messages) AnalyticsByProject() string {
 	return Catalog.Format(msgs.locale, "analyticsByProject", nil)
 }
 
+// MemoryTitle says "Project Memory"
+// in the language the app shows.
+func MemoryTitle() string { return In(i18n.Locale()).MemoryTitle() }
+
+// MemoryTitle says "Project Memory"
+// in the language of msgs.
+func (msgs Messages) MemoryTitle() string {
+	return Catalog.Format(msgs.locale, "memoryTitle", nil)
+}
+
+// MemoryDesc says "Distill lessons from sessions and sync shared rules across CLAUDE.md, AGENTS.md, and GEMINI.md."
+// in the language the app shows.
+func MemoryDesc() string { return In(i18n.Locale()).MemoryDesc() }
+
+// MemoryDesc says "Distill lessons from sessions and sync shared rules across CLAUDE.md, AGENTS.md, and GEMINI.md."
+// in the language of msgs.
+func (msgs Messages) MemoryDesc() string {
+	return Catalog.Format(msgs.locale, "memoryDesc", nil)
+}
+
+// MemoryDistill says "Distill from session"
+// in the language the app shows.
+func MemoryDistill() string { return In(i18n.Locale()).MemoryDistill() }
+
+// MemoryDistill says "Distill from session"
+// in the language of msgs.
+func (msgs Messages) MemoryDistill() string {
+	return Catalog.Format(msgs.locale, "memoryDistill", nil)
+}
+
+// MemoryDistilling says "Distilling…"
+// in the language the app shows.
+func MemoryDistilling() string { return In(i18n.Locale()).MemoryDistilling() }
+
+// MemoryDistilling says "Distilling…"
+// in the language of msgs.
+func (msgs Messages) MemoryDistilling() string {
+	return Catalog.Format(msgs.locale, "memoryDistilling", nil)
+}
+
+// MemoryAdd says "New memory"
+// in the language the app shows.
+func MemoryAdd() string { return In(i18n.Locale()).MemoryAdd() }
+
+// MemoryAdd says "New memory"
+// in the language of msgs.
+func (msgs Messages) MemoryAdd() string {
+	return Catalog.Format(msgs.locale, "memoryAdd", nil)
+}
+
+// MemoryEmpty says "No shared memories for this project yet. Distill from a session or add one manually."
+// in the language the app shows.
+func MemoryEmpty() string { return In(i18n.Locale()).MemoryEmpty() }
+
+// MemoryEmpty says "No shared memories for this project yet. Distill from a session or add one manually."
+// in the language of msgs.
+func (msgs Messages) MemoryEmpty() string {
+	return Catalog.Format(msgs.locale, "memoryEmpty", nil)
+}
+
+// MemoryCatPitfall says "Pitfall"
+// in the language the app shows.
+func MemoryCatPitfall() string { return In(i18n.Locale()).MemoryCatPitfall() }
+
+// MemoryCatPitfall says "Pitfall"
+// in the language of msgs.
+func (msgs Messages) MemoryCatPitfall() string {
+	return Catalog.Format(msgs.locale, "memoryCatPitfall", nil)
+}
+
+// MemoryCatArch says "Architecture"
+// in the language the app shows.
+func MemoryCatArch() string { return In(i18n.Locale()).MemoryCatArch() }
+
+// MemoryCatArch says "Architecture"
+// in the language of msgs.
+func (msgs Messages) MemoryCatArch() string {
+	return Catalog.Format(msgs.locale, "memoryCatArch", nil)
+}
+
+// MemoryCatBuild says "Build & Test"
+// in the language the app shows.
+func MemoryCatBuild() string { return In(i18n.Locale()).MemoryCatBuild() }
+
+// MemoryCatBuild says "Build & Test"
+// in the language of msgs.
+func (msgs Messages) MemoryCatBuild() string {
+	return Catalog.Format(msgs.locale, "memoryCatBuild", nil)
+}
+
+// MemoryCatConvention says "Convention"
+// in the language the app shows.
+func MemoryCatConvention() string { return In(i18n.Locale()).MemoryCatConvention() }
+
+// MemoryCatConvention says "Convention"
+// in the language of msgs.
+func (msgs Messages) MemoryCatConvention() string {
+	return Catalog.Format(msgs.locale, "memoryCatConvention", nil)
+}
+
+// MemoryTitlePlaceholder says "e.g. Run mygo generate after editing locales"
+// in the language the app shows.
+func MemoryTitlePlaceholder() string { return In(i18n.Locale()).MemoryTitlePlaceholder() }
+
+// MemoryTitlePlaceholder says "e.g. Run mygo generate after editing locales"
+// in the language of msgs.
+func (msgs Messages) MemoryTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "memoryTitlePlaceholder", nil)
+}
+
+// MemoryContentLabel says "Rule / Takeaway"
+// in the language the app shows.
+func MemoryContentLabel() string { return In(i18n.Locale()).MemoryContentLabel() }
+
+// MemoryContentLabel says "Rule / Takeaway"
+// in the language of msgs.
+func (msgs Messages) MemoryContentLabel() string {
+	return Catalog.Format(msgs.locale, "memoryContentLabel", nil)
+}
+
+// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all 3 engines…"
+// in the language the app shows.
+func MemoryContentPlaceholder() string { return In(i18n.Locale()).MemoryContentPlaceholder() }
+
+// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all 3 engines…"
+// in the language of msgs.
+func (msgs Messages) MemoryContentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "memoryContentPlaceholder", nil)
+}
+
+// MemorySave says "Save memory"
+// in the language the app shows.
+func MemorySave() string { return In(i18n.Locale()).MemorySave() }
+
+// MemorySave says "Save memory"
+// in the language of msgs.
+func (msgs Messages) MemorySave() string {
+	return Catalog.Format(msgs.locale, "memorySave", nil)
+}
+
+// MemorySaved says "Saved project memory"
+// in the language the app shows.
+func MemorySaved() string { return In(i18n.Locale()).MemorySaved() }
+
+// MemorySaved says "Saved project memory"
+// in the language of msgs.
+func (msgs Messages) MemorySaved() string {
+	return Catalog.Format(msgs.locale, "memorySaved", nil)
+}
+
+// MemorySaveFailed says "Failed to save memory."
+// in the language the app shows.
+func MemorySaveFailed() string { return In(i18n.Locale()).MemorySaveFailed() }
+
+// MemorySaveFailed says "Failed to save memory."
+// in the language of msgs.
+func (msgs Messages) MemorySaveFailed() string {
+	return Catalog.Format(msgs.locale, "memorySaveFailed", nil)
+}
+
+// MemorySyncRules says "Sync rule files"
+// in the language the app shows.
+func MemorySyncRules() string { return In(i18n.Locale()).MemorySyncRules() }
+
+// MemorySyncRules says "Sync rule files"
+// in the language of msgs.
+func (msgs Messages) MemorySyncRules() string {
+	return Catalog.Format(msgs.locale, "memorySyncRules", nil)
+}
+
+// MemorySynced says "Synced project memories to {count} rule files"
+// in the language the app shows.
+func MemorySynced(count string) string { return In(i18n.Locale()).MemorySynced(count) }
+
+// MemorySynced says "Synced project memories to {count} rule files"
+// in the language of msgs.
+func (msgs Messages) MemorySynced(count string) string {
+	return Catalog.Format(msgs.locale, "memorySynced", map[string]any{"count": count})
+}
+
+// MemorySyncFailed says "Failed to sync rule files"
+// in the language the app shows.
+func MemorySyncFailed() string { return In(i18n.Locale()).MemorySyncFailed() }
+
+// MemorySyncFailed says "Failed to sync rule files"
+// in the language of msgs.
+func (msgs Messages) MemorySyncFailed() string {
+	return Catalog.Format(msgs.locale, "memorySyncFailed", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

@@ -79,6 +79,14 @@ func openAutomations(dir string, logger *slog.Logger) *config.Automations {
 	return a
 }
 
+func openMemories(dir string, logger *slog.Logger) *config.MemoryStore {
+	m, err := config.OpenMemories(filepath.Join(dir, "memories.json"))
+	if err != nil {
+		logger.Warn("project memories unreadable", "error", err)
+	}
+	return m
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

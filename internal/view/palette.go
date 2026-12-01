@@ -76,6 +76,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("automations", locales.AutomationsTitle(), "automations cron schedule recurring background task", lucide.Clock(), func(*ui.Context) {
 		m.OpenAutomations()
 	})
+	addAction("memory", locales.MemoryTitle(), "memory rules claude.md agents.md gemini.md distill knowledge", lucide.Brain(), func(*ui.Context) {
+		m.OpenMemoryHub()
+	})
 	addAction("analytics", locales.AnalyticsTitle(), "analytics usage tokens stats dashboard efficiency", lucide.BarChart3(), func(*ui.Context) {
 		m.OpenAnalytics()
 	})

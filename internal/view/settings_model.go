@@ -42,6 +42,8 @@ type Settings struct {
 	Workflows *config.Workflows
 	// Automations are the user's scheduled background agent jobs.
 	Automations *config.Automations
+	// Memories holds shared per-project engineering knowledge synced across engines.
+	Memories *config.MemoryStore
 }
 
 // settingsState is the settings page's own state.
