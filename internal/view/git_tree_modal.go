@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -62,6 +63,7 @@ type gitTreeState struct {
 	branchBase     string // optional start point (branch or commit SHA) for new branch
 	selectedCommit string
 	selectedFile   string
+	fileQuery      string
 	detailLoading  bool
 	detail         *gitx.CommitDetail
 }
@@ -924,7 +926,7 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 		ui.Text(c, locales.GitTreeSelectCommit()).FontSize(12).TextColor(tk.TextDescription)
 		return
 	}
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, d.Hash).Font("monospace").FontSize(12).FontWeight(600).TextColor(tk.WarningText).Shrink(0)
 		ui.Text(c, d.Subject).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
 		m.copyButton(c, "commit-sha:"+d.Hash, d.Hash)
@@ -936,9 +938,6 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			m.focusComposer = true
 		}
 	})
-	if d.Author != "" || d.Date != "" {
-		ui.Text(c, strings.TrimSpace(d.Author+" · "+d.Date)).FontSize(11).TextColor(tk.TextDescription).SingleLine()
-	}
 
 	parsed := m.parsedPatch("commit:"+d.Hash, d.Patch)
 	var fileNames []string
@@ -953,30 +952,19 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 	}
 	if len(fileNames) > 0 && !slices.Contains(fileNames, m.gitTree.selectedFile) {
 		m.gitTree.selectedFile = fileNames[0]
+		m.gitTree.fileQuery = ""
 	}
 
-	if len(fileNames) > 0 {
-		ui.Row(c).Gap(4).Wrap().Children(func() {
-			for _, name := range fileNames {
-				active := name == m.gitTree.selectedFile
-				pill := ui.ButtonBase(c.Key(gitCommitFileKey(name))).Label(name).
-					Padding(2, 8).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
-				if active {
-					pill.Background(tk.FillSecondary)
-				} else if pill.Hovered() {
-					pill.Background(tk.FillTertiary)
-				} else {
-					pill.Background(tk.BgElevated)
-				}
-				pill.Children(func() {
-					t := ui.Text(c, name).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
-					if active {
-						t.TextColor(tk.Text).FontWeight(500)
-					}
-				})
-				if pill.Clicked() {
-					m.gitTree.selectedFile = name
-				}
+	if d.Author != "" || d.Date != "" || len(fileNames) > 0 {
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if meta := strings.TrimSpace(d.Author + " · " + d.Date); meta != "·" && meta != "" {
+				ui.Text(c, meta).FontSize(11).TextColor(tk.TextDescription).SingleLine().Grow(1).MinWidth(0)
+			} else {
+				ui.Spacer(c)
+			}
+			if len(fileNames) > 0 {
+				ui.Text(c, locales.PanelTabFiles()+" ("+strconv.Itoa(len(fileNames))+")").
+					FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
 			}
 		})
 	}
@@ -995,36 +983,92 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 		}
 	}
 
-	if !m.diffUnified && len(lines) > 0 {
-		splitDiffHeader(c, tk)
-	}
+	// 2-column Commit Inspector: scrollable changed-files sidebar on the left
+	// (bounded width so 50+ file commits never crush the diff), full-height diff
+	// viewer on the right.
+	ui.Row(c).Grow(1).Basis(0).MinHeight(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		if len(fileNames) > 0 {
+			ui.Column(c).Width(220).Shrink(0).Padding(6).Gap(6).
+				Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
+				if len(fileNames) >= 8 {
+					field.Input(c, &m.gitTree.fileQuery, field.InputProps{
+						Size:        theme.Small,
+						Variant:     field.InputFilled,
+						Placeholder: locales.FileTreeSearch(),
+					}).Label(locales.FileTreeSearch())
+				}
+				fq := strings.ToLower(strings.TrimSpace(m.gitTree.fileQuery))
+				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(2).Children(func() {
+					for _, name := range fileNames {
+						if fq != "" && !strings.Contains(strings.ToLower(name), fq) {
+							continue
+						}
+						active := name == m.gitTree.selectedFile
+						row := ui.ButtonBase(c.Key(gitCommitFileKey(name))).Label(name).
+							Row().Padding(4, 6).Gap(5).AlignItems(ui.Center).
+							Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+						if active {
+							row.Background(tk.FillSecondary)
+						} else if row.Hovered() {
+							row.Background(tk.FillTertiary)
+						}
+						row.Children(func() {
+							icon := lucide.FileText()
+							if isCodeExt(name) {
+								icon = lucide.FileCode()
+							}
+							ui.Icon(c, icon).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+							base := path.Base(name)
+							dir := path.Dir(name)
+							t := ui.Text(c, base).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine().Shrink(1).MinWidth(24)
+							if active {
+								t.TextColor(tk.Text).FontWeight(600)
+							}
+							if dir != "" && dir != "." {
+								ui.Text(c, dir).Font("monospace").FontSize(10).TextColor(tk.TextQuaternary).SingleLine().Grow(1).Shrink(100).MinWidth(0)
+							}
+						})
+						overlay.Tooltip(c, row, name, overlay.TooltipProps{})
+						if row.Clicked() {
+							m.gitTree.selectedFile = name
+						}
+					}
+				})
+			})
+		}
 
-	ui.Scroll(c).Grow(1).Basis(0).Padding(6, 8).Gap(1).Radius(tk.BorderRadiusSM).Background(tk.BgElevated).Children(func() {
-		if d.Body != "" {
-			ui.Text(c, d.Body).FontSize(12).TextColor(tk.TextSecondary).Selectable()
-		}
-		if !m.diffUnified && len(lines) > 0 {
-			commitSplitDiffView(c, tk, d.Hash+":"+m.gitTree.selectedFile, lines)
-		} else {
-			for _, l := range lines {
-				if l == "" {
-					continue
-				}
-				color := tk.TextSecondary
-				switch {
-				case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-					color = tk.SuccessText
-				case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-					color = tk.ErrorText
-				case strings.HasPrefix(l, "@@") || strings.HasPrefix(l, "diff --git"):
-					color = tk.TextDescription
-				}
-				ui.Text(c, l).Font("monospace").FontSize(11).TextColor(color).Selectable()
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Gap(4).Children(func() {
+			if !m.diffUnified && len(lines) > 0 {
+				splitDiffHeader(c, tk)
 			}
-		}
-		if more > 0 {
-			ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(11).TextColor(tk.TextDescription)
-		}
+			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Padding(6, 8).Gap(1).Radius(tk.BorderRadiusSM).Background(tk.BgElevated).Children(func() {
+				if d.Body != "" {
+					ui.Text(c, d.Body).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+				}
+				if !m.diffUnified && len(lines) > 0 {
+					commitSplitDiffView(c, tk, d.Hash+":"+m.gitTree.selectedFile, lines)
+				} else {
+					for _, l := range lines {
+						if l == "" {
+							continue
+						}
+						color := tk.TextSecondary
+						switch {
+						case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
+							color = tk.SuccessText
+						case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
+							color = tk.ErrorText
+						case strings.HasPrefix(l, "@@") || strings.HasPrefix(l, "diff --git"):
+							color = tk.TextDescription
+						}
+						ui.Text(c, l).Font("monospace").FontSize(11).TextColor(color).Selectable()
+					}
+				}
+				if more > 0 {
+					ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(11).TextColor(tk.TextDescription)
+				}
+			})
+		})
 	})
 }
 

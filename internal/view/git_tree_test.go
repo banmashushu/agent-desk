@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -162,5 +163,51 @@ func TestGitTreeModalScalesWithWindowSize(t *testing.T) {
 	largeX := makeModal(1920, 1200)
 	if largeX <= smallX+400 {
 		t.Fatalf("expected Git Tree modal to expand with larger window: smallX=%v largeX=%v", smallX, largeX)
+	}
+}
+
+func TestGitTreeManyChangedFilesKeepDiffVisible(t *testing.T) {
+	var patch strings.Builder
+	for i := 1; i <= 40; i++ {
+		name := fmt.Sprintf("internal/pkg/file_%02d.go", i)
+		fmt.Fprintf(&patch, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1,1 +1,1 @@\n-old_%02d\n+new_%02d\n", name, name, name, name, i, i)
+	}
+	core := newFakeCore()
+	core.gitTree = gitx.GitTree{
+		Root:   "/src/app",
+		Branch: "main",
+		Branches: []gitx.BranchInfo{
+			{Name: "main", Current: true, Commit: "big1234", Subject: "big commit"},
+		},
+		Graph: []gitx.GraphRow{
+			{Graph: "* ", Hash: "big1234", Refs: []string{"HEAD -> main"}, Subject: "big commit"},
+		},
+	}
+	core.commitInfo = map[string]gitx.CommitDetail{
+		"big1234": {
+			Hash: "big1234", Subject: "big commit", Author: "Dev", Date: "2026-12-01",
+			Patch: patch.String(),
+		},
+	}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+	m.OpenGitTree()
+	tt := newTester(t, m)
+
+	// Even with 40 files, the Diff Before/After header and diff lines stay cleanly visible!
+	if !tt.HasText(locales.DiffBefore()) || !tt.HasText(locales.DiffAfter()) || !tt.HasText("new_01") {
+		t.Fatalf("diff viewer crushed by 40-file list; texts = %q", tt.Texts())
+	}
+	// Filter narrows file list and clicking a file switches the diff.
+	m.gitTree.fileQuery = "file_25"
+	tt.Frame()
+	if err := tt.Click("internal/pkg/file_25.go"); err != nil {
+		t.Fatalf("click filtered commit file: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("new_25") {
+		t.Fatalf("expected filtered file diff new_25; texts = %q", tt.Texts())
 	}
 }
