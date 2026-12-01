@@ -99,16 +99,20 @@ func (it Item) TokensPerSecond() (float64, bool) {
 
 // SessionSearchHit is one session matched by a global cross-session search.
 type SessionSearchHit struct {
-	SessionID  string
-	Title      string
-	Provider   Provider
-	Cwd        string
-	Archived   bool
-	UpdatedAt  time.Time
-	ItemID     string
-	ItemKind   ItemKind
-	Snippet    string
-	MatchCount int
+	SessionID string
+	Title     string
+	Provider  Provider
+	Cwd       string
+	Archived  bool
+	// ArchiveRoot is, for an archived hit, the archived session at the top
+	// of its archived tree: the one restoring brings the tree back by. It
+	// is SessionID itself for an archived root.
+	ArchiveRoot string
+	UpdatedAt   time.Time
+	ItemID      string
+	ItemKind    ItemKind
+	Snippet     string
+	MatchCount  int
 }
 
 // NoteCode names a note agent-desk adds to a transcript.

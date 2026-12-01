@@ -202,8 +202,14 @@ type Model struct {
 	globalSearch          globalSearchState
 	mergeCheck            mergeCheckState
 	transcriptLimit       map[string]int
-	changelogOpen         bool
-	updateCheck           updateCheckState
+	// transcriptHold widens a session's transcript window to keep the
+	// entries the reader is at, while they are away from its end.
+	transcriptHold map[string]int
+	// transcriptFound are the sessions whose transcript the find bar
+	// last showed whole.
+	transcriptFound map[string]bool
+	changelogOpen   bool
+	updateCheck     updateCheckState
 
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
@@ -248,8 +254,10 @@ type Model struct {
 	copied         string
 	// Per-item caches avoid repeating regex scans and os.Stat checks on every
 	// frame while scrolling long transcripts.
-	replyCache   map[string]replyLinkCache
-	toolURLCache map[string]toolURLCacheEntry
+	replyCache   genCache[replyLinkCache]
+	toolURLCache genCache[toolURLCacheEntry]
+	// toolGroupURLs are the links a folded tool burst shows, by its row.
+	toolGroupURLs genCache[toolGroupURLsEntry]
 	// questions holds in-progress answers for waiting ApprovalQuestion cards,
 	// keyed by approval ID.
 	questions map[string]*questionDraft
@@ -321,8 +329,9 @@ func NewModel(core app.Core) *Model {
 		openToolGroups: map[string]bool{},
 		openThinking:   map[string]bool{},
 		openUserMsgs:   map[string]bool{},
-		replyCache:     map[string]replyLinkCache{},
-		toolURLCache:   map[string]toolURLCacheEntry{},
+		replyCache:     newGenCache[replyLinkCache](maxReplyCacheEntries),
+		toolURLCache:   newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
+		toolGroupURLs:  newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
 		questions:      map[string]*questionDraft{},
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
@@ -435,8 +444,9 @@ func (m *Model) Refresh() {
 	pruneBySessionPrefix(m.openToolGroups, live)
 	pruneBySessionPrefix(m.openThinking, live)
 	pruneBySessionPrefix(m.openUserMsgs, live)
-	pruneBySessionPrefix(m.replyCache, live)
-	pruneBySessionPrefix(m.toolURLCache, live)
+	m.replyCache.prune(live)
+	m.toolURLCache.prune(live)
+	m.toolGroupURLs.prune(live)
 	m.stopVoiceIfGone(live)
 	for id, d := range m.drafts {
 		// A draft of an archived session waits for it to come back: its

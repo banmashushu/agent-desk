@@ -7,6 +7,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/textfold"
 )
 
 // OpenFind shows the find bar over the session's transcript.
@@ -22,7 +23,9 @@ func (m *Model) findBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if !m.findOpen {
 		return
 	}
-	matches := findEntryMatches(buildTranscriptEntries(s), m.findQuery)
+	entries := buildTranscriptEntries(s)
+	query := m.findQuery
+	matches := findEntryMatches(entries, query)
 	if m.findMatch >= len(matches) {
 		m.findMatch = 0
 	}
@@ -30,10 +33,16 @@ func (m *Model) findBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Box(c).Padding(0, 16, 8, 16).Children(func() {
 		bar = ui.FindBar(c, &m.findOpen, &m.findQuery, len(matches), &m.findMatch)
 	})
+	if m.findQuery != query {
+		// The bar took the text typed as it was built: the matches are of
+		// the query before it. Find the new one's, and scroll to them.
+		matches = findEntryMatches(entries, m.findQuery)
+		m.findMatch = 0
+	}
 	moved := bar.Changed() || m.findQuery != m.foundQuery
 	m.foundQuery = m.findQuery
 	if moved && len(matches) > 0 {
-		m.transcript(s.ID).ScrollTo(matches[m.findMatch], ui.Center)
+		m.transcript(s.ID).ScrollTo(matches[min(m.findMatch, len(matches)-1)], ui.Center)
 	}
 }
 
@@ -49,13 +58,13 @@ func transcriptRows(s agent.Snapshot) []agent.Item {
 
 // findItems are the rows whose text or title holds query, ignoring case.
 func findItems(rows []agent.Item, query string) []int {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	q := textfold.NewQuery(strings.TrimSpace(query))
+	if q.Empty() {
 		return nil
 	}
 	var out []int
 	for i, it := range rows {
-		if strings.Contains(strings.ToLower(it.Text), q) || strings.Contains(strings.ToLower(it.Title), q) {
+		if q.Contains(it.Text) || q.Contains(it.Title) {
 			out = append(out, i)
 		}
 	}

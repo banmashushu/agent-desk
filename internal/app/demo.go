@@ -13,6 +13,7 @@ import (
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/notify"
 	"agent-desk/internal/session"
+	"agent-desk/internal/textfold"
 )
 
 // Demo is a Core with canned sessions and replies, for building the
@@ -66,11 +67,11 @@ func (d *Demo) Sessions() []agent.Snapshot {
 }
 
 func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	q := textfold.NewQuery(strings.TrimSpace(query))
+	if q.Empty() {
 		return nil
 	}
-	if limit <= 0 {
+	if limit == 0 {
 		limit = 50
 	}
 	d.mu.Lock()
@@ -80,7 +81,7 @@ func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []a
 	var hits []agent.SessionSearchHit
 	scan := func(list []agent.Snapshot, archived bool) {
 		for _, s := range list {
-			matched := strings.Contains(strings.ToLower(s.Title), q)
+			matched := q.Contains(s.Title)
 			snippet := s.Title
 			var itemID string
 			var kind agent.ItemKind
@@ -89,7 +90,7 @@ func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []a
 				count++
 			}
 			for i := len(s.Items) - 1; i >= 0; i-- {
-				if strings.Contains(strings.ToLower(s.Items[i].Text), q) {
+				if q.Contains(s.Items[i].Text) {
 					count++
 					if itemID == "" {
 						itemID = s.Items[i].ID
@@ -99,11 +100,15 @@ func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []a
 				}
 			}
 			if count > 0 {
-				hits = append(hits, agent.SessionSearchHit{
+				hit := agent.SessionSearchHit{
 					SessionID: s.ID, Title: s.Title, Provider: s.Provider, Cwd: s.Cwd,
 					Archived: archived, UpdatedAt: s.UpdatedAt, ItemID: itemID, ItemKind: kind,
 					Snippet: snippet, MatchCount: count,
-				})
+				}
+				if archived {
+					hit.ArchiveRoot = demoArchiveRoot(arch, s)
+				}
+				hits = append(hits, hit)
 			}
 		}
 	}
@@ -111,10 +116,23 @@ func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []a
 	if includeArchived {
 		scan(arch, true)
 	}
-	if len(hits) > limit {
+	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
 	}
 	return hits
+}
+
+// demoArchiveRoot is the top of s's archived tree.
+func demoArchiveRoot(archived []agent.Snapshot, s agent.Snapshot) string {
+	id, parent := s.ID, s.ParentID
+	for range len(archived) {
+		i := slices.IndexFunc(archived, func(a agent.Snapshot) bool { return a.ID == parent })
+		if parent == "" || i < 0 {
+			break
+		}
+		id, parent = archived[i].ID, archived[i].ParentID
+	}
+	return id
 }
 
 // Send records the user's text and a canned reply, then notifies.

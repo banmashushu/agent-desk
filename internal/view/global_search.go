@@ -1,9 +1,13 @@
 package view
 
 import (
+	"errors"
+	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -15,8 +19,13 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/locales"
 )
+
+// globalSearchShown is how many results the search lists, after the
+// engine filter: the search itself returns every matching session.
+const globalSearchShown = 80
 
 type globalSearchState struct {
 	open            bool
@@ -27,9 +36,19 @@ type globalSearchState struct {
 	provider        agent.Provider // "" = all
 	running         bool
 	seq             int
-	hits            []agent.SessionSearchHit
-	focusInput      bool
-	inputHandle     ui.Handle
+	// live is seq as the search workers read it: a worker whose search
+	// was replaced or closed before it ran skips the scan.
+	live atomic.Int64
+	// hits are the results of hitsQuery, with hitsArchived: only results
+	// of the query typed are listed and can be opened.
+	hits         []agent.SessionSearchHit
+	hitsQuery    string
+	hitsArchived bool
+	// opening counts results opened; a restore that finishes after
+	// another result was opened does not move the selection.
+	opening     int
+	focusInput  bool
+	inputHandle ui.Handle
 }
 
 // OpenGlobalSearch opens the cross-session full-text search modal (⌥⌘F).
@@ -49,34 +68,83 @@ func (m *Model) runGlobalSearch() {
 	inc := m.globalSearch.includeArchived
 	m.globalSearch.lastQuery = q
 	m.globalSearch.lastArchived = inc
-	m.globalSearch.seq++
-	seq := m.globalSearch.seq
+	seq := m.bumpGlobalSearch()
 	if q == "" {
-		m.globalSearch.hits = nil
-		m.globalSearch.running = false
+		m.setGlobalSearchHits(q, inc, nil)
 		return
 	}
 	if m.post == nil {
-		m.globalSearch.hits = m.core.SearchSessions(q, inc, 80)
-		m.globalSearch.running = false
+		m.setGlobalSearchHits(q, inc, m.core.SearchSessions(q, inc, -1))
 		return
 	}
 	m.globalSearch.running = true
-	core, post := m.core, m.post
+	core, post, live := m.core, m.post, &m.globalSearch.live
 	m.background(func() {
-		hits := core.SearchSessions(q, inc, 80)
+		// Typing queues a search per key: only the last one still wanted
+		// scans the archived transcripts.
+		if live.Load() != int64(seq) {
+			return
+		}
+		hits := core.SearchSessions(q, inc, -1)
 		post(func() {
 			if m.globalSearch.seq != seq {
 				return
 			}
-			m.globalSearch.hits = hits
-			m.globalSearch.running = false
+			m.setGlobalSearchHits(q, inc, hits)
 		})
 	})
 }
 
+// bumpGlobalSearch replaces the search under way, if any.
+func (m *Model) bumpGlobalSearch() int {
+	m.globalSearch.seq++
+	m.globalSearch.live.Store(int64(m.globalSearch.seq))
+	return m.globalSearch.seq
+}
+
+func (m *Model) setGlobalSearchHits(q string, archived bool, hits []agent.SessionSearchHit) {
+	m.globalSearch.hits = hits
+	m.globalSearch.hitsQuery = q
+	m.globalSearch.hitsArchived = archived
+	m.globalSearch.running = false
+}
+
+// cancelGlobalSearch drops the search under way as the dialog closes; it
+// runs again when the dialog opens.
+func (m *Model) cancelGlobalSearch() {
+	if !m.globalSearch.running {
+		return
+	}
+	m.bumpGlobalSearch()
+	m.globalSearch.running = false
+	m.globalSearch.lastQuery = ""
+	m.globalSearch.hitsQuery = ""
+}
+
+// shownGlobalHits are the results of the query typed for the engine
+// chosen, the first globalSearchShown of them, and how many there are.
+func (m *Model) shownGlobalHits(q string) ([]agent.SessionSearchHit, int) {
+	gs := &m.globalSearch
+	if gs.hitsQuery != q || gs.hitsArchived != gs.includeArchived {
+		return nil, 0
+	}
+	var shown []agent.SessionSearchHit
+	total := 0
+	for _, h := range gs.hits {
+		if gs.provider != "" && h.Provider != gs.provider {
+			continue
+		}
+		total++
+		if len(shown) < globalSearchShown {
+			shown = append(shown, h)
+		}
+	}
+	return shown, total
+}
+
 func (m *Model) globalSearchModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.globalSearch.open {
+		m.cancelGlobalSearch()
 		closedDialog(c, &m.globalSearch.open)
 		return
 	}
@@ -113,18 +181,12 @@ func (m *Model) globalSearchModal(c *ui.Context, tk *theme.Tokens) {
 				m.runGlobalSearch()
 			}
 
-			// Filter hits by selected provider
-			var shown []agent.SessionSearchHit
-			for _, h := range m.globalSearch.hits {
-				if m.globalSearch.provider != "" && h.Provider != m.globalSearch.provider {
-					continue
-				}
-				shown = append(shown, h)
-			}
+			// Filter hits by selected provider, before cutting the list.
+			shown, total := m.shownGlobalHits(q)
 
 			// Status summary line
 			if q != "" {
-				statusText := locales.GlobalSearchCount(strconv.Itoa(len(shown)))
+				statusText := locales.GlobalSearchCount(strconv.Itoa(total))
 				if m.globalSearch.running {
 					statusText = locales.CodeSearchRunning()
 				}
@@ -199,43 +261,103 @@ func (m *Model) globalSearchHitRow(c *ui.Context, tk *theme.Tokens, h agent.Sess
 
 func (m *Model) openGlobalSearchHit(h agent.SessionSearchHit, query string) {
 	m.globalSearch.open = false
-	jump := func() {
-		m.OpenSession(h.SessionID)
-		// Expand full transcript when jumping from search so the match is always reachable.
-		if m.transcriptLimit == nil {
-			m.transcriptLimit = map[string]int{}
-		}
-		m.transcriptLimit[h.SessionID] = -1
-		if query != "" {
-			m.findOpen = true
-			m.findQuery = query
-			m.foundQuery = "" // force findBar to scroll to first match
-			m.findMatch = 0
-		}
-	}
+	m.globalSearch.opening++
+	opening, from := m.globalSearch.opening, m.selected
 	if !h.Archived {
-		jump()
+		m.jumpToSearchHit(h, query)
 		return
 	}
-	// Restore archived session first, then open and jump to match.
+	// Restoring an archived session restores its archived tree, by the
+	// tree's top; the result opened may be a child in it.
+	root := h.ArchiveRoot
+	if root == "" {
+		root = h.SessionID
+	}
 	if m.post == nil {
-		if err := m.core.Unarchive(h.SessionID); err != nil {
-			m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
-			return
-		}
-		jump()
+		m.searchHitRestored(h, query, m.core.Unarchive(root))
 		return
 	}
 	m.toast(feedback.ToastProps{Title: locales.GlobalSearchUnarchiving(), Type: feedback.ToastInfo})
 	core, post := m.core, m.post
 	m.background(func() {
-		err := core.Unarchive(h.SessionID)
+		err := core.Unarchive(root)
 		post(func() {
-			if err != nil {
-				m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
+			if m.globalSearch.opening != opening || m.selected != from {
+				// The user went on to another session or result while
+				// this one was being restored: show it back, stay put.
+				if err != nil && !errors.Is(err, app.ErrWorktreeNotRestored) {
+					slog.Warn("restoring a searched session failed", "error", err)
+					m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
+				}
+				m.Refresh()
 				return
 			}
-			jump()
+			m.searchHitRestored(h, query, err)
 		})
 	})
+}
+
+// searchHitRestored opens the result once its session is back. Sessions
+// back without their worktree are back all the same: the result opens,
+// with a warning.
+func (m *Model) searchHitRestored(h agent.SessionSearchHit, query string, err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, app.ErrWorktreeNotRestored):
+		m.toast(feedback.ToastProps{Title: locales.SettingsRestoreNoWorktree(), Description: h.Title, Type: feedback.ToastWarning})
+	default:
+		slog.Warn("restoring a searched session failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.jumpToSearchHit(h, query)
+}
+
+// jumpToSearchHit opens the result's session at the item it matched,
+// opening the folded burst or output that shows it. The find bar opens
+// on that item when the transcript shows the query, and stays shut when
+// only the title or a hidden item matched.
+func (m *Model) jumpToSearchHit(h agent.SessionSearchHit, query string) {
+	m.OpenSession(h.SessionID)
+	s, ok := m.Selected()
+	if !ok || s.ID != h.SessionID {
+		return
+	}
+	entries := buildTranscriptEntries(s)
+	target := entryOfItem(entries, h.ItemID)
+	if target >= 0 {
+		m.revealSearchedItem(s.ID, entries[target], h.ItemID)
+	}
+	matches := findEntryMatches(entries, query)
+	if len(matches) == 0 {
+		m.findOpen = false
+		return
+	}
+	m.findOpen = true
+	m.findQuery = query
+	m.foundQuery = "" // force findBar to scroll to the match
+	m.findMatch = max(0, slices.Index(matches, target))
+}
+
+// revealSearchedItem unfolds what hides the item: its burst, its output,
+// its thinking or the rest of a long message.
+func (m *Model) revealSearchedItem(sessionID string, e transcriptEntry, itemID string) {
+	it := e.item
+	if len(e.tools) > 0 {
+		m.openToolGroups[rowKey(sessionID, e.key)] = true
+		for _, t := range e.tools {
+			if t.ID == itemID {
+				it = t
+			}
+		}
+	}
+	key := rowKey(sessionID, it.ID)
+	switch it.Kind {
+	case agent.ItemTool:
+		m.openTools[key] = true
+	case agent.ItemThinking:
+		m.openThinking[key] = true
+	case agent.ItemUser:
+		m.openUserMsgs[key] = true
+	}
 }
