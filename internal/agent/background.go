@@ -71,6 +71,6 @@ func (s Snapshot) BackgroundRunning() int {
 	return n
 }
 
-// AtWork reports whether the session's agent works: in a turn, or on tasks
-// it runs in the background.
-func (s Snapshot) AtWork() bool { return s.Status.Busy() || s.BackgroundRunning() > 0 }
+// AtWork reports whether the session's agent works: in a turn, on tasks it
+// runs in the background, or about to report on those that ended.
+func (s Snapshot) AtWork() bool { return s.Status.Busy() || s.BackgroundRunning() > 0 || s.ReportDue }

@@ -31,14 +31,16 @@ func TestWorkLeftInTheBackgroundShowsAndStops(t *testing.T) {
 }
 
 // TestAnAgentWithBackgroundWorkIsNotLetGoWhenIdle keeps an idle Claude
-// process while its background tasks run: letting it go would end them.
+// process while its background tasks run, and while the turn that reports
+// them may yet come: letting it go would end them.
 func TestAnAgentWithBackgroundWorkIsNotLetGoWhenIdle(t *testing.T) {
 	st, err := store.OpenSessions(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	drv := newFakeDriver()
-	m := NewManager(Options{Store: st, Drivers: map[agent.Provider]agent.Driver{agent.Claude: drv}, IdleTimeout: 20 * time.Millisecond})
+	m := NewManager(Options{Store: st, Drivers: map[agent.Provider]agent.Driver{agent.Claude: drv},
+		IdleTimeout: 20 * time.Millisecond, BackgroundGrace: 100 * time.Millisecond})
 	defer m.Close()
 	id, err := m.NewSession(agent.Claude, "/repo", "")
 	if err != nil {
@@ -56,6 +58,10 @@ func TestAnAgentWithBackgroundWorkIsNotLetGoWhenIdle(t *testing.T) {
 		t.Fatal("the agent was let go with a task still running")
 	}
 	s1.emit(agent.BackgroundTasks{Tasks: []agent.BackgroundTask{{ID: "a", Status: "completed"}}})
+	time.Sleep(50 * time.Millisecond)
+	if _, _, closed := s1.state(); closed {
+		t.Fatal("the agent was let go before it could report its task")
+	}
 	waitFor(t, func() bool { _, _, closed := s1.state(); return closed })
 }
 

@@ -77,7 +77,11 @@ type CommitDetail struct {
 	Subject string
 	Body    string
 	Stat    string
-	Patch   string
+	// Files are all the files the commit changes, listed apart from Patch
+	// so none is lost when Patch is cut short (Truncated).
+	Files     []FileChange
+	Patch     string
+	Truncated bool
 }
 
 // CurrentBranch returns the checked-out branch name (or short SHA if detached)
@@ -308,19 +312,43 @@ func (g Git) CommitDetail(ctx context.Context, dir, hash string) (CommitDetail, 
 	stat, _ := s.run(ctx, root, "show", "--stat", "--format=", hash)
 	patchArgs := append([]string{"show", "--format="}, diffArgs...)
 	patchArgs = append(patchArgs, hash)
-	patch, _, err := s.runCapped(ctx, root, maxPatch, patchArgs...)
+	patch, truncated, err := s.runCapped(ctx, root, maxPatch, patchArgs...)
+	if err != nil {
+		return CommitDetail{}, err
+	}
+	files, err := s.commitFiles(ctx, root, hash)
 	if err != nil {
 		return CommitDetail{}, err
 	}
 	return CommitDetail{
-		Hash:    parts[0],
-		Author:  parts[1],
-		Date:    parts[2],
-		Subject: parts[3],
-		Body:    strings.TrimSpace(parts[4]),
-		Stat:    strings.TrimSpace(stat),
-		Patch:   patch,
+		Hash:      parts[0],
+		Author:    parts[1],
+		Date:      parts[2],
+		Subject:   parts[3],
+		Body:      strings.TrimSpace(parts[4]),
+		Stat:      strings.TrimSpace(stat),
+		Files:     files,
+		Patch:     patch,
+		Truncated: truncated,
 	}, nil
+}
+
+// commitFiles lists the files commit hash changes, as `git show` diffs it,
+// with line counts. It is not bounded the way the patch is.
+func (g Git) commitFiles(ctx context.Context, root, hash string) ([]FileChange, error) {
+	show := func(kind string) (string, error) {
+		args := append([]string{"show", "--format=", kind, "-z"}, diffArgs...)
+		return g.run(ctx, root, append(args, hash, "--")...)
+	}
+	status, err := show("--name-status")
+	if err != nil {
+		return nil, err
+	}
+	counts, err := show("--numstat")
+	if err != nil {
+		return nil, err
+	}
+	return parseFileChanges(status, counts), nil
 }
 
 func validBranchName(name string) bool {

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -33,6 +34,7 @@ func (a *actor) backgroundChanged(tasks []agent.BackgroundTask) {
 	if was == 0 || a.backgroundRunning() > 0 || a.meta.Status.Busy() {
 		return
 	}
+	a.reportDue = true
 	gen, turns := a.gen, a.turns
 	time.AfterFunc(a.m.opts.BackgroundGrace, func() {
 		a.inbox.push(cmdBackgroundSettled{gen: gen, turns: turns})
@@ -45,6 +47,7 @@ func (a *actor) backgroundSettled(c cmdBackgroundSettled) {
 	if c.gen != a.gen || c.turns != a.turns || a.meta.Status.Busy() || a.backgroundRunning() > 0 {
 		return
 	}
+	a.reportDue = false
 	a.turnOver()
 }
 
@@ -78,4 +81,20 @@ func (m *Manager) LoadBackgroundTask(ctx context.Context, sessionID, taskID stri
 		return agent.BackgroundTaskDetail{TaskID: taskID, Prompt: task.Prompt}, nil
 	}
 	return loader.LoadBackgroundTask(ctx, snap.Cwd, providerID, task)
+}
+
+// stopBackground notes the tasks that still run as stopped, as they went
+// with the agent's process; the ended ones show until the user's next turn.
+func stopBackground(tasks []agent.BackgroundTask) []agent.BackgroundTask {
+	if len(tasks) == 0 {
+		return nil
+	}
+	now := time.Now()
+	out := slices.Clone(tasks)
+	for i := range out {
+		if out[i].Running() {
+			out[i].Status, out[i].Stopped = "stopped", now
+		}
+	}
+	return out
 }

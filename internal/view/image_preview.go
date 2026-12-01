@@ -2,7 +2,6 @@ package view
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +29,15 @@ const (
 
 	maxPreviewImageBytes = 15 << 20
 	maxCachedImages      = 64
+	// maxCachedImageBytes bounds the pixels the thumbnail cache holds.
+	maxCachedImageBytes = 32 << 20
+	// previewMaxSide bounds the picture the lightbox decodes, which shows
+	// it no larger than the window.
+	previewMaxSide = 2048
+
+	// thumbMaxSide bounds the pixels a cached thumbnail keeps: twice the
+	// largest thumbnail drawn, for Retina screens.
+	thumbMaxSide = 440
 )
 
 type pastedBlock struct {
@@ -38,6 +46,14 @@ type pastedBlock struct {
 	Runes   int
 	Preview string
 	Text    string
+	// At is where the paste sits in the draft's text, in runes: the caret
+	// it was pasted at. Before the composer has placed it, it is -1, at the
+	// end of the text.
+	At int
+	// before and after are the composer's text as the paste found it and
+	// as it left it, when it took a selection out: an undo going from after
+	// back to before takes the paste back too, and a redo brings it again.
+	before, after string
 }
 
 type pastePreviewState struct {
@@ -51,12 +67,8 @@ type pastePreviewState struct {
 type imagePreviewState struct {
 	open bool
 	path string
-}
-
-type cachedImgEntry struct {
-	src    ui.ImageSource
-	w, h   float32
-	failed bool
+	// pic is the picture shown, decoded for the lightbox alone.
+	pic cachedImgEntry
 }
 
 func shouldCollapsePaste(text string) bool {
@@ -85,6 +97,7 @@ func (m *Model) addPastedBlock(sessionID, text string) {
 		Runes:   utf8.RuneCountInString(text),
 		Preview: preview,
 		Text:    text,
+		At:      -1,
 	})
 }
 
@@ -104,23 +117,6 @@ func (m *Model) removePastedBlock(sessionID, blockID string) {
 		return
 	}
 	m.pastedBlocks[sessionID] = out
-}
-
-func (m *Model) composeMessageText(sessionID, typed string) string {
-	blocks := m.pastedBlocks[sessionID]
-	if len(blocks) == 0 {
-		return typed
-	}
-	var parts []string
-	if t := strings.TrimSpace(typed); t != "" {
-		parts = append(parts, t)
-	}
-	for _, b := range blocks {
-		if strings.TrimSpace(b.Text) != "" {
-			parts = append(parts, b.Text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 // userMessagePreview collapses long sent user messages into a compact preview
@@ -189,42 +185,6 @@ func (m *Model) pastePreviewModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) cachedImage(path string) (ui.ImageSource, float32, float32, bool) {
-	if path == "" {
-		return nil, 0, 0, false
-	}
-	if m.imageCache == nil {
-		m.imageCache = map[string]cachedImgEntry{}
-	}
-	if entry, ok := m.imageCache[path]; ok {
-		if entry.failed || entry.src == nil {
-			return nil, 0, 0, false
-		}
-		return entry.src, entry.w, entry.h, true
-	}
-	if len(m.imageCache) >= maxCachedImages {
-		clear(m.imageCache)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > maxPreviewImageBytes {
-		m.imageCache[path] = cachedImgEntry{failed: true}
-		return nil, 0, 0, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		m.imageCache[path] = cachedImgEntry{failed: true}
-		return nil, 0, 0, false
-	}
-	src, err := ui.DecodeImage(data)
-	if err != nil || src == nil {
-		m.imageCache[path] = cachedImgEntry{failed: true}
-		return nil, 0, 0, false
-	}
-	w, h := ui.ImageSize(src)
-	m.imageCache[path] = cachedImgEntry{src: src, w: w, h: h}
-	return src, w, h, true
-}
-
 func fitImageSize(w, h, maxW, maxH float32) (float32, float32) {
 	if w <= 0 || h <= 0 {
 		return min(maxW, 180), min(maxH, 120)
@@ -248,6 +208,8 @@ func (m *Model) openImagePreview(path string) {
 
 func (m *Model) imagePreviewModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.imagePreview.open {
+		// The full picture goes with the lightbox.
+		m.imagePreview.pic = cachedImgEntry{}
 		closedDialog(c, &m.imagePreview.open)
 		return
 	}
@@ -257,7 +219,7 @@ func (m *Model) imagePreviewModal(c *ui.Context, tk *theme.Tokens) {
 
 	p := m.imagePreview.path
 	name := filepath.Base(p)
-	src, w, h, ok := m.cachedImage(p)
+	src, w, h, ok := m.previewPicture(p)
 
 	title := name
 	if title == "" {

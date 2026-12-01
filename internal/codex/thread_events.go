@@ -145,7 +145,12 @@ func (t *thread) turnStarted(params json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.turnID = p.Turn.ID
+	stop := t.compacting && t.stopCompact
+	t.compacting, t.stopCompact = false, false
 	t.emitLocked(agent.TurnStarted{TurnID: p.Turn.ID})
+	if stop {
+		t.interruptLate(p.Turn.ID)
+	}
 }
 
 func (t *thread) turnCompleted(params json.RawMessage) {
@@ -170,6 +175,7 @@ func (t *thread) turnCompleted(params json.RawMessage) {
 	if t.turnID == p.Turn.ID {
 		t.turnID = ""
 	}
+	t.compacting, t.stopCompact = false, false
 	t.endedTurn = p.Turn.ID
 	clear(t.started)
 	clear(t.reasoning)

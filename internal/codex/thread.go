@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"agent-desk/internal/agent"
 )
@@ -162,9 +163,13 @@ type thread struct {
 	mu     sync.Mutex
 	closed bool
 	turnID string // the running turn, if any
-	model       string // asked for on each turn; the default when empty
-	effort      string
-	serviceTier string
+	// compacting is set from asking to compact until the turn that does it
+	// starts; stopCompact is set when the user stopped it before then, so
+	// that turn is interrupted as soon as its ID is known.
+	compacting, stopCompact bool
+	model                   string // asked for on each turn; the default when empty
+	effort                  string
+	serviceTier             string
 	// defModel and defEffort are what the thread started with; overridden
 	// is set once a turn asked for something else, which holds for the
 	// turns after it, so going back to the default must ask for it.
@@ -174,7 +179,7 @@ type thread struct {
 	defaults            func(ctx context.Context, cwd string) (model, effort string)
 	skills              func(cwd string) []agent.Skill
 	endedTurn           string // the last turn that ended
-	started   map[string]agent.Item
+	started             map[string]agent.Item
 	// reasoning tracks streaming reasoning items and their accumulated text
 	// so an empty final item/completed still closes the streamed thinking block.
 	reasoning map[string]string
@@ -316,10 +321,31 @@ func (t *thread) Interrupt(ctx context.Context) error {
 		return agent.ErrClosed
 	}
 	if running == "" {
+		t.mu.Lock()
+		t.stopCompact = t.compacting // its turn has yet to start: stop it then
+		t.mu.Unlock()
 		return nil
 	}
-	return t.client.call(ctx, "turn/interrupt", map[string]any{"threadId": t.id, "turnId": running}, nil)
+	return t.interruptTurn(ctx, running)
 }
+
+func (t *thread) interruptTurn(ctx context.Context, turnID string) error {
+	return t.client.call(ctx, "turn/interrupt", map[string]any{"threadId": t.id, "turnId": turnID}, nil)
+}
+
+// interruptLate interrupts the compaction turn the user stopped before it
+// started. It runs off the connection's reading goroutine, which the
+// call's reply needs.
+func (t *thread) interruptLate(turnID string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), lateInterruptTimeout)
+		defer cancel()
+		_ = t.interruptTurn(ctx, turnID) // a turn that ended meanwhile needs none
+	}()
+}
+
+// lateInterruptTimeout bounds interrupting a compaction stopped early.
+const lateInterruptTimeout = 15 * time.Second
 
 // Compact asks Codex to compact the thread's conversation context.
 func (t *thread) Compact(ctx context.Context) error {
@@ -329,7 +355,16 @@ func (t *thread) Compact(ctx context.Context) error {
 	if closed {
 		return agent.ErrClosed
 	}
-	return t.client.call(ctx, "thread/compact/start", map[string]any{"threadId": t.id}, nil)
+	t.mu.Lock()
+	t.compacting, t.stopCompact = true, false
+	t.mu.Unlock()
+	err := t.client.call(ctx, "thread/compact/start", map[string]any{"threadId": t.id}, nil)
+	if err != nil {
+		t.mu.Lock()
+		t.compacting, t.stopCompact = false, false // no turn comes to stop
+		t.mu.Unlock()
+	}
+	return err
 }
 
 // Respond answers an approval with one of the decisions it offers.
@@ -381,6 +416,7 @@ func (t *thread) shut(cause error) bool {
 	}
 	t.closed = true
 	t.turnID = ""
+	t.compacting, t.stopCompact = false, false
 	t.refuseAllLocked()
 	if cause != nil {
 		t.emitLocked(agent.Disconnected{Err: cause})

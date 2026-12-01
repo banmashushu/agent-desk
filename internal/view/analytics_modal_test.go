@@ -13,21 +13,22 @@ func TestComputeUsageAnalyticsAndModal(t *testing.T) {
 	active := []agent.Snapshot{
 		{
 			ID: "s1", Provider: agent.Claude, Cwd: "/work/app-a", UpdatedAt: now.Add(-2 * time.Hour),
-			Usage: agent.Usage{Input: 100000, Cached: 80000, Output: 5000, Work: 4 * time.Minute},
+			Usage: agent.Usage{Input: 100000, Cached: 80000, Output: 5000, Work: 4 * time.Minute}.WithDaily(now.Format(agent.DayLayout), 105000),
 		},
 		{
 			ID: "s2", Provider: agent.Codex, Cwd: "/work/app-b", UpdatedAt: now.AddDate(0, 0, -2),
-			Usage: agent.Usage{Input: 20000, Cached: 10000, Output: 2000, Work: 2 * time.Minute},
+			Usage: agent.Usage{Input: 20000, Cached: 10000, Output: 2000, Work: 2 * time.Minute}.WithDaily(now.AddDate(0, 0, -2).Format(agent.DayLayout), 22000),
 		},
 	}
 	archived := []agent.Snapshot{
 		{
 			ID: "s3", Provider: agent.Antigravity, Cwd: "/work/app-a", UpdatedAt: now.AddDate(0, 0, -20),
-			Usage: agent.Usage{Input: 50000, Cached: 0, Output: 10000, Work: 5 * time.Minute},
+			Usage: agent.Usage{Input: 50000, Cached: 0, Output: 10000, Work: 5 * time.Minute}.WithDaily(now.AddDate(0, 0, -20).Format(agent.DayLayout), 60000),
 		},
 	}
 
-	// 7-day window includes s1 + s2, excludes 20-day-old s3.
+	// 7-day window includes s1 + s2, excludes 20-day-old s3. Each session's
+	// usage is dated: undated usage counts in no range but all time.
 	s7 := computeUsageAnalytics(active, archived, 7, now)
 	if s7.sessions != 2 || s7.total != 127000 || s7.cacheHitPct != 75 {
 		t.Fatalf("7d analytics = %+v", s7)
@@ -61,7 +62,7 @@ func TestUsageAnalyticsCountsCacheOnceAndPerDay(t *testing.T) {
 	day := func(back int) string { return now.AddDate(0, 0, -back).Format(agent.DayLayout) }
 	cached := agent.Snapshot{
 		ID: "c", Provider: agent.Claude, UpdatedAt: now,
-		Usage: agent.Usage{Input: 5000, Cached: 4000, Output: 120},
+		Usage: agent.Usage{Input: 5000, Cached: 4000, Output: 120}.WithDaily(day(0), 5120),
 	}
 	st := computeUsageAnalytics([]agent.Snapshot{cached}, nil, 7, now)
 	if st.total != 5120 || st.cacheHitPct != 80 || st.byProvider[0].total != 5120 {
@@ -90,20 +91,26 @@ func TestAnalyticsAndReplyShowOutputSpeed(t *testing.T) {
 	fast := agent.Snapshot{
 		ID: "s-fast", Title: "Refactor parser", Provider: agent.Claude, UpdatedAt: now,
 		Usage: agent.Usage{
-			Input: 140_000, Cached: 140_000, Output: 7539,
-			StreamOutput: 1100, StreamDuration: 10 * time.Second,
-		},
+			Input: 280_000, Cached: 280_000, Output: 15078,
+			StreamOutput: 2200, StreamDuration: 20 * time.Second,
+		}.WithDaily(now.AddDate(0, 0, -40).Format(agent.DayLayout), 147539).WithDaily(now.Format(agent.DayLayout), 147539),
 		Items: []agent.Item{
 			{ID: "a1", Kind: agent.ItemAgent, Text: "Done refactoring.", GenTokens: 220, GenDurationMs: 2000},
 		},
 	}
 	tiny := agent.Snapshot{
 		ID: "s-tiny", Title: "Quick check", Provider: agent.Codex, UpdatedAt: now.Add(-time.Minute),
-		Usage: agent.Usage{Input: 144_000, Cached: 144_000, Output: 130, StreamOutput: 130, StreamDuration: time.Second},
+		Usage: agent.Usage{Input: 144_000, Cached: 144_000, Output: 130, StreamOutput: 130, StreamDuration: time.Second}.WithDaily(now.Format(agent.DayLayout), 144130),
 	}
 	core := newFakeCore()
-	core.replace([]agent.Snapshot{fast, tiny})
+	sessions := []agent.Snapshot{fast, tiny}
+	stats := computeUsageAnalytics(sessions, nil, 7, now)
+	if stats.streamOut != 1230 || stats.streamDur != 11*time.Second {
+		t.Fatalf("7-day streaming sample = %d tokens in %s", stats.streamOut, stats.streamDur)
+	}
+	core.replace(sessions)
 	m := NewModel(core)
+	m.now = func() time.Time { return now }
 	tt := newTester(t, m)
 
 	// Per-reply speed badge appears under the completed assistant reply.

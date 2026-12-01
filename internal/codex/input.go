@@ -43,6 +43,9 @@ func (t *thread) SendFiles(ctx context.Context, text string, files []string) err
 		}
 		// The turn ended before the steer arrived: start a new one.
 	}
+	t.mu.Lock()
+	t.compacting, t.stopCompact = false, false // what starts now is the user's turn
+	t.mu.Unlock()
 	var res struct {
 		Turn struct {
 			ID string `json:"id"`

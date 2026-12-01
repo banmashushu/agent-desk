@@ -510,6 +510,12 @@ func (m *Model) advanceWorkflowCanvas() {
 		if txt := latestSessionOutput(s); txt != "" {
 			rt.output = txt
 		}
+		if s.AtWork() {
+			// Its turn may be over while tasks it left in the background
+			// run, or it has yet to report on them: what it said so far
+			// is not its result.
+			continue
+		}
 		switch s.Status {
 		case agent.StatusDone:
 			rt.status = wfNodeDone

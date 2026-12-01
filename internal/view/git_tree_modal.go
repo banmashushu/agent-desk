@@ -31,6 +31,19 @@ const (
 	gitTreeLeftWidth       = 305
 	maxCommitPatchLines    = 500
 	commitSplitGutterWidth = 36
+	// gitTreeMaxLeftShare caps the branches column's share of the modal so
+	// the commit graph and diff keep most of a narrow modal.
+	gitTreeMaxLeftShare = 0.4
+	// gitTreeChromeWidth is the modal's padding, the split divider and the
+	// inspector's padding and borders: the modal width the inspector loses.
+	gitTreeChromeWidth = 80
+	// The inspector's changed-files sidebar takes this share of it, within
+	// these bounds; the side-by-side diff needs minSplitDiffWidth, below
+	// which the diff is shown unified.
+	commitFilesShare    = 0.28
+	commitFilesMinWidth = 120
+	commitFilesMaxWidth = 220
+	minSplitDiffWidth   = 440
 )
 
 type (
@@ -365,10 +378,15 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 		title += " · " + m.gitTree.tree.Branch
 	}
 	modalW, modalH := m.gitTreeBox.resolve(c, gitTreeModalWidth, gitTreeModalHeight)
-	defaultLeftW := clampF32(modalW*0.24, 280, 380)
+	maxLeftW := modalW * gitTreeMaxLeftShare
+	defaultLeftW := min(clampF32(modalW*0.24, 280, 380), maxLeftW)
 	if m.gitTreeLeftW <= 0 {
 		m.gitTreeLeftW = defaultLeftW
 	}
+	// A narrow modal caps the branches column without forgetting the width
+	// the user chose, which comes back when the modal is wide again.
+	cappedLeftW := min(m.gitTreeLeftW, maxLeftW)
+	leftW := cappedLeftW
 	defaultGraphH := clampF32(modalH*0.35, 180, 340)
 	if m.gitTreeGraphH <= 0 {
 		m.gitTreeGraphH = defaultGraphH
@@ -391,10 +409,13 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 		m.gitTreeBox.resizeChrome(c, tk, modalW, modalH, func() {
 			ui.Column(c).Fill().Gap(10).Children(func() {
 				m.gitTreeBanners(c, tk, s)
-				ui.Split(c, &m.gitTreeLeftW,
+				ui.Split(c, &leftW,
 					func() { m.gitTreeLeftColumn(c, tk, s, subListMaxH) },
-					func() { m.gitTreeRightColumn(c, tk, s, defaultGraphH) },
+					func() { m.gitTreeRightColumn(c, tk, s, defaultGraphH, modalW-leftW-gitTreeChromeWidth) },
 				).Grow(1).Basis(0).MinHeight(0).SplitReset(defaultLeftW)
+				if leftW != cappedLeftW {
+					m.gitTreeLeftW = leftW
+				}
 			})
 		})
 	})
@@ -787,7 +808,7 @@ func (m *Model) gitWorktreeRow(c *ui.Context, tk *theme.Tokens, wt gitx.RepoWork
 	}
 }
 
-func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, defaultGraphH float32) {
+func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, defaultGraphH, inspectorW float32) {
 	ui.SplitVertical(c, &m.gitTreeGraphH,
 		func() {
 			// Top pane: Commit Graph + Fetch/Pull/Push toolbar.
@@ -825,7 +846,7 @@ func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			ui.Column(c).Fill().Padding(6, 0, 0, 6).Children(func() {
 				ui.Column(c).Fill().Padding(8).Gap(6).
 					Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-					m.gitCommitInspector(c, tk, s)
+					m.gitCommitInspector(c, tk, s, inspectorW)
 				})
 			})
 		},
@@ -839,7 +860,7 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 		return
 	}
 	selected := row.Hash == m.gitTree.selectedCommit
-	btn := ui.ButtonBase(c.Key(gitCommitKey(row.Hash))).Label(row.Hash + " " + row.Subject).
+	btn := ui.ButtonBase(c.Key(gitCommitKey(row.Hash))).Label(row.Hash+" "+row.Subject).
 		Row().Padding(3, 6).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 	if selected {
 		btn.Background(tk.FillSecondary)
@@ -916,7 +937,8 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 	}
 }
 
-func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+// gitCommitInspector shows the selected commit in about width DIPs.
+func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, width float32) {
 	if m.gitTree.detailLoading {
 		ui.Text(c, locales.GitTreeLoading()).FontSize(12).TextColor(tk.TextDescription)
 		return
@@ -940,15 +962,23 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 	})
 
 	parsed := m.parsedPatch("commit:"+d.Hash, d.Patch)
-	var fileNames []string
+	var fileNames, patchNames []string
 	for _, fp := range parsed {
 		name := fp.NewName
 		if name == "" || name == "/dev/null" {
 			name = fp.OldName
 		}
 		if name != "" {
-			fileNames = append(fileNames, name)
+			patchNames = append(patchNames, name)
 		}
+	}
+	// The file list comes from git apart from the patch, which is capped:
+	// a file whose diff was cut off is still listed.
+	for _, f := range d.Files {
+		fileNames = append(fileNames, f.Path)
+	}
+	if len(fileNames) == 0 {
+		fileNames = patchNames
 	}
 	if len(fileNames) > 0 && !slices.Contains(fileNames, m.gitTree.selectedFile) {
 		m.gitTree.selectedFile = fileNames[0]
@@ -971,9 +1001,15 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 
 	var lines []string
 	var more int
+	// The selected file's diff is missing or may be cut short when the
+	// patch was truncated before it or inside it (the last file in it).
+	cutShort := false
 	if len(fileNames) > 0 {
 		lines, more = linesOfLimit(parsed, m.gitTree.selectedFile, maxCommitPatchLines)
+		i := slices.Index(patchNames, m.gitTree.selectedFile)
+		cutShort = d.Truncated && (i < 0 || i == len(patchNames)-1)
 	} else if d.Patch != "" {
+		cutShort = d.Truncated
 		all := strings.Split(strings.TrimRight(d.Patch, "\n"), "\n")
 		if len(all) > maxCommitPatchLines {
 			more = len(all) - maxCommitPatchLines
@@ -985,10 +1021,15 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 
 	// 2-column Commit Inspector: scrollable changed-files sidebar on the left
 	// (bounded width so 50+ file commits never crush the diff), full-height diff
-	// viewer on the right.
+	// viewer on the right, unified when too narrow for two sides.
+	filesW := float32(0)
+	if len(fileNames) > 0 {
+		filesW = clampF32(width*commitFilesShare, commitFilesMinWidth, commitFilesMaxWidth)
+	}
+	splitDiff := !m.diffUnified && len(lines) > 0 && width-filesW >= minSplitDiffWidth
 	ui.Row(c).Grow(1).Basis(0).MinHeight(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
 		if len(fileNames) > 0 {
-			ui.Column(c).Width(220).Shrink(0).Padding(6).Gap(6).
+			ui.Column(c).Width(filesW).Shrink(0).Padding(6).Gap(6).
 				Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
 				if len(fileNames) >= 8 {
 					field.Input(c, &m.gitTree.fileQuery, field.InputProps{
@@ -1038,14 +1079,14 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 		}
 
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Gap(4).Children(func() {
-			if !m.diffUnified && len(lines) > 0 {
+			if splitDiff {
 				splitDiffHeader(c, tk)
 			}
 			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Padding(6, 8).Gap(1).Radius(tk.BorderRadiusSM).Background(tk.BgElevated).Children(func() {
 				if d.Body != "" {
 					ui.Text(c, d.Body).FontSize(12).TextColor(tk.TextSecondary).Selectable()
 				}
-				if !m.diffUnified && len(lines) > 0 {
+				if splitDiff {
 					commitSplitDiffView(c, tk, d.Hash+":"+m.gitTree.selectedFile, lines)
 				} else {
 					for _, l := range lines {
@@ -1067,6 +1108,9 @@ func (m *Model) gitCommitInspector(c *ui.Context, tk *theme.Tokens, s agent.Snap
 				if more > 0 {
 					ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(11).TextColor(tk.TextDescription)
 				}
+				if cutShort {
+					ui.Text(c, locales.ChangesTruncated()).FontSize(11).TextColor(tk.WarningText)
+				}
 			})
 		})
 	})
@@ -1080,7 +1124,7 @@ func commitSplitDiffView(c *ui.Context, tk *theme.Tokens, keyPrefix string, line
 				TextColor(tk.TextDescription).Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).SingleLine()
 			continue
 		}
-		ui.Row(c.Key(gitCommitFileKey(keyPrefix+":r:"+strconv.Itoa(i)))).AlignItems(ui.Stretch).Gap(1).Children(func() {
+		ui.Row(c.Key(gitCommitFileKey(keyPrefix + ":r:" + strconv.Itoa(i)))).AlignItems(ui.Stretch).Gap(1).Children(func() {
 			commitSplitCell(c, tk, r.left)
 			commitSplitCell(c, tk, r.right)
 		})
