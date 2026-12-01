@@ -128,6 +128,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 						m.composerFastToggle(c, tk, s)
 					}
 					m.composerSettingsMenu(c, tk, s)
+					m.composerMicButton(c, tk, s)
 					if s.Status.Busy() {
 						m.stopButton(c, tk, id)
 						if m.canSend(id) {

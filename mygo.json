@@ -17,7 +17,9 @@
   "macos": {
     "minimumSystemVersion": "13.0",
     "infoPlist": {
-      "LSApplicationCategoryType": "public.app-category.developer-tools"
+      "LSApplicationCategoryType": "public.app-category.developer-tools",
+      "NSMicrophoneUsageDescription": "Agent Desk uses the microphone for voice dictation into the prompt composer.",
+      "NSSpeechRecognitionUsageDescription": "Agent Desk uses speech recognition to transcribe your voice into prompts."
     }
   }
 }

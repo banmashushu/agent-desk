@@ -55,6 +55,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	})
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger)
 	s.model.SetAutomationRunner(s.automations.RunJob)
+	s.model.SetVoiceRecognizer(newNativeVoice())
 	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
 	s.alerter.quotas = eng.desk.Quotas
 	s.alerter.active = mygo.App.IsActive
@@ -114,6 +115,7 @@ func (s *shell) install() {
 		s.quickAsk.destroy()
 		s.sleep.close()
 		s.tray.destroy()
+		s.model.StopVoice()
 		s.model.CloseTerminals()
 	})
 	mygo.App.OnQuit(s.eng.shutdown)

@@ -112,6 +112,7 @@ type Model struct {
 	fileTree      fileTreeState
 	mcpMgr        mcpManagerState
 	autoDlg       automationsModalState
+	voice         voiceState
 	quickAsk      quickAskState
 	scriptCache   map[string]scriptCacheEntry
 	handoff       handoffDialogState
@@ -400,6 +401,9 @@ func (m *Model) SendDraft() error {
 }
 
 func (m *Model) sendFrom(id string) error {
+	if m.voice.active && m.voice.sessionID == id {
+		m.StopVoice()
+	}
 	if m.runSlash(id) {
 		return nil
 	}

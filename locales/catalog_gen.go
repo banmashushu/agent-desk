@@ -8128,6 +8128,36 @@ func (msgs Messages) AutomationsRunFailed() string {
 	return Catalog.Format(msgs.locale, "automationsRunFailed", nil)
 }
 
+// VoiceStart says "Voice dictation"
+// in the language the app shows.
+func VoiceStart() string { return In(i18n.Locale()).VoiceStart() }
+
+// VoiceStart says "Voice dictation"
+// in the language of msgs.
+func (msgs Messages) VoiceStart() string {
+	return Catalog.Format(msgs.locale, "voiceStart", nil)
+}
+
+// VoiceStop says "Stop dictation"
+// in the language the app shows.
+func VoiceStop() string { return In(i18n.Locale()).VoiceStop() }
+
+// VoiceStop says "Stop dictation"
+// in the language of msgs.
+func (msgs Messages) VoiceStop() string {
+	return Catalog.Format(msgs.locale, "voiceStop", nil)
+}
+
+// VoiceFailed says "Voice dictation unavailable"
+// in the language the app shows.
+func VoiceFailed() string { return In(i18n.Locale()).VoiceFailed() }
+
+// VoiceFailed says "Voice dictation unavailable"
+// in the language of msgs.
+func (msgs Messages) VoiceFailed() string {
+	return Catalog.Format(msgs.locale, "voiceFailed", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }
