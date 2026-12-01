@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.3.0; defaults to latest git tag)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    name: Build & Publish macOS Release
+    runs-on: macos-15
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+            git checkout "${TAG}"
+          else
+            TAG="$(git describe --tags --abbrev=0)"
+            git checkout "${TAG}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet & pre-release tests
+        run: |
+          go tool mygo vet .
+          go test -race -count=1 ./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
+
+      - name: Build macOS app & DMG
+        run: |
+          go tool mygo build -platform darwin/arm64
+
+      - name: Package release artifacts
+        run: |
+          mkdir -p dist
+          VERSION="${{ steps.meta.outputs.version }}"
+          shopt -s nullglob
+          for dmg in build/darwin-arm64/*.dmg; do
+            cp "$dmg" "dist/agent-desk-${VERSION}-darwin-arm64.dmg"
+            break
+          done
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/darwin-arm64/agent-desk.app \
+            "dist/agent-desk-${VERSION}-darwin-arm64.zip"
+          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          python3 - "$TAG" <<'PY' > release-notes.md
+          import pathlib, re, sys
+          tag = sys.argv[1]
+          cl = pathlib.Path("CHANGELOG.md")
+          notes = ""
+          if cl.exists():
+              txt = cl.read_text()
+              m = re.search(rf"^##\s+{re.escape(tag)}\b.*?\n(.*?)(?=^##\s+v|\Z)", txt, re.M | re.S)
+              if m:
+                  notes = m.group(1).strip()
+          if notes:
+              print(notes)
+              print()
+          print("### Installation (macOS Apple Silicon)")
+          print("- Download `agent-desk-" + tag.lstrip("v") + "-darwin-arm64.dmg` (or `.zip`) and move `agent-desk.app` to `/Applications`.")
+          print("- Because this build is ad-hoc signed, if macOS Gatekeeper blocks first launch, run:")
+          print("  ```bash")
+          print("  xattr -cr /Applications/agent-desk.app")
+          print("  ```")
+          PY
+          cat release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Agent Desk ${TAG}" \
+              --notes-file release-notes.md
+          fi

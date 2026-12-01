@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Vet & Test (macOS arm64)
+    runs-on: macos-15
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: MyGo vet
+        run: go tool mygo vet .
+
+      - name: Run view tests
+        run: CGO_ENABLED=0 go test -count=1 ./internal/view/...
+
+      - name: Run core tests with race detector
+        run: |
+          go test -race -count=1 \
+            ./internal/agent/... \
+            ./internal/alerts/... \
+            ./internal/antigravity/... \
+            ./internal/app/... \
+            ./internal/buildinfo/... \
+            ./internal/changes/... \
+            ./internal/claude/... \
+            ./internal/codex/... \
+            ./internal/config/... \
+            ./internal/gitx/... \
+            ./internal/jsonrpc/... \
+            ./internal/logx/... \
+            ./internal/mcpserver/... \
+            ./internal/notify/... \
+            ./internal/orchestrator/... \
+            ./internal/proc/... \
+            ./internal/quota/... \
+            ./internal/session/... \
+            ./internal/store/... \
+            .
