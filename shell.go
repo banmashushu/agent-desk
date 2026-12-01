@@ -119,6 +119,7 @@ func (s *shell) install() {
 		s.sleep.close()
 		s.tray.destroy()
 		s.model.StopVoice()
+		s.model.CloseWebPreview()
 		s.model.CloseTerminals()
 	})
 	mygo.App.OnQuit(s.eng.shutdown)

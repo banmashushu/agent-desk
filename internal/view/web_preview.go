@@ -130,13 +130,18 @@ func (m *Model) OpenWebPreviewHTML(html string) {
 	m.OpenWebPreviewFile(path)
 }
 
-// CloseWebPreview dismisses the on-demand preview tab and restores the panel.
+// CloseWebPreview dismisses the on-demand preview tab, restores the panel
+// width, and blanks the embedded webview so idle pages release CPU & memory.
 func (m *Model) CloseWebPreview() {
-	if m.webPreview.inspecting && m.webPreview.browser != nil {
-		m.webPreview.browser.SetInspecting(false)
+	if m.webPreview.browser != nil {
+		if m.webPreview.inspecting {
+			m.webPreview.browser.SetInspecting(false)
+		}
+		m.webPreview.browser.Navigate("about:blank")
 	}
 	m.webPreview.inspecting = false
 	m.webPreview.active = false
+	m.webPreview.started = false
 	if m.fileTree.tab == panelTabPreview {
 		m.fileTree.tab = panelTabChanges
 	}
@@ -330,6 +335,10 @@ func (m *Model) ensureWebPreview() WebPreviewBrowser {
 		m.webPreview.currentURL = normalizePreviewURL(m.webPreview.urlInput)
 	}
 	if m.webPreview.browser != nil {
+		if !m.webPreview.started {
+			m.webPreview.started = true
+			m.navigateWebPreview(m.webPreview.currentURL)
+		}
 		return m.webPreview.browser
 	}
 	if m.webPreview.factory == nil || m.webPreview.initErr != "" {

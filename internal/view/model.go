@@ -166,6 +166,7 @@ type Model struct {
 	reveal       func(string)
 	openTerminal func(string) error
 	openEditor   func(editorID, target string) error
+	openEditorAt func(editorID, target string, line int) error
 	openExternal func(string) error
 
 	// findOpen shows the find bar; findQuery is what it finds, findMatch
@@ -206,11 +207,17 @@ type Model struct {
 	committing       bool
 
 	// openTools are the tool calls whose whole output shows, by session
-	// and item; openThinking are the thinking blocks toggled by the user;
+	// and item; openToolGroups are expanded consecutive tool bursts;
+	// openThinking are the thinking blocks toggled by the user;
 	// copied is the item whose text was copied last.
-	openTools    map[string]bool
-	openThinking map[string]bool
-	copied       string
+	openTools      map[string]bool
+	openToolGroups map[string]bool
+	openThinking   map[string]bool
+	copied         string
+	// Per-item caches avoid repeating regex scans and os.Stat checks on every
+	// frame while scrolling long transcripts.
+	replyCache   map[string]replyLinkCache
+	toolURLCache map[string]toolURLCacheEntry
 	// questions holds in-progress answers for waiting ApprovalQuestion cards,
 	// keyed by approval ID.
 	questions map[string]*questionDraft
@@ -277,7 +284,10 @@ func NewModel(core app.Core) *Model {
 		sessionList:    ui.ListState{KeepOffset: true},
 		transcripts:    map[string]*ui.ListState{},
 		openTools:      map[string]bool{},
+		openToolGroups: map[string]bool{},
 		openThinking:   map[string]bool{},
+		replyCache:     map[string]replyLinkCache{},
+		toolURLCache:   map[string]toolURLCacheEntry{},
 		questions:      map[string]*questionDraft{},
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
@@ -300,6 +310,7 @@ func NewModel(core app.Core) *Model {
 		reveal:         revealInFinder,
 		openTerminal:   terminalAt,
 		openEditor:     openInIDE,
+		openEditorAt:   openInIDEAtLine,
 		openExternal:   mygo.Shell.OpenExternal,
 		diffComments:   map[string][]diffComment{},
 	}
@@ -375,6 +386,11 @@ func (m *Model) Refresh() {
 			delete(m.transcripts, id)
 		}
 	}
+	pruneBySessionPrefix(m.openTools, live)
+	pruneBySessionPrefix(m.openToolGroups, live)
+	pruneBySessionPrefix(m.openThinking, live)
+	pruneBySessionPrefix(m.replyCache, live)
+	pruneBySessionPrefix(m.toolURLCache, live)
 	for id, d := range m.drafts {
 		// A draft of an archived session waits for it to come back.
 		if !live[id] && strings.TrimSpace(*d) == "" {

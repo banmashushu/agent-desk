@@ -968,5 +968,8 @@
   "settingsCodexChildModel": "Codex agents run",
   "settingsClaudeChildModel": "Claude agents run",
   "settingsAntigravityChildModel": "Antigravity agents run",
-  "sidebarActiveAgents": "Running ({count})"
+  "sidebarActiveAgents": "Running ({count})",
+  "toolGroupSummary": "Ran {count} actions",
+  "toolGroupRunning": "Running action {count}…",
+  "toolGroupFailed": "{count} failed"
 }

@@ -927,5 +927,8 @@
   "settingsCodexChildModel": "Codex 子 agent 的模型",
   "settingsClaudeChildModel": "Claude 子 agent 的模型",
   "settingsAntigravityChildModel": "Antigravity 子 agent 的模型",
-  "sidebarActiveAgents": "正在运行 ({count})"
+  "sidebarActiveAgents": "正在运行 ({count})",
+  "toolGroupSummary": "已执行 {count} 项操作",
+  "toolGroupRunning": "正在执行第 {count} 项操作…",
+  "toolGroupFailed": "{count} 项失败"
 }

@@ -266,19 +266,17 @@ func (m *Model) forkSession(s agent.Snapshot) {
 // finishes and its text keeps fading in where it is.
 func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	list := m.transcript(s.ID)
-	rows := s.Items
-	if s.Live != nil {
-		rows = append(rows[:len(rows):len(rows)], *s.Live)
-	}
-	streaming := len(s.Items)
-	if s.Live == nil {
-		streaming = -1
-	}
-	list.Key = func(i int) any { return itemKey(rows[i].ID) }
-	ui.List(c.Key(sessionKey(s.ID)), list, len(rows), func(i int) {
-		m.item(c, tk, s, rows[i], rowKey(s.ID, rows[i].ID), i == streaming)
+	entries := buildTranscriptEntries(s)
+	list.Key = func(i int) any { return itemKey(entries[i].key) }
+	ui.List(c.Key(sessionKey(s.ID)), list, len(entries), func(i int) {
+		e := entries[i]
+		if len(e.tools) > 0 {
+			m.toolGroupCard(c, tk, s, e)
+			return
+		}
+		m.item(c, tk, s, e.item, rowKey(s.ID, e.item.ID), e.streaming)
 	}).Grow(1).Basis(0).Padding(16, 24).Gap(16).Justify(ui.End).Children(func() {
-		if len(rows) == 0 {
+		if len(entries) == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
 		}
 	})
@@ -322,7 +320,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 			}
 		})
 	case agent.ItemAgent:
-		m.agentReply(c, it, key, streaming)
+		m.agentReply(c, s, it, key, streaming)
 	case agent.ItemThinking:
 		m.thinkingCard(c, tk, it, key, streaming)
 	case agent.ItemTool:

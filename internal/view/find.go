@@ -22,7 +22,7 @@ func (m *Model) findBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if !m.findOpen {
 		return
 	}
-	matches := findItems(transcriptRows(s), m.findQuery)
+	matches := findEntryMatches(buildTranscriptEntries(s), m.findQuery)
 	if m.findMatch >= len(matches) {
 		m.findMatch = 0
 	}

@@ -1,0 +1,327 @@
+package view
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"agent-desk/internal/agent"
+)
+
+const agentDeskFileScheme = "agentdesk-file://"
+
+type replyLinkCache struct {
+	cwd         string
+	textLen     int
+	textHead    string
+	renderedMD  string
+	htmlSnippet string
+}
+
+type toolURLCacheEntry struct {
+	textLen int
+	urls    []string
+}
+
+func pruneBySessionPrefix[V any](m map[string]V, live map[string]bool) {
+	for k := range m {
+		sid, _, ok := strings.Cut(k, "/")
+		if !ok || !live[sid] {
+			delete(m, k)
+		}
+	}
+}
+
+func (m *Model) cachedToolURLs(key, text string) []string {
+	if text == "" {
+		return nil
+	}
+	if m.toolURLCache == nil {
+		m.toolURLCache = map[string]toolURLCacheEntry{}
+	}
+	if c, ok := m.toolURLCache[key]; ok && c.textLen == len(text) {
+		return c.urls
+	}
+	urls := extractToolURLs(text)
+	m.toolURLCache[key] = toolURLCacheEntry{textLen: len(text), urls: urls}
+	return urls
+}
+
+func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (renderedMD, htmlSnippet string) {
+	if streaming || text == "" {
+		return text, ""
+	}
+	if m.replyCache == nil {
+		m.replyCache = map[string]replyLinkCache{}
+	}
+	head := text
+	if len(head) > 64 {
+		head = head[:64]
+	}
+	if c, ok := m.replyCache[key]; ok && c.cwd == cwd && c.textLen == len(text) && c.textHead == head {
+		return c.renderedMD, c.htmlSnippet
+	}
+	rendered := linkifyFileRefs(cwd, text)
+	html := extractHTMLSnippet(text)
+	m.replyCache[key] = replyLinkCache{
+		cwd:         cwd,
+		textLen:     len(text),
+		textHead:    head,
+		renderedMD:  rendered,
+		htmlSnippet: html,
+	}
+	return rendered, html
+}
+
+// HandleMarkdownLink handles clicks on Markdown links in assistant replies:
+//   - Workspace code files (e.g. internal/view/sidebar.go:45): normal click
+//     opens built-in Code Preview scrolled to the exact line; Cmd+Click opens
+//     in the configured external IDE at that exact line.
+//   - Local HTML files (without a line number) & web URLs: normal click opens
+//     embedded Web Preview; Cmd+Click opens in the external browser.
+func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external bool) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return
+	}
+	if absPath, relPath, line, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
+		if isHTMLFile(absPath) && line == 0 {
+			m.HandleWebFileClick(absPath, external)
+			return
+		}
+		if external {
+			m.launchEditorAt(absPath, line)
+			return
+		}
+		if line > 0 {
+			m.OpenCodePreviewAtLine(s.ID, s.Cwd, relPath, line)
+		} else {
+			m.OpenCodePreview(s.ID, s.Cwd, relPath)
+		}
+		return
+	}
+	m.HandleWebTargetClick(rawURL, external)
+}
+
+func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line int, ok bool) {
+	if cwd == "" || raw == "" {
+		return "", "", 0, false
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+		return "", "", 0, false
+	}
+
+	var candidate string
+	switch {
+	case strings.HasPrefix(raw, agentDeskFileScheme):
+		rest := strings.TrimPrefix(raw, agentDeskFileScheme)
+		if u, err := url.Parse(rest); err == nil {
+			candidate = u.Path
+			if u.Fragment != "" {
+				candidate += "#" + u.Fragment
+			}
+		} else {
+			candidate = rest
+		}
+	case strings.HasPrefix(lower, "file://"):
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", "", 0, false
+		}
+		candidate = u.Path
+		if u.Fragment != "" {
+			candidate += "#" + u.Fragment
+		}
+	default:
+		candidate = raw
+	}
+
+	pathPart, parsedLine, valid := parseFileRef(candidate)
+	if !valid {
+		return "", "", 0, false
+	}
+	abs, rel, exists := resolveWorkspaceFile(cwd, pathPart)
+	if !exists {
+		return "", "", 0, false
+	}
+	return abs, rel, parsedLine, true
+}
+
+var (
+	reInlineCodeSpan = regexp.MustCompile("`([^`\n]{2,220})`")
+	reBareFileLine   = regexp.MustCompile(`(^|[\s(（\[【:,，;；])((?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]+\.[A-Za-z0-9]{1,10}(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?))`)
+	reLineFrag       = regexp.MustCompile(`(?i)^#L(\d+)(?:-L?\d+)?$`)
+	reColonLine      = regexp.MustCompile(`:(\d+)(?:[-:]\d+)?$`)
+)
+
+// parseFileRef splits a file reference such as "internal/view/chat.go:45",
+// "internal/view/chat.go:45-60", "internal/view/chat.go:45:12", or
+// "internal/view/chat.go#L45-L50" into its clean file path and starting line.
+func parseFileRef(raw string) (filePath string, line int, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n<>\"'") {
+		return "", 0, false
+	}
+	if strings.Contains(s, "://") {
+		return "", 0, false
+	}
+	if idx := strings.IndexByte(s, '#'); idx >= 0 {
+		frag := s[idx:]
+		s = s[:idx]
+		if m := reLineFrag.FindStringSubmatch(frag); len(m) == 2 {
+			line, _ = strconv.Atoi(m[1])
+		}
+	}
+	if line == 0 {
+		if m := reColonLine.FindStringSubmatchIndex(s); len(m) == 4 {
+			line, _ = strconv.Atoi(s[m[2]:m[3]])
+			s = s[:m[0]]
+		}
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, "/") {
+		return "", 0, false
+	}
+	// Require a file extension or path separator so plain words never match.
+	if !strings.Contains(s, "/") && filepath.Ext(s) == "" {
+		return "", 0, false
+	}
+	return s, line, true
+}
+
+func resolveWorkspaceFile(cwd, candidate string) (absPath, relPath string, ok bool) {
+	if cwd == "" || candidate == "" {
+		return "", "", false
+	}
+	cleanCwd := filepath.Clean(cwd)
+	var target string
+	if filepath.IsAbs(candidate) {
+		target = filepath.Clean(candidate)
+		rel, err := filepath.Rel(cleanCwd, target)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", "", false
+		}
+		relPath = filepath.ToSlash(rel)
+	} else {
+		relClean := strings.TrimPrefix(filepath.ToSlash(candidate), "./")
+		target = filepath.Clean(filepath.Join(cleanCwd, filepath.FromSlash(relClean)))
+		rel, err := filepath.Rel(cleanCwd, target)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", "", false
+		}
+		relPath = filepath.ToSlash(rel)
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.IsDir() {
+		return "", "", false
+	}
+	return target, relPath, true
+}
+
+func formatAgentDeskFileLink(display, relPath string, line int) string {
+	u := agentDeskFileScheme + (&url.URL{Path: relPath}).EscapedPath()
+	if line > 0 {
+		u += fmt.Sprintf("#L%d", line)
+	}
+	return fmt.Sprintf("[%s](%s)", display, u)
+}
+
+// linkifyFileRefs turns verified workspace file references in Markdown replies
+// (inline code spans like `internal/view/sidebar.go:45` and bare path:line
+// tokens outside fenced code blocks) into clickable agentdesk-file:// links.
+func linkifyFileRefs(cwd, md string) string {
+	if cwd == "" || md == "" {
+		return md
+	}
+	lines := strings.Split(md, "\n")
+	inFence := false
+	fenceChar := byte(0)
+	changed := false
+
+	for i, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			ch := trimmed[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+			} else if ch == fenceChar {
+				inFence = false
+				fenceChar = 0
+			}
+			continue
+		}
+		if inFence || trimmed == "" {
+			continue
+		}
+		next := linkifyLine(cwd, ln)
+		if next != ln {
+			lines[i] = next
+			changed = true
+		}
+	}
+	if !changed {
+		return md
+	}
+	return strings.Join(lines, "\n")
+}
+
+func linkifyLine(cwd, line string) string {
+	// Skip lines that are already markdown headings or pure link definitions.
+	// First rewrite inline `code` spans that are not already inside [...](...).
+	var out strings.Builder
+	pos := 0
+	codeMatches := reInlineCodeSpan.FindAllStringSubmatchIndex(line, -1)
+	for _, m := range codeMatches {
+		start, end := m[0], m[1]
+		token := line[m[2]:m[3]]
+		// Write any text before this inline code span, linkifying bare path:line tokens.
+		out.WriteString(linkifyBareSegment(cwd, line[pos:start]))
+		// Avoid double-wrapping `[`code`](url)`.
+		alreadyLinked := start > 0 && line[start-1] == '[' && end < len(line) && strings.HasPrefix(line[end:], "](")
+		if !alreadyLinked {
+			if p, ln, ok := parseFileRef(token); ok {
+				if _, rel, exists := resolveWorkspaceFile(cwd, p); exists {
+					out.WriteString(formatAgentDeskFileLink("`"+token+"`", rel, ln))
+					pos = end
+					continue
+				}
+			}
+		}
+		out.WriteString(line[start:end])
+		pos = end
+	}
+	out.WriteString(linkifyBareSegment(cwd, line[pos:]))
+	return out.String()
+}
+
+func linkifyBareSegment(cwd, seg string) string {
+	if seg == "" || (!strings.Contains(seg, ":") && !strings.Contains(seg, "#")) {
+		return seg
+	}
+	// Do not touch segments that already contain a markdown link or URL scheme.
+	if strings.Contains(seg, "](") || strings.Contains(seg, "://") {
+		return seg
+	}
+	return reBareFileLine.ReplaceAllStringFunc(seg, func(match string) string {
+		sub := reBareFileLine.FindStringSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		lead, token := sub[1], sub[2]
+		p, ln, ok := parseFileRef(token)
+		if !ok || ln <= 0 {
+			return match
+		}
+		if _, rel, exists := resolveWorkspaceFile(cwd, p); exists {
+			return lead + formatAgentDeskFileLink(token, rel, ln)
+		}
+		return match
+	})
+}

@@ -27,18 +27,19 @@ const (
 // rowKey names an item of a session, for the window's per-item state.
 func rowKey(sessionID, itemID string) string { return sessionID + "/" + itemID }
 
-// agentReply is the agent's reply, with a copy button and on-demand HTML preview.
-func (m *Model) agentReply(c *ui.Context, it agent.Item, key string, streaming bool) {
+// agentReply is the agent's reply, with smart clickable file:line links, copy
+// button, and on-demand HTML preview.
+func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	tk := theme.TokensOf(c)
+	renderedMD, htmlSnippet := m.cachedReplyView(key, s.Cwd, it.Text, streaming)
 	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
-		markdown.Markdown(c, it.Text, markdown.MarkdownProps{
+		markdown.Markdown(c, renderedMD, markdown.MarkdownProps{
 			Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
 			OnLink: func(u string) {
-				m.HandleWebTargetClick(u, c.Modifiers()&ui.Super != 0)
+				m.HandleMarkdownLink(s, u, c.Modifiers()&ui.Super != 0)
 			},
 		})
 		if !streaming && strings.TrimSpace(it.Text) != "" {
-			htmlSnippet := extractHTMLSnippet(it.Text)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				m.copyButton(c, key, it.Text)
 				if htmlSnippet != "" {
@@ -131,7 +132,7 @@ func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key str
 	if hasOutput {
 		lines = strings.Count(strings.TrimRight(it.Text, "\n"), "\n") + 1
 	}
-	urls := extractToolURLs(it.Text)
+	urls := m.cachedToolURLs(key, it.Text)
 
 	ui.Column(c).MaxWidth(760).Padding(5, 10).Gap(6).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {

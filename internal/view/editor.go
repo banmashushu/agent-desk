@@ -1,10 +1,12 @@
 package view
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
@@ -108,6 +110,36 @@ func (m *Model) launchEditor(target string) {
 	})
 }
 
+func (m *Model) launchEditorAt(target string, line int) {
+	if target == "" {
+		return
+	}
+	if line <= 0 {
+		m.launchEditor(target)
+		return
+	}
+	ed := m.activeEditor()
+	openAt, post := m.openEditorAt, m.post
+	if openAt == nil {
+		m.launchEditor(target)
+		return
+	}
+	done := func(err error) {
+		if err != nil {
+			slog.Warn("opening file at line in editor failed", "editor", ed.ID, "target", target, "line", line, "error", err)
+			m.toast(feedback.ToastProps{Title: locales.OpenInEditorFailed(ed.Name), Type: feedback.ToastError})
+		}
+	}
+	if post == nil {
+		done(openAt(ed.ID, target, line))
+		return
+	}
+	m.background(func() {
+		err := openAt(ed.ID, target, line)
+		post(func() { done(err) })
+	})
+}
+
 // openInIDE opens a folder or file in the selected macOS IDE without a shell.
 func openInIDE(editorID, target string) error {
 	if target == "" || strings.HasPrefix(target, "-") {
@@ -118,4 +150,69 @@ func openInIDE(editorID, target string) error {
 		ed = knownEditors[0]
 	}
 	return exec.Command("/usr/bin/open", "-a", ed.AppName, "--", target).Run()
+}
+
+// openInIDEAtLine opens target at a 1-based line number using the selected
+// IDE's CLI when available, falling back cleanly to `open -a <AppName>`.
+func openInIDEAtLine(editorID, target string, line int) error {
+	if target == "" || strings.HasPrefix(target, "-") {
+		return exec.ErrNotFound
+	}
+	if line <= 0 {
+		return openInIDE(editorID, target)
+	}
+	ed, ok := editorByID(editorID)
+	if !ok {
+		ed = knownEditors[0]
+	}
+	home, _ := os.UserHomeDir()
+	loc := fmt.Sprintf("%s:%d", target, line)
+	switch ed.ID {
+	case "goland":
+		for _, bin := range []string{
+			"/Applications/GoLand.app/Contents/MacOS/goland",
+			filepath.Join(home, "Applications", "GoLand.app", "Contents", "MacOS", "goland"),
+			filepath.Join(home, "Applications", "JetBrains Toolbox", "GoLand.app", "Contents", "MacOS", "goland"),
+		} {
+			if st, err := os.Stat(bin); err == nil && !st.IsDir() {
+				if err := exec.Command(bin, "--line", strconv.Itoa(line), target).Run(); err == nil {
+					return nil
+				}
+			}
+		}
+	case "cursor":
+		for _, bin := range []string{
+			"/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+			filepath.Join(home, "Applications", "Cursor.app", "Contents", "Resources", "app", "bin", "cursor"),
+		} {
+			if st, err := os.Stat(bin); err == nil && !st.IsDir() {
+				if err := exec.Command(bin, "--goto", loc).Run(); err == nil {
+					return nil
+				}
+			}
+		}
+	case "vscode":
+		for _, bin := range []string{
+			"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+			filepath.Join(home, "Applications", "Visual Studio Code.app", "Contents", "Resources", "app", "bin", "code"),
+		} {
+			if st, err := os.Stat(bin); err == nil && !st.IsDir() {
+				if err := exec.Command(bin, "--goto", loc).Run(); err == nil {
+					return nil
+				}
+			}
+		}
+	case "zed":
+		for _, bin := range []string{
+			"/Applications/Zed.app/Contents/MacOS/cli",
+			filepath.Join(home, "Applications", "Zed.app", "Contents", "MacOS", "cli"),
+		} {
+			if st, err := os.Stat(bin); err == nil && !st.IsDir() {
+				if err := exec.Command(bin, loc).Run(); err == nil {
+					return nil
+				}
+			}
+		}
+	}
+	return openInIDE(editorID, target)
 }

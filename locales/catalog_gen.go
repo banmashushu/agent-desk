@@ -9413,3 +9413,33 @@ func SidebarActiveAgents(count string) string { return In(i18n.Locale()).Sidebar
 func (msgs Messages) SidebarActiveAgents(count string) string {
 	return Catalog.Format(msgs.locale, "sidebarActiveAgents", map[string]any{"count": count})
 }
+
+// ToolGroupSummary says "Ran {count} actions"
+// in the language the app shows.
+func ToolGroupSummary(count string) string { return In(i18n.Locale()).ToolGroupSummary(count) }
+
+// ToolGroupSummary says "Ran {count} actions"
+// in the language of msgs.
+func (msgs Messages) ToolGroupSummary(count string) string {
+	return Catalog.Format(msgs.locale, "toolGroupSummary", map[string]any{"count": count})
+}
+
+// ToolGroupRunning says "Running action {count}…"
+// in the language the app shows.
+func ToolGroupRunning(count string) string { return In(i18n.Locale()).ToolGroupRunning(count) }
+
+// ToolGroupRunning says "Running action {count}…"
+// in the language of msgs.
+func (msgs Messages) ToolGroupRunning(count string) string {
+	return Catalog.Format(msgs.locale, "toolGroupRunning", map[string]any{"count": count})
+}
+
+// ToolGroupFailed says "{count} failed"
+// in the language the app shows.
+func ToolGroupFailed(count string) string { return In(i18n.Locale()).ToolGroupFailed(count) }
+
+// ToolGroupFailed says "{count} failed"
+// in the language of msgs.
+func (msgs Messages) ToolGroupFailed(count string) string {
+	return Catalog.Format(msgs.locale, "toolGroupFailed", map[string]any{"count": count})
+}
