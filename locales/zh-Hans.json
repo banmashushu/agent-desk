@@ -1041,5 +1041,6 @@
   "aboutCheckingUpdates": "检查中…",
   "aboutUpToDate": "当前已是最新版本 ({version})",
   "aboutUpdateAvailable": "发现新版本 {latest}（当前 {current}）",
+  "aboutOpenRelease": "打开发布页",
   "aboutUpdateFailed": "检查更新失败：{err}"
 }

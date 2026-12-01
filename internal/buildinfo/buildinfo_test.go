@@ -49,6 +49,12 @@ func TestCompareVersionsParseRepoAndChangelog(t *testing.T) {
 	if slug, ok := ParseGitHubRepo("git@github.com:acme/agent-desk.git"); !ok || slug != "acme/agent-desk" {
 		t.Fatalf("SSH parse = (%q, %v)", slug, ok)
 	}
+	if slug, ok := ParseGitHubRepo("git@gh-personal:banmashushu/agent-desk.git"); !ok || slug != "banmashushu/agent-desk" {
+		t.Fatalf("custom SSH alias parse = (%q, %v)", slug, ok)
+	}
+	if DefaultReleaseRepo != "banmashushu/agent-desk" {
+		t.Fatalf("DefaultReleaseRepo = %q", DefaultReleaseRepo)
+	}
 	SetChangelog("# Changelog\n\n## v0.3.0")
 	if got := Changelog(); !strings.Contains(got, "v0.3.0") {
 		t.Fatalf("Changelog() = %q", got)

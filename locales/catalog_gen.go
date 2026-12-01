@@ -10564,6 +10564,16 @@ func (msgs Messages) AboutUpdateAvailable(latest string, current string) string 
 	return Catalog.Format(msgs.locale, "aboutUpdateAvailable", map[string]any{"latest": latest, "current": current})
 }
 
+// AboutOpenRelease says "Open release"
+// in the language the app shows.
+func AboutOpenRelease() string { return In(i18n.Locale()).AboutOpenRelease() }
+
+// AboutOpenRelease says "Open release"
+// in the language of msgs.
+func (msgs Messages) AboutOpenRelease() string {
+	return Catalog.Format(msgs.locale, "aboutOpenRelease", nil)
+}
+
 // AboutUpdateFailed says "Update check failed: {err}"
 // in the language the app shows.
 func AboutUpdateFailed(err string) string { return In(i18n.Locale()).AboutUpdateFailed(err) }

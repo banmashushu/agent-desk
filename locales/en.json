@@ -1082,5 +1082,6 @@
   "aboutCheckingUpdates": "Checking…",
   "aboutUpToDate": "Up to date ({version})",
   "aboutUpdateAvailable": "Update {latest} available (current {current})",
+  "aboutOpenRelease": "Open release",
   "aboutUpdateFailed": "Update check failed: {err}"
 }

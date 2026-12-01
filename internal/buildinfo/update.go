@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// DefaultReleaseRepo is the GitHub owner/repo checked for new releases when
+// neither AGENT_DESK_RELEASE_REPO nor a local GitHub remote overrides it.
+const DefaultReleaseRepo = "banmashushu/agent-desk"
+
 // UpdateResult summarizes an update check against GitHub Releases or local git tags.
 type UpdateResult struct {
 	Current    string
@@ -49,7 +53,9 @@ func parseSemver(raw string) [3]int {
 	return out
 }
 
-// ParseGitHubRepo extracts "owner/repo" from a GitHub HTTPS or SSH remote URL.
+// ParseGitHubRepo extracts "owner/repo" from a GitHub HTTPS URL, standard SSH
+// URL (git@github.com:owner/repo.git), or personal SSH host alias such as
+// git@gh-personal:owner/repo.git.
 func ParseGitHubRepo(rawURL string) (string, bool) {
 	u := strings.TrimSpace(rawURL)
 	u = strings.TrimSuffix(u, ".git")
@@ -59,18 +65,23 @@ func ParseGitHubRepo(rawURL string) (string, bool) {
 		if strings.Count(slug, "/") == 1 {
 			return slug, true
 		}
-	case strings.HasPrefix(u, "git@github.com:"):
-		slug := strings.TrimPrefix(u, "git@github.com:")
-		if strings.Count(slug, "/") == 1 {
+	case strings.HasPrefix(u, "git@"):
+		host, slug, ok := strings.Cut(strings.TrimPrefix(u, "git@"), ":")
+		if !ok {
+			return "", false
+		}
+		lowerHost := strings.ToLower(host)
+		if (lowerHost == "github.com" || strings.Contains(lowerHost, "github") || strings.HasPrefix(lowerHost, "gh-")) && strings.Count(slug, "/") == 1 {
 			return slug, true
 		}
 	}
 	return "", false
 }
 
-// CheckForUpdates checks for a newer release via GitHub Releases (when
-// AGENT_DESK_RELEASE_REPO or a GitHub origin remote is configured) or falls
-// back to comparing local git v* tags when running in a local repository.
+// CheckForUpdates checks for a newer release via GitHub Releases (using
+// AGENT_DESK_RELEASE_REPO, the repository's origin remote, or DefaultReleaseRepo),
+// falling back to local git v* tags if the GitHub release is not published yet
+// or unreachable from a local checkout.
 func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (UpdateResult, error) {
 	cur := "v" + strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
 	slug := strings.TrimSpace(os.Getenv("AGENT_DESK_RELEASE_REPO"))
@@ -81,8 +92,16 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 			}
 		}
 	}
+	if slug == "" {
+		slug = DefaultReleaseRepo
+	}
+	var ghErr error
 	if slug != "" {
-		return checkGitHubRelease(ctx, cur, slug)
+		res, err := checkGitHubRelease(ctx, cur, slug)
+		if err == nil {
+			return res, nil
+		}
+		ghErr = err
 	}
 	if repoDir != "" {
 		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "tag", "--list", "v*", "--sort=-v:refname").Output(); err == nil {
@@ -97,6 +116,9 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 				}
 			}
 		}
+	}
+	if ghErr != nil {
+		return UpdateResult{}, ghErr
 	}
 	return UpdateResult{Current: cur, Latest: cur, HasUpdate: false}, nil
 }

@@ -66,7 +66,14 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			case m.updateCheck.err != "":
 				ui.Text(c, locales.AboutUpdateFailed(m.updateCheck.err)).FontSize(12).TextColor(tk.ErrorText)
 			case m.updateCheck.hasUpdate:
-				ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).TextColor(tk.Primary)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).TextColor(tk.Primary)
+					if m.updateCheck.releaseURL != "" {
+						if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Link}).Clicked() {
+							m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
+						}
+					}
+				})
 			default:
 				ui.Text(c, locales.AboutUpToDate(m.updateCheck.latest)).FontSize(12).TextColor(tk.SuccessText)
 			}
