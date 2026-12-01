@@ -855,5 +855,10 @@
   "settingsChatFontSizeDesc": "Replies, your messages and the composer.",
   "settingsSizeDefault": "{size} (default)",
   "codePreviewDraftKept": "Unsaved edits kept. Open the file again to go on.",
-  "codePreviewDraftStale": "The file changed after your unsaved edits. Saving replaces the newer text."
+  "codePreviewDraftStale": "The file changed after your unsaved edits. Saving asks before replacing the newer text.",
+  "wfCanvasGateRemoved": "This approval is still part of the run, though its node was removed from the canvas.",
+  "codePreviewConflictTitle": "This file changed on disk since you started editing.",
+  "codePreviewConflictBody": "Overwrite replaces that change with your edits. Reload shows the file as it is now; Undo brings your edits back.",
+  "codePreviewOverwrite": "Overwrite",
+  "codePreviewReload": "Reload"
 }

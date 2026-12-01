@@ -62,6 +62,7 @@ type mcpManagerState struct {
 	byEngine        map[agent.Provider][]config.MCPServerEntry
 	filter          int // 0=All, 1=Claude, 2=Codex, 3=Antigravity
 	adding          bool
+	editing         bool // opened on a server: it shows args and env in full, so saving writes them exactly
 	name            string
 	command         string
 	argsText        string
@@ -181,6 +182,7 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 							m.closeMCPForm()
 						} else {
 							m.mcpMgr.adding = true
+							m.mcpMgr.editing = false
 							m.mcpMgr.problem = ""
 						}
 					}
@@ -613,6 +615,7 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) prefillMCPTemplate(tpl config.ConnectorTemplate) {
 	m.mcpMgr.adding = true
+	m.mcpMgr.editing = false
 	m.mcpMgr.problem = ""
 	m.mcpMgr.name = tpl.Entry.Name
 	m.mcpMgr.command = tpl.Entry.Command
@@ -791,6 +794,7 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 
 func (m *Model) prefillMCPEntry(entry config.MCPServerEntry, present map[agent.Provider]config.MCPServerEntry) {
 	m.mcpMgr.adding = true
+	m.mcpMgr.editing = true
 	m.mcpMgr.problem = ""
 	m.mcpMgr.name = entry.Name
 	m.mcpMgr.command = entry.Command
@@ -1003,7 +1007,7 @@ func (m *Model) saveNewMCPServer() {
 		m.mcpMgr.problem = locales.McpSyncFailed()
 		return
 	}
-	m.syncMCPServer(entry, targets)
+	m.writeMCPServer(entry, targets, m.mcpMgr.editing)
 	if m.mcpMgr.problem == "" {
 		m.mcpMgr.name = ""
 		m.mcpMgr.command = ""
@@ -1011,14 +1015,26 @@ func (m *Model) saveNewMCPServer() {
 		m.mcpMgr.url = ""
 		m.mcpMgr.envText = ""
 		m.mcpMgr.adding = false
+		m.mcpMgr.editing = false
 	}
 }
 
 func (m *Model) syncMCPServer(entry config.MCPServerEntry, targets []agent.Provider) {
+	m.writeMCPServer(entry, targets, false)
+}
+
+// writeMCPServer adds entry to each target engine, merging into a server of
+// that name. An edit instead writes the args and env the form showed as
+// they are now, so what the user removed there goes.
+func (m *Model) writeMCPServer(entry config.MCPServerEntry, targets []agent.Provider, edit bool) {
 	st := m.mcpStore()
+	write := st.Upsert
+	if edit {
+		write = st.Edit
+	}
 	var syncedNames []string
 	for _, p := range targets {
-		if err := st.Upsert(p, entry); err != nil {
+		if err := write(p, entry); err != nil {
 			slog.Warn("syncing MCP server failed", "provider", p, "name", entry.Name, "error", err)
 			m.mcpMgr.problem = locales.McpSyncFailed()
 			return

@@ -308,7 +308,13 @@ func (m *Model) newSessionPermission(p agent.Provider) agent.Permission {
 	if m.newSession.permissionOf == p && chosen.Valid() && agent.FitPermission(p, chosen) == chosen {
 		return chosen
 	}
-	if h := m.settings.hooks; h != nil {
+	return m.defaultPermission(p)
+}
+
+// defaultPermission is how a new session of agent p works when the user
+// chose nothing for it: the settings' default, or the agent's own.
+func (m *Model) defaultPermission(p agent.Provider) agent.Permission {
+	if h := m.settings.hooks; h != nil && h.Store != nil {
 		return h.Store.Get().Permission(p)
 	}
 	return agent.DefaultPermission(p)

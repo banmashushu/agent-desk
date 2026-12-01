@@ -2,13 +2,8 @@ package config
 
 import (
 	"errors"
-	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
-
-	"agent-desk/internal/store"
 )
 
 // ConnectorAuthMode describes how a curated connector authenticates after
@@ -158,57 +153,27 @@ func PopularConnectorTemplates() []ConnectorTemplate {
 	}
 }
 
-// SetCodexAppEnabled updates [apps.<id>] enabled = true/false in Codex's
-// config.toml while preserving all unrelated settings and comments.
+// SetCodexAppEnabled sets enabled = true/false for [apps.<id>] in Codex's
+// config.toml. Only that one value changes: default_tools_enabled, tool
+// tables, comments and every other key stay exactly as they were.
 func (s MCPStore) SetCodexAppEnabled(id string, enabled bool) error {
 	id = strings.TrimSpace(id)
 	if id == "" || s.CodexPath == "" {
 		return errors.New("mcp: codex app id and config path required")
 	}
-	existing := ""
-	if data, err := os.ReadFile(s.CodexPath); err == nil {
-		existing = string(data)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	src, err := readOptionalFile(s.CodexPath)
+	if err != nil {
 		return err
 	}
-	cleaned := removeCodexAppSection(existing, id)
-	var b strings.Builder
-	b.WriteString(strings.TrimRight(cleaned, "\n"))
-	if b.Len() > 0 {
-		b.WriteString("\n\n")
+	if _, err := scanTOML(src); err != nil {
+		return errCodexUnparseable
 	}
-	fmt.Fprintf(&b, "[apps.%s]\nenabled = %t\n", formatTOMLKey(id), enabled)
-	if err := os.MkdirAll(filepath.Dir(s.CodexPath), 0o700); err != nil {
+	out, err := tomlSetValue(src, []string{"apps", id}, "enabled", strconv.FormatBool(enabled))
+	if errors.Is(err, errTOMLInline) {
+		return errors.New("mcp: this codex app is defined inline in config.toml; edit it by hand")
+	}
+	if err != nil {
 		return err
 	}
-	return store.WriteFileAtomic(s.CodexPath, []byte(b.String()))
-}
-
-func removeCodexAppSection(src, targetID string) string {
-	lines := strings.Split(src, "\n")
-	var out []string
-	skipping := false
-	for _, raw := range lines {
-		trimmed := strings.TrimSpace(stripTOMLComment(raw))
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			header := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-			skipping = parseCodexAppHeader(header) == targetID
-		}
-		if !skipping {
-			out = append(out, raw)
-		}
-	}
-	return strings.TrimRight(strings.Join(out, "\n"), "\n")
-}
-
-func parseCodexAppHeader(header string) string {
-	const prefix = "apps."
-	if !strings.HasPrefix(header, prefix) {
-		return ""
-	}
-	rest := strings.Trim(strings.TrimSpace(header[len(prefix):]), "\"'")
-	if rest == "" || strings.Contains(rest, ".") {
-		return ""
-	}
-	return rest
+	return writeCodexConfig(s.CodexPath, out)
 }

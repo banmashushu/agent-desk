@@ -607,7 +607,7 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 	}
 	perm := agent.FitPermission(p, agent.Permission(n.Permission))
 	if !perm.Valid() {
-		perm = m.newSessionPermission(p)
+		perm = m.defaultPermission(p) // never a cancelled dialog's choice
 	}
 	cwd := m.wfCanvas.run.cwd
 	var envVars []string

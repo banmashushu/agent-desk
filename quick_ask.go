@@ -42,6 +42,7 @@ func (q *quickAskController) close() {
 	w := q.win
 	q.win = nil
 	q.mu.Unlock()
+	q.shell.model.QuickAskClosed()
 	if w != nil {
 		w.Close()
 	}
@@ -93,9 +94,13 @@ func (q *quickAskController) toggle() {
 
 	w.OnClosed(func() {
 		q.mu.Lock()
-		if q.win == w {
+		gone := q.win == w
+		if gone {
 			q.win = nil
 		}
 		q.mu.Unlock()
+		if gone {
+			q.shell.model.QuickAskClosed()
+		}
 	})
 }

@@ -635,6 +635,7 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 	// old text, nor one of a graph loaded before.
 	key := wfCanvasKey("insp:" + strconv.Itoa(m.wfCanvas.loads) + ":" + m.wfCanvas.selectedNode)
 	ui.Scroll(c.Key(key)).Width(wfInspectorWidth).Shrink(0).Padding(12).Gap(12).Background(tk.BgContainer).Children(func() {
+		m.wfRemovedGateCards(c, tk)
 		n, _ := m.wfNodeByID(m.wfCanvas.selectedNode)
 		if n == nil {
 			ui.Text(c, locales.WfCanvasNoEdges()).FontSize(12).TextColor(tk.TextDescription)

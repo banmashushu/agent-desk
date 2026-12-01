@@ -42,7 +42,7 @@ func (m *Model) keepCodePreviewDraft() bool {
 	if m.codePreviewDrafts == nil {
 		m.codePreviewDrafts = map[string]codePreviewDraft{}
 	}
-	m.codePreviewDrafts[st.fullPath] = codePreviewDraft{text: bufferText(st.buf), base: st.raw}
+	m.codePreviewDrafts[st.fullPath] = codePreviewDraft{text: bufferText(st.buf), base: st.base}
 	return true
 }
 
@@ -57,7 +57,7 @@ func (m *Model) codePreviewClosed() {
 // restoreCodePreviewDraft puts the file's unsaved edits back into a preview
 // just loaded, in edit mode. Set is one edit, so Undo goes back to the
 // file's text. When the file changed on disk since, the edits still come
-// back, with a warning that saving replaces the newer text.
+// back with a warning, and keep their old base so saving asks first.
 func (m *Model) restoreCodePreviewDraft(st *codePreviewState) {
 	d, ok := m.codePreviewDrafts[st.fullPath]
 	if !ok || st.buf == nil || st.ed == nil {
@@ -69,6 +69,7 @@ func (m *Model) restoreCodePreviewDraft(st *codePreviewState) {
 		return
 	}
 	st.buf.Set(d.text)
+	st.base = d.base
 	st.editing = true
 	st.ed.ReadOnly = false
 	if d.base != st.raw {

@@ -183,7 +183,9 @@ func (m *Model) startArenaRace() {
 	runAll := func() ([]arenaRun, error) {
 		var runs []arenaRun
 		for _, p := range chosen {
-			perm := m.newSessionPermission(p)
+			// The arena has no permission picker: each run works as the
+			// settings say, never as a cancelled dialog was left.
+			perm := m.defaultPermission(p)
 			id, err := m.core.NewSession(app.NewSessionRequest{
 				Provider:   p,
 				Cwd:        cwd,

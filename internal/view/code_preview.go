@@ -31,7 +31,9 @@ type codePreviewState struct {
 	problem   string
 	wrap      bool
 	editing   bool
-	raw       string
+	raw       string // the file's text as loaded or last saved
+	base      string // the file's text the edits started from; saving checks the disk still holds it
+	conflict  bool   // a save found the file changed on disk; the user chooses what to do
 	buf       *editor.Buffer
 	ed        *editor.State
 	box       modalBoxSize
@@ -85,7 +87,7 @@ func (st *codePreviewState) load() string {
 		st.fileMode = 0o644
 	}
 	text := string(data)
-	st.raw = text
+	st.raw, st.base = text, text
 	buf := editor.NewBuffer(text)
 	if lang := editor.LanguageForText(st.relPath, text); lang != nil {
 		buf.SetLanguage(lang)
@@ -101,9 +103,32 @@ func (st *codePreviewState) load() string {
 	return ""
 }
 
-// write checks the path again before writing: since the file was opened,
-// it or a folder above it may have become a link to somewhere else.
-func (st *codePreviewState) write(data []byte) error {
+// write saves data to the file. Unless force, it refuses with
+// errPreviewChanged when the file no longer holds the text the edits
+// started from, so a save never silently wipes changes made outside.
+func (st *codePreviewState) write(data []byte, force bool) error {
+	if err := st.checkPath(); err != nil {
+		return err
+	}
+	if !force {
+		same, err := unchangedOnDisk(st.fullPath, st.base)
+		if err != nil {
+			return err
+		}
+		if !same {
+			return errPreviewChanged
+		}
+	}
+	mode := st.fileMode
+	if mode == 0 {
+		mode = 0o644
+	}
+	return writePreviewFile(st.fullPath, data, mode, st.checkPath)
+}
+
+// checkPath fails when the file no longer resolves to where it did when it
+// was opened: it or a folder above it may have become a link since.
+func (st *codePreviewState) checkPath() error {
 	resolved, _, err := previewPath(st.cwd, st.relPath)
 	if err != nil {
 		return err
@@ -111,11 +136,7 @@ func (st *codePreviewState) write(data []byte) error {
 	if resolved != st.fullPath {
 		return errPreviewMoved
 	}
-	mode := st.fileMode
-	if mode == 0 {
-		mode = 0o644
-	}
-	return writePreviewFile(resolved, data, mode)
+	return nil
 }
 
 // OpenCodePreviewAtLine opens a workspace file in the syntax-highlighted
@@ -136,8 +157,12 @@ func (m *Model) OpenCodePreviewAtLine(sessionID, cwd, relPath string, line int) 
 }
 
 // saveCodePreview writes the edited buffer back to disk preserving original
-// line endings and file permissions, then refreshes Git changes.
-func (m *Model) saveCodePreview() bool {
+// line endings and file permissions, then refreshes Git changes. When the
+// file changed on disk since the edits started, it writes nothing and asks.
+func (m *Model) saveCodePreview() bool { return m.writeCodePreview(false) }
+
+// writeCodePreview saves the buffer; force replaces changes made outside.
+func (m *Model) writeCodePreview(force bool) bool {
 	if m.codePreview.buf == nil || m.codePreview.fullPath == "" {
 		return false
 	}
@@ -147,12 +172,19 @@ func (m *Model) saveCodePreview() bool {
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
 		return false
 	}
-	if err := m.codePreview.write(out.Bytes()); err != nil {
+	err := m.codePreview.write(out.Bytes(), force)
+	if errors.Is(err, errPreviewChanged) {
+		// The edits stay in the editor; codePreviewConflictBar asks what to do.
+		m.codePreview.conflict = true
+		return false
+	}
+	if err != nil {
 		slog.Warn("saving edited file failed", "path", m.codePreview.fullPath, "error", err)
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
 		return false
 	}
-	m.codePreview.raw = out.String()
+	text := out.String()
+	m.codePreview.raw, m.codePreview.base, m.codePreview.conflict = text, text, false
 	m.codePreview.buf.MarkSaved()
 	if s, ok := m.session(m.codePreview.sessionID); ok {
 		m.core.RefreshChanges(s)

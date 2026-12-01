@@ -97,28 +97,3 @@ func readPreviewFile(path string, limit int64) ([]byte, os.FileMode, error) {
 	}
 	return data, info.Mode().Perm(), nil
 }
-
-// writePreviewFile replaces a regular file's text, or creates the file.
-// It does not follow a link at the path, so a link swapped in after the
-// check cannot send the write out of the folder. It truncates only once
-// it knows it opened a regular file.
-func writePreviewFile(path string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, mode)
-	if err != nil {
-		return err
-	}
-	info, err := f.Stat()
-	if err == nil && !info.Mode().IsRegular() {
-		err = errPreviewNotFile
-	}
-	if err == nil {
-		err = f.Truncate(0)
-	}
-	if err == nil {
-		_, err = f.Write(data)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}

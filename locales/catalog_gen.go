@@ -8260,12 +8260,62 @@ func (msgs Messages) CodePreviewDraftKept() string {
 	return Catalog.Format(msgs.locale, "codePreviewDraftKept", nil)
 }
 
-// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving replaces the newer text."
+// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving asks before replacing the newer text."
 // in the language the app shows.
 func CodePreviewDraftStale() string { return In(i18n.Locale()).CodePreviewDraftStale() }
 
-// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving replaces the newer text."
+// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving asks before replacing the newer text."
 // in the language of msgs.
 func (msgs Messages) CodePreviewDraftStale() string {
 	return Catalog.Format(msgs.locale, "codePreviewDraftStale", nil)
+}
+
+// WfCanvasGateRemoved says "This approval is still part of the run, though its node was removed from the canvas."
+// in the language the app shows.
+func WfCanvasGateRemoved() string { return In(i18n.Locale()).WfCanvasGateRemoved() }
+
+// WfCanvasGateRemoved says "This approval is still part of the run, though its node was removed from the canvas."
+// in the language of msgs.
+func (msgs Messages) WfCanvasGateRemoved() string {
+	return Catalog.Format(msgs.locale, "wfCanvasGateRemoved", nil)
+}
+
+// CodePreviewConflictTitle says "This file changed on disk since you started editing."
+// in the language the app shows.
+func CodePreviewConflictTitle() string { return In(i18n.Locale()).CodePreviewConflictTitle() }
+
+// CodePreviewConflictTitle says "This file changed on disk since you started editing."
+// in the language of msgs.
+func (msgs Messages) CodePreviewConflictTitle() string {
+	return Catalog.Format(msgs.locale, "codePreviewConflictTitle", nil)
+}
+
+// CodePreviewConflictBody says "Overwrite replaces that change with your edits. Reload shows the file as it is now; Undo brings your edits back."
+// in the language the app shows.
+func CodePreviewConflictBody() string { return In(i18n.Locale()).CodePreviewConflictBody() }
+
+// CodePreviewConflictBody says "Overwrite replaces that change with your edits. Reload shows the file as it is now; Undo brings your edits back."
+// in the language of msgs.
+func (msgs Messages) CodePreviewConflictBody() string {
+	return Catalog.Format(msgs.locale, "codePreviewConflictBody", nil)
+}
+
+// CodePreviewOverwrite says "Overwrite"
+// in the language the app shows.
+func CodePreviewOverwrite() string { return In(i18n.Locale()).CodePreviewOverwrite() }
+
+// CodePreviewOverwrite says "Overwrite"
+// in the language of msgs.
+func (msgs Messages) CodePreviewOverwrite() string {
+	return Catalog.Format(msgs.locale, "codePreviewOverwrite", nil)
+}
+
+// CodePreviewReload says "Reload"
+// in the language the app shows.
+func CodePreviewReload() string { return In(i18n.Locale()).CodePreviewReload() }
+
+// CodePreviewReload says "Reload"
+// in the language of msgs.
+func (msgs Messages) CodePreviewReload() string {
+	return Catalog.Format(msgs.locale, "codePreviewReload", nil)
 }

@@ -36,6 +36,9 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 		m.codePreview.box.resizeChrome(c, tk, width, height, func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
 				m.codePreviewToolbar(c, tk, modified)
+				if m.codePreview.conflict {
+					m.codePreviewConflictBar(c, tk)
+				}
 				m.codePreviewBody(c, tk)
 			})
 		})

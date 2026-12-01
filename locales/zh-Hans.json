@@ -814,5 +814,10 @@
   "settingsChatFontSizeDesc": "回复、你发的消息和输入框里的文字。",
   "settingsSizeDefault": "{size}（默认）",
   "codePreviewDraftKept": "未保存的修改已保留，再次打开该文件即可继续。",
-  "codePreviewDraftStale": "该文件在你未保存的修改之后又有变动，保存会覆盖较新的内容。"
+  "codePreviewDraftStale": "该文件在你未保存的修改之后又有变动，保存前会先询问是否覆盖较新的内容。",
+  "wfCanvasGateRemoved": "这道审批仍属于本次运行，只是它的节点已从画布上删除。",
+  "codePreviewConflictTitle": "你开始编辑后，该文件在磁盘上已被修改。",
+  "codePreviewConflictBody": "覆盖会用你的修改替换那些改动。重新加载会显示文件现在的内容，撤销可找回你的修改。",
+  "codePreviewOverwrite": "覆盖",
+  "codePreviewReload": "重新加载"
 }

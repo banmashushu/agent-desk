@@ -89,10 +89,13 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 		}
 	}
 	id := newID()
-	if len(hist.Items) > 0 {
+	// A loader may give only the newest of a long history: note how much it
+	// left out, so a later sync counts the history from the same place.
+	items, skipped := historyToAdd(0, 0, hist)
+	if len(items) > 0 {
 		log, err := m.opts.Store.OpenLog(id)
 		if err == nil {
-			for _, it := range hist.Items {
+			for _, it := range items {
 				if err := log.Append(it); err != nil {
 					m.opts.Logger.Warn("session: writing imported transcript failed", "session", id, "error", err)
 					break
@@ -102,22 +105,23 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 		}
 	}
 	meta := store.SessionMeta{
-		ID:         id,
-		Title:      ext.Title,
-		Provider:   ext.Provider,
-		ProviderID: ext.ProviderID,
-		Model:      hist.Model,
-		Usage:      hist.Usage,
-		Cwd:        filepath.Clean(ext.Cwd),
-		Permission: agent.DefaultPermission(ext.Provider),
-		Status:     agent.StatusIdle,
-		CreatedAt:  now,
-		UpdatedAt:  updated,
+		ID:             id,
+		Title:          ext.Title,
+		Provider:       ext.Provider,
+		ProviderID:     ext.ProviderID,
+		HistorySkipped: skipped,
+		Model:          hist.Model,
+		Usage:          hist.Usage,
+		Cwd:            filepath.Clean(ext.Cwd),
+		Permission:     agent.DefaultPermission(ext.Provider),
+		Status:         agent.StatusIdle,
+		CreatedAt:      now,
+		UpdatedAt:      updated,
 	}
 	if err := m.opts.Store.Put(meta); err != nil {
 		return "", fmt.Errorf("session: import: %w", err)
 	}
-	if m.add(meta, meta, hist.Items) == nil {
+	if m.add(meta, meta, items) == nil {
 		_ = m.opts.Store.Delete([]string{meta.ID})
 		return "", fmt.Errorf("session: import: %w", agent.ErrClosed)
 	}

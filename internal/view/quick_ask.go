@@ -36,11 +36,22 @@ type quickAskState struct {
 	problem    string
 	focusInput bool
 	input      ui.Handle
+	// gen goes up each time the window opens and each time a prompt is
+	// sent. A launch that lands after gen moved on came from a window that
+	// is gone, so it leaves the current window alone.
+	gen uint64
+	// shown is set while the window is on screen. A launch that fails once
+	// it closed says so in a toast, as its error line is not seen.
+	shown bool
 }
+
+// QuickAskClosed notes that the Quick Ask window is gone.
+func (m *Model) QuickAskClosed() { m.quickAsk.shown = false }
 
 // PrepareQuickAsk initializes the Spotlight Quick Ask form with the most
 // relevant project directory and highest-quota available engine.
 func (m *Model) PrepareQuickAsk() {
+	m.quickAsk.shown = true
 	m.Refresh()
 	providers := m.core.Providers()
 	p := m.quickAsk.provider
@@ -65,6 +76,12 @@ func (m *Model) PrepareQuickAsk() {
 	}
 	m.quickAsk.provider = p
 	m.quickAsk.cwd = cwd
+	// A prompt still being sent was handed off by the window that closed;
+	// keeping it in the new draft would only invite sending it twice.
+	if m.quickAsk.launching {
+		m.quickAsk.prompt = ""
+	}
+	m.quickAsk.gen++
 	m.quickAsk.problem = ""
 	m.quickAsk.launching = false
 	m.quickAsk.focusInput = true
@@ -234,9 +251,43 @@ func (m *Model) launchQuickAsk(hooks QuickAskHooks) {
 	if m.quickAsk.launching {
 		return
 	}
+	req, prompt, ok := m.quickAskRequest()
+	if !ok {
+		return
+	}
+	m.quickAsk.gen++
+	gen := m.quickAsk.gen
+	core := m.core
+	run := func() (string, error) {
+		id, err := core.NewSession(req)
+		if err != nil {
+			return "", err
+		}
+		return id, core.Send(id, prompt)
+	}
+
+	m.quickAsk.launching = true
+	m.quickAsk.problem = ""
+	if m.post == nil {
+		id, err := run()
+		m.finishQuickAsk(hooks, gen, req, id, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		id, err := run()
+		post(func() { m.finishQuickAsk(hooks, gen, req, id, err) })
+	})
+}
+
+// quickAskRequest is the session the window describes and the prompt to
+// send it, when there is a prompt. Its permission is the agent's default:
+// Quick Ask has no permission choice of its own, and what another dialog
+// was left with is not the user's choice for this session.
+func (m *Model) quickAskRequest() (app.NewSessionRequest, string, bool) {
 	prompt := strings.TrimSpace(m.quickAsk.prompt)
 	if prompt == "" {
-		return
+		return app.NewSessionRequest{}, "", false
 	}
 	p := m.quickAsk.provider
 	if !p.Valid() {
@@ -246,60 +297,46 @@ func (m *Model) launchQuickAsk(hooks QuickAskHooks) {
 	if cwd == "" {
 		cwd = m.home
 	}
-	var envVars []string
+	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: m.defaultPermission(p)}
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
-		envVars = env.EnvList()
+		req.Env = env.EnvList()
 	}
-	perm := m.newSessionPermission(p)
+	return req, prompt, true
+}
 
-	run := func() (string, error) {
-		id, err := m.core.NewSession(app.NewSessionRequest{
-			Provider:   p,
-			Cwd:        cwd,
-			Permission: perm,
-			Env:        envVars,
-		})
-		if err != nil {
-			return "", err
-		}
-		if err := m.core.Send(id, prompt); err != nil {
-			return id, err
-		}
-		return id, nil
-	}
-
-	finish := func(id string, err error) {
+// finishQuickAsk reports how launch gen went. A launch from a window that
+// was closed and opened again since leaves the new window's draft, its
+// visibility and the selection alone: its session just shows up in the
+// sidebar, and a toast says whether it started.
+func (m *Model) finishQuickAsk(hooks QuickAskHooks, gen uint64, req app.NewSessionRequest, id string, err error) {
+	current := gen == m.quickAsk.gen
+	if current {
 		m.quickAsk.launching = false
-		if err != nil {
-			slog.Warn("quick ask launch failed", "error", err)
-			m.quickAsk.problem = createProblem(err)
-			return
-		}
-		m.quickAsk.prompt = ""
-		m.quickAsk.problem = ""
-		m.lastCwd = cwd
-		m.Refresh()
-		m.toast(feedback.ToastProps{
-			Title: locales.QuickAskLaunched(providerName(p), filepath.Base(cwd)),
-			Type:  feedback.ToastSuccess,
-		})
-		if hooks.OpenSession != nil {
-			hooks.OpenSession(id)
-		} else if hooks.Close != nil {
-			hooks.Close()
-		}
 	}
-
-	m.quickAsk.launching = true
-	m.quickAsk.problem = ""
-	if m.post == nil {
-		id, err := run()
-		finish(id, err)
+	if err != nil {
+		slog.Warn("quick ask launch failed", "error", err)
+		problem := createProblem(err)
+		if current && m.quickAsk.shown {
+			m.quickAsk.problem = problem
+		} else {
+			m.toast(feedback.ToastProps{Title: problem, Type: feedback.ToastError})
+		}
 		return
 	}
-	post := m.post
-	m.background(func() {
-		id, err := run()
-		post(func() { finish(id, err) })
+	m.lastCwd = req.Cwd
+	m.Refresh()
+	m.toast(feedback.ToastProps{
+		Title: locales.QuickAskLaunched(providerName(req.Provider), filepath.Base(req.Cwd)),
+		Type:  feedback.ToastSuccess,
 	})
+	if !current {
+		return
+	}
+	m.quickAsk.prompt = ""
+	m.quickAsk.problem = ""
+	if hooks.OpenSession != nil {
+		hooks.OpenSession(id)
+	} else if hooks.Close != nil {
+		hooks.Close()
+	}
 }
