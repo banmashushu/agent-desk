@@ -2,12 +2,14 @@ package view
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
 	"agent-desk/locales"
 )
 
@@ -52,6 +54,39 @@ func TestQuickAskWithoutSettingsUsesTheAgentsDefault(t *testing.T) {
 	m.launchQuickAsk(QuickAskHooks{})
 	if len(core.requests) != 1 || core.requests[0].Permission != agent.DefaultPermission(agent.Codex) {
 		t.Fatalf("requests = %+v", core.requests)
+	}
+}
+
+// TestQuickAskUsesTheProjectsPermission starts a Quick Ask in a saved
+// project that sets Plan with Plan, not the settings' global default, as
+// a new session made from the dialog for that folder would.
+func TestQuickAskUsesTheProjectsPermission(t *testing.T) {
+	r := newSettingsRig(t)
+	next := r.store.Get()
+	next.ClaudePermission = agent.PermissionAsk
+	if err := r.store.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	envs, err := config.OpenEnvironments(filepath.Join(t.TempDir(), "environments.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	if _, err := envs.Save(config.Environment{Path: project, Permission: agent.PermissionPlan}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.settings.hooks.Environments = envs
+	r.core.providers = []agent.Provider{agent.Claude}
+	r.m.home = t.TempDir()
+
+	r.m.PrepareQuickAsk()
+	r.m.quickAsk.provider = agent.Claude
+	r.m.quickAsk.cwd = project
+	r.m.quickAsk.prompt = "Explain the build"
+	r.m.launchQuickAsk(QuickAskHooks{})
+	reqs := r.core.requests
+	if len(reqs) != 1 || reqs[0].Permission != agent.PermissionPlan {
+		t.Fatalf("requests = %+v", reqs)
 	}
 }
 

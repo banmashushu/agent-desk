@@ -281,7 +281,8 @@ func (m *Model) launchQuickAsk(hooks QuickAskHooks) {
 }
 
 // quickAskRequest is the session the window describes and the prompt to
-// send it, when there is a prompt. Its permission is the agent's default:
+// send it, when there is a prompt. Its permission is the default for a new
+// session of the agent in that folder (the project's, else the settings'):
 // Quick Ask has no permission choice of its own, and what another dialog
 // was left with is not the user's choice for this session.
 func (m *Model) quickAskRequest() (app.NewSessionRequest, string, bool) {
@@ -297,7 +298,7 @@ func (m *Model) quickAskRequest() (app.NewSessionRequest, string, bool) {
 	if cwd == "" {
 		cwd = m.home
 	}
-	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: m.defaultPermission(p)}
+	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: m.defaultPermissionIn(p, cwd)}
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		req.Env = env.EnvList()
 	}

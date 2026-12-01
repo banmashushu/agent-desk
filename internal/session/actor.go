@@ -20,13 +20,14 @@ const (
 )
 
 type (
-	cmdSend     outgoing
+	cmdSend           outgoing
 	cmdSetModel       struct{ model, effort string }
 	cmdSetServiceTier struct{ tier string }
-	cmdReported  struct{}
-	cmdRename    struct{ title string }
-	cmdSetPinned struct{ pinned bool }
-	cmdHydrate   struct {
+	cmdReported       struct{}
+	cmdRename         struct{ title string }
+	cmdSetPinned      struct{ pinned bool }
+	cmdSetBranch      struct{ branch string }
+	cmdHydrate        struct {
 		hist    agent.SessionHistory
 		replace bool
 	}
@@ -123,6 +124,8 @@ type actor struct {
 	// startedPermission is what the agent was started with.
 	staleStart        bool
 	startedPermission agent.Permission
+	// startedServiceTier is the speed tier the agent was started with.
+	startedServiceTier string
 	// permitSeq is the last permission change taken up since the last
 	// publish, which the manager may forget once it shows.
 	permitSeq uint64
@@ -159,7 +162,7 @@ func (a *actor) run(ctx context.Context) {
 		select {
 		case <-a.inbox.wake:
 		case <-ctx.Done():
-			a.shutdown()
+			a.closing(ctx)
 			return
 		}
 		for round := 0; round < maxRounds; round++ {
@@ -176,6 +179,25 @@ func (a *actor) run(ctx context.Context) {
 		a.resetIdleTimer()
 		a.publish()
 	}
+}
+
+// closing runs what the inbox already took before the manager closed, as
+// a user's message or rename that was accepted, so it is written down; then
+// it shuts the session down. Calls out to the agent fail fast on ctx, which
+// has ended.
+func (a *actor) closing(ctx context.Context) {
+	for {
+		batch := a.inbox.drain()
+		if len(batch) == 0 {
+			break
+		}
+		for _, msg := range batch {
+			if a.handle(ctx, msg) {
+				return
+			}
+		}
+	}
+	a.shutdown()
 }
 
 // handle runs one message and reports whether the actor is done.
@@ -198,6 +220,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Title = m.title
 	case cmdSetPinned:
 		a.meta.Pinned = m.pinned
+	case cmdSetBranch:
+		a.meta.Branch = m.branch
 	case cmdHydrate:
 		if len(a.items) == 0 || m.replace {
 			add, skipped := historyToAdd(historyHave(a.items), a.meta.HistorySkipped, m.hist)
@@ -313,7 +337,12 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 	}
 	if a.sess == nil {
 		a.queued = append(a.queued, out)
-		if a.cancelStart == nil {
+		switch {
+		case a.cancelStart != nil:
+		case ctx.Err() != nil:
+			// Closing: the message is kept, but no agent starts for it.
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
+		default:
 			a.beginStart(ctx)
 		}
 		return
@@ -544,7 +573,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,
 		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
-		Usage: a.meta.Usage,
+		Usage:      a.meta.Usage,
 		Suggestion: a.suggestion,
 	}
 	if n := len(a.pendingQueue); n > 0 {

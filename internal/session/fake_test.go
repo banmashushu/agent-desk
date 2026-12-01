@@ -133,6 +133,21 @@ type fakeSession struct {
 	permErr     error
 	// restartFor is an effort it takes only at a start.
 	restartFor string
+	// tiers are the speed tiers asked of the running agent.
+	tiers []string
+}
+
+func (s *fakeSession) SetServiceTier(_ context.Context, tier string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tiers = append(s.tiers, tier)
+	return nil
+}
+
+func (s *fakeSession) serviceTiers() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.tiers...)
 }
 
 func (s *fakeSession) SetPermission(_ context.Context, p agent.Permission) error {

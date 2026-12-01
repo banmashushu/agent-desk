@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -32,6 +33,10 @@ type diffLineKey struct {
 	file string
 	idx  int
 }
+
+// diffCommentSeq numbers review comments. It only counts up, so an ID is
+// never given twice, not even after the comment holding it is gone.
+var diffCommentSeq atomic.Uint64
 
 type diffComment struct {
 	ID       string
@@ -245,7 +250,7 @@ func (m *Model) addRangeReviewComment(sessionID, file string, startLine, endLine
 	if endLine < startLine {
 		endLine = startLine
 	}
-	id := fmt.Sprintf("c%d", len(m.diffComments[sessionID])+1)
+	id := fmt.Sprintf("c%d", diffCommentSeq.Add(1))
 	m.diffComments[sessionID] = append(m.diffComments[sessionID], diffComment{
 		ID:       id,
 		File:     file,

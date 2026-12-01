@@ -476,6 +476,22 @@ func (d *Demo) CurrentPRReview(sessionID string) (gitx.PRContext, error) {
 	return gitx.PRContext{}, d.known(sessionID)
 }
 
+// SetBranch records the branch a demo session's worktree is on.
+func (d *Demo) SetBranch(sessionID, branch string) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	next := slices.Clone(d.sessions)
+	next[i].Branch = branch
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
 // SetPinned pins or unpins a demo session.
 func (d *Demo) SetPinned(sessionID string, pinned bool) error {
 	d.mu.Lock()

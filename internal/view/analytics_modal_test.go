@@ -13,11 +13,11 @@ func TestComputeUsageAnalyticsAndModal(t *testing.T) {
 	active := []agent.Snapshot{
 		{
 			ID: "s1", Provider: agent.Claude, Cwd: "/work/app-a", UpdatedAt: now.Add(-2 * time.Hour),
-			Usage: agent.Usage{Input: 20000, Cached: 80000, Output: 5000, Work: 4 * time.Minute},
+			Usage: agent.Usage{Input: 100000, Cached: 80000, Output: 5000, Work: 4 * time.Minute},
 		},
 		{
 			ID: "s2", Provider: agent.Codex, Cwd: "/work/app-b", UpdatedAt: now.AddDate(0, 0, -2),
-			Usage: agent.Usage{Input: 10000, Cached: 10000, Output: 2000, Work: 2 * time.Minute},
+			Usage: agent.Usage{Input: 20000, Cached: 10000, Output: 2000, Work: 2 * time.Minute},
 		},
 	}
 	archived := []agent.Snapshot{
@@ -51,5 +51,36 @@ func TestComputeUsageAnalyticsAndModal(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(locales.AnalyticsTitle()) || !tt.HasText("app-a") {
 		t.Fatalf("analytics modal missing expected content: %q", tt.Texts())
+	}
+}
+
+// TestUsageAnalyticsCountsCacheOnceAndPerDay: input already holds the
+// cached tokens, and the trend shows each day's own tokens.
+func TestUsageAnalyticsCountsCacheOnceAndPerDay(t *testing.T) {
+	now := time.Date(2026, 12, 1, 11, 0, 0, 0, time.Local)
+	day := func(back int) string { return now.AddDate(0, 0, -back).Format(agent.DayLayout) }
+	cached := agent.Snapshot{
+		ID: "c", Provider: agent.Claude, UpdatedAt: now,
+		Usage: agent.Usage{Input: 5000, Cached: 4000, Output: 120},
+	}
+	st := computeUsageAnalytics([]agent.Snapshot{cached}, nil, 7, now)
+	if st.total != 5120 || st.cacheHitPct != 80 || st.byProvider[0].total != 5120 {
+		t.Fatalf("total = %d, cache = %d%%, claude = %d; want 5120, 80%%, 5120", st.total, st.cacheHitPct, st.byProvider[0].total)
+	}
+
+	long := agent.Snapshot{
+		ID: "l", Provider: agent.Codex, UpdatedAt: now,
+		Usage: agent.Usage{Input: 9000, Output: 10}.WithDaily(day(3), 9000).WithDaily(day(0), 10),
+	}
+	legacy := agent.Snapshot{ // usage kept before days were: no day is known
+		ID: "o", Provider: agent.Codex, UpdatedAt: now,
+		Usage: agent.Usage{Input: 7000, Output: 7},
+	}
+	st = computeUsageAnalytics([]agent.Snapshot{long, legacy}, nil, 7, now)
+	if got := st.byDay[6].total; got != 10 {
+		t.Fatalf("today = %d, want 10 (days %+v)", got, st.byDay)
+	}
+	if got := st.byDay[3].total; got != 9000 {
+		t.Fatalf("3 days ago = %d, want 9000 (days %+v)", got, st.byDay)
 	}
 }

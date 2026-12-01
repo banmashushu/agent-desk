@@ -69,3 +69,28 @@ func TestTheAgentsOwnCountNeverGoesDown(t *testing.T) {
 		t.Fatalf("usage = %+v", s.Usage)
 	}
 }
+
+// TestUsageIsKeptPerDay: the trend shows what was used each day, not a
+// session's whole lifetime on the day it was last active.
+func TestUsageIsKeptPerDay(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "hello")
+	agentSide.emit(agent.UsageReported{Usage: agent.Usage{Input: 1000, Cached: 800, Output: 50}})
+	agentSide.emit(agent.UsageReported{Usage: agent.Usage{Input: 3000, Output: 70}, Total: true})
+	agentSide.emit(agent.UsageReported{Usage: agent.Usage{Input: 40, Output: 2}, Total: true}) // counting anew: nothing new
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	s := h.session(id, status(agent.StatusDone))
+	var sum int64
+	for _, n := range s.Usage.DailyTokens() {
+		sum += n
+	}
+	if sum != 3070 {
+		t.Fatalf("daily = %v, want 3070 in all", s.Usage.DailyTokens())
+	}
+	h.m.Close()
+	h.open()
+	if got := h.session(id, status(agent.StatusDone)).Usage; got.Daily != s.Usage.Daily {
+		t.Fatalf("after a restart daily = %q, want %q", got.Daily, s.Usage.Daily)
+	}
+}

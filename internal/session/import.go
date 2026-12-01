@@ -15,12 +15,24 @@ import (
 
 const importHistoryTimeout = 15 * time.Second
 
+var (
+	// ErrImportArchived is returned for importing an external session that
+	// an archived session already holds: bringing that one back is the way
+	// to have it again.
+	ErrImportArchived = errors.New("session: this CLI session is already imported and archived; restore it from the archive")
+	// ErrAlreadyActive is returned for bringing back an archived session
+	// whose external CLI session an active session already holds.
+	ErrAlreadyActive = errors.New("session: an active session already holds this CLI session")
+)
+
 // ListExternal lists existing external CLI sessions across every configured
 // provider that supports listing, excluding ones already tracked by agent-desk.
 func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
+	// Archived sessions count too: bringing one back, not a second import,
+	// is the way to have it again.
 	known := map[string]bool{}
 	for _, sm := range m.opts.Store.List() {
-		if sm.ProviderID != "" && !sm.Archived {
+		if sm.ProviderID != "" {
 			known[string(sm.Provider)+":"+sm.ProviderID] = true
 		}
 	}
@@ -56,7 +68,9 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 
 // Import creates an agent-desk session wired to resume an existing external
 // CLI session (via ProviderID). If an active session with the same ProviderID
-// already exists, its ID is returned.
+// already exists, its ID is returned; if an archived one does, the import is
+// refused with ErrImportArchived. The import counts only once its history is
+// written down: otherwise it leaves nothing behind and can be tried again.
 func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	if _, ok := m.opts.Drivers[ext.Provider]; !ok {
 		return "", fmt.Errorf("session: no driver for %q", ext.Provider)
@@ -67,42 +81,29 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	if !filepath.IsAbs(ext.Cwd) {
 		return "", fmt.Errorf("session: working directory %q is not absolute", ext.Cwd)
 	}
-	for _, sm := range m.opts.Store.List() {
-		if !sm.Archived && sm.Provider == ext.Provider && sm.ProviderID == ext.ProviderID {
-			return sm.ID, nil
-		}
+	if id, err := m.importedAs(ext); id != "" || err != nil {
+		return id, err
+	}
+	hist := m.loadImportHistory(ext)
+
+	// One import or bringing back at a time, so no two sessions end up
+	// holding the same external session.
+	m.archiving.Lock()
+	defer m.archiving.Unlock()
+	if id, err := m.importedAs(ext); id != "" || err != nil {
+		return id, err
 	}
 	now := m.opts.Now()
 	updated := ext.UpdatedAt
 	if updated.IsZero() {
 		updated = now
 	}
-	var hist agent.SessionHistory
-	if loader, ok := m.opts.Drivers[ext.Provider].(agent.SessionHistoryLoader); ok {
-		ctx, cancel := context.WithTimeout(m.ctx, importHistoryTimeout)
-		h, err := loader.LoadExternalHistory(ctx, ext)
-		cancel()
-		if err != nil {
-			m.opts.Logger.Debug("session: loading external history failed", "provider", ext.Provider, "id", ext.ProviderID, "error", err)
-		} else {
-			hist = h
-		}
-	}
 	id := newID()
 	// A loader may give only the newest of a long history: note how much it
 	// left out, so a later sync counts the history from the same place.
 	items, skipped := historyToAdd(0, 0, hist)
-	if len(items) > 0 {
-		log, err := m.opts.Store.OpenLog(id)
-		if err == nil {
-			for _, it := range items {
-				if err := log.Append(it); err != nil {
-					m.opts.Logger.Warn("session: writing imported transcript failed", "session", id, "error", err)
-					break
-				}
-			}
-			_ = log.Close()
-		}
+	if err := m.writeImportLog(id, items); err != nil {
+		return "", fmt.Errorf("session: import: %w", err)
 	}
 	meta := store.SessionMeta{
 		ID:             id,
@@ -119,14 +120,86 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 		UpdatedAt:      updated,
 	}
 	if err := m.opts.Store.Put(meta); err != nil {
+		m.dropImport(id)
 		return "", fmt.Errorf("session: import: %w", err)
 	}
 	if m.add(meta, meta, items) == nil {
-		_ = m.opts.Store.Delete([]string{meta.ID})
+		m.dropImport(id)
 		return "", fmt.Errorf("session: import: %w", agent.ErrClosed)
 	}
 	m.changes.Notify()
 	return meta.ID, nil
+}
+
+// importedAs is the active session that already holds ext, if one does.
+// An archived one that holds it gives ErrImportArchived.
+func (m *Manager) importedAs(ext agent.ExternalSession) (string, error) {
+	archived := false
+	for _, sm := range m.opts.Store.List() {
+		if sm.Provider != ext.Provider || sm.ProviderID != ext.ProviderID {
+			continue
+		}
+		if !sm.Archived {
+			return sm.ID, nil
+		}
+		archived = true
+	}
+	if archived {
+		return "", ErrImportArchived
+	}
+	return "", nil
+}
+
+// loadImportHistory loads ext's history, if its driver can. A history that
+// cannot be loaded is left for a later hydration to fill in.
+func (m *Manager) loadImportHistory(ext agent.ExternalSession) agent.SessionHistory {
+	loader, ok := m.opts.Drivers[ext.Provider].(agent.SessionHistoryLoader)
+	if !ok {
+		return agent.SessionHistory{}
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, importHistoryTimeout)
+	defer cancel()
+	h, err := loader.LoadExternalHistory(ctx, ext)
+	if err != nil {
+		m.opts.Logger.Debug("session: loading external history failed", "provider", ext.Provider, "id", ext.ProviderID, "error", err)
+		return agent.SessionHistory{}
+	}
+	return h
+}
+
+// writeImportLog writes an imported session's transcript durably. When
+// that fails, it removes what it wrote.
+func (m *Manager) writeImportLog(id string, items []agent.Item) error {
+	if len(items) == 0 {
+		return nil
+	}
+	log, err := m.opts.Store.OpenLog(id)
+	if err != nil {
+		return fmt.Errorf("writing the transcript: %w", err)
+	}
+	for _, it := range items {
+		if err = log.Append(it); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = log.Sync()
+	}
+	if cerr := log.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		m.dropImport(id)
+		return fmt.Errorf("writing the transcript: %w", err)
+	}
+	return nil
+}
+
+// dropImport removes what a failed import left behind.
+func (m *Manager) dropImport(id string) {
+	if err := m.opts.Store.Delete([]string{id}); err != nil {
+		m.opts.Logger.Warn("session: cleaning up a failed import failed", "session", id, "error", err)
+	}
 }
 
 // HydrateImported loads historical transcript and context usage for any active

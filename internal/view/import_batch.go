@@ -124,18 +124,22 @@ func (m *Model) importBatch(list []agent.ExternalSession) {
 		run(func(f func()) { f() })
 		return
 	}
+	// The window can close and open again while the run goes: each step
+	// reports to the window open when it ends, which draws it.
 	post := m.post
-	m.background(func() { run(post) })
+	m.background(func() { run(func(f func()) { m.toMain(post, f) }) })
 }
 
 // importStepDone notes one session of the run: an imported one leaves the
-// list, a failed one stays ticked to try again.
+// list, a failed one stays and is ticked to try again, ticked before or
+// not, as "Import all" takes what is shown, ticked or not.
 func (m *Model) importStepDone(ext agent.ExternalSession, err error) {
 	b := &m.importDlg.batch
 	b.done++
 	if err != nil {
 		b.failed++
 		slog.Warn("importing an external session failed", "error", err)
+		m.setPicked([]agent.ExternalSession{ext}, true)
 		return
 	}
 	b.imported++

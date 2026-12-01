@@ -59,7 +59,7 @@ func TestAutomationSchedulerFiresOncePerMatchingMinute(t *testing.T) {
 	}
 
 	core := &fakeAutoCore{}
-	sched := newAutomationScheduler(st, core, nil)
+	sched := newAutomationScheduler(st, core, nil, nil, nil)
 	fireTime := time.Date(2026, 12, 1, 9, 0, 10, 0, time.Local)
 	sched.now = func() time.Time { return fireTime }
 
@@ -86,5 +86,51 @@ func TestAutomationSchedulerFiresOncePerMatchingMinute(t *testing.T) {
 	list := st.List()
 	if len(list) != 1 || list[0].ID != job.ID || list[0].LastSessionID != "s-auto-1" {
 		t.Fatalf("recorded run = %+v", list)
+	}
+}
+
+// TestAutomationRunUsesTheNewSessionPermission starts scheduled and
+// "Run now" sessions with the permission a manually created session for
+// that provider and folder gets: the project's, else the settings'.
+func TestAutomationRunUsesTheNewSessionPermission(t *testing.T) {
+	dir := t.TempDir()
+	settings, err := config.Open(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := settings.Get()
+	next.CodexPermission = agent.PermissionAsk
+	if err := settings.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	envs, err := config.OpenEnvironments(filepath.Join(dir, "environments.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envs.Save(config.Environment{Path: "/plan-project", Permission: agent.PermissionPlan}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := config.OpenAutomations(filepath.Join(dir, "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		job  config.Automation
+		want agent.Permission
+	}{
+		{"codex follows the settings", config.Automation{ID: "a", Provider: agent.Codex, Cwd: "/repo", Prompt: "p"}, agent.PermissionAsk},
+		{"claude in a plan project", config.Automation{ID: "b", Provider: agent.Claude, Cwd: "/plan-project", Prompt: "p"}, agent.PermissionPlan},
+	}
+	for _, tc := range cases {
+		core := &fakeAutoCore{}
+		sched := newAutomationScheduler(st, core, nil, settings, envs)
+		if _, err := sched.RunJob(context.Background(), tc.job); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(core.created) != 1 || core.created[0].Permission != tc.want {
+			t.Fatalf("%s: created = %+v, want permission %q", tc.name, core.created, tc.want)
+		}
 	}
 }

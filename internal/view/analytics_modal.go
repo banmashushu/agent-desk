@@ -104,7 +104,7 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	for i := range 7 {
 		d := today.AddDate(0, 0, i-6)
-		key := d.Format("2006-01-02")
+		key := d.Format(agent.DayLayout)
 		dayBuckets[i] = dayAnalytics{label: d.Format("01/02")}
 		dayIdx[key] = i
 	}
@@ -113,7 +113,8 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		if !cutoff.IsZero() && !s.UpdatedAt.IsZero() && s.UpdatedAt.Before(cutoff) {
 			continue
 		}
-		tok := s.Usage.Input + s.Usage.Cached + s.Usage.Output
+		// Input already holds the cached tokens: count them once.
+		tok := s.Usage.Tokens()
 		res.sessions++
 		res.input += s.Usage.Input
 		res.cached += s.Usage.Cached
@@ -148,16 +149,18 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 			prj.work += s.Usage.Work
 		}
 
-		if !s.UpdatedAt.IsZero() {
-			k := s.UpdatedAt.In(now.Location()).Format("2006-01-02")
-			if idx, ok := dayIdx[k]; ok {
-				dayBuckets[idx].total += tok
+		// Each day gets what the session used that day. Usage kept before
+		// days were (or taken whole from an agent's history) is on no day,
+		// so it is left out rather than put on the day last active.
+		for day, n := range s.Usage.DailyTokens() {
+			if idx, ok := dayIdx[day]; ok {
+				dayBuckets[idx].total += n
 			}
 		}
 	}
 
-	if denom := res.input + res.cached; denom > 0 {
-		res.cacheHitPct = int((res.cached * 100) / denom)
+	if res.input > 0 {
+		res.cacheHitPct = int(min(res.cached, res.input) * 100 / res.input)
 	}
 
 	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
@@ -243,7 +246,7 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 								if d.total > 0 {
 									barH = max(float32(6), float32(d.total)*62/float32(maxDay))
 								}
-								ui.Column(c.Key(analyticsKey("day:"+d.label))).Grow(1).Basis(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+								ui.Column(c.Key(analyticsKey("day:" + d.label))).Grow(1).Basis(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 									if d.total > 0 {
 										ui.Text(c, compactCount(d.total)).Font("monospace").FontSize(10).TextColor(tk.TextDescription).SingleLine()
 									}
@@ -266,7 +269,7 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 							if stats.total > 0 {
 								pct = float32(pa.total*100) / float32(stats.total)
 							}
-							ui.Column(c.Key(analyticsKey("prov:"+string(pa.provider)))).Gap(4).Children(func() {
+							ui.Column(c.Key(analyticsKey("prov:" + string(pa.provider)))).Gap(4).Children(func() {
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 									providerAvatar(c, tk, pa.provider, agent.StatusIdle, 16)
 									ui.Text(c, providerName(pa.provider)).FontSize(12).FontWeight(600).TextColor(tk.Text)
@@ -291,7 +294,7 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 								if stats.total > 0 {
 									pct = float32(prj.total*100) / float32(stats.total)
 								}
-								ui.Column(c.Key(analyticsKey("prj:"+prj.cwd))).Gap(3).Children(func() {
+								ui.Column(c.Key(analyticsKey("prj:" + prj.cwd))).Gap(3).Children(func() {
 									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 										ui.Icon(c, lucide.Folder()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 										ui.Text(c, prj.name).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()

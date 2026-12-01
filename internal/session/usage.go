@@ -20,8 +20,18 @@ func (a *actor) timeWork(next agent.Status, now time.Time) {
 }
 
 // addUsage adds a turn's tokens, or takes the session's whole as the
-// agent counts it, and records the latest context window fill.
+// agent counts it, and records the latest context window fill. What the
+// session newly used is put on today, for the daily trend.
 func (a *actor) addUsage(e agent.UsageReported) {
+	before := a.meta.Usage.Tokens()
+	a.foldUsage(e)
+	if used := a.meta.Usage.Tokens() - before; used > 0 {
+		today := a.m.opts.Now().Format(agent.DayLayout)
+		a.meta.Usage = a.meta.Usage.WithDaily(today, used)
+	}
+}
+
+func (a *actor) foldUsage(e agent.UsageReported) {
 	u := e.Usage
 	if u.ContextWindow > 0 {
 		a.meta.Usage.ContextUsed = u.ContextUsed

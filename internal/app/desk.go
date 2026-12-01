@@ -50,6 +50,7 @@ type SessionSource interface {
 	SyncSession(ctx context.Context, sessionID string) error
 	Rename(sessionID, title string) error
 	SetPinned(sessionID string, pinned bool) error
+	SetBranch(sessionID, branch string) error
 	SetPermission(sessionID string, p agent.Permission) error
 	Record(sessionID string, notes []agent.Item) error
 }
@@ -70,6 +71,9 @@ type Worktrees interface {
 	List(ctx context.Context) ([]gitx.Entry, error)
 	Discard(ctx context.Context, wt gitx.Worktree, keepBranch bool) (kept bool, err error)
 	Restore(ctx context.Context, wt gitx.Worktree) error
+	MarkArchived(ctx context.Context, wt gitx.Worktree, key string) error
+	ArchivedPlace(ctx context.Context, repo, key string) (gitx.Place, bool, error)
+	ForgetArchived(ctx context.Context, repo, key string) error
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 	RevertFile(ctx context.Context, dir, relPath string) error
 	RestoreCheckpoint(ctx context.Context, dir, ref string) error
@@ -121,6 +125,9 @@ type Desk struct {
 	// a time, so a cleaning never takes a worktree a session just got back.
 	// The copies With makes share it.
 	cleaning *sync.Mutex
+	// archiving holds the sessions being archived, until they show as
+	// archived, so a cleaning in between does not take their worktrees.
+	archiving *archivingSet
 }
 
 // WithChanges returns d, reading sessions' changes from src.
@@ -145,7 +152,7 @@ func (d *Desk) RefreshChanges(s agent.Snapshot) {
 
 // NewDesk returns a Desk. quotas may be nil when no agent's quota can be read.
 func NewDesk(sessions SessionSource, quotas QuotaSource) *Desk {
-	return &Desk{sessions: sessions, quotas: quotas, cleaning: &sync.Mutex{}}
+	return &Desk{sessions: sessions, quotas: quotas, cleaning: &sync.Mutex{}, archiving: newArchivingSet()}
 }
 
 func (d *Desk) Sessions() []agent.Snapshot { return d.sessions.Sessions() }
@@ -243,7 +250,12 @@ func (d *Desk) Fork(sessionID string) (string, error) {
 }
 
 func (d *Desk) DeleteArchived(sessionID string) error {
-	return d.sessions.DeleteArchived(sessionID)
+	tree := archivedTree(d.sessions.Archived(), sessionID)
+	if err := d.sessions.DeleteArchived(sessionID); err != nil {
+		return err
+	}
+	d.forgetPlaces(tree)
+	return nil
 }
 
 func (d *Desk) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {

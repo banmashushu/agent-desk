@@ -714,12 +714,12 @@ func (m *Model) gitStashRow(c *ui.Context, tk *theme.Tokens, sessionID string, s
 			ui.Text(c, st.Ref+" · "+st.RelDate).Font("monospace").FontSize(10).TextColor(tk.TextDescription).SingleLine()
 		})
 		if action.ActionIcon(c, lucide.ArchiveRestore(), small(locales.GitTreeStashPop())).Label(locales.GitTreeStashPop() + " " + st.Ref).Disabled(m.gitTree.busy).Clicked() {
-			ref := st.Ref
-			m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, ref) })
+			ref, id := st.Ref, st.ID()
+			m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, id) })
 		}
 		if action.ActionIcon(c, lucide.Trash2(), small(locales.GitTreeStashDrop())).Label(locales.GitTreeStashDrop() + " " + st.Ref).Disabled(m.gitTree.busy).Clicked() {
-			ref := st.Ref
-			m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, ref) })
+			ref, id := st.Ref, st.ID()
+			m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, id) })
 		}
 	})
 	items := []overlay.MenuItem{
@@ -730,14 +730,14 @@ func (m *Model) gitStashRow(c *ui.Context, tk *theme.Tokens, sessionID string, s
 	}
 	switch overlay.ContextMenu(c.Key(gitStashKey("ctx:"+st.Ref)), row, overlay.DropdownMenuProps{Items: items}) {
 	case "apply":
-		ref := st.Ref
-		m.runGitBranchOp(sessionID, locales.GitTreeStashApplied(ref), func() error { return m.core.StashApply(sessionID, ref) })
+		ref, id := st.Ref, st.ID()
+		m.runGitBranchOp(sessionID, locales.GitTreeStashApplied(ref), func() error { return m.core.StashApply(sessionID, id) })
 	case "pop":
-		ref := st.Ref
-		m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, ref) })
+		ref, id := st.Ref, st.ID()
+		m.runGitBranchOp(sessionID, locales.GitTreeStashPopped(ref), func() error { return m.core.StashPop(sessionID, id) })
 	case "drop":
-		ref := st.Ref
-		m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, ref) })
+		ref, id := st.Ref, st.ID()
+		m.runGitBranchOp(sessionID, locales.GitTreeStashDropped(ref), func() error { return m.core.StashDrop(sessionID, id) })
 	}
 }
 

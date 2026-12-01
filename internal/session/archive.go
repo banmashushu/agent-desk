@@ -137,6 +137,9 @@ func (m *Manager) Unarchive(id string) ([]agent.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := m.heldElsewhere(metas); err != nil {
+		return nil, err
+	}
 	for i := range metas {
 		metas[i].Archived = false
 	}
@@ -154,6 +157,27 @@ func (m *Manager) Unarchive(id string) ([]agent.Snapshot, error) {
 	}
 	m.changes.Notify()
 	return out, nil
+}
+
+// heldElsewhere refuses to bring back sessions when an active session
+// already holds the same external CLI session as one of them, as an import
+// made while it was archived may: two would then resume the same one.
+func (m *Manager) heldElsewhere(metas []store.SessionMeta) error {
+	active := map[string]string{}
+	for _, sm := range m.opts.Store.List() {
+		if !sm.Archived && sm.ProviderID != "" {
+			active[string(sm.Provider)+":"+sm.ProviderID] = sm.ID
+		}
+	}
+	for _, meta := range metas {
+		if meta.ProviderID == "" {
+			continue
+		}
+		if other, ok := active[string(meta.Provider)+":"+meta.ProviderID]; ok {
+			return fmt.Errorf("%w: %q holds what %q resumes", ErrAlreadyActive, other, meta.ID)
+		}
+	}
+	return nil
 }
 
 // waitLeaving waits, for a while, for archived sessions' actors to stop
@@ -239,6 +263,15 @@ func (m *Manager) Rename(sessionID, title string) error {
 // SetPinned pins or unpins a session at the top of its project group.
 func (m *Manager) SetPinned(sessionID string, pinned bool) error {
 	return m.queue(sessionID, cmdSetPinned{pinned: pinned})
+}
+
+// SetBranch records the branch a session's worktree is on, as when it comes
+// back from the archive on a branch other than the one it was cut on.
+func (m *Manager) SetBranch(sessionID, branch string) error {
+	if branch == "" {
+		return nil
+	}
+	return m.queue(sessionID, cmdSetBranch{branch: branch})
 }
 
 // metaSnapshot is a stored session as a snapshot without its transcript.

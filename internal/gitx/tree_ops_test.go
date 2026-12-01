@@ -1,8 +1,11 @@
 package gitx
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,10 +82,10 @@ func TestGitTreeOpsCherryPickRevertResetRebaseAndStash(t *testing.T) {
 	if err != nil || len(tree.Stashes) != 1 {
 		t.Fatalf("stashes = %+v, err=%v", tree.Stashes, err)
 	}
-	if err := g.StashApply(ctx, repo, tree.Stashes[0].Ref); err != nil {
+	if err := g.StashApply(ctx, repo, tree.Stashes[0].ID()); err != nil {
 		t.Fatalf("StashApply: %v", err)
 	}
-	if err := g.StashDrop(ctx, repo, tree.Stashes[0].Ref); err != nil {
+	if err := g.StashDrop(ctx, repo, tree.Stashes[0].ID()); err != nil {
 		t.Fatalf("StashDrop: %v", err)
 	}
 	tree2, _ := g.LoadTree(ctx, repo, 20)
@@ -96,4 +99,48 @@ func stringTrim(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// TestStashOpsFollowTheListedEntry lists the stashes, pushes a new one (as a
+// terminal would), then drops the entry first listed: that entry, not the
+// new one now at its old index, goes; a vanished entry is refused.
+func TestStashOpsFollowTheListedEntry(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+	write(t, filepath.Join(repo, "a.txt"), "old stash\n")
+	gitT(t, repo, "stash", "push", "-m", "old")
+	tree, err := g.LoadTree(ctx, repo, 5)
+	if err != nil || len(tree.Stashes) != 1 {
+		t.Fatalf("stashes = %+v, err=%v", tree.Stashes, err)
+	}
+	old := tree.Stashes[0]
+	if !shaRE.MatchString(old.SHA) {
+		t.Fatalf("stash entry carries no SHA: %+v", old)
+	}
+
+	write(t, filepath.Join(repo, "a.txt"), "new stash\n")
+	gitT(t, repo, "stash", "push", "-m", "new")
+
+	if err := g.StashDrop(ctx, repo, old.ID()); err != nil {
+		t.Fatalf("StashDrop: %v", err)
+	}
+	after, _ := g.LoadTree(ctx, repo, 5)
+	if len(after.Stashes) != 1 || !strings.Contains(after.Stashes[0].Message, "new") {
+		t.Fatalf("wrong stash dropped; left = %+v", after.Stashes)
+	}
+
+	for name, op := range map[string]func(context.Context, string, string) error{
+		"drop": g.StashDrop, "pop": g.StashPop, "apply": g.StashApply,
+	} {
+		if err := op(ctx, repo, old.ID()); !errors.Is(err, ErrStashGone) {
+			t.Fatalf("%s of a dropped stash: err = %v, want ErrStashGone", name, err)
+		}
+	}
+	if err := g.StashDrop(ctx, repo, "stash@{0}"); !errors.Is(err, ErrBadStashRef) {
+		t.Fatalf("positional ref accepted: %v", err)
+	}
+	left, _ := g.LoadTree(ctx, repo, 5)
+	if len(left.Stashes) != 1 {
+		t.Fatalf("stashes = %+v", left.Stashes)
+	}
 }
