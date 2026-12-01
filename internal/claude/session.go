@@ -32,6 +32,9 @@ type sessionOptions struct {
 	Starting bool
 	// Effort is the effort Claude Code was started with, "" for its own.
 	Effort string
+	// ExtraSkills are non-native skills from .agents/skills and .agent/skills
+	// injected via --append-system-prompt.
+	ExtraSkills []agent.Skill
 }
 
 // session is one Claude Code process in stream-json mode. Claude Code works
@@ -195,6 +198,10 @@ func (s *session) Send(ctx context.Context, text string) error {
 // SendFiles sends text with attached files: Claude sees the images and
 // reads the other files itself.
 func (s *session) SendFiles(_ context.Context, text string, files []string) error {
+	s.mu.Lock()
+	nativeSkills := s.skills
+	s.mu.Unlock()
+	text = rewriteExtraSkillInvocation(text, s.opts.ExtraSkills, nativeSkills)
 	content, err := userContent(text, files)
 	if err != nil {
 		return err

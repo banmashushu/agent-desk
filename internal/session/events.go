@@ -188,6 +188,12 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	}
 	a.setStatus(status)
 	a.syncLog()
+	if a.sendAfterInterrupt != nil && ctx.Err() == nil {
+		out := *a.sendAfterInterrupt
+		a.sendAfterInterrupt = nil
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
+		return
+	}
 	if status == agent.StatusDone && len(a.pendingQueue) > 0 && ctx.Err() == nil {
 		next := a.pendingQueue[0]
 		a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
@@ -241,6 +247,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	a.m.opts.Logger.Warn("session: the agent went away", "session", a.id, "error", e.Err)
 	inBackground := a.backgroundRunning() > 0 // its background work went with it
 	a.pendingQueue = nil
+	a.sendAfterInterrupt = nil
 	a.stopStart()
 	a.dropSession()
 	a.approvals = nil

@@ -92,6 +92,76 @@ func TestClaudeBusyQueueIsVisibleCancelableAndDrainsOnDone(t *testing.T) {
 	})
 }
 
+func TestSendQueuedNowInterruptsRunningTurnAndKeepsRemainingQueue(t *testing.T) {
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := newFakeDriver()
+	m := NewManager(Options{Store: st, Drivers: map[agent.Provider]agent.Driver{agent.Claude: drv}})
+	defer m.Close()
+
+	id, err := m.NewSession(agent.Claude, "/repo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(id, "turn one"); err != nil {
+		t.Fatal(err)
+	}
+	s1 := <-drv.started
+	if got := <-s1.sent; got != "turn one" {
+		t.Fatalf("first sent = %q", got)
+	}
+	s1.emit(agent.TurnStarted{TurnID: "t1"})
+
+	if err := m.Send(id, "first queued"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(id, "urgent queued"); err != nil {
+		t.Fatal(err)
+	}
+	var urgentID string
+	waitFor(t, func() bool {
+		for _, s := range m.Sessions() {
+			if s.ID == id && len(s.Queued) == 2 {
+				urgentID = s.Queued[1].ID
+				return true
+			}
+		}
+		return false
+	})
+
+	// Promoting the second queued message interrupts turn 1 without dropping "first queued".
+	if err := m.SendQueuedNow(id, urgentID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		interrupts, _, _ := s1.state()
+		return interrupts == 1
+	})
+
+	// Once turn 1 reports interrupted, "urgent queued" runs immediately.
+	s1.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+	if got := <-s1.sent; got != "urgent queued" {
+		t.Fatalf("sent after interrupt = %q, want urgent queued", got)
+	}
+	s1.emit(agent.TurnStarted{TurnID: "t2"})
+	waitFor(t, func() bool {
+		for _, s := range m.Sessions() {
+			if s.ID == id && len(s.Queued) == 1 && s.Queued[0].Text == "first queued" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// When turn 2 finishes, "first queued" still drains automatically.
+	s1.emit(agent.TurnEnded{Status: agent.StatusDone})
+	if got := <-s1.sent; got != "first queued" {
+		t.Fatalf("drained next = %q, want first queued", got)
+	}
+}
+
 func TestForkCopiesTranscriptAndCallsDriverFork(t *testing.T) {
 	st, err := store.OpenSessions(t.TempDir())
 	if err != nil {

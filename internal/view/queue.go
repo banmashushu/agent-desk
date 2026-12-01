@@ -46,7 +46,14 @@ func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, q a
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-		if action.ActionIcon(c, lucide.Pencil(), small(locales.QueueEdit())).Label(locales.QueueEdit()).Clicked() {
+		if action.ActionIcon(c.Key(menuKey{"queue-send", q.ID}), lucide.ArrowUp(), small(locales.QueueSendNow())).Label(locales.QueueSendNow()).Clicked() {
+			if err := m.core.SendQueuedNow(sessionID, q.ID); err != nil {
+				slog.Warn("sending a queued message immediately failed", "error", err)
+			} else {
+				m.Refresh()
+			}
+		}
+		if action.ActionIcon(c.Key(menuKey{"queue-edit", q.ID}), lucide.Pencil(), small(locales.QueueEdit())).Label(locales.QueueEdit()).Clicked() {
 			if err := m.core.CancelQueued(sessionID, q.ID); err != nil {
 				slog.Warn("canceling a queued message failed", "error", err)
 			} else {
@@ -63,7 +70,7 @@ func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, q a
 				m.Refresh()
 			}
 		}
-		if action.ActionIcon(c, lucide.X(), small(locales.QueueCancel())).Label(locales.QueueCancel()).Clicked() {
+		if action.ActionIcon(c.Key(menuKey{"queue-cancel", q.ID}), lucide.X(), small(locales.QueueCancel())).Label(locales.QueueCancel()).Clicked() {
 			if err := m.core.CancelQueued(sessionID, q.ID); err != nil {
 				slog.Warn("canceling a queued message failed", "error", err)
 			} else {

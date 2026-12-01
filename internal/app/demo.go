@@ -185,6 +185,9 @@ func (d *Demo) Compact(sessionID string) error { return d.known(sessionID) }
 // CancelQueued does nothing for demo sessions.
 func (d *Demo) CancelQueued(sessionID, _ string) error { return d.known(sessionID) }
 
+// SendQueuedNow does nothing for demo sessions.
+func (d *Demo) SendQueuedNow(sessionID, _ string) error { return d.known(sessionID) }
+
 // Fork clones a demo session and its items.
 func (d *Demo) Fork(sessionID string) (string, error) {
 	d.mu.Lock()

@@ -367,6 +367,7 @@
   "changesMention": "Reference {path} in message",
   "sidebarNewInProject": "New session in {project}",
   "queueTitle": "Queued ({count})",
+  "queueSendNow": "Send now (interrupt current turn)",
   "queueEdit": "Edit queued message",
   "queueCancel": "Remove from queue",
   "forkSession": "Fork session",

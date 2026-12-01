@@ -48,6 +48,29 @@ func TestQueuedStripEditAndCancel(t *testing.T) {
 	}
 }
 
+func TestQueuedStripSendNowButton(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusWorking
+	sessions[0].Queued = []agent.QueuedMessage{
+		{ID: "q1", Text: "urgent message"},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if err := tt.Click(locales.QueueSendNow()); err != nil {
+		t.Fatalf("click send now: %v", err)
+	}
+	tt.Frame()
+	if !slices.Equal(core.control().sentNowQ, []string{"q1"}) {
+		t.Fatalf("sentNowQ = %v", core.control().sentNowQ)
+	}
+	if len(core.Sessions()[0].Queued) != 0 {
+		t.Fatalf("remaining queued = %+v", core.Sessions()[0].Queued)
+	}
+}
+
 func TestForkButtonAndSlashFork(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)

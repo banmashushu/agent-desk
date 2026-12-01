@@ -115,6 +115,13 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 		}
 		args = append(args, "--model", opts.Model)
 	}
+	extraSkills, skillDirs := extraAgentSkills(opts.Cwd)
+	if prompt := formatExtraSkillsPrompt(extraSkills); prompt != "" {
+		args = append(args, "--append-system-prompt", prompt)
+	}
+	for _, dir := range skillDirs {
+		args = append(args, "--add-dir", dir)
+	}
 	cleanup := func() {}
 	if opts.MCP != nil {
 		path, remove, err := writeMCPConfig(opts.MCP)
@@ -146,6 +153,7 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	s := newSession(p.stdio, sessionOptions{
 		ID: id, Cwd: opts.Cwd, OnEvent: opts.OnEvent, OnRateLimits: d.OnRateLimits,
 		Stop: p.stop, Logger: d.logger(), Starting: true, Effort: effortOf(opts.Effort),
+		ExtraSkills: extraSkills,
 	})
 	if err := s.initialize(ctx); err != nil {
 		return nil, startFailed(ctx, s, p, err)

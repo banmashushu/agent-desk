@@ -3318,6 +3318,16 @@ func (msgs Messages) QueueTitle(count string) string {
 	return Catalog.Format(msgs.locale, "queueTitle", map[string]any{"count": count})
 }
 
+// QueueSendNow says "Send now (interrupt current turn)"
+// in the language the app shows.
+func QueueSendNow() string { return In(i18n.Locale()).QueueSendNow() }
+
+// QueueSendNow says "Send now (interrupt current turn)"
+// in the language of msgs.
+func (msgs Messages) QueueSendNow() string {
+	return Catalog.Format(msgs.locale, "queueSendNow", nil)
+}
+
 // QueueEdit says "Edit queued message"
 // in the language the app shows.
 func QueueEdit() string { return In(i18n.Locale()).QueueEdit() }

@@ -201,6 +201,8 @@ type Core interface {
 	Compact(sessionID string) error
 	// CancelQueued removes a queued follow-up message before it is sent.
 	CancelQueued(sessionID, queueID string) error
+	// SendQueuedNow interrupts the running turn and sends the queued message immediately.
+	SendQueuedNow(sessionID, queueID string) error
 	// Fork creates a new session forked from sessionID's conversation.
 	Fork(sessionID string) (string, error)
 	// Rename gives a session the user's title; a blank one is refused.

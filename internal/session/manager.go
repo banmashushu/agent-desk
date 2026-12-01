@@ -311,6 +311,12 @@ func (m *Manager) CancelQueued(sessionID, queueID string) error {
 	return m.queue(sessionID, cmdCancelQueued{queueID: queueID})
 }
 
+// SendQueuedNow interrupts the running turn (if any) and sends the queued
+// follow-up message immediately once the interrupted turn ends.
+func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
+	return m.queue(sessionID, cmdSendQueuedNow{queueID: queueID})
+}
+
 func (m *Manager) stopping(sessionID string) {
 	if m.opts.OnInterrupt != nil {
 		m.opts.OnInterrupt(sessionID)

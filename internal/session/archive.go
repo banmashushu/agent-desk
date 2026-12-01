@@ -72,7 +72,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 // startsWork reports whether a queued message would start a turn.
 func startsWork(msg any) bool {
 	switch m := msg.(type) {
-	case cmdSend:
+	case cmdSend, cmdSendQueuedNow:
 		return true
 	case cmdDeliver:
 		return m.text != ""

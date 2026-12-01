@@ -37,6 +37,7 @@ type SessionSource interface {
 	Interrupt(sessionID string) error
 	Compact(sessionID string) error
 	CancelQueued(sessionID, queueID string) error
+	SendQueuedNow(sessionID, queueID string) error
 	Fork(sessionID string) (string, error)
 	Respond(sessionID, approvalID string, d agent.Decision) error
 	Answer(sessionID, approvalID string, answers map[string][]string) error
@@ -243,6 +244,10 @@ func (d *Desk) Compact(sessionID string) error { return d.sessions.Compact(sessi
 
 func (d *Desk) CancelQueued(sessionID, queueID string) error {
 	return d.sessions.CancelQueued(sessionID, queueID)
+}
+
+func (d *Desk) SendQueuedNow(sessionID, queueID string) error {
+	return d.sessions.SendQueuedNow(sessionID, queueID)
 }
 
 func (d *Desk) Fork(sessionID string) (string, error) {

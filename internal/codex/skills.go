@@ -73,6 +73,7 @@ func scanCodexDiskSkills(cwd string) []agent.Skill {
 	if cwd != "" {
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(cwd, ".agents", "skills"), Source: "project"},
+			agent.SkillDir{Path: filepath.Join(cwd, ".agent", "skills"), Source: "project"},
 			agent.SkillDir{Path: filepath.Join(cwd, ".codex", "skills"), Source: "project"},
 		)
 	}
@@ -80,6 +81,7 @@ func scanCodexDiskSkills(cwd string) []agent.Skill {
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(home, ".codex", "skills"), Source: "user"},
 			agent.SkillDir{Path: filepath.Join(home, ".agents", "skills"), Source: "user"},
+			agent.SkillDir{Path: filepath.Join(home, ".agent", "skills"), Source: "user"},
 		)
 	}
 	return agent.ScanSkillDirs(dirs...)

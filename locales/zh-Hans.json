@@ -326,6 +326,7 @@
   "changesMention": "在消息中引用 {path}",
   "sidebarNewInProject": "在 {project} 中新建会话",
   "queueTitle": "等待发送 ({count})",
+  "queueSendNow": "立即发送（中断当前回复）",
   "queueEdit": "编辑排队消息",
   "queueCancel": "取消排队",
   "forkSession": "分叉会话",

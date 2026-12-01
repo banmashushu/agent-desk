@@ -209,12 +209,14 @@ func (d *Driver) Skills(ctx context.Context, cwd string) ([]agent.Skill, error) 
 	if cwd != "" {
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(cwd, ".agents", "skills"), Source: "project"},
+			agent.SkillDir{Path: filepath.Join(cwd, ".agent", "skills"), Source: "project"},
 			agent.SkillDir{Path: filepath.Join(cwd, ".gemini", "skills"), Source: "project"},
 		)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(home, ".agents", "skills"), Source: "user"},
+			agent.SkillDir{Path: filepath.Join(home, ".agent", "skills"), Source: "user"},
 			agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "skills"), Source: "user"},
 			agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "builtin", "skills"), Source: "builtin"},
 		)

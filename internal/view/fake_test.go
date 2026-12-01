@@ -242,6 +242,7 @@ type controls struct {
 	interrupts []string
 	compacts   []string
 	canceledQ  []string
+	sentNowQ   []string
 	forked     []string
 	responses  []response
 	answers    []answerCall
@@ -378,6 +379,32 @@ func (f *fakeCore) CancelQueued(sessionID, queueID string) error {
 	return nil
 }
 
+func (f *fakeCore) SendQueuedNow(sessionID, queueID string) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	f.ctl.sentNowQ = append(f.ctl.sentNowQ, queueID)
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == sessionID {
+			kept := make([]agent.QueuedMessage, 0, len(next[i].Queued))
+			for _, q := range next[i].Queued {
+				if q.ID != queueID {
+					kept = append(kept, q)
+				}
+			}
+			next[i].Queued = kept
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
 func (f *fakeCore) Fork(sessionID string) (string, error) {
 	f.mu.Lock()
 	if f.ctl.failWith != nil {
@@ -438,6 +465,7 @@ func (f *fakeCore) control() controls {
 		interrupts: append([]string(nil), f.ctl.interrupts...),
 		compacts:   append([]string(nil), f.ctl.compacts...),
 		canceledQ:  append([]string(nil), f.ctl.canceledQ...),
+		sentNowQ:   append([]string(nil), f.ctl.sentNowQ...),
 		forked:     append([]string(nil), f.ctl.forked...),
 		responses:  append([]response(nil), f.ctl.responses...),
 		answers:    append([]answerCall(nil), f.ctl.answers...),

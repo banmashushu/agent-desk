@@ -41,10 +41,11 @@ type (
 		notes []agent.Item
 		text  string
 	}
-	cmdInterrupt    struct{}
-	cmdCompact      struct{}
-	cmdCancelQueued struct{ queueID string }
-	cmdEvict        struct{ gen int }
+	cmdInterrupt     struct{}
+	cmdCompact       struct{}
+	cmdCancelQueued  struct{ queueID string }
+	cmdSendQueuedNow struct{ queueID string }
+	cmdEvict         struct{ gen int }
 	cmdRespond      struct {
 		approvalID string
 		decision   agent.Decision
@@ -97,9 +98,12 @@ type actor struct {
 	cancelStart    context.CancelFunc
 	queued         []outgoing
 	pendingCompact bool
-	// pendingQueue holds user messages waiting for a busy Claude turn to
-	// finish so the UI can show, edit or cancel them before they go out.
+	// pendingQueue holds user messages waiting for a busy turn to finish so
+	// the UI can show, edit, send immediately, or cancel them before they go out.
 	pendingQueue []queuedEntry
+	// sendAfterInterrupt holds a queued message promoted to run immediately
+	// once the interrupted running turn finishes.
+	sendAfterInterrupt *outgoing
 	// mcpServers holds the latest MCP server statuses reported by the agent.
 	mcpServers []agent.MCPStatus
 	// steps holds the agent's latest live plan / task checklist.
@@ -266,6 +270,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.compact(ctx)
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
+	case cmdSendQueuedNow:
+		a.sendQueuedNow(ctx, m.queueID)
 	case cmdBackgroundSettled:
 		a.backgroundSettled(m)
 	case cmdEvict:
@@ -309,6 +315,60 @@ func (a *actor) cancelQueued(queueID string) {
 		if q.id == queueID {
 			a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:i]...), a.pendingQueue[i+1:]...)
 			return
+		}
+	}
+}
+
+func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
+	idx := -1
+	for i, q := range a.pendingQueue {
+		if q.id == queueID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	chosen := a.pendingQueue[idx]
+	a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:idx]...), a.pendingQueue[idx+1:]...)
+	if !a.meta.Status.Busy() {
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: chosen.out.text, Files: chosen.out.files}}, chosen.out)
+		return
+	}
+	if a.cancelStart != nil {
+		if len(a.queued) > 0 {
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
+		}
+		a.stopStart()
+		a.finishInflight()
+		a.approvals = nil
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: chosen.out.text, Files: chosen.out.files}}, chosen.out)
+		return
+	}
+	if a.sess == nil {
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: chosen.out.text, Files: chosen.out.files}}, chosen.out)
+		return
+	}
+	if a.waitingBetweenTurns() || (a.backgroundRunning() > 0 && !a.meta.Status.Busy()) {
+		a.stopBetweenTurns()
+		a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: chosen.out.text, Files: chosen.out.files}}, chosen.out)
+		return
+	}
+	if a.sendAfterInterrupt != nil {
+		prev := *a.sendAfterInterrupt
+		a.pendingQueue = append([]queuedEntry{{id: "q-" + newID(), out: prev}}, a.pendingQueue...)
+	}
+	out := chosen.out
+	a.sendAfterInterrupt = &out
+	sctx, cancel := context.WithTimeout(ctx, interruptTimeout)
+	defer cancel()
+	if err := a.sess.Interrupt(sctx); err != nil {
+		a.m.opts.Logger.Warn("session: interrupt for send-now failed", "session", a.id, "error", err)
+		if errors.Is(err, agent.ErrClosed) {
+			a.sendAfterInterrupt = nil
+			a.dropSession()
+			a.post(ctx, []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
 		}
 	}
 }
@@ -384,6 +444,7 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 
 func (a *actor) interrupt(ctx context.Context) {
 	a.pendingQueue = nil
+	a.sendAfterInterrupt = nil
 	if a.cancelStart != nil {
 		if len(a.queued) > 0 {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
