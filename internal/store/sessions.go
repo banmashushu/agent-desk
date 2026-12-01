@@ -227,7 +227,10 @@ type indexMeta struct {
 	Branch     string    `json:"branch,omitempty"`
 	Base       string    `json:"base,omitempty"`
 	Repo       string    `json:"repo,omitempty"`
+	EnvText    string    `json:"envText,omitempty"`
 	Archived   bool      `json:"archived,omitempty"`
+	Pinned     bool      `json:"pinned,omitempty"`
+	StepsJSON  string    `json:"stepsJson,omitempty"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
@@ -290,7 +293,8 @@ func readIndex(path string) ([]SessionMeta, error) {
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort, ServiceTier: m.ServiceTier,
 			Permission: readPermission(m), Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Repo: m.Repo, Archived: m.Archived, Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
+			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
+			Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
@@ -305,7 +309,8 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort, ServiceTier: m.ServiceTier,
 			Permission: string(m.Permission), Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
 			Reporting: m.Reporting, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
-			Repo: m.Repo, Archived: m.Archived, Status: statusName(m.Status), Usage: writeUsage(m.Usage),
+			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
+			Status: statusName(m.Status), Usage: writeUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		})
 	}
