@@ -48,10 +48,11 @@ func outputCore() *fakeCore {
 func TestALongToolOutputOpensAndCloses(t *testing.T) {
 	m := NewModel(outputCore())
 	tt := newTester(t, m)
-	if !tt.HasText("test 06 passed") || tt.HasText("test 07 passed") {
-		t.Fatalf("texts = %q", tt.Texts())
+	// Tool output starts collapsed to a compact single-line row.
+	if tt.HasText("test 01 passed") || tt.HasText("test 10 passed") {
+		t.Fatalf("tool output should start collapsed; texts = %q", tt.Texts())
 	}
-	if err := tt.Click(locales.ToolShowAll("10")); err != nil {
+	if err := tt.Click("go test ./..."); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

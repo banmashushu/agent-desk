@@ -348,7 +348,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 // user's language, and other notes by their text.
 func isStepsMetaTool(it agent.Item) bool {
 	t := strings.ToLower(strings.TrimSpace(it.Title))
-	for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_steps"} {
+	for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"} {
 		if t == name || strings.HasPrefix(t, name+" ") || strings.HasPrefix(t, name+"(") || strings.Contains(t, " "+name) {
 			return true
 		}

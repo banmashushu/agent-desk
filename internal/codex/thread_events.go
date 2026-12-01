@@ -39,7 +39,7 @@ func (t *thread) notify(method string, params json.RawMessage) {
 		t.tokenUsage(params)
 	case "mcpServer/startupStatus/updated":
 		t.mcpStatusUpdated(params)
-	case "turn/plan/updated":
+	case "turn/plan/updated", "codex/event/plan_update":
 		t.planUpdated(params)
 	}
 }
@@ -50,12 +50,22 @@ func (t *thread) planUpdated(params json.RawMessage) {
 			Step   string `json:"step"`
 			Status string `json:"status"`
 		} `json:"plan"`
+		Msg struct {
+			Plan []struct {
+				Step   string `json:"step"`
+				Status string `json:"status"`
+			} `json:"plan"`
+		} `json:"msg"`
 	}
 	if !t.decode(params, &p) {
 		return
 	}
-	steps := make([]agent.Step, 0, len(p.Plan))
-	for _, entry := range p.Plan {
+	rawPlan := p.Plan
+	if len(rawPlan) == 0 {
+		rawPlan = p.Msg.Plan
+	}
+	steps := make([]agent.Step, 0, len(rawPlan))
+	for _, entry := range rawPlan {
 		if entry.Step == "" {
 			continue
 		}

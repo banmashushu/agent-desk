@@ -2,6 +2,8 @@ package claude
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"agent-desk/internal/agent"
@@ -42,5 +44,17 @@ func TestTodoWriteAndTasksEmitPlanUpdated(t *testing.T) {
 	s.maybeEmitPlanLocked("TaskUpdate", json.RawMessage(`{"taskId": "1", "status": "in_progress"}`))
 	if len(plans) != 3 || len(plans[2].Steps) != 1 || plans[2].Steps[0].Title != "Check merge commit" || plans[2].Steps[0].Status != agent.StepInProgress {
 		t.Fatalf("TaskCreate/Update plans = %+v", plans)
+	}
+}
+
+func TestLoadClaudeSessionHistoryExtractsSteps(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "session.jsonl")
+	raw := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"TodoWrite","input":{"todos":[{"content":"Audit code","status":"completed"},{"content":"Write tests","status":"in_progress"}]}}]}}` + "\n"
+	if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hist := loadClaudeSessionHistory(p)
+	if len(hist.Steps) != 2 || hist.Steps[0].Title != "Audit code" || hist.Steps[0].Status != agent.StepDone || hist.Steps[1].Status != agent.StepInProgress {
+		t.Fatalf("hist.Steps = %+v", hist.Steps)
 	}
 }

@@ -48,4 +48,18 @@ func TestACPPlanAndUpdateStepsEmitPlanUpdated(t *testing.T) {
 	if len(plans) != 2 || len(plans[1].Steps) != 2 || plans[1].Steps[0].Title != "Step A" || plans[1].Steps[1].Status != agent.StepInProgress {
 		t.Fatalf("update_steps plan = %+v", plans)
 	}
+
+	// History collector also retains plan steps on session/load replay.
+	col := newHistoryCollector()
+	col.onUpdate(json.RawMessage(`{
+		"sessionUpdate": "plan",
+		"entries": [
+			{"content": "Replay step 1", "status": "completed"},
+			{"content": "Replay step 2", "status": "in_progress"}
+		]
+	}`))
+	_, _, steps, _ := col.finish()
+	if len(steps) != 2 || steps[0].Title != "Replay step 1" || steps[1].Status != agent.StepInProgress {
+		t.Fatalf("historyCollector steps = %+v", steps)
+	}
 }

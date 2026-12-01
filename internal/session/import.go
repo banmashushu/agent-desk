@@ -110,6 +110,7 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 		Provider:       ext.Provider,
 		ProviderID:     ext.ProviderID,
 		HistorySkipped: skipped,
+		StepsJSON:      encodeStepsJSON(hist.Steps),
 		Model:          hist.Model,
 		Usage:          hist.Usage,
 		Cwd:            filepath.Clean(ext.Cwd),
@@ -159,7 +160,7 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 			Cwd:        sm.Cwd,
 		})
 		cancel()
-		if err != nil || (len(hist.Items) == 0 && hist.Usage.ContextWindow == 0) {
+		if err != nil || (len(hist.Items) == 0 && len(hist.Steps) == 0 && hist.Usage.ContextWindow == 0) {
 			continue
 		}
 		_ = m.queue(sm.ID, cmdHydrate{hist: hist})

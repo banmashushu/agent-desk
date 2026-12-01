@@ -219,6 +219,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 			a.meta.Usage.Cached = m.hist.Usage.Cached
 			a.meta.Usage.Output = m.hist.Usage.Output
 		}
+		if len(m.hist.Steps) > 0 && (len(a.steps) == 0 || m.replace) {
+			a.steps = append([]agent.Step(nil), m.hist.Steps...)
+			a.meta.StepsJSON = encodeStepsJSON(a.steps)
+		}
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
 		a.permitSeq = m.seq

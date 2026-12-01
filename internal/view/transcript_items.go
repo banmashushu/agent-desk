@@ -121,32 +121,75 @@ func (m *Model) thinkingCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key
 	})
 }
 
-// toolCard shows a tool call and its output; a long output shows its
-// first lines until the user opens it.
+// toolCard shows a tool call collapsed to a sleek 1-line row by default so
+// command bursts never flood the transcript. Clicking the row expands/collapses
+// the full output.
 func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key string) {
-	ui.Column(c).MaxWidth(760).Padding(8, 12).Gap(6).Radius(tk.BorderRadius).
+	open := m.openTools[key]
+	hasOutput := strings.TrimSpace(it.Text) != ""
+	lines := 0
+	if hasOutput {
+		lines = strings.Count(strings.TrimRight(it.Text, "\n"), "\n") + 1
+	}
+	urls := extractToolURLs(it.Text)
+
+	ui.Column(c).MaxWidth(760).Padding(5, 10).Gap(6).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			display.Tag(c, locales.ToolLabel(), display.TagProps{Size: theme.Small})
-			ui.Text(c, it.Title).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-			if it.Failed {
-				display.Tag(c, locales.ToolFailed(), display.TagProps{Size: theme.Small, Color: display.TagError})
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			toggle := ui.ButtonBase(c).Label(it.Title).Row().Grow(1).MinWidth(0).Gap(6).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			toggle.Children(func() {
+				if hasOutput {
+					chev := lucide.ChevronRight()
+					if open {
+						chev = lucide.ChevronDown()
+					}
+					ui.Icon(c, chev).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+				}
+				display.Tag(c, locales.ToolLabel(), display.TagProps{Size: theme.Small}).Shrink(0)
+				ui.Text(c, it.Title).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine()
+				if it.Failed {
+					display.Tag(c, locales.ToolFailed(), display.TagProps{Size: theme.Small, Color: display.TagError}).Shrink(0)
+				}
+				if hasOutput && !open {
+					ui.Text(c, strconv.Itoa(lines)+"L").Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+				}
+			})
+			if toggle.Clicked() && hasOutput {
+				m.openTools[key] = !open
 			}
-			if it.Text != "" {
+			if len(urls) > 0 && !open {
+				target := urls[0]
+				chip := ui.ButtonBase(c.Key(itemKey("tool-url-hdr:"+key+":"+target))).Label(target).
+					Row().Height(20).Padding(0, 6).Gap(4).AlignItems(ui.Center).Shrink(0).
+					Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).Cursor(ui.CursorPointer)
+				if chip.Hovered() {
+					chip.Background(tk.FillSecondary)
+				}
+				chip.Children(func() {
+					ui.Icon(c, lucide.Globe()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, target).Font("monospace").FontSize(11).TextColor(tk.Text).SingleLine().MaxWidth(180)
+				})
+				overlay.Tooltip(c, chip, locales.WebPreviewHint(), overlay.TooltipProps{})
+				if chip.Clicked() {
+					m.HandleWebTargetClick(target, chip.ClickModifiers()&ui.Super != 0)
+				}
+			}
+			if hasOutput {
 				m.copyButton(c, key, it.Text)
 			}
 		})
-		if it.Text == "" {
+		if !hasOutput || !open {
 			return
 		}
-		preview, lines, cut := toolPreview(it.Text)
-		open := m.openTools[key]
-		shown := preview
-		if open || !cut {
-			shown = it.Text
+		if lines > 14 {
+			ui.Scroll(c).MaxHeight(320).Children(func() {
+				ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+			})
+		} else {
+			ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
 		}
-		ui.Text(c, shown).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
-		if urls := extractToolURLs(it.Text); len(urls) > 0 {
+		if len(urls) > 0 {
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 				for _, u := range urls {
 					target := u
@@ -167,15 +210,8 @@ func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key str
 				}
 			})
 		}
-		if !cut {
-			return
-		}
-		label := locales.ToolShowAll(strconv.Itoa(lines))
-		if open {
-			label = locales.ToolCollapse()
-		}
-		if action.Button(c, label, action.ButtonProps{Variant: action.Link, Size: theme.Small}).Clicked() {
-			m.openTools[key] = !open
+		if action.Button(c, locales.ToolCollapse(), action.ButtonProps{Variant: action.Link, Size: theme.Small}).Clicked() {
+			m.openTools[key] = false
 		}
 	})
 }

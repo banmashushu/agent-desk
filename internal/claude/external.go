@@ -217,6 +217,8 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 	sc.Buffer(make([]byte, 16<<10), maxClaudeLineLen)
 	var (
 		items   []agent.Item
+		steps   []agent.Step
+		tasks   []claudeTask
 		toolIdx = map[string]int{}
 		seq     int
 		model   string
@@ -327,6 +329,9 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 					}
 					toolIdx[b.ID] = len(items)
 					items = append(items, agent.Item{ID: fmt.Sprintf("cl-tl-%d", seq), Kind: agent.ItemTool, Title: title})
+					if next, ok := applyClaudePlanTool(b.Name, b.Input, &tasks); ok {
+						steps = next
+					}
 				case "text":
 					if t := strings.TrimSpace(b.Text); t != "" {
 						seq++
@@ -340,7 +345,82 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 	if len(items) > maxClaudeImportedItems {
 		items = items[len(items)-maxClaudeImportedItems:]
 	}
-	return agent.SessionHistory{Items: items, Usage: usage, Model: model, Total: total}
+	return agent.SessionHistory{Items: items, Steps: steps, Usage: usage, Model: model, Total: total}
+}
+
+func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask) ([]agent.Step, bool) {
+	switch name {
+	case "TodoWrite":
+		var p struct {
+			Todos []struct {
+				Content    string `json:"content"`
+				ActiveForm string `json:"activeForm"`
+				Status     string `json:"status"`
+			} `json:"todos"`
+		}
+		if json.Unmarshal(input, &p) != nil {
+			return nil, false
+		}
+		steps := make([]agent.Step, 0, len(p.Todos))
+		for _, td := range p.Todos {
+			title := strings.TrimSpace(td.Content)
+			if title == "" {
+				title = strings.TrimSpace(td.ActiveForm)
+			}
+			if title == "" {
+				continue
+			}
+			steps = append(steps, agent.Step{
+				Title:  title,
+				Status: agent.NormalizeStepStatus(td.Status),
+			})
+		}
+		return steps, true
+	case "TaskCreate":
+		var p struct {
+			Subject string `json:"subject"`
+		}
+		if json.Unmarshal(input, &p) != nil || strings.TrimSpace(p.Subject) == "" {
+			return nil, false
+		}
+		id := fmt.Sprintf("%d", len(*tasks)+1)
+		*tasks = append(*tasks, claudeTask{id: id, title: strings.TrimSpace(p.Subject), status: agent.StepPending})
+		return claudeTasksToSteps(*tasks), true
+	case "TaskUpdate":
+		var p struct {
+			TaskID  string `json:"taskId"`
+			Subject string `json:"subject"`
+			Status  string `json:"status"`
+		}
+		if json.Unmarshal(input, &p) != nil || p.TaskID == "" {
+			return nil, false
+		}
+		for i := range *tasks {
+			if (*tasks)[i].id != p.TaskID {
+				continue
+			}
+			if p.Status == "deleted" {
+				*tasks = append((*tasks)[:i], (*tasks)[i+1:]...)
+			} else {
+				if strings.TrimSpace(p.Subject) != "" {
+					(*tasks)[i].title = strings.TrimSpace(p.Subject)
+				}
+				if p.Status != "" {
+					(*tasks)[i].status = agent.NormalizeStepStatus(p.Status)
+				}
+			}
+			return claudeTasksToSteps(*tasks), true
+		}
+	}
+	return nil, false
+}
+
+func claudeTasksToSteps(tasks []claudeTask) []agent.Step {
+	steps := make([]agent.Step, 0, len(tasks))
+	for _, t := range tasks {
+		steps = append(steps, agent.Step{Title: t.title, Status: t.status})
+	}
+	return steps
 }
 
 func extractClaudeToolResult(raw json.RawMessage) string {

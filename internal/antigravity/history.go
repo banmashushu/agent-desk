@@ -16,14 +16,15 @@ var _ agent.SessionHistoryLoader = (*Driver)(nil)
 const maxImportedItems = 400
 
 type historyCollector struct {
-	mu       sync.Mutex
-	items    []agent.Item
-	toolIdx  map[string]int
-	curKind  agent.ItemKind
-	hasCur   bool
-	curBuf   strings.Builder
-	seq      int
-	usage    agent.Usage
+	mu      sync.Mutex
+	items   []agent.Item
+	steps   []agent.Step
+	toolIdx map[string]int
+	curKind agent.ItemKind
+	hasCur  bool
+	curBuf  strings.Builder
+	seq     int
+	usage   agent.Usage
 }
 
 func newHistoryCollector() *historyCollector {
@@ -66,6 +67,12 @@ func (h *historyCollector) onUpdate(raw json.RawMessage) {
 		h.appendChunk(raw, agent.ItemAgent)
 	case "tool_call", "tool_call_update":
 		h.recordTool(raw)
+	case "plan":
+		if steps, ok := parseACPPlanUpdate(raw); ok {
+			h.mu.Lock()
+			h.steps = steps
+			h.mu.Unlock()
+		}
 	case "usage_update":
 		var p struct {
 			Used int64 `json:"used"`
@@ -113,6 +120,11 @@ func (h *historyCollector) recordTool(raw json.RawMessage) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if isStepsTool(p.Name, p.Title) && len(p.RawInput) > 0 {
+		if steps := parseStepsFromToolInput(p.RawInput); len(steps) > 0 {
+			h.steps = steps
+		}
+	}
 	h.flushLocked()
 	title := formatToolTitle(p.Name, p.Title, p.RawInput)
 	out := extractToolOutput(p.RawOutput)
@@ -157,8 +169,8 @@ func (h *historyCollector) flushLocked() {
 	})
 }
 
-// finish is the newest items, how many there are in all, and the usage.
-func (h *historyCollector) finish() ([]agent.Item, int, agent.Usage) {
+// finish is the newest items, how many there are in all, steps, and usage.
+func (h *historyCollector) finish() ([]agent.Item, int, []agent.Step, agent.Usage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.flushLocked()
@@ -167,7 +179,7 @@ func (h *historyCollector) finish() ([]agent.Item, int, agent.Usage) {
 	if len(items) > maxImportedItems {
 		items = items[len(items)-maxImportedItems:]
 	}
-	return append([]agent.Item(nil), items...), total, h.usage
+	return append([]agent.Item(nil), items...), total, append([]agent.Step(nil), h.steps...), h.usage
 }
 
 // LoadExternalHistory replays an existing Antigravity conversation via ACP
@@ -198,10 +210,10 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 		_ = c.call(closeCtx, "session/close", map[string]any{"sessionId": ext.ProviderID}, nil)
 		cancel()
 	}
-	items, total, usage := col.finish()
+	items, total, steps, usage := col.finish()
 	model := ""
 	if res.Models != nil {
 		model = res.Models.CurrentModelID
 	}
-	return agent.SessionHistory{Items: items, Usage: usage, Model: model, Total: total}, nil
+	return agent.SessionHistory{Items: items, Steps: steps, Usage: usage, Model: model, Total: total}, nil
 }

@@ -482,6 +482,12 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 }
 
 func (s *acpSession) onPlanUpdate(raw json.RawMessage) {
+	if steps, ok := parseACPPlanUpdate(raw); ok {
+		s.emit(agent.PlanUpdated{Steps: steps})
+	}
+}
+
+func parseACPPlanUpdate(raw json.RawMessage) ([]agent.Step, bool) {
 	var p struct {
 		Entries []struct {
 			Content string `json:"content"`
@@ -490,7 +496,7 @@ func (s *acpSession) onPlanUpdate(raw json.RawMessage) {
 		} `json:"entries"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
-		return
+		return nil, false
 	}
 	steps := make([]agent.Step, 0, len(p.Entries))
 	for _, e := range p.Entries {
@@ -506,35 +512,97 @@ func (s *acpSession) onPlanUpdate(raw json.RawMessage) {
 			Status: agent.NormalizeStepStatus(e.Status),
 		})
 	}
-	s.emit(agent.PlanUpdated{Steps: steps})
+	return steps, true
 }
 
 func isStepsTool(name, title string) bool {
-	return name == "update_steps" || strings.Contains(strings.ToLower(title), "update_steps")
+	n := strings.ToLower(strings.TrimSpace(name))
+	t := strings.ToLower(strings.TrimSpace(title))
+	for _, kw := range []string{"update_steps", "update steps", "update_plan", "todowrite"} {
+		if strings.Contains(n, kw) || strings.Contains(t, kw) {
+			return true
+		}
+	}
+	return false
 }
 
-func (s *acpSession) emitStepsFromToolInput(raw json.RawMessage) {
+func parseStepsFromToolInput(raw json.RawMessage) []agent.Step {
 	var p struct {
 		Steps []struct {
 			Title  string `json:"title"`
+			Step   string `json:"step"`
 			Status string `json:"status"`
 		} `json:"steps"`
+		Plan []struct {
+			Step   string `json:"step"`
+			Title  string `json:"title"`
+			Status string `json:"status"`
+		} `json:"plan"`
+		Entries []struct {
+			Content string `json:"content"`
+			Title   string `json:"title"`
+			Status  string `json:"status"`
+		} `json:"entries"`
+		Todos []struct {
+			Content    string `json:"content"`
+			ActiveForm string `json:"activeForm"`
+			Status     string `json:"status"`
+		} `json:"todos"`
 	}
-	if json.Unmarshal(raw, &p) != nil || len(p.Steps) == 0 {
-		return
+	if json.Unmarshal(raw, &p) != nil {
+		return nil
 	}
-	steps := make([]agent.Step, 0, len(p.Steps))
+	var steps []agent.Step
 	for _, st := range p.Steps {
 		title := strings.TrimSpace(st.Title)
 		if title == "" {
-			continue
+			title = strings.TrimSpace(st.Step)
 		}
-		steps = append(steps, agent.Step{
-			Title:  title,
-			Status: agent.NormalizeStepStatus(st.Status),
-		})
+		if title != "" {
+			steps = append(steps, agent.Step{Title: title, Status: agent.NormalizeStepStatus(st.Status)})
+		}
 	}
 	if len(steps) > 0 {
+		return steps
+	}
+	for _, st := range p.Plan {
+		title := strings.TrimSpace(st.Step)
+		if title == "" {
+			title = strings.TrimSpace(st.Title)
+		}
+		if title != "" {
+			steps = append(steps, agent.Step{Title: title, Status: agent.NormalizeStepStatus(st.Status)})
+		}
+	}
+	if len(steps) > 0 {
+		return steps
+	}
+	for _, e := range p.Entries {
+		title := strings.TrimSpace(e.Content)
+		if title == "" {
+			title = strings.TrimSpace(e.Title)
+		}
+		if title != "" {
+			steps = append(steps, agent.Step{Title: title, Status: agent.NormalizeStepStatus(e.Status)})
+		}
+	}
+	if len(steps) > 0 {
+		return steps
+	}
+	for _, td := range p.Todos {
+		title := strings.TrimSpace(td.Content)
+		if title == "" {
+			title = strings.TrimSpace(td.ActiveForm)
+		}
+		if title != "" {
+			steps = append(steps, agent.Step{Title: title, Status: agent.NormalizeStepStatus(td.Status)})
+		}
+	}
+	return steps
+}
+
+func (s *acpSession) emitStepsFromToolInput(raw json.RawMessage) {
+	if steps := parseStepsFromToolInput(raw); len(steps) > 0 {
 		s.emit(agent.PlanUpdated{Steps: steps})
 	}
 }

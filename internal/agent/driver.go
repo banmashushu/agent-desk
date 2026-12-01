@@ -253,6 +253,7 @@ type SessionLister interface {
 // external CLI session during import.
 type SessionHistory struct {
 	Items []Item
+	Steps []Step
 	Usage Usage
 	Model string
 	// Total is how many items the whole history has, when Items are only

@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -88,6 +90,7 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 	}
 	var res struct {
 		Thread struct {
+			Path  *string `json:"path"`
 			Turns []struct {
 				Items []json.RawMessage `json:"items"`
 			} `json:"turns"`
@@ -101,6 +104,7 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 	}
 	var (
 		items []agent.Item
+		steps []agent.Step
 		seq   int
 	)
 	for _, turn := range res.Thread.Turns {
@@ -159,8 +163,116 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 					seq++
 					items = append(items, agent.Item{ID: fmt.Sprintf("cx-a-%d", seq), Kind: agent.ItemAgent, Text: t})
 				}
+			case "plan":
+				if t := strings.TrimSpace(it.Text); t != "" {
+					seq++
+					items = append(items, agent.Item{ID: fmt.Sprintf("cx-a-%d", seq), Kind: agent.ItemAgent, Text: t})
+					if parsed := parseChecklistSteps(t); len(parsed) > 0 {
+						steps = parsed
+					}
+				}
 			}
 		}
 	}
-	return agent.SessionHistory{Items: items}, nil
+	if res.Thread.Path != nil && strings.TrimSpace(*res.Thread.Path) != "" {
+		if rolloutSteps := readCodexRolloutSteps(strings.TrimSpace(*res.Thread.Path)); len(rolloutSteps) > 0 {
+			steps = rolloutSteps
+		}
+	}
+	return agent.SessionHistory{Items: items, Steps: steps}, nil
+}
+
+// readCodexRolloutSteps scans a Codex rollout JSONL file for the latest
+// update_plan tool call or plan_update event so imported/synced Codex sessions
+// preserve their live task checklist card.
+func readCodexRolloutSteps(path string) []agent.Step {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	var latest []agent.Step
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || (!strings.Contains(line, "update_plan") && !strings.Contains(line, "plan_update")) {
+			continue
+		}
+		var rec struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Type      string          `json:"type"`
+				Name      string          `json:"name"`
+				Arguments string          `json:"arguments"`
+				Plan      json.RawMessage `json:"plan"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		if rec.Payload.Name == "update_plan" && rec.Payload.Arguments != "" {
+			var args struct {
+				Plan []struct {
+					Step   string `json:"step"`
+					Status string `json:"status"`
+				} `json:"plan"`
+			}
+			if json.Unmarshal([]byte(rec.Payload.Arguments), &args) == nil && len(args.Plan) > 0 {
+				var out []agent.Step
+				for _, entry := range args.Plan {
+					if s := strings.TrimSpace(entry.Step); s != "" {
+						out = append(out, agent.Step{Title: s, Status: agent.NormalizeStepStatus(entry.Status)})
+					}
+				}
+				if len(out) > 0 {
+					latest = out
+				}
+			}
+		} else if rec.Payload.Type == "plan_update" && len(rec.Payload.Plan) > 0 {
+			var plan []struct {
+				Step   string `json:"step"`
+				Status string `json:"status"`
+			}
+			if json.Unmarshal(rec.Payload.Plan, &plan) == nil && len(plan) > 0 {
+				var out []agent.Step
+				for _, entry := range plan {
+					if s := strings.TrimSpace(entry.Step); s != "" {
+						out = append(out, agent.Step{Title: s, Status: agent.NormalizeStepStatus(entry.Status)})
+					}
+				}
+				if len(out) > 0 {
+					latest = out
+				}
+			}
+		}
+	}
+	return latest
+}
+
+func parseChecklistSteps(md string) []agent.Step {
+	var out []agent.Step
+	for _, raw := range strings.Split(md, "\n") {
+		line := strings.TrimSpace(raw)
+		for _, pfx := range []string{"- ", "* "} {
+			if strings.HasPrefix(line, pfx) {
+				rest := strings.TrimSpace(strings.TrimPrefix(line, pfx))
+				switch {
+				case strings.HasPrefix(rest, "[x] ") || strings.HasPrefix(rest, "[X] "):
+					if t := strings.TrimSpace(rest[4:]); t != "" {
+						out = append(out, agent.Step{Title: t, Status: agent.StepDone})
+					}
+				case strings.HasPrefix(rest, "[ ] "):
+					if t := strings.TrimSpace(rest[4:]); t != "" {
+						out = append(out, agent.Step{Title: t, Status: agent.StepPending})
+					}
+				case strings.HasPrefix(rest, "[-] ") || strings.HasPrefix(rest, "[~] "):
+					if t := strings.TrimSpace(rest[4:]); t != "" {
+						out = append(out, agent.Step{Title: t, Status: agent.StepInProgress})
+					}
+				}
+			}
+		}
+	}
+	return out
 }
