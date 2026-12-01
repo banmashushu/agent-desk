@@ -47,10 +47,17 @@ func TestOrchestrationShowsInTheTranscriptAndSidebar(t *testing.T) {
 	}
 	m.Select("kid")
 	tt.Frame()
-	for _, want := range []string{locales.NoteTask(), "add tests for the parser", locales.SessionChild(), locales.PermissionAsk()} {
+	for _, want := range []string{locales.NoteTask(), "add tests for the parser", locales.SessionChild()} {
 		if !tt.HasText(want) {
 			t.Errorf("child lacks %q: %q", want, tt.Texts())
 		}
+	}
+	if err := tt.Click(locales.ComposerSessionSettings()); err != nil {
+		t.Fatalf("open child settings popover: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.PermissionAsk()) {
+		t.Errorf("child settings popover lacks %q: %q", locales.PermissionAsk(), tt.Texts())
 	}
 	if rows := treeRows(m.Sessions()); rows[1].ID != "kid" {
 		t.Fatalf("the child is listed under its parent: %+v", rows)

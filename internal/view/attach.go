@@ -112,6 +112,10 @@ func (m *Model) attachButton(c *ui.Context, id string) {
 	if !action.ActionIcon(c, lucide.Paperclip(), small(locales.AttachFiles())).Label(locales.AttachFiles()).Clicked() {
 		return
 	}
+	m.openFilePicker(id)
+}
+
+func (m *Model) openFilePicker(id string) {
 	pick, post := m.pickFiles, m.post
 	done := func(paths []string, err error) {
 		if err != nil {

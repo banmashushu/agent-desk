@@ -7838,6 +7838,26 @@ func (msgs Messages) ConnectorsFilterUnconnected(count string) string {
 	return Catalog.Format(msgs.locale, "connectorsFilterUnconnected", map[string]any{"count": count})
 }
 
+// ComposerMoreTools says "More tools"
+// in the language the app shows.
+func ComposerMoreTools() string { return In(i18n.Locale()).ComposerMoreTools() }
+
+// ComposerMoreTools says "More tools"
+// in the language of msgs.
+func (msgs Messages) ComposerMoreTools() string {
+	return Catalog.Format(msgs.locale, "composerMoreTools", nil)
+}
+
+// ComposerSessionSettings says "Model & permissions"
+// in the language the app shows.
+func ComposerSessionSettings() string { return In(i18n.Locale()).ComposerSessionSettings() }
+
+// ComposerSessionSettings says "Model & permissions"
+// in the language of msgs.
+func (msgs Messages) ComposerSessionSettings() string {
+	return Catalog.Format(msgs.locale, "composerSessionSettings", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

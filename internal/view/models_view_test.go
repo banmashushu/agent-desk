@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
@@ -62,8 +60,15 @@ func TestTheComposerSwitchesModelAndEffort(t *testing.T) {
 	m := NewModel(core)
 	m.Select("s-codex")
 	tt := newTester(t, m)
-	if !tt.HasText("GPT Sol") || !tt.HasText(locales.EffortDefault()) {
+	if !tt.HasText("GPT Sol") {
 		t.Fatalf("composer = %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ComposerSessionSettings()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.EffortDefault()) {
+		t.Fatalf("settings popover = %q", tt.Texts())
 	}
 	s, _ := m.Selected()
 	m.chooseModel(s, "gpt-luna")
@@ -122,9 +127,11 @@ func TestAClaudeSessionOnItsDefaultModelOffersEfforts(t *testing.T) {
 	core := newFakeCore()
 	core.models = map[agent.Provider][]agent.Model{agent.Claude: models}
 	tt := newTester(t, NewModel(core)) // the Claude session, on its default
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, locales.EffortLabel()); !ok {
-		if !hasAccess(tt, locales.EffortLabel()) {
-			t.Fatalf("no effort picker: %q", tt.Texts())
-		}
+	if err := tt.Click(locales.ComposerSessionSettings()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.EffortLabel()) || !tt.HasText("max") {
+		t.Fatalf("no effort controls in settings popover: %q", tt.Texts())
 	}
 }

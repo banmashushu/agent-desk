@@ -15,7 +15,7 @@ func TestTheComposerHandsATaskToBothAgents(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 	typeInComposer(t, tt, "Compare two parsers")
-	if err := tt.Click(locales.Delegate()); err != nil {
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
@@ -38,10 +38,14 @@ func TestAnEmptyDraftHandsNothingOn(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)
 	tt := newTester(t, m)
-	_ = tt.Click(locales.Delegate())
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Advance(time.Second)
-	if tt.HasText(locales.DelegateBoth()) || len(core.handed) != 0 {
-		t.Fatal("the menu opened with nothing to hand on")
+	_ = tt.Click(locales.DelegateBoth())
+	tt.Advance(time.Second)
+	if len(core.handed) != 0 {
+		t.Fatal("hand-off ran with an empty draft")
 	}
 }
 

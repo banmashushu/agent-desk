@@ -813,6 +813,8 @@
   "connectorsFilterConnected": "Connected ({count})",
   "connectorsFilterAll": "All ({count})",
   "connectorsFilterUnconnected": "Not connected ({count})",
+  "composerMoreTools": "More tools",
+  "composerSessionSettings": "Model & permissions",
   "connectorsInstalled": "Installed",
   "connectorsToggled": "Updated Codex connector \"{name}\"",
   "mcpSyncAll": "Sync to all",

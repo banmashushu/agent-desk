@@ -772,6 +772,8 @@
   "connectorsFilterConnected": "已连接 ({count})",
   "connectorsFilterAll": "全部 ({count})",
   "connectorsFilterUnconnected": "未授权 ({count})",
+  "composerMoreTools": "更多工具",
+  "composerSessionSettings": "模型与权限设置",
   "connectorsInstalled": "已安装",
   "connectorsToggled": "已更新 Codex 连接器「{name}」状态",
   "mcpSyncAll": "同步至三家",

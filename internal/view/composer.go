@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -17,8 +16,6 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
-
-var sendGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path fill="currentColor" d="M.743 3.773c-.818-.555-.422-1.834.567-1.828l11.496.074a1 1 0 01.837 1.538l-6.189 9.689c-.532.833-1.822.47-1.842-.518L5.525 8.51a1 1 0 01.522-.9l1.263-.686a.808.808 0 00-.772-1.42l-1.263.686a1 1 0 01-1.039-.051L.743 3.773z"/></svg>`))
 
 var stopGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>`))
 
@@ -62,8 +59,9 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 	}
 	text := m.draft(id)
 	bound := m.boundDraft(id)
-	ui.Column(c.Key(sessionKey(id))).Radius(16).Border(1, edge).Background(tk.BgElevated).
-		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.04)).
+	ui.Column(c.Key(sessionKey(id))).Radius(24).Border(1, edge).Background(tk.BgElevated).
+		Padding(8, 10, 8, 10).Gap(6).
+		Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04)).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.05)).
 		Children(func() {
 			placeholder := locales.ComposerPlaceholder()
 			ghostSug := ""
@@ -75,84 +73,321 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				displayPlaceholder = ghostSug
 			}
 			m.attachedChips(c, tk, id)
-			// Keyed, so the text keeps the focus as files come and go.
+
+			// Sleek Codex-style single-pill row:
+			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ Model Effort ] [ ↑ / ■ ]
+			// Keeping [+ input] grouped ensures '+' never orphans onto its own line
+			// while right-side controls wrap cleanly on ultra-narrow panes.
 			svc := c.Services()
-			ui.Box(c.Key(composerKey("text"))).Margin(-1, -1, 0, -1).Children(func() {
-				area := field.TextArea(c, bound, field.TextAreaProps{
-					Variant:     field.InputBorderless,
-					Placeholder: displayPlaceholder,
-					MinRows:     2,
-					MaxRows:     10,
-				}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.5).
-					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
-					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
-				if m.composerLast == nil {
-					m.composerLast = map[string]string{}
-				}
-				last := m.composerLast[id]
-				if next, ok := m.pendingDraft[id]; ok {
-					delete(m.pendingDraft, id)
-					area.ReplaceText(0, math.MaxInt, next)
-					*bound = next
-					*text = next
-					m.composerLast[id] = next
-				} else if *bound != last {
-					*text = *bound
-					m.composerLast[id] = *bound
-				} else if *text != last {
-					area.ReplaceText(0, math.MaxInt, *text)
-					*bound = *text
-					m.composerLast[id] = *bound
-				}
-				if primary && m.focusComposer {
-					m.focusComposer = false
-					handle.Focus(c)
-				}
-			})
-			// The tools and pickers wrap onto more lines when the composer is
-			// narrow; workflow, hand-off and send stay at the right, on a line
-			// of their own when even that is too narrow.
-			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).Shrink(1).Basis(160).MinWidth(0).MinHeight(32).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-					m.attachButton(c, id)
-					if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
-						m.insertTrigger(id, '@')
-						handle.Focus(c)
-					}
-					if action.ActionIcon(c, lucide.Sparkles(), small(locales.ComposerSkills())).Label(locales.ComposerSkills()).Clicked() {
-						m.insertTrigger(id, '$')
-						handle.Focus(c)
-					}
-					m.snippetMenu(c, tk, id, handle)
-					m.permissionPicker(c, s)
-					m.modelPickers(c, s)
-					m.contextMeter(c, tk, s)
-				})
-				ui.Row(c).Shrink(1).MinWidth(0).MinHeight(32).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
-					if ghostSug != "" {
-						chip := ui.ButtonBase(c).Label(locales.ComposerTabAccept()).Row().Gap(4).Padding(0, 8).Height(24).
-							Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
-						if chip.Hovered() {
-							chip.Background(tk.FillTertiary)
+			ui.Row(c.Key(composerKey("row"))).Gap(8).Wrap().AlignItems(ui.End).Children(func() {
+				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(8).AlignItems(ui.End).Children(func() {
+					m.composerPlusMenu(c, tk, s, handle)
+
+					// Keyed, so the text keeps the focus as files come and go.
+					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(32).
+						Justify(ui.Center).Padding(3, 2, 3, 2).Children(func() {
+						area := field.TextArea(c, bound, field.TextAreaProps{
+							Variant:     field.InputBorderless,
+							Placeholder: displayPlaceholder,
+							MinRows:     1,
+							MaxRows:     10,
+						}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.45).
+							OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
+							OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
+						if m.composerLast == nil {
+							m.composerLast = map[string]string{}
 						}
-						chip.Children(func() {
-							ui.Text(c, locales.ComposerTabAccept()).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
-						})
-						if chip.Clicked() {
-							*text = ghostSug
+						last := m.composerLast[id]
+						if next, ok := m.pendingDraft[id]; ok {
+							delete(m.pendingDraft, id)
+							area.ReplaceText(0, math.MaxInt, next)
+							*bound = next
+							*text = next
+							m.composerLast[id] = next
+						} else if *bound != last {
+							*text = *bound
+							m.composerLast[id] = *bound
+						} else if *text != last {
+							area.ReplaceText(0, math.MaxInt, *text)
+							*bound = *text
+							m.composerLast[id] = *bound
+						}
+						if primary && m.focusComposer {
+							m.focusComposer = false
 							handle.Focus(c)
 						}
-					}
-					m.workflowMenu(c, tk, s)
-					m.delegateMenu(c, tk, s)
+					})
+				})
+
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Height(32).Margin(0, 0, 0, ui.Auto).Children(func() {
+					m.contextMeter(c, tk, s)
+					m.composerSettingsMenu(c, tk, s)
 					if s.Status.Busy() {
 						m.stopButton(c, tk, id)
+						if m.canSend(id) {
+							m.sendButton(c, tk, id)
+						}
+					} else {
+						m.sendButton(c, tk, id)
 					}
-					m.sendButton(c, tk, id)
 				})
 			})
 		})
+}
+
+func (m *Model) composerPlusMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle) {
+	id := s.ID
+	if m.plusOpen == nil {
+		m.plusOpen = map[string]bool{}
+	}
+	open := m.plusOpen[id]
+	trigger := ui.ButtonBase(c.Key(menuKey{"plus-btn", id})).Label(locales.ComposerMoreTools()).
+		Size(32, 32).Radius(16).Center().Shrink(0).Cursor(ui.CursorPointer)
+	if trigger.Hovered() || open {
+		trigger.Background(tk.FillQuaternary).TextColor(tk.Text)
+	} else {
+		trigger.TextColor(tk.TextSecondary)
+	}
+	trigger.Children(func() {
+		ui.Icon(c, lucide.Plus()).FontSize(17)
+	})
+	overlay.Tooltip(c, trigger, locales.ComposerMoreTools(), overlay.TooltipProps{})
+	overlay.Popover(c.Key(menuKey{"plus", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
+		empty := strings.TrimSpace(*m.draft(id)) == ""
+		ui.Column(c).Width(248).Gap(4).Children(func() {
+			if plusMenuItem(c, tk, lucide.Paperclip(), locales.AttachFiles()) {
+				open = false
+				m.openFilePicker(id)
+			}
+			if plusMenuItem(c, tk, lucide.AtSign(), locales.ComposerMentionFile()) {
+				open = false
+				m.insertTrigger(id, '@')
+				handle.Focus(c)
+			}
+			if plusMenuItem(c, tk, lucide.Sparkles(), locales.ComposerSkills()) {
+				open = false
+				m.insertTrigger(id, '$')
+				handle.Focus(c)
+			}
+
+			// Snippets quick-insert chips.
+			snippets := m.allSnippets()
+			if len(snippets) > 0 || m.snippetStore() != nil {
+				ui.Box(c).Height(1).Margin(4, 0).Background(tk.BorderSecondary)
+				ui.Row(c).AlignItems(ui.Center).Padding(0, 4).Children(func() {
+					ui.Text(c, locales.SnippetsMenu()).Grow(1).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+					if m.snippetStore() != nil {
+						manage := ui.ButtonBase(c).Label(locales.SnippetsManage()).Padding(2, 6).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+						if manage.Hovered() {
+							manage.Background(tk.FillQuaternary)
+						}
+						manage.Children(func() {
+							ui.Text(c, locales.SnippetsManage()).FontSize(11).TextColor(tk.Primary)
+						})
+						if manage.Clicked() {
+							open = false
+							m.snippetsDlg = snippetsDialogState{open: true}
+						}
+					}
+				})
+				ui.Row(c).Gap(4).Wrap().Padding(0, 2).Children(func() {
+					for _, sn := range snippets {
+						if compactChip(c.Key(menuKey{"sn:" + sn.key, id}), tk, sn.name, false, false) {
+							open = false
+							draft := m.draft(id)
+							next := sn.text
+							if strings.TrimSpace(*draft) != "" {
+								next = strings.TrimRight(*draft, " \n") + "\n\n" + sn.text
+							}
+							m.queueDraftReplace(id, next)
+							handle.Focus(c)
+						}
+					}
+				})
+			}
+
+			// Workflows (direct 1-click run on current draft).
+			workflows := m.workflows()
+			if len(workflows) > 0 {
+				ui.Box(c).Height(1).Margin(4, 0).Background(tk.BorderSecondary)
+				ui.Text(c, locales.WorkflowMenu()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+				ui.Row(c).Gap(4).Wrap().Padding(0, 2).Children(func() {
+					for _, w := range workflows {
+						if compactChip(c.Key(menuKey{"wf:" + w.key, id}), tk, w.name, false, empty) {
+							open = false
+							m.runWorkflow(id, w)
+						}
+					}
+				})
+			}
+
+			// Delegate to other agents (direct 1-click).
+			providers := m.core.Providers()
+			if len(providers) > 0 {
+				busy := m.delegating[id]
+				ui.Box(c).Height(1).Margin(4, 0).Background(tk.BorderSecondary)
+				ui.Text(c, locales.Delegate()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+				ui.Row(c).Gap(4).Wrap().Padding(0, 2).Children(func() {
+					for _, p := range providers {
+						if compactChip(c.Key(menuKey{"del:" + string(p), id}), tk, locales.DelegateTo(providerName(p)), false, empty || busy) {
+							open = false
+							m.delegate(s, []agent.Provider{p})
+						}
+					}
+					if len(providers) > 1 {
+						allLabel := locales.DelegateBoth()
+						if len(providers) > 2 {
+							allLabel = locales.DelegateAll()
+						}
+						if compactChip(c.Key(menuKey{"del:all", id}), tk, allLabel, false, empty || busy) {
+							open = false
+							m.delegate(s, providers)
+						}
+					}
+				})
+			}
+		})
+	})
+	m.plusOpen[id] = open
+}
+
+func plusMenuItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string) bool {
+	row := ui.ButtonBase(c).Label(label).FillWidth().Row().Gap(8).Padding(6, 8).Radius(tk.BorderRadiusSM).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if row.Hovered() {
+		row.Background(tk.FillQuaternary)
+	}
+	row.Children(func() {
+		ui.Icon(c, icon).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
+		ui.Text(c, label).FontSize(13).TextColor(tk.Text).SingleLine()
+	})
+	return row.Clicked()
+}
+
+func compactChip(c *ui.Context, tk *theme.Tokens, label string, active, disabled bool) bool {
+	chip := ui.ButtonBase(c).Label(label).Row().Padding(4, 8).Radius(tk.BorderRadiusSM).
+		AlignItems(ui.Center).Disabled(disabled).Cursor(ui.CursorPointer)
+	switch {
+	case active:
+		chip.Background(tk.Primary)
+	case chip.Hovered() && !disabled:
+		chip.Background(tk.FillTertiary)
+	default:
+		chip.Background(tk.FillQuaternary)
+	}
+	if disabled {
+		chip.Opacity(0.45).Cursor(ui.CursorNotAllowed)
+	}
+	txtColor := tk.Text
+	if active {
+		txtColor = tk.BgLayout
+	}
+	chip.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(txtColor).SingleLine()
+	})
+	return chip.Clicked() && !disabled
+}
+
+func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	id := s.ID
+	if m.modelMenuOpen == nil {
+		m.modelMenuOpen = map[string]bool{}
+	}
+	open := m.modelMenuOpen[id]
+	models := m.core.Models(s.Provider)
+	modelLabel, effortLabel := modelSummary(models, s)
+
+	trigger := ui.ButtonBase(c.Key(menuKey{"model-btn", id})).Label(locales.ComposerSessionSettings()).
+		Row().Gap(5).Padding(0, 8).Height(28).Radius(14).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+	if trigger.Hovered() || open {
+		trigger.Background(tk.FillQuaternary)
+	}
+	trigger.Children(func() {
+		ui.Icon(c, lucide.Zap()).FontSize(13).TextColor(tk.Text).Shrink(0)
+		ui.Text(c, modelLabel).FontSize(13).FontWeight(500).TextColor(tk.Text).SingleLine()
+		if effortLabel != "" {
+			ui.Text(c, effortLabel).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+		}
+	})
+	overlay.Popover(c.Key(menuKey{"model", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
+		ui.Column(c).Width(272).Gap(10).Children(func() {
+			// 1. Model list (direct 1-click selection, no nested popup).
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, locales.ModelLabel()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+				ui.Scroll(c).MaxHeight(180).Gap(2).Children(func() {
+					for _, opt := range modelOptions(models, s.ModelChoice) {
+						selected := opt.Value == s.ModelChoice
+						if settingsChoiceRow(c.Key(menuKey{"md:" + opt.Value, id}), tk, opt.Label, "", selected) {
+							if opt.Value != s.ModelChoice {
+								m.showModelError(c, m.chooseModel(s, opt.Value))
+							}
+						}
+					}
+				})
+			})
+
+			// 2. Reasoning Effort pills (when the active model exposes efforts).
+			if efforts := effortsFor(models, s); len(efforts) > 0 {
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Text(c, locales.EffortLabel()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+					ui.Row(c).Gap(4).Wrap().Padding(0, 2).Children(func() {
+						for _, opt := range effortOptions(efforts) {
+							if compactChip(c.Key(menuKey{"ef:" + opt.Value, id}), tk, opt.Label, opt.Value == s.Effort, false) {
+								if opt.Value != s.Effort {
+									m.showModelError(c, m.chooseEffort(s, opt.Value))
+								}
+							}
+						}
+					})
+				})
+			}
+
+			// 3. Permission mode (direct 1-click selection with description).
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, locales.PermissionLabel()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+				curPerm := string(agent.FitPermission(s.Provider, s.Permission))
+				for _, opt := range permissionOptions(s.Provider) {
+					if settingsChoiceRow(c.Key(menuKey{"pm:" + opt.Value, id}), tk, opt.Label, opt.Detail, opt.Value == curPerm) {
+						if opt.Value != curPerm {
+							if err := m.core.SetPermission(s.ID, agent.Permission(opt.Value)); err != nil {
+								slog.Warn("changing a session's permission failed", "error", err)
+								feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Type: feedback.ToastError})
+							} else {
+								m.Refresh()
+							}
+						}
+						open = false
+					}
+				}
+			})
+		})
+	})
+	m.modelMenuOpen[id] = open
+}
+
+func settingsChoiceRow(c *ui.Context, tk *theme.Tokens, label, detail string, selected bool) bool {
+	row := ui.ButtonBase(c).Label(label).FillWidth().Row().Gap(8).Padding(6, 8).Radius(tk.BorderRadiusSM).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if row.Hovered() {
+		row.Background(tk.FillQuaternary)
+	}
+	row.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			w := ui.Text(c, label).FontSize(13).TextColor(tk.Text).SingleLine()
+			if selected {
+				w.FontWeight(500)
+			}
+			if detail != "" {
+				ui.Text(c, detail).FontSize(11).TextColor(tk.TextDescription).MaxLines(2)
+			}
+		})
+		if selected {
+			ui.Icon(c, lucide.Check()).FontSize(14).TextColor(tk.Primary).Shrink(0)
+		}
+	})
+	return row.Clicked()
 }
 
 // onComposerKey handles completion navigation (Up/Down/Tab/Enter/Escape),
@@ -282,40 +517,47 @@ func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
 
 func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	pct, ok := s.Usage.ContextPercent()
-	if !ok {
-		ui.Text(c, locales.ContextEmpty()).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
-		return
+	tip := locales.ContextEmpty()
+	color := tk.TextTertiary
+	if ok {
+		tip = locales.ContextDetail(strconv.Itoa(pct), compactCount(s.Usage.ContextUsed), compactCount(s.Usage.ContextWindow))
+		switch {
+		case pct >= 90:
+			color = tk.ErrorText
+		case pct >= 75:
+			color = tk.WarningText
+		default:
+			color = tk.TextSecondary
+		}
 	}
-	text := locales.ContextDetail(strconv.Itoa(pct), compactCount(s.Usage.ContextUsed), compactCount(s.Usage.ContextWindow))
-	color := tk.TextDescription
-	switch {
-	case pct >= 90:
-		color = tk.ErrorText
-	case pct >= 75:
-		color = tk.WarningText
-	}
-	btn := ui.ButtonBase(c).Label(locales.SlashCompact()).Row().Gap(4).Padding(0, 6).Height(22).
-		Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Disabled(s.Status.Busy()).Cursor(ui.CursorPointer)
-	if btn.Hovered() && !s.Status.Busy() {
+	disabled := !ok || s.Status.Busy()
+	btn := ui.ButtonBase(c).Label(tip).Size(28, 28).Radius(14).Center().Shrink(0).
+		Disabled(disabled).Cursor(ui.CursorPointer)
+	if btn.Hovered() && !disabled {
 		btn.Background(tk.FillQuaternary)
 	}
 	btn.Children(func() {
-		ui.Text(c, text).Font("monospace").FontSize(11).TextColor(color).SingleLine()
+		feedback.Progress(c, float32(pct), feedback.ProgressProps{
+			Type:  feedback.ProgressCircle,
+			Size:  theme.Small,
+			Color: color,
+		})
 	})
-	if btn.Clicked() && !s.Status.Busy() {
+	overlay.Tooltip(c, btn, tip, overlay.TooltipProps{})
+	if btn.Clicked() && !disabled {
 		m.slashCompact(s, "")
 	}
 }
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 	empty := !m.canSend(id)
-	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(32, 32).Radius(16).Center().
+	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(32, 32).Radius(16).Center().Shrink(0).
 		Disabled(empty).Cursor(ui.CursorPointer)
 	b.Background(tk.Primary).TextColor(tk.BgLayout)
 	if empty {
-		b.Opacity(0.5).Cursor(ui.CursorNotAllowed)
+		b.Opacity(0.35).Cursor(ui.CursorNotAllowed)
 	}
-	b.Children(func() { ui.Icon(c, sendGlyph).FontSize(13) })
+	b.Children(func() { ui.Icon(c, lucide.ArrowUp()).FontSize(16) })
 	if b.Clicked() && !empty {
 		if err := m.sendFrom(id); err != nil {
 			m.sendFailure = sendFailureMessage(err)

@@ -23,9 +23,9 @@ func TestGhostTextSuggestionTabAcceptAndEscDismiss(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 
-	// Ghost text appears as placeholder & Tab-accept pill renders.
-	if !tt.HasText(locales.ComposerTabAccept()) {
-		t.Fatalf("expected Tab accept pill when ghost suggestion is active: %q", tt.Texts())
+	// Ghost text is active before dismissal.
+	if got := m.activeSuggestion(sessions[0]); got != sessions[0].Suggestion {
+		t.Fatalf("activeSuggestion = %q, want %q", got, sessions[0].Suggestion)
 	}
 
 	// Focus composer and press Tab -> fills draft with ghost suggestion.
@@ -46,8 +46,8 @@ func TestGhostTextSuggestionTabAcceptAndEscDismiss(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tt.HasText(locales.ComposerTabAccept()) {
-		t.Fatalf("expected Esc to dismiss ghost suggestion")
+	if got := m.activeSuggestion(sessions[0]); got != "" {
+		t.Fatalf("expected Esc to dismiss ghost suggestion, still got %q", got)
 	}
 }
 
@@ -89,10 +89,12 @@ func TestGhostTextBackgroundAISuggesterAndFallback(t *testing.T) {
 	if got != "帮我把 Antigravity 权限改动跑一遍全量测试并提交" {
 		t.Fatalf("cleaned AI suggestion = %q", got)
 	}
-	// Clicking the Tab-accept pill also populates the composer.
-	if err := tt.Click(locales.ComposerTabAccept()); err != nil {
-		t.Fatalf("click Tab accept pill: %v", err)
+	// Pressing Tab inside the focused composer accepts the ghost suggestion.
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatalf("focus composer: %v", err)
 	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
 	if *m.draft(sessions[0].ID) != got {
 		t.Fatalf("draft = %q, want %q", *m.draft(sessions[0].ID), got)
 	}

@@ -36,7 +36,11 @@ func TestFileMentionAutocompleteWithKeyboard(t *testing.T) {
 		t.Fatalf("draft after Tab = %q", got)
 	}
 
-	// Clicking the toolbar @ button inserts '@' and opens file completions.
+	// Opening the + menu and clicking @ Mention file inserts '@' and opens file completions.
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	if err := tt.Click(locales.ComposerMentionFile()); err != nil {
 		t.Fatal(err)
 	}

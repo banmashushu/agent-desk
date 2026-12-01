@@ -25,7 +25,7 @@ func TestAWorkflowSendsTheTaskInItsTemplate(t *testing.T) {
 	r := templatesRig(t)
 	tt := newTester(t, r.m)
 	typeInComposer(t, tt, "add a cache")
-	if err := tt.Click(locales.WorkflowMenu()); err != nil {
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
@@ -77,10 +77,14 @@ func TestTheUsersTemplatesAreAddedUsedAndDeleted(t *testing.T) {
 func TestAWorkflowNeedsATask(t *testing.T) {
 	r := templatesRig(t)
 	tt := newTester(t, r.m)
-	_ = tt.Click(locales.WorkflowMenu())
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Advance(time.Second)
-	if tt.HasText(locales.WorkflowCompare()) {
-		t.Fatal("the menu opened without a task")
+	_ = tt.Click(locales.WorkflowCompare())
+	tt.Frame()
+	if len(r.core.sentMessages()) != 0 {
+		t.Fatal("the workflow ran without a task")
 	}
 	if len(NewModel(newFakeCore()).workflows()) != 4 {
 		t.Fatal("without settings only the built-in workflows show")

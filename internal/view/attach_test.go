@@ -93,6 +93,10 @@ func TestThePaperclipPicksFiles(t *testing.T) {
 	m := NewModel(newFakeCore())
 	tt := newTester(t, m)
 	m.pickFiles = func() ([]string, error) { return []string{"/tmp/notes.txt"}, nil }
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	if err := tt.Click(locales.AttachFiles()); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +104,10 @@ func TestThePaperclipPicksFiles(t *testing.T) {
 		t.Fatalf("attached = %v", m.attached)
 	}
 	m.pickFiles = func() ([]string, error) { return nil, errors.New("no window") }
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Advance(time.Second)
 	if err := tt.Click(locales.AttachFiles()); err != nil {
 		t.Fatal(err)
@@ -117,6 +125,10 @@ func TestPickingRunsOffTheMainThread(t *testing.T) {
 	m.post = func(f func()) { posted = append(posted, f) }
 	m.pickFiles = func() ([]string, error) { return []string{"/tmp/x.go"}, nil }
 	tt := newTester(t, m)
+	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	if err := tt.Click(locales.AttachFiles()); err != nil {
 		t.Fatal(err)
 	}

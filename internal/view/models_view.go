@@ -122,3 +122,38 @@ func effortsFor(models []agent.Model, s agent.Snapshot) []string {
 func hasModel(models []agent.Model, id string) bool {
 	return slices.ContainsFunc(models, func(md agent.Model) bool { return md.ID == id })
 }
+
+// modelSummary returns the concise display name for the session's active model
+// and reasoning effort shown in the compact Codex-style composer trigger.
+func modelSummary(models []agent.Model, s agent.Snapshot) (modelLabel, effortLabel string) {
+	chosen := s.ModelChoice
+	if chosen == "" {
+		chosen = s.Model
+	}
+	if chosen != "" {
+		for _, md := range models {
+			if md.ID == chosen || md.Runs == chosen {
+				modelLabel = md.Name
+				break
+			}
+		}
+		if modelLabel == "" {
+			modelLabel = chosen
+		}
+	} else {
+		for _, md := range models {
+			if md.IsDefault && md.Name != "" {
+				modelLabel = md.Name
+				break
+			}
+		}
+		if modelLabel == "" {
+			modelLabel = locales.ModelDefault()
+		}
+	}
+	efforts := effortsFor(models, s)
+	if len(efforts) > 0 && s.Effort != "" {
+		effortLabel = s.Effort
+	}
+	return modelLabel, effortLabel
+}

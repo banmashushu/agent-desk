@@ -215,6 +215,8 @@ type Model struct {
 	delegating      map[string]bool
 	workflowOpen    map[string]bool
 	snippetOpen     map[string]bool
+	plusOpen        map[string]bool
+	modelMenuOpen   map[string]bool
 	sessionMenuOpen map[string]bool
 	snippetsDlg     snippetsDialogState
 	// confirmMerge is the agent whose changes wait for the user's yes to
@@ -268,6 +270,8 @@ func NewModel(core app.Core) *Model {
 		delegating:     map[string]bool{},
 		delegateOpen:   map[string]bool{},
 		workflowOpen:   map[string]bool{},
+		plusOpen:       map[string]bool{},
+		modelMenuOpen:  map[string]bool{},
 		seen:           map[string]time.Time{},
 		now:            time.Now,
 		after:          func(d time.Duration, f func()) { time.AfterFunc(d, f) },

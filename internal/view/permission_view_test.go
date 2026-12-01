@@ -13,13 +13,13 @@ func TestTheComposerChangesTheSessionsPermission(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core) // the Claude session, which asks
 	tt := newTester(t, m)
-	if err := tt.Click(locales.PermissionAsk()); err != nil {
+	if err := tt.Click(locales.ComposerSessionSettings()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	for _, want := range []string{locales.PermissionPlan(), locales.PermissionPlanDetail(), locales.PermissionEditClaude(), locales.PermissionAutoClaude()} {
 		if !tt.HasText(want) {
-			t.Errorf("the picker lacks %q", want)
+			t.Errorf("the popover lacks %q", want)
 		}
 	}
 	if err := tt.Click(locales.PermissionPlan()); err != nil {
@@ -44,7 +44,7 @@ func TestAFailedPermissionChangeSaysSo(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 	core.failControls(errors.New("gone"))
-	if err := tt.Click(locales.PermissionAsk()); err != nil {
+	if err := tt.Click(locales.ComposerSessionSettings()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
