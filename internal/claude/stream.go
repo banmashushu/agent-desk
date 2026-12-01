@@ -71,6 +71,7 @@ func (s *session) onInit(raw json.RawMessage) {
 		MCPServers []struct {
 			Name   string `json:"name"`
 			Status string `json:"status"`
+			Source string `json:"source"`
 		} `json:"mcp_servers"`
 	}
 	if !s.decode(raw, &m) {
@@ -82,7 +83,7 @@ func (s *session) onInit(raw json.RawMessage) {
 		servers := make([]agent.MCPStatus, 0, len(m.MCPServers))
 		for _, srv := range m.MCPServers {
 			if srv.Name != "" {
-				servers = append(servers, agent.MCPStatus{Name: srv.Name, Status: srv.Status})
+				servers = append(servers, agent.MCPStatus{Name: srv.Name, Status: srv.Status, Source: srv.Source})
 			}
 		}
 		if len(servers) > 0 {

@@ -122,12 +122,26 @@ const (
 	NoteChildResult NoteCode = "childResult"
 )
 
-// MCPStatus is the live connection state of one MCP server attached to a
-// session.
+// MCPStatus is the live connection state of one MCP server or cloud connector
+// attached to a session.
 type MCPStatus struct {
 	Name   string
 	Status string
+	Source string
 	Error  string
+}
+
+// Connector describes an external app / cloud connector reported by an engine
+// (e.g. Codex app/list or Claude claude.ai managed connectors).
+type Connector struct {
+	ID          string
+	Name        string
+	Description string
+	Provider    Provider
+	Connected   bool
+	Enabled     bool
+	InstallURL  string
+	Source      string
 }
 
 // QueuedMessage is a user message waiting to be sent once the running turn

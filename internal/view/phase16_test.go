@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,6 +61,7 @@ func TestMCPManagerSyncsAcrossAllThreeEngines(t *testing.T) {
 
 	m := NewModel(newFakeCore())
 	m.mcpMgr.store = st
+	m.mcpMgr.tab = connectorsTabLocal
 	m.OpenMCPManager()
 	tt := newTester(t, m)
 
@@ -75,6 +77,73 @@ func TestMCPManagerSyncsAcrossAllThreeEngines(t *testing.T) {
 	}
 	if list, _ := st.Load(agent.Antigravity); len(list) != 1 || list[0].Name != "context7" {
 		t.Fatalf("expected context7 synced to Antigravity, got %+v", list)
+	}
+}
+
+func TestConnectorsHubCloudToggleAndCatalogInstall(t *testing.T) {
+	dir := t.TempDir()
+	st := config.MCPStore{
+		ClaudePath:      filepath.Join(dir, ".claude.json"),
+		CodexPath:       filepath.Join(dir, "config.toml"),
+		AntigravityPath: filepath.Join(dir, "mcp_config.json"),
+	}
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Provider = agent.Claude
+	sessions[0].MCPServers = []agent.MCPStatus{
+		{Name: "claude_ai_Atlassian", Status: "connected", Source: "claudeai"},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	m.mcpMgr.store = st
+	m.SetConnectorLoader(func(_ context.Context) ([]agent.Connector, error) {
+		return []agent.Connector{
+			{
+				ID:          "linear",
+				Name:        "Linear",
+				Description: "Track issues and cycles",
+				Provider:    agent.Codex,
+				Connected:   true,
+				Enabled:     true,
+				InstallURL:  "https://chatgpt.com/apps/linear",
+			},
+		}, nil
+	})
+	m.OpenMCPManager()
+	tt := newTester(t, m)
+
+	// 1. Cloud tab displays both Codex app/list connector & Claude claude.ai connector.
+	if !tt.HasText("Linear") || !tt.HasText("claude_ai_Atlassian") {
+		t.Fatalf("expected Linear and claude_ai_Atlassian in Cloud Connectors tab: %q", tt.Texts())
+	}
+
+	// 2. Toggle Codex Linear connector off -> writes [apps.linear] enabled = false into config.toml!
+	if err := tt.Click(locales.ConnectorsDisable() + " linear"); err != nil {
+		t.Fatalf("click disable linear: %v", err)
+	}
+	raw, err := os.ReadFile(st.CodexPath)
+	if err != nil || !strings.Contains(string(raw), "[apps.linear]") || !strings.Contains(string(raw), "enabled = false") {
+		t.Fatalf("codex config.toml after toggle = %q (err=%v)", string(raw), err)
+	}
+
+	// 3. Switch to Popular Catalog tab, click Configure & Install on Context7, then Save MCP -> writes to all 3 engines!
+	if err := tt.Click(locales.ConnectorsTabCatalog()); err != nil {
+		t.Fatalf("switch to catalog tab: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.ConnectorsInstall() + " context7"); err != nil {
+		t.Fatalf("click install context7: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.McpAddButton()); err != nil {
+		t.Fatalf("save context7 to all 3 engines: %v", err)
+	}
+	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		list, err := st.Load(p)
+		if err != nil || len(list) != 1 || list[0].Name != "context7" {
+			t.Fatalf("provider %s after catalog install = %+v (err=%v)", p, list, err)
+		}
 	}
 }
 

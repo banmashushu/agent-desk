@@ -157,6 +157,9 @@ func (m *Model) pageButtons(c *ui.Context) {
 			m.OpenWorkflowCanvas()
 		}
 	}
+	if action.ActionIcon(c, lucide.Plug(), small(locales.McpManagerOpen())).Label(locales.McpManagerOpen()).Clicked() {
+		m.OpenMCPManager()
+	}
 	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
 		if m.overviewOpen {
 			m.overviewOpen = false

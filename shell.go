@@ -66,6 +66,9 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		}
 	})
 	s.model.SetOnSelect(s.watcher.Watch)
+	if eng.lazy != nil {
+		s.model.SetConnectorLoader(eng.lazy.Connectors)
+	}
 	s.model.SetPredictors(newPromptPredictors(eng.tools, eng.env))
 	return s
 }

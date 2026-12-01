@@ -155,6 +155,14 @@ func (l *lazyCodex) ConsumeResetCredit(ctx context.Context, creditID, key string
 	return c.ConsumeResetCredit(ctx, creditID, key)
 }
 
+func (l *lazyCodex) Connectors(ctx context.Context) ([]agent.Connector, error) {
+	c := l.client.Load()
+	if c == nil {
+		return nil, errCodexStarting
+	}
+	return c.Connectors(ctx)
+}
+
 // engine is what main starts and must stop.
 type engine struct {
 	logger    *slog.Logger

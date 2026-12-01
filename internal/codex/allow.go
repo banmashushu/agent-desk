@@ -11,9 +11,10 @@ var allowedMethods = map[string]bool{
 	"account/rateLimits/read":              true,
 	"account/rateLimitResetCredit/consume": true,
 	"model/list":                           true,
-	// Read-only: the configured default model and effort, and installed skills.
+	// Read-only: the configured default model and effort, installed skills, and connectors.
 	"config/read":          true,
 	"skills/list":          true,
+	"app/list":             true,
 	"thread/start":         true,
 	"thread/resume":        true,
 	"thread/fork":          true,

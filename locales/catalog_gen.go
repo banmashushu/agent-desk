@@ -7498,34 +7498,224 @@ func (msgs Messages) QuickAskLaunched(agent string, project string) string {
 	return Catalog.Format(msgs.locale, "quickAskLaunched", map[string]any{"agent": agent, "project": project})
 }
 
-// McpManagerTitle says "MCP Server Manager"
+// McpManagerTitle says "Connectors & MCP Hub"
 // in the language the app shows.
 func McpManagerTitle() string { return In(i18n.Locale()).McpManagerTitle() }
 
-// McpManagerTitle says "MCP Server Manager"
+// McpManagerTitle says "Connectors & MCP Hub"
 // in the language of msgs.
 func (msgs Messages) McpManagerTitle() string {
 	return Catalog.Format(msgs.locale, "mcpManagerTitle", nil)
 }
 
-// McpManagerOpen says "Manage MCP servers"
+// McpManagerOpen says "Connectors & MCP"
 // in the language the app shows.
 func McpManagerOpen() string { return In(i18n.Locale()).McpManagerOpen() }
 
-// McpManagerOpen says "Manage MCP servers"
+// McpManagerOpen says "Connectors & MCP"
 // in the language of msgs.
 func (msgs Messages) McpManagerOpen() string {
 	return Catalog.Format(msgs.locale, "mcpManagerOpen", nil)
 }
 
-// McpManagerDesc says "View, add, and sync MCP server configurations across Claude Code, Codex CLI, and Antigravity CLI."
+// McpManagerDesc says "Manage Codex & Claude cloud connectors, install popular developer integrations across all 3 engines, and sync local M…"
 // in the language the app shows.
 func McpManagerDesc() string { return In(i18n.Locale()).McpManagerDesc() }
 
-// McpManagerDesc says "View, add, and sync MCP server configurations across Claude Code, Codex CLI, and Antigravity CLI."
+// McpManagerDesc says "Manage Codex & Claude cloud connectors, install popular developer integrations across all 3 engines, and sync local M…"
 // in the language of msgs.
 func (msgs Messages) McpManagerDesc() string {
 	return Catalog.Format(msgs.locale, "mcpManagerDesc", nil)
+}
+
+// ConnectorsTabCloud says "Cloud Connectors"
+// in the language the app shows.
+func ConnectorsTabCloud() string { return In(i18n.Locale()).ConnectorsTabCloud() }
+
+// ConnectorsTabCloud says "Cloud Connectors"
+// in the language of msgs.
+func (msgs Messages) ConnectorsTabCloud() string {
+	return Catalog.Format(msgs.locale, "connectorsTabCloud", nil)
+}
+
+// ConnectorsTabCatalog says "Popular Catalog"
+// in the language the app shows.
+func ConnectorsTabCatalog() string { return In(i18n.Locale()).ConnectorsTabCatalog() }
+
+// ConnectorsTabCatalog says "Popular Catalog"
+// in the language of msgs.
+func (msgs Messages) ConnectorsTabCatalog() string {
+	return Catalog.Format(msgs.locale, "connectorsTabCatalog", nil)
+}
+
+// ConnectorsTabLocal says "Local MCP Sync"
+// in the language the app shows.
+func ConnectorsTabLocal() string { return In(i18n.Locale()).ConnectorsTabLocal() }
+
+// ConnectorsTabLocal says "Local MCP Sync"
+// in the language of msgs.
+func (msgs Messages) ConnectorsTabLocal() string {
+	return Catalog.Format(msgs.locale, "connectorsTabLocal", nil)
+}
+
+// ConnectorsCodexHeader says "Codex Apps & Connectors"
+// in the language the app shows.
+func ConnectorsCodexHeader() string { return In(i18n.Locale()).ConnectorsCodexHeader() }
+
+// ConnectorsCodexHeader says "Codex Apps & Connectors"
+// in the language of msgs.
+func (msgs Messages) ConnectorsCodexHeader() string {
+	return Catalog.Format(msgs.locale, "connectorsCodexHeader", nil)
+}
+
+// ConnectorsClaudeHeader says "Claude Cloud Connectors"
+// in the language the app shows.
+func ConnectorsClaudeHeader() string { return In(i18n.Locale()).ConnectorsClaudeHeader() }
+
+// ConnectorsClaudeHeader says "Claude Cloud Connectors"
+// in the language of msgs.
+func (msgs Messages) ConnectorsClaudeHeader() string {
+	return Catalog.Format(msgs.locale, "connectorsClaudeHeader", nil)
+}
+
+// ConnectorsManageClaude says "Manage on claude.ai"
+// in the language the app shows.
+func ConnectorsManageClaude() string { return In(i18n.Locale()).ConnectorsManageClaude() }
+
+// ConnectorsManageClaude says "Manage on claude.ai"
+// in the language of msgs.
+func (msgs Messages) ConnectorsManageClaude() string {
+	return Catalog.Format(msgs.locale, "connectorsManageClaude", nil)
+}
+
+// ConnectorsLoading says "Loading Codex connectors…"
+// in the language the app shows.
+func ConnectorsLoading() string { return In(i18n.Locale()).ConnectorsLoading() }
+
+// ConnectorsLoading says "Loading Codex connectors…"
+// in the language of msgs.
+func (msgs Messages) ConnectorsLoading() string {
+	return Catalog.Format(msgs.locale, "connectorsLoading", nil)
+}
+
+// ConnectorsEmptyCodex says "No Codex connectors reported yet (sign in with Codex CLI to load)."
+// in the language the app shows.
+func ConnectorsEmptyCodex() string { return In(i18n.Locale()).ConnectorsEmptyCodex() }
+
+// ConnectorsEmptyCodex says "No Codex connectors reported yet (sign in with Codex CLI to load)."
+// in the language of msgs.
+func (msgs Messages) ConnectorsEmptyCodex() string {
+	return Catalog.Format(msgs.locale, "connectorsEmptyCodex", nil)
+}
+
+// ConnectorsEmptyClaude says "Start or select a Claude session to view live claude.ai cloud connectors."
+// in the language the app shows.
+func ConnectorsEmptyClaude() string { return In(i18n.Locale()).ConnectorsEmptyClaude() }
+
+// ConnectorsEmptyClaude says "Start or select a Claude session to view live claude.ai cloud connectors."
+// in the language of msgs.
+func (msgs Messages) ConnectorsEmptyClaude() string {
+	return Catalog.Format(msgs.locale, "connectorsEmptyClaude", nil)
+}
+
+// ConnectorsConnected says "Connected"
+// in the language the app shows.
+func ConnectorsConnected() string { return In(i18n.Locale()).ConnectorsConnected() }
+
+// ConnectorsConnected says "Connected"
+// in the language of msgs.
+func (msgs Messages) ConnectorsConnected() string {
+	return Catalog.Format(msgs.locale, "connectorsConnected", nil)
+}
+
+// ConnectorsNotConnected says "Not connected"
+// in the language the app shows.
+func ConnectorsNotConnected() string { return In(i18n.Locale()).ConnectorsNotConnected() }
+
+// ConnectorsNotConnected says "Not connected"
+// in the language of msgs.
+func (msgs Messages) ConnectorsNotConnected() string {
+	return Catalog.Format(msgs.locale, "connectorsNotConnected", nil)
+}
+
+// ConnectorsEnabled says "Enabled"
+// in the language the app shows.
+func ConnectorsEnabled() string { return In(i18n.Locale()).ConnectorsEnabled() }
+
+// ConnectorsEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) ConnectorsEnabled() string {
+	return Catalog.Format(msgs.locale, "connectorsEnabled", nil)
+}
+
+// ConnectorsDisabled says "Disabled"
+// in the language the app shows.
+func ConnectorsDisabled() string { return In(i18n.Locale()).ConnectorsDisabled() }
+
+// ConnectorsDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) ConnectorsDisabled() string {
+	return Catalog.Format(msgs.locale, "connectorsDisabled", nil)
+}
+
+// ConnectorsConnect says "Connect"
+// in the language the app shows.
+func ConnectorsConnect() string { return In(i18n.Locale()).ConnectorsConnect() }
+
+// ConnectorsConnect says "Connect"
+// in the language of msgs.
+func (msgs Messages) ConnectorsConnect() string {
+	return Catalog.Format(msgs.locale, "connectorsConnect", nil)
+}
+
+// ConnectorsEnable says "Enable"
+// in the language the app shows.
+func ConnectorsEnable() string { return In(i18n.Locale()).ConnectorsEnable() }
+
+// ConnectorsEnable says "Enable"
+// in the language of msgs.
+func (msgs Messages) ConnectorsEnable() string {
+	return Catalog.Format(msgs.locale, "connectorsEnable", nil)
+}
+
+// ConnectorsDisable says "Disable"
+// in the language the app shows.
+func ConnectorsDisable() string { return In(i18n.Locale()).ConnectorsDisable() }
+
+// ConnectorsDisable says "Disable"
+// in the language of msgs.
+func (msgs Messages) ConnectorsDisable() string {
+	return Catalog.Format(msgs.locale, "connectorsDisable", nil)
+}
+
+// ConnectorsInstall says "Configure & Install"
+// in the language the app shows.
+func ConnectorsInstall() string { return In(i18n.Locale()).ConnectorsInstall() }
+
+// ConnectorsInstall says "Configure & Install"
+// in the language of msgs.
+func (msgs Messages) ConnectorsInstall() string {
+	return Catalog.Format(msgs.locale, "connectorsInstall", nil)
+}
+
+// ConnectorsInstalled says "Installed"
+// in the language the app shows.
+func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }
+
+// ConnectorsInstalled says "Installed"
+// in the language of msgs.
+func (msgs Messages) ConnectorsInstalled() string {
+	return Catalog.Format(msgs.locale, "connectorsInstalled", nil)
+}
+
+// ConnectorsToggled says "Updated Codex connector \"{name}\""
+// in the language the app shows.
+func ConnectorsToggled(name string) string { return In(i18n.Locale()).ConnectorsToggled(name) }
+
+// ConnectorsToggled says "Updated Codex connector \"{name}\""
+// in the language of msgs.
+func (msgs Messages) ConnectorsToggled(name string) string {
+	return Catalog.Format(msgs.locale, "connectorsToggled", map[string]any{"name": name})
 }
 
 // McpSyncAll says "Sync to all"
