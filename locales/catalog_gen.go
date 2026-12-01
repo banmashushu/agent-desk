@@ -9550,6 +9550,76 @@ func (msgs Messages) TaskToolUses(count string) string {
 	return Catalog.Format(msgs.locale, "taskToolUses", map[string]any{"count": count})
 }
 
+// TaskInspect says "Inspect task"
+// in the language the app shows.
+func TaskInspect() string { return In(i18n.Locale()).TaskInspect() }
+
+// TaskInspect says "Inspect task"
+// in the language of msgs.
+func (msgs Messages) TaskInspect() string {
+	return Catalog.Format(msgs.locale, "taskInspect", nil)
+}
+
+// TaskPromptLabel says "Task prompt"
+// in the language the app shows.
+func TaskPromptLabel() string { return In(i18n.Locale()).TaskPromptLabel() }
+
+// TaskPromptLabel says "Task prompt"
+// in the language of msgs.
+func (msgs Messages) TaskPromptLabel() string {
+	return Catalog.Format(msgs.locale, "taskPromptLabel", nil)
+}
+
+// TaskActivityLabel says "Execution transcript"
+// in the language the app shows.
+func TaskActivityLabel() string { return In(i18n.Locale()).TaskActivityLabel() }
+
+// TaskActivityLabel says "Execution transcript"
+// in the language of msgs.
+func (msgs Messages) TaskActivityLabel() string {
+	return Catalog.Format(msgs.locale, "taskActivityLabel", nil)
+}
+
+// TaskRawOutputLabel says "Task output"
+// in the language the app shows.
+func TaskRawOutputLabel() string { return In(i18n.Locale()).TaskRawOutputLabel() }
+
+// TaskRawOutputLabel says "Task output"
+// in the language of msgs.
+func (msgs Messages) TaskRawOutputLabel() string {
+	return Catalog.Format(msgs.locale, "taskRawOutputLabel", nil)
+}
+
+// TaskWaitingLogs says "Waiting for sub-agent output…"
+// in the language the app shows.
+func TaskWaitingLogs() string { return In(i18n.Locale()).TaskWaitingLogs() }
+
+// TaskWaitingLogs says "Waiting for sub-agent output…"
+// in the language of msgs.
+func (msgs Messages) TaskWaitingLogs() string {
+	return Catalog.Format(msgs.locale, "taskWaitingLogs", nil)
+}
+
+// TaskNoLogs says "No detailed transcript was recorded for this task."
+// in the language the app shows.
+func TaskNoLogs() string { return In(i18n.Locale()).TaskNoLogs() }
+
+// TaskNoLogs says "No detailed transcript was recorded for this task."
+// in the language of msgs.
+func (msgs Messages) TaskNoLogs() string {
+	return Catalog.Format(msgs.locale, "taskNoLogs", nil)
+}
+
+// TaskAutoRefresh says "Live"
+// in the language the app shows.
+func TaskAutoRefresh() string { return In(i18n.Locale()).TaskAutoRefresh() }
+
+// TaskAutoRefresh says "Live"
+// in the language of msgs.
+func (msgs Messages) TaskAutoRefresh() string {
+	return Catalog.Format(msgs.locale, "taskAutoRefresh", nil)
+}
+
 // PasteChipLabel says "Pasted text · {lines} lines"
 // in the language the app shows.
 func PasteChipLabel(lines string) string { return In(i18n.Locale()).PasteChipLabel(lines) }

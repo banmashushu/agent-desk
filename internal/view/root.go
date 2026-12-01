@@ -98,6 +98,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.snippetsModal(c, tk)
 		m.pastePreviewModal(c, tk)
 		m.imagePreviewModal(c, tk)
+		m.backgroundTaskModal(c, tk)
 	})
 }
 

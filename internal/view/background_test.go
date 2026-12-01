@@ -101,3 +101,39 @@ func TestThePinnedStripKeepsWorkInTheBackground(t *testing.T) {
 		t.Fatalf("running = %d, want 2", running)
 	}
 }
+
+func TestClickingBackgroundTaskOpensLiveSubagentInspector(t *testing.T) {
+	core := backgroundCore()
+	core.bgDetails = map[string]agent.BackgroundTaskDetail{
+		"t4": {
+			TaskID: "t4",
+			Model:  "claude-opus-5-5",
+			Prompt: "Fix the dictation race condition in module dictation",
+			Items: []agent.Item{
+				{ID: "tl1", Kind: agent.ItemTool, Title: "Bash: go test ./modules/dictation", Text: "PASS"},
+				{ID: "hb1", Kind: agent.ItemAgent, Text: "Fixed the dictation mutex and added regression tests."},
+			},
+		},
+	}
+	m := NewModel(core)
+	m.Select("kid-bg")
+	tt := newTester(t, m)
+
+	if err := tt.Click(locales.TaskInspect() + " Fix dictation"); err != nil {
+		t.Fatalf("click background task: %v", err)
+	}
+	tt.Frame()
+	if !m.bgTaskModal.open || m.bgTaskModal.taskID != "t4" {
+		t.Fatalf("modal not opened: %+v", m.bgTaskModal)
+	}
+	for _, want := range []string{
+		"claude-opus-5-5",
+		"Fix the dictation race condition in module dictation",
+		"Bash: go test ./modules/dictation",
+		"Fixed the dictation mutex and added regression tests.",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("inspector modal missing %q: %q", want, strings.Join(tt.Texts(), " | "))
+		}
+	}
+}

@@ -46,6 +46,7 @@ type fakeCore struct {
 	imported     []agent.ExternalSession
 	synced       []string
 	deletedArch  []string
+	bgDetails    map[string]agent.BackgroundTaskDetail
 	// handed are the tasks handed on; delegateErr what Delegate says.
 	handed      []handOff
 	delegateErr error

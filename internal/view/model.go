@@ -44,6 +44,7 @@ type Model struct {
 	pastedSeq    int
 	pastePreview pastePreviewState
 	imagePreview imagePreviewState
+	bgTaskModal  bgTaskModalState
 	imageCache   map[string]cachedImgEntry
 	// newBuildReady lights up a subtle 1-click Relaunch pill in the title bar
 	// when the running agent-desk binary has been rebuilt on disk.

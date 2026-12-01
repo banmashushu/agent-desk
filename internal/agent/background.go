@@ -1,6 +1,9 @@
 package agent
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // BackgroundTask is a task the agent runs in the background: an agent or a
 // shell it left running past its turn, shown until the user's next turn
@@ -18,7 +21,27 @@ type BackgroundTask struct {
 	ToolUses int
 	// Summary is what it last said it does, or did.
 	Summary          string
+	OutputFile       string
+	Prompt           string
 	Started, Stopped time.Time
+}
+
+// BackgroundTaskDetail is the full live or completed transcript/output of a
+// background task (such as a Claude Code subagent or background shell).
+type BackgroundTaskDetail struct {
+	TaskID    string
+	Model     string
+	Prompt    string
+	Items     []Item
+	RawOutput string
+	Usage     Usage
+	Path      string
+}
+
+// BackgroundTaskLoader is a Driver that can load the live or completed
+// transcript/output for one of its background tasks.
+type BackgroundTaskLoader interface {
+	LoadBackgroundTask(ctx context.Context, cwd, providerID string, task BackgroundTask) (BackgroundTaskDetail, error)
 }
 
 // Running reports whether the task still runs.

@@ -49,6 +49,7 @@ type SessionSource interface {
 	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
 	Import(ext agent.ExternalSession) (string, error)
 	SyncSession(ctx context.Context, sessionID string) error
+	LoadBackgroundTask(ctx context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error)
 	Rename(sessionID, title string) error
 	SetPinned(sessionID string, pinned bool) error
 	SetBranch(sessionID, branch string) error
@@ -273,6 +274,10 @@ func (d *Desk) ImportSession(ext agent.ExternalSession) (string, error) {
 
 func (d *Desk) SyncSession(ctx context.Context, sessionID string) error {
 	return d.sessions.SyncSession(ctx, sessionID)
+}
+
+func (d *Desk) LoadBackgroundTask(ctx context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error) {
+	return d.sessions.LoadBackgroundTask(ctx, sessionID, taskID)
 }
 
 func (d *Desk) RevertFile(sessionID, relPath string) error {

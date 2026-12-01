@@ -38,7 +38,7 @@ func (m *Model) backgroundTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		ui.Collapsible(c, label, &open, func() {
 			ui.Scroll(c).MaxHeight(backgroundListHeight).Gap(2).Children(func() {
 				for _, t := range s.Background {
-					backgroundTaskRow(c.Key(backgroundTaskKey(t.ID)), tk, t, now)
+					m.backgroundTaskRow(c.Key(backgroundTaskKey(t.ID)), tk, s, t, now)
 				}
 			})
 		}).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
@@ -47,19 +47,24 @@ func (m *Model) backgroundTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 }
 
 // backgroundTaskRow is one task: what it does, how far it got, and its
-// status.
-func backgroundTaskRow(c *ui.Context, tk *theme.Tokens, t agent.BackgroundTask, now time.Time) {
-	ui.Row(c).Gap(8).Padding(4, 6).AlignItems(ui.Center).Children(func() {
+// status. Clicking opens the live sub-agent / background task inspector.
+func (m *Model) backgroundTaskRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, t agent.BackgroundTask, now time.Time) {
+	title := t.Description
+	if title == "" {
+		title = t.ID
+	}
+	btn := ui.ButtonBase(c).Label(locales.TaskInspect()+" "+title).Row().FillWidth().Gap(8).Padding(4, 6).
+		AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+	if btn.Hovered() {
+		btn.Background(tk.FillTertiary)
+	}
+	btn.Children(func() {
 		icon := lucide.Bot()
 		if t.Kind == "shell" {
 			icon = lucide.SquareTerminal()
 		}
 		ui.Icon(c, icon).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			title := t.Description
-			if title == "" {
-				title = t.ID
-			}
 			ui.Text(c, title).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
 			ui.Text(c, taskDetail(t, now)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
 			if t.Summary != "" {
@@ -67,7 +72,11 @@ func backgroundTaskRow(c *ui.Context, tk *theme.Tokens, t agent.BackgroundTask, 
 			}
 		})
 		display.Tag(c, taskStatusLabel(t.Status), display.TagProps{Size: theme.Small, Color: taskStatusColor(t.Status)}).Shrink(0)
+		ui.Icon(c, lucide.ChevronRight()).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
 	})
+	if btn.Clicked() {
+		m.openBackgroundTask(s, t)
+	}
 }
 
 // taskDetail says what kind of task t is, what it used last, how much,

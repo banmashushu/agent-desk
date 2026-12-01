@@ -188,6 +188,14 @@ func (d *Demo) CancelQueued(sessionID, _ string) error { return d.known(sessionI
 // SendQueuedNow does nothing for demo sessions.
 func (d *Demo) SendQueuedNow(sessionID, _ string) error { return d.known(sessionID) }
 
+// LoadBackgroundTask returns an empty detail for demo sessions.
+func (d *Demo) LoadBackgroundTask(_ context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error) {
+	if err := d.known(sessionID); err != nil {
+		return agent.BackgroundTaskDetail{}, err
+	}
+	return agent.BackgroundTaskDetail{TaskID: taskID}, nil
+}
+
 // Fork clones a demo session and its items.
 func (d *Demo) Fork(sessionID string) (string, error) {
 	d.mu.Lock()

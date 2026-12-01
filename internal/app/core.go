@@ -126,6 +126,9 @@ type Core interface {
 	ImportSession(ext agent.ExternalSession) (string, error)
 	// SyncSession pulls newer turns and context usage from the external CLI.
 	SyncSession(ctx context.Context, sessionID string) error
+	// LoadBackgroundTask loads the live or completed transcript/output for a
+	// background task (such as a Claude Code subagent or background shell).
+	LoadBackgroundTask(ctx context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error)
 	// MergeChild brings an agent's changes, from its own worktree, into its
 	// parent's folder as changes not yet committed; all of them or none,
 	// ErrMergeConflict when they clash. It runs git, so callers on the main

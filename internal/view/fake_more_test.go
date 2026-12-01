@@ -190,6 +190,15 @@ func (f *fakeCore) SyncSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
+func (f *fakeCore) LoadBackgroundTask(_ context.Context, _, taskID string) (agent.BackgroundTaskDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.bgDetails[taskID]; ok {
+		return d, nil
+	}
+	return agent.BackgroundTaskDetail{TaskID: taskID}, nil
+}
+
 func (f *fakeCore) MergeChild(id string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

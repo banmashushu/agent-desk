@@ -27,6 +27,8 @@ type taskMessage struct {
 	Description  string `json:"description"`
 	SubagentType string `json:"subagent_type"`
 	TaskType     string `json:"task_type"`
+	OutputFile   string `json:"output_file"`
+	Prompt       string `json:"prompt"`
 	Backgrounded *bool  `json:"is_backgrounded"`
 	Awaited      bool   `json:"awaited"`
 	Status       string `json:"status"`
@@ -55,6 +57,8 @@ func (s *session) onTask(subtype string, raw json.RawMessage) {
 	switch {
 	case subtype == "task_started":
 		t = s.startTaskLocked(t, known, m.TaskID, m.Description, m.SubagentType, m.TaskType)
+		t.info.OutputFile = firstNonEmpty(strings.TrimSpace(m.OutputFile), t.info.OutputFile)
+		t.info.Prompt = firstNonEmpty(strings.TrimSpace(m.Prompt), t.info.Prompt)
 		t.backgrounded, t.awaited = m.Backgrounded, m.Awaited
 		if s.sawLiveSet {
 			t.shown = t.live // a new run shows once the set has it
@@ -65,6 +69,7 @@ func (s *session) onTask(subtype string, raw json.RawMessage) {
 		t.info.LastTool = firstNonEmpty(m.LastTool, t.info.LastTool)
 		t.info.ToolUses = max(m.Usage.ToolUses, t.info.ToolUses)
 		t.info.Summary = firstNonEmpty(strings.TrimSpace(m.Summary), t.info.Summary)
+		t.info.OutputFile = firstNonEmpty(strings.TrimSpace(m.OutputFile), t.info.OutputFile)
 	case subtype == "task_updated":
 		if m.Patch.Backgrounded != nil {
 			t.backgrounded = m.Patch.Backgrounded
@@ -75,6 +80,7 @@ func (s *session) onTask(subtype string, raw json.RawMessage) {
 		}
 	case subtype == "task_notification":
 		t.info.Summary = firstNonEmpty(strings.TrimSpace(m.Summary), t.info.Summary)
+		t.info.OutputFile = firstNonEmpty(strings.TrimSpace(m.OutputFile), t.info.OutputFile)
 		t.settle(firstNonEmpty(m.Status, "completed"), false)
 	}
 	s.running[m.TaskID] = t

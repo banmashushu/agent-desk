@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -45,4 +46,36 @@ func (a *actor) backgroundSettled(c cmdBackgroundSettled) {
 		return
 	}
 	a.turnOver()
+}
+
+// LoadBackgroundTask reads the live or completed transcript/output for a
+// background task owned by sessionID.
+func (m *Manager) LoadBackgroundTask(ctx context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error) {
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return agent.BackgroundTaskDetail{}, err
+	}
+	snap := *a.published.Load()
+	var task agent.BackgroundTask
+	for _, t := range snap.Background {
+		if t.ID == taskID {
+			task = t
+			break
+		}
+	}
+	if task.ID == "" {
+		task.ID = taskID
+	}
+	var providerID string
+	for _, sm := range m.opts.Store.List() {
+		if sm.ID == sessionID {
+			providerID = sm.ProviderID
+			break
+		}
+	}
+	loader, ok := m.opts.Drivers[snap.Provider].(agent.BackgroundTaskLoader)
+	if !ok {
+		return agent.BackgroundTaskDetail{TaskID: taskID, Prompt: task.Prompt}, nil
+	}
+	return loader.LoadBackgroundTask(ctx, snap.Cwd, providerID, task)
 }
