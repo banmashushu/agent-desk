@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -78,22 +77,24 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 
 			// Sleek Codex-style single-pill row:
 			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
-			// Every single-line element shares exact 28px height so icons and text
-			// sit mathematically centered vertically inside the pill.
+			// Using ui.TextAreaBase directly avoids field.TextArea's hidden PaddingY(8)
+			// wrapper so every single-line control shares the exact same 28px center line.
 			svc := c.Services()
-			ui.Row(c.Key(composerKey("row"))).Gap(6).Wrap().AlignItems(ui.End).Children(func() {
-				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(6).AlignItems(ui.End).Children(func() {
+			align := ui.Center
+			if strings.Contains(*text, "\n") || strings.Contains(*bound, "\n") {
+				align = ui.End
+			}
+			ui.Row(c.Key(composerKey("row"))).Gap(6).Wrap().AlignItems(align).Children(func() {
+				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(6).AlignItems(align).Children(func() {
 					m.composerPlusMenu(c, tk, s, handle)
 
 					// Keyed, so the text keeps the focus as files come and go.
 					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(28).
-						Justify(ui.Center).Padding(0, 2).Children(func() {
-						area := field.TextArea(c, bound, field.TextAreaProps{
-							Variant:     field.InputBorderless,
-							Placeholder: displayPlaceholder,
-							MinRows:     1,
-							MaxRows:     10,
-						}).Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
+						Justify(ui.Center).Padding(0, 4).Children(func() {
+						area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
+							Placeholder(displayPlaceholder).PlaceholderColor(tk.TextPlaceholder).
+							Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
+							TextColor(tk.Text).Cursor(ui.CursorText).
 							OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 							OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
 						if m.composerLast == nil {
