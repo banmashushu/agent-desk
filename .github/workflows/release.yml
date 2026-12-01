@@ -7,44 +7,68 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish (e.g. v0.3.0; defaults to latest git tag)"
+        description: "Release tag to build & publish (e.g. v0.3.0; defaults to the latest stable version tag)"
         required: false
         type: string
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  release-macos:
-    name: Build & Publish macOS Release
-    runs-on: macos-15
-    env:
-      GOTOOLCHAIN: auto
+  # Picks the tag and its commit, read-only. The manual input reaches the
+  # script as data (env), and the script accepts only an existing
+  # refs/tags/vX.Y.Z[-pre] whose commit carries that app version.
+  resolve:
+    name: Resolve release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Resolve release tag
         id: meta
-        run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.tag }}" ]]; then
-            TAG="${{ inputs.tag }}"
-            git checkout "${TAG}"
-          else
-            TAG="$(git describe --tags --abbrev=0)"
-            git checkout "${TAG}"
-          fi
-          VERSION="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: bash scripts/release-ci-tag.sh resolve
+
+  release-macos:
+    name: Build & Publish macOS Release
+    needs: resolve
+    runs-on: macos-15
+    permissions:
+      contents: write
+    # One release run per version, however it was started: a tag push and
+    # a manual run of the same version wait for each other.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # The same checks again on this runner: the tag still names the
+        # commit resolved, which is the one checked out.
+        run: bash scripts/release-ci-tag.sh resolve
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -64,7 +88,7 @@ jobs:
       - name: Package release artifacts
         run: |
           mkdir -p dist
-          VERSION="${{ steps.meta.outputs.version }}"
+          VERSION="$RELEASE_VERSION"
           shopt -s nullglob
           for dmg in build/darwin-arm64/*.dmg; do
             cp "$dmg" "dist/agent-desk-${VERSION}-darwin-arm64.dmg"
@@ -78,8 +102,7 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          python3 - "$TAG" <<'PY' > release-notes.md
+          python3 - "$RELEASE_TAG" <<'PY' > release-notes.md
           import pathlib, re, sys
           tag = sys.argv[1]
           cl = pathlib.Path("CHANGELOG.md")
@@ -101,16 +124,21 @@ jobs:
           PY
           cat release-notes.md
 
+      - name: Check tag on GitHub
+        run: bash scripts/release-ci-tag.sh verify-remote
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
-            gh release upload "$TAG" dist/* --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --verify-tag --notes-file release-notes.md
+            gh release upload "$RELEASE_TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* \
-              --title "Agent Desk ${TAG}" \
+            # --verify-tag: never let gh create a missing tag from the
+            # default branch.
+            gh release create "$RELEASE_TAG" dist/* \
+              --verify-tag \
+              --title "Agent Desk ${RELEASE_TAG}" \
               --notes-file release-notes.md
           fi
