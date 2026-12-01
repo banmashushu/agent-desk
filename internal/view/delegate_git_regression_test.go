@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -209,7 +210,8 @@ func TestCrossReviewGetsTheFixedChangesAndNotTheConversation(t *testing.T) {
 	if strings.Contains(prompt, "C-8821") || strings.Contains(prompt, "Noted your planning marker.") {
 		t.Fatalf("review task carries the parent's conversation:\n%s", prompt)
 	}
-	if !strings.Contains(prompt, "git diff "+base+" HEAD") || !strings.Contains(prompt, "CHANGED_FIXTURE") || !strings.Contains(prompt, "NEW_FIXTURE") {
+	reviewed := h.gitAt(t, review.opts.Cwd, "rev-parse", "HEAD")
+	if !strings.Contains(prompt, "git diff "+base+" "+reviewed) || !strings.Contains(prompt, "CHANGED_FIXTURE") || !strings.Contains(prompt, "NEW_FIXTURE") {
 		t.Fatalf("review task does not name the changes:\n%s", prompt)
 	}
 	inPlace := h.gitAt(t, review.opts.Cwd, "diff", base, "HEAD")
@@ -249,7 +251,8 @@ func TestCrossReviewOfLargeChangesStaysWithinTheTaskLimit(t *testing.T) {
 		if len(prompt) > 32<<10 || strings.Contains(prompt, line) {
 			t.Fatalf("size %d: the task carries the large patch (%d bytes)", size, len(prompt))
 		}
-		if !strings.Contains(prompt, "git diff "+base+" HEAD") && !strings.Contains(prompt, "git diff --stat "+base+" HEAD") {
+		reviewed := h.gitAt(t, review.opts.Cwd, "rev-parse", "HEAD")
+		if !strings.Contains(prompt, "git diff --stat "+base+" "+reviewed) {
 			t.Fatalf("size %d: no range to review:\n%s", size, prompt)
 		}
 		if stat := h.gitAt(t, review.opts.Cwd, "diff", "--stat", base, "HEAD"); !strings.Contains(stat, "big.txt") || !strings.Contains(stat, "src.txt") {
@@ -310,11 +313,19 @@ func TestResolveWithAgentAppliesOnlyThePreviewedChanges(t *testing.T) {
 	if m.mergeConflict != kid.ID {
 		t.Fatalf("merge did not report a conflict (mergeConflict=%q)", m.mergeConflict)
 	}
+	// A file the child's worktree gets after the conflict was reported is
+	// not part of what clashed.
+	if err := os.WriteFile(filepath.Join(kid.Worktree, "later-note.txt"), []byte("after the conflict\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click(locales.MergeResolveWithAgent()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	prompt := receive(t, h.parentAgent.sent)
+	if strings.Contains(prompt, "later-note") {
+		t.Fatalf("the task grew past the conflict:\n%s", prompt)
+	}
 	if strings.Contains(prompt, kid.Branch) || !strings.Contains(prompt, "- src.txt") {
 		t.Fatalf("resolve task:\n%s", prompt)
 	}
@@ -323,14 +334,14 @@ func TestResolveWithAgentAppliesOnlyThePreviewedChanges(t *testing.T) {
 		t.Fatalf("resolve task names no patch:\n%s", prompt)
 	}
 	patch, err := os.ReadFile(match[1])
-	if err != nil || strings.Contains(string(patch), "scratch-draft") || !strings.Contains(string(patch), "child change") {
+	if err != nil || strings.Contains(string(patch), "scratch-draft") || strings.Contains(string(patch), "later-note") || !strings.Contains(string(patch), "child change") {
 		t.Fatalf("patch = %q, %v", patch, err)
 	}
 	// Doing as told brings in the child's src.txt change and nothing else.
 	h.tryGit(h.repo, "apply", "--3way", match[1])
 	status := h.gitAt(t, h.repo, "status", "--short")
 	t.Logf("parent status after the instructed apply = %q", status)
-	if strings.Contains(status, "scratch-draft") || !strings.Contains(status, "src.txt") {
+	if strings.Contains(status, "scratch-draft") || strings.Contains(status, "later-note") || !strings.Contains(status, "src.txt") {
 		t.Fatalf("parent status after the instructed apply = %q", status)
 	}
 	if _, err := os.Stat(filepath.Join(h.repo, "scratch-draft.txt")); !os.IsNotExist(err) {
@@ -357,5 +368,123 @@ func TestMergePreviewDoesNotCallAnUncheckedMergeClean(t *testing.T) {
 	tt.Advance(time.Second)
 	if tt.HasText(locales.MergeCheckClean()) || !tt.HasText(locales.MergeCheckFailed()) {
 		t.Fatalf("preview texts = %q", tt.Texts())
+	}
+}
+
+type dispatchFunc func(string, orchestrator.CreateRequest) (orchestrator.CreateResult, error)
+
+func (f dispatchFunc) Delegate(parent string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
+	return f(parent, req)
+}
+
+func TestCrossReviewIsFrozenWhenTheReviewIsAskedFor(t *testing.T) {
+	for _, large := range []bool{false, true} {
+		h := openDesk(t, nil)
+		h.completeParent(t)
+		src, big := filepath.Join(h.repo, "src.txt"), filepath.Join(h.repo, "large.txt")
+		if err := os.WriteFile(src, []byte("SELECTED_TEXT\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if large {
+			if err := os.WriteFile(big, []byte(strings.Repeat("generated row\n", 1450000)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wt := &gitx.Worktrees{Git: h.git, Root: filepath.Join(t.TempDir(), "children")}
+		orch := orchestrator.New(orchestrator.Options{Sessions: h.manager, Worktrees: wt, After: func(time.Duration, func()) {}})
+		var prompt string
+		// An editor saves between the review being asked for and the
+		// reviewer's worktree being cut.
+		d := h.desk.WithWorktrees(wt).WithDelegator(dispatchFunc(func(parent string, req orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
+			prompt = req.Prompt
+			if err := os.WriteFile(src, []byte("LATER_SAVE\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if large {
+				_ = os.Remove(big)
+			}
+			return orch.Delegate(parent, req)
+		}))
+		if err := d.DelegateReview(h.parent, agent.Codex); err != nil {
+			t.Fatalf("large=%v: %v", large, err)
+		}
+		review := receive(t, h.codex.opened)
+		receive(t, review.sent)
+		if got := h.gitAt(t, review.opts.Cwd, "show", "HEAD:src.txt"); got != "SELECTED_TEXT" {
+			t.Fatalf("large=%v: reviewer's worktree holds %q", large, got)
+		}
+		if _, err := h.tryGit(review.opts.Cwd, "cat-file", "-e", "HEAD:large.txt"); large && err != nil {
+			t.Fatal("the large file left the review")
+		}
+		head := h.gitAt(t, review.opts.Cwd, "rev-parse", "HEAD")
+		if !strings.Contains(prompt, head) {
+			t.Fatalf("large=%v: the task does not name the reviewed commit %s:\n%s", large, head, prompt)
+		}
+		if m := reviewFileRE.FindStringSubmatch(prompt); m != nil {
+			fixed, err := os.ReadFile(m[1])
+			if err != nil || !strings.Contains(string(fixed), "SELECTED_TEXT") || strings.Contains(string(fixed), "LATER_SAVE") {
+				t.Fatalf("patch file = %q, %v", fixed, err)
+			}
+		} else if !large {
+			t.Fatal("small review has no patch file")
+		}
+	}
+}
+
+func TestRefusedReviewLeavesNoPatchFile(t *testing.T) {
+	h := openDesk(t, nil)
+	h.completeParent(t)
+	if err := os.WriteFile(filepath.Join(h.repo, "src.txt"), []byte("to review\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	refused := errors.New("refused")
+	d := h.desk.WithDelegator(dispatchFunc(func(string, orchestrator.CreateRequest) (orchestrator.CreateResult, error) {
+		return orchestrator.CreateResult{}, refused
+	}))
+	if err := d.DelegateReview(h.parent, agent.Codex); !errors.Is(err, refused) {
+		t.Fatalf("DelegateReview = %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "agent-desk-review-*")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestConflictDialogUsesTheClashingPatchAndCancelRemovesIt(t *testing.T) {
+	for _, resolve := range []bool{true, false} {
+		core := newFakeCore()
+		child := agent.Snapshot{ID: "kid-1", ParentID: "s-claude", Title: "Fix parser", Provider: agent.Codex, Status: agent.StatusDone, Worktree: "/wt/kid-1", Branch: "agent-desk/fix-parser-1"}
+		core.replace(append(core.Sessions(), child))
+		dir := t.TempDir()
+		path := filepath.Join(dir, "held", "changes.patch")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("diff --git a/src.txt b/src.txt\n"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		core.mergeErr = &app.ConflictPatch{ChildID: "kid-1", Path: path, Files: []string{"src.txt"}}
+		m := NewModel(core)
+		tt := newTester(t, m)
+		m.merge(child)
+		tt.Frame()
+		label := locales.QuitCancel()
+		if resolve {
+			label = locales.MergeResolveWithAgent()
+		}
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		_, statErr := os.Stat(path)
+		sent := core.sentMessages()
+		if resolve {
+			if len(sent) != 1 || !strings.Contains(sent[0].text, path) || !strings.Contains(sent[0].text, "- src.txt") || statErr != nil {
+				t.Fatalf("resolve sent %+v, patch file %v", sent, statErr)
+			}
+		} else if len(sent) != 0 || !os.IsNotExist(statErr) {
+			t.Fatalf("cancel sent %+v, patch file still there: %v", sent, statErr)
+		}
 	}
 }

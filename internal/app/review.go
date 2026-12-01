@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -18,20 +20,24 @@ const maxInlineReview = 16 << 10
 // maxReviewFiles bounds the files a review task lists by name.
 const maxReviewFiles = 25
 
-type reviewPatcher interface {
-	ReviewPatch(ctx context.Context, dir, base string) ([]byte, string, error)
+type reviewSnapshotter interface {
+	ReviewSnapshot(ctx context.Context, dir, base string) (gitx.ReviewInput, error)
 }
 
 // DelegateReview hands reviewer an independent review of what sessionID
-// changed, as its Changes panel shows it: the patch, fixed in a read-only
-// file when the review is asked for, and the two commits that hold it in
-// the reviewer's own worktree. The parent's conversation does not go with
-// it: the review is of the code, and goes to another agent's service.
+// changed, as its Changes panel shows it. The changes are frozen first, as
+// a commit of the working state: the patch file, the file list and the
+// reviewer's worktree are all made from that commit, so an editor saving a
+// file meanwhile changes none of them. The parent's conversation does not
+// go with it: the review is of the code, and goes to another agent's
+// service. A review that does not start leaves no patch file behind; one
+// that does keeps it, read-only, for its reviewer, until it is a week old
+// (see writeReadOnly).
 func (d *Desk) DelegateReview(sessionID string, reviewer agent.Provider) error {
 	if d.delegator == nil {
 		return ErrNoOrchestration
 	}
-	patcher, ok := d.worktrees.(reviewPatcher)
+	snap, ok := d.worktrees.(reviewSnapshotter)
 	if !ok {
 		return errors.New("app: git is not available")
 	}
@@ -41,37 +47,39 @@ func (d *Desk) DelegateReview(sessionID string, reviewer agent.Provider) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
-	patch, base, err := patcher.ReviewPatch(ctx, s.Cwd, s.Base)
-	path := ""
-	switch {
-	case errors.Is(err, gitx.ErrPatchTooLarge) && base != "":
-		// Too large for one file: the commits in the reviewer's worktree
-		// still hold all of it.
-		patch = nil
-	case err != nil:
+	in, err := snap.ReviewSnapshot(ctx, s.Cwd, s.Base)
+	if err != nil {
 		return err
-	case len(patch) == 0:
+	}
+	if in.Commit == in.Base {
 		return ErrNothingToMerge
-	default:
-		if path, err = writeReadOnly("agent-desk-review-", "changes.diff", patch); err != nil {
+	}
+	path := ""
+	if in.Patch != nil {
+		if len(in.Patch) == 0 {
+			return ErrNothingToMerge
+		}
+		if path, err = writeReadOnly(reviewPrefix, "changes.diff", in.Patch); err != nil {
 			return err
 		}
 	}
-	prompt := reviewPrompt(patch, path, base)
 	_, err = d.delegator.Delegate(sessionID, orchestrator.CreateRequest{
-		Agent: string(reviewer), Prompt: prompt, Title: "Review · " + providerTitle(reviewer),
-		CarryDirty: true, NoContext: true,
+		Agent: string(reviewer), Prompt: reviewPrompt(in, path), Title: "Review · " + providerTitle(reviewer),
+		NoContext: true, StartAt: in.Commit,
 	})
+	if err != nil && path != "" {
+		_ = os.RemoveAll(filepath.Dir(path))
+	}
 	return err
 }
 
-// reviewPrompt asks for a review of patch, kept at path, measured from
-// commit base.
-func reviewPrompt(patch []byte, path, base string) string {
+// reviewPrompt asks for a review of in, whose patch is kept at path.
+func reviewPrompt(in gitx.ReviewInput, path string) string {
+	patch, base, commit := in.Patch, in.Base, in.Commit
 	var b strings.Builder
 	if path == "" {
 		fmt.Fprintf(&b, "Please perform an independent, thorough code review of a fixed set of changes, measured from commit %s, tracked edits and new untracked files alike. "+
-			"They are too large for one patch file; review them in the order `git diff --stat %s HEAD` lists the files, and say which files you could not review in full.\n\n", base, base)
+			"They are too large for one patch file; review them in the order `git diff --stat %s %s` lists the files, and say which files you could not review in full.\n\n", base, base, commit)
 	} else {
 		files := gitx.PatchFiles(patch)
 		fmt.Fprintf(&b, "Please perform an independent, thorough code review of a fixed set of changes: %d files, measured from commit %s, tracked edits and new untracked files alike.\n\n", len(files), base)
@@ -85,9 +93,9 @@ func reviewPrompt(patch []byte, path, base string) string {
 		}
 		fmt.Fprintf(&b, "\nThe complete patch under review is the read-only file %s (%d bytes). ", path, len(patch))
 	}
-	fmt.Fprintf(&b, "Your worktree starts on a commit that already holds these changes, so a plain `git diff` shows nothing: "+
-		"run `git diff %s HEAD` (or `git diff --stat %s HEAD` first) to see the same changes in place, with the surrounding code. "+
-		"Review those changes only.\n\n", base, base)
+	fmt.Fprintf(&b, "Your worktree starts on commit %s, which holds exactly these changes, so a plain `git diff` shows nothing: "+
+		"run `git diff %s %s` (or `git diff --stat %s %s` first) to see the same changes in place, with the surrounding code. "+
+		"Review those changes only.\n\n", commit, base, commit, base, commit)
 	if path != "" && len(patch) <= maxInlineReview {
 		b.WriteString("The patch:\n```diff\n")
 		b.Write(patch)

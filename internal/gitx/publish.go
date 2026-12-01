@@ -14,37 +14,46 @@ import (
 // merge brought the snapshot in.
 var ErrSnapshotDependency = errors.New("gitx: the branch's commits build on the parent's uncommitted changes, which are not published")
 
-// publishable is the commit to push for HEAD in root: HEAD itself when no
-// commit on its way to the remotes is an agent-desk snapshot of a parent's
+// ErrNothingToPublish is returned when a branch has no commits of its own
+// on top of the private snapshot it was started on: there is nothing to push.
+var ErrNothingToPublish = errors.New("gitx: the branch has no commits of its own to publish yet")
+
+// ErrDiverged is returned when the branch and its upstream both have commits
+// the other lacks.
+var ErrDiverged = errors.New("gitx: the branch and its upstream have diverged")
+
+// publishable is the commit to push for tip in root, to remote: tip itself
+// when no commit remote lacks is an agent-desk snapshot of a parent's
 // uncommitted changes, or else the same history with each snapshot left out
-// and the commits after it replayed onto the commit before it. A replayed
-// commit keeps its author, committer, dates and message, so replaying the
-// same history again gives the same commits and a later push fast-forwards.
-// rewritten reports whether the commit is not HEAD.
-func (g Git) publishable(ctx context.Context, root string) (commit string, rewritten bool, err error) {
-	head, err := g.Head(ctx, root)
-	if err != nil {
-		return "", false, err
+// and the commits after it replayed onto the commit before it. Only remote's
+// own refs bound the history looked at: what another remote has says nothing
+// about what this one lacks. A replayed commit keeps its author, committer,
+// dates and message, so replaying the same history again gives the same
+// commits and a later push fast-forwards. rewritten reports whether the
+// commit is not tip.
+func (g Git) publishable(ctx context.Context, root, tip, remote string) (commit string, rewritten bool, err error) {
+	if !revRE.MatchString(tip) || !validRemoteName(remote) {
+		return "", false, fmt.Errorf("gitx: bad publication %q to %q", tip, remote)
 	}
-	// Commits the remotes have already are published as they are.
-	out, err := g.run(ctx, root, "rev-list", "--topo-order", "--reverse", "--parents", head, "--not", "--remotes")
+	not := []string{"--not", "--remotes=" + remote}
+	out, err := g.run(ctx, root, append([]string{"rev-list", "--topo-order", "--reverse", "--parents", tip}, not...)...)
 	if err != nil {
 		return "", false, err
 	}
 	var commits [][]string
-	snapshots := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if f := strings.Fields(line); len(f) > 0 {
 			commits = append(commits, f)
 		}
 	}
 	if len(commits) == 0 {
-		return head, false, nil
+		return tip, false, nil
 	}
-	marks, err := g.run(ctx, root, "log", "--format=%H%x1f%ce%x1f%s", head, "--not", "--remotes")
+	marks, err := g.run(ctx, root, append([]string{"log", "--format=%H%x1f%ce%x1f%s", tip}, not...)...)
 	if err != nil {
 		return "", false, err
 	}
+	snapshots := map[string]bool{}
 	for _, line := range strings.Split(marks, "\n") {
 		f := strings.Split(line, "\x1f")
 		if len(f) == 3 && f[1] == snapshotEmail && f[2] == snapshotSubject {
@@ -52,7 +61,7 @@ func (g Git) publishable(ctx context.Context, root string) (commit string, rewri
 		}
 	}
 	if len(snapshots) == 0 {
-		return head, false, nil
+		return tip, false, nil
 	}
 	s, err := g.sealed(ctx, root)
 	if err != nil {
@@ -90,7 +99,11 @@ func (g Git) publishable(ctx context.Context, root string) (commit string, rewri
 		}
 		mapped[c] = next
 	}
-	return to(head), to(head) != head, nil
+	return to(tip), to(tip) != tip, nil
+}
+
+func validRemoteName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, "-") && !strings.ContainsAny(name, " \t\n:*?[\\^~") && !strings.Contains(name, "..")
 }
 
 // replay makes the commit that changes onto what commit changed from its
@@ -166,13 +179,77 @@ func (g Git) replay(ctx context.Context, root, commit, parent, onto string) (str
 	return strings.TrimSpace(out), nil
 }
 
-// pushPublishable pushes HEAD's branch to remote's ref as publishable
-// gives it. A history without snapshots goes as git would push it, with
-// args; one with snapshots goes as its replayed commit, and the branch then
-// tracks the pushed ref, so a plain `git push` of the local history, which
-// still holds the snapshot, is refused as not a fast-forward.
-func (g Git) pushPublishable(ctx context.Context, root, remote, ref, branch string, plain ...string) error {
-	commit, rewritten, err := g.publishable(ctx, root)
+// pushTarget is where a push of branch goes: the remote and the ref there.
+type pushTarget struct {
+	remote, ref string
+	// tracked is set when the push goes to the branch's own upstream.
+	tracked bool
+}
+
+// pushDestination is where git itself would push branch with a plain
+// `git push`: branch.<b>.pushRemote, else remote.pushDefault, else
+// branch.<b>.remote, else origin; and the ref push.default names there. ok
+// is false when git would not push the branch at all without being told
+// where, as push.default=simple with no upstream.
+func (g Git) pushDestination(ctx context.Context, root, branch string) (pushTarget, bool, error) {
+	get := func(key string) string {
+		out, _ := g.run(ctx, root, "config", "--get", key)
+		return strings.TrimSpace(out)
+	}
+	upRemote, upRef := get("branch."+branch+".remote"), get("branch."+branch+".merge")
+	remote := get("branch." + branch + ".pushRemote")
+	if remote == "" {
+		remote = get("remote.pushDefault")
+	}
+	if remote == "" {
+		remote = upRemote
+	}
+	if remote == "" {
+		remote = "origin"
+	}
+	if !validRemoteName(remote) {
+		return pushTarget{}, false, fmt.Errorf("gitx: unsupported push remote %q", remote)
+	}
+	if get("remote."+remote+".push") != "" {
+		return pushTarget{}, false, fmt.Errorf("gitx: remote %q has its own push refspecs; push from a terminal", remote)
+	}
+	same := "refs/heads/" + branch
+	central := remote == upRemote && upRef != ""
+	switch mode := get("push.default"); mode {
+	case "nothing":
+		return pushTarget{}, false, fmt.Errorf("gitx: push.default=nothing")
+	case "current", "matching":
+		return pushTarget{remote: remote, ref: same, tracked: central && upRef == same}, true, nil
+	case "upstream", "tracking":
+		if !central {
+			return pushTarget{}, false, nil
+		}
+		return pushTarget{remote: remote, ref: upRef, tracked: true}, true, nil
+	default: // simple
+		if remote != upRemote {
+			return pushTarget{remote: remote, ref: same}, true, nil
+		}
+		if !central || upRef != same {
+			return pushTarget{}, false, nil
+		}
+		return pushTarget{remote: remote, ref: same, tracked: true}, true, nil
+	}
+}
+
+// pushPublishable pushes HEAD's branch to t as publishable gives it. A
+// history without snapshots goes as git would push it, with plain; one with
+// snapshots goes as its replayed commit. setUpstream makes the branch track
+// t afterwards, as a first publication does, so a plain `git push` of the
+// local history, which still holds the snapshot, is refused as not a
+// fast-forward. A published commit the local history contains as it is
+// would let such a push through, so then the branch tracks nothing; and
+// when the remote has it already there is nothing to publish.
+func (g Git) pushPublishable(ctx context.Context, root, branch string, t pushTarget, setUpstream bool, plain ...string) error {
+	head, err := g.Head(ctx, root)
+	if err != nil {
+		return err
+	}
+	commit, rewritten, err := g.publishable(ctx, root, head, t.remote)
 	if err != nil {
 		return err
 	}
@@ -180,11 +257,89 @@ func (g Git) pushPublishable(ctx context.Context, root, remote, ref, branch stri
 		_, err = g.run(ctx, root, plain...)
 		return err
 	}
-	if _, err := g.run(ctx, root, "push", remote, commit+":"+ref); err != nil {
+	inside := g.isAncestor(ctx, root, commit, head)
+	if inside {
+		if out, err := g.run(ctx, root, "rev-list", "-n1", commit, "--not", "--remotes="+t.remote); err == nil && strings.TrimSpace(out) == "" {
+			return ErrNothingToPublish
+		}
+	}
+	if _, err := g.run(ctx, root, "push", t.remote, commit+":"+t.ref); err != nil {
 		return err
 	}
-	if branch != "" && strings.HasPrefix(ref, "refs/heads/") {
-		_, _ = g.run(ctx, root, "branch", "--set-upstream-to="+remote+"/"+strings.TrimPrefix(ref, "refs/heads/"), "--", branch)
+	switch {
+	case inside && t.tracked:
+		_, _ = g.run(ctx, root, "branch", "--unset-upstream", branch)
+	case !inside && setUpstream && strings.HasPrefix(t.ref, "refs/heads/"):
+		_, _ = g.run(ctx, root, "branch", "--set-upstream-to="+t.remote+"/"+strings.TrimPrefix(t.ref, "refs/heads/"), "--", branch)
 	}
 	return nil
+}
+
+func (g Git) isAncestor(ctx context.Context, root, a, b string) bool {
+	_, err := g.run(ctx, root, "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}
+
+// pullPublished brings the upstream's new commits into a branch whose
+// local history holds a private snapshot the upstream never got: the
+// upstream is then compared with the local history as it is published, not
+// as it is. ok is false when the branch holds no snapshot the upstream
+// lacks, for a plain pull to do.
+func (g Git) pullPublished(ctx context.Context, root, branch string) (ok bool, err error) {
+	get := func(key string) string {
+		out, _ := g.run(ctx, root, "config", "--get", key)
+		return strings.TrimSpace(out)
+	}
+	remote := get("branch." + branch + ".remote")
+	if !validRemoteName(remote) || get("branch."+branch+".merge") == "" {
+		return false, nil
+	}
+	head, err := g.Head(ctx, root)
+	if err != nil {
+		return false, err
+	}
+	published, rewritten, err := g.publishable(ctx, root, head, remote)
+	if err != nil || !rewritten {
+		return false, err
+	}
+	if _, err := g.run(ctx, root, "fetch", remote); err != nil {
+		return true, err
+	}
+	up, err := g.run(ctx, root, "rev-parse", "--verify", "@{u}^{commit}")
+	if err != nil {
+		return true, err
+	}
+	up = strings.TrimSpace(up)
+	if published, _, err = g.publishable(ctx, root, head, remote); err != nil {
+		return true, err
+	}
+	switch {
+	case up == published || g.isAncestor(ctx, root, up, published):
+		return true, nil // nothing new upstream
+	case !g.isAncestor(ctx, root, published, up):
+		return true, ErrDiverged
+	}
+	// Replay the upstream's new commits onto the local history, then move
+	// the checkout there as a fast-forward, which keeps uncommitted work
+	// and refuses to overwrite it.
+	out, err := g.run(ctx, root, "rev-list", "--reverse", "--parents", up, "^"+published)
+	if err != nil {
+		return true, err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return true, err
+	}
+	onto := head
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			return true, ErrDiverged
+		}
+		if onto, err = s.replay(ctx, root, f[0], f[1], onto); err != nil {
+			return true, err
+		}
+	}
+	_, err = s.run(ctx, root, "merge", "--ff-only", "-q", onto)
+	return true, err
 }

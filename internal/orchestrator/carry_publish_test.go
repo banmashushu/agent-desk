@@ -431,3 +431,169 @@ func TestUserHandOffIncludesTheStreamingReplyAndReviewsLeaveContextOut(t *testin
 		t.Fatalf("review task carries the parent's conversation:\n%s", d[1].text)
 	}
 }
+
+// publishedChild is a child started on a parent's draft, with one commit
+// of its own published through CreatePR.
+func publishedChild(t *testing.T) (*carryHarness, string, gitx.Worktree) {
+	t.Helper()
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "task.txt", "revision one\n")
+	h.git(t, w.Path, "add", "task.txt")
+	h.git(t, w.Path, "commit", "-qm", "task revision one")
+	if _, err := h.wt.CreatePR(context.Background(), w.Path, gitx.CreatePRRequest{Title: "Task"}); err != nil {
+		t.Fatal(err)
+	}
+	return h, origin, w
+}
+
+func TestPushGoesWhereGitWouldPush(t *testing.T) {
+	h, origin, w := publishedChild(t)
+	fork := t.TempDir()
+	h.git(t, fork, "init", "--bare", "-q", "-b", "main")
+	h.git(t, w.Path, "remote", "add", "fork", fork)
+	h.git(t, w.Path, "config", "branch."+w.Branch+".pushRemote", "fork")
+	h.git(t, w.Path, "config", "push.default", "current")
+	before := h.git(t, origin, "rev-parse", w.Branch)
+	carryWrite(t, w.Path, "task.txt", "revision two\n")
+	h.git(t, w.Path, "commit", "-qam", "task revision two")
+	if err := h.wt.Push(context.Background(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, origin, "rev-parse", w.Branch); got != before {
+		t.Fatal("Push moved the upstream instead of the configured push remote")
+	}
+	if got := h.git(t, fork, "show", w.Branch+":task.txt"); got != "revision two" {
+		t.Fatalf("fork task.txt = %q", got)
+	}
+	if h.remoteHasBlob(t, fork, "parent's private note\n") {
+		t.Fatal("the parent's note reached the fork")
+	}
+}
+
+func TestPublishingLooksOnlyAtTheDestinationsRefs(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "task.txt", "work\n")
+	h.git(t, w.Path, "add", "task.txt")
+	h.git(t, w.Path, "commit", "-qm", "work")
+	// Another remote's tracking refs happen to hold the snapshot: that says
+	// nothing about what origin lacks.
+	h.git(t, w.Path, "update-ref", "refs/remotes/mirror/held", w.Base)
+	if _, err := h.wt.CreatePR(context.Background(), w.Path, gitx.CreatePRRequest{Title: "Work"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("the snapshot went to origin because another remote had it")
+	}
+}
+
+func TestPullRightAfterPublishingIsLevelAndBringsRealUpdates(t *testing.T) {
+	h, origin, w := publishedChild(t)
+	head := h.git(t, w.Path, "rev-parse", "HEAD")
+	if _, ahead, behind, err := h.wt.Git.CurrentBranch(context.Background(), w.Path); err != nil || ahead != 0 || behind != 0 {
+		t.Fatalf("right after publishing: ahead %d behind %d %v", ahead, behind, err)
+	}
+	if err := h.wt.Pull(context.Background(), w.Path); err != nil {
+		t.Fatalf("no-op Pull: %v", err)
+	}
+	if h.git(t, w.Path, "rev-parse", "HEAD") != head {
+		t.Fatal("no-op Pull moved the branch")
+	}
+
+	// Someone else pushes to the branch; the user has an edit in progress.
+	other := t.TempDir()
+	h.git(t, other, "clone", "-q", "-b", w.Branch, origin, ".")
+	carryWrite(t, other, "review.txt", "reviewer's fix\n")
+	h.git(t, other, "add", "review.txt")
+	h.git(t, other, "commit", "-qm", "reviewer fix")
+	h.git(t, other, "push", "-q")
+	carryWrite(t, w.Path, "task.txt", "revision one\nunsaved work\n")
+	if err := h.wt.Pull(context.Background(), w.Path); err != nil {
+		t.Fatalf("Pull of a real update: %v", err)
+	}
+	if carryRead(t, w.Path, "review.txt") != "reviewer's fix\n" || carryRead(t, w.Path, "local-note.txt") != "parent's private note\n" ||
+		carryRead(t, w.Path, "task.txt") != "revision one\nunsaved work\n" {
+		t.Fatal("Pull lost the update, the carried note or the edit in progress")
+	}
+	if _, ahead, behind, _ := h.wt.Git.CurrentBranch(context.Background(), w.Path); ahead != 0 || behind != 0 {
+		t.Fatalf("after pulling: ahead %d behind %d", ahead, behind)
+	}
+	// Changes stay the child's own: its commit, the pulled one, the edit.
+	ch, err := h.wt.Git.Changes(context.Background(), w.Path, w.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range ch.Files {
+		names = append(names, f.Path)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"review.txt", "task.txt"}) {
+		t.Fatalf("child's changes = %v", names)
+	}
+	h.git(t, w.Path, "commit", "-qam", "revision two")
+	if err := h.wt.Push(context.Background(), w.Path); err != nil {
+		t.Fatalf("Push after Pull: %v", err)
+	}
+	if got := h.git(t, origin, "log", "--format=%s", "main.."+w.Branch); got != "revision two\nreviewer fix\ntask revision one" {
+		t.Fatalf("remote history = %q", got)
+	}
+}
+
+func TestPublishingAChildWithNoCommitsOfItsOwnSendsNothing(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	if err := h.wt.Push(context.Background(), w.Path); !errors.Is(err, gitx.ErrNothingToPublish) {
+		t.Fatalf("Push = %v, want ErrNothingToPublish", err)
+	}
+	if _, err := h.wt.CreatePR(context.Background(), w.Path, gitx.CreatePRRequest{Title: "Empty"}); !errors.Is(err, gitx.ErrNothingToPublish) {
+		t.Fatalf("CreatePR = %v, want ErrNothingToPublish", err)
+	}
+	if _, err := h.try(origin, "rev-parse", "--verify", "-q", "refs/heads/"+w.Branch); err == nil {
+		t.Fatal("a branch was made on the remote")
+	}
+	if _, err := h.try(w.Path, "rev-parse", "--verify", "-q", "@{u}"); err == nil {
+		t.Fatal("the branch tracks a ref a plain push would fast-forward with the snapshot")
+	}
+}
+
+type lockingCarrier struct {
+	gitx.Worktrees
+	h *carryHarness
+	t *testing.T
+}
+
+// CarryDirty holds the new worktree's index lock, as another git client
+// would, so the final checkout fails.
+func (l lockingCarrier) CarryDirty(ctx context.Context, wt gitx.Worktree, from string) (gitx.Worktree, error) {
+	lock := l.h.git(l.t, wt.Path, "rev-parse", "--path-format=absolute", "--git-path", "index") + ".lock"
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		l.t.Fatal(err)
+	}
+	defer os.Remove(lock)
+	return l.Worktrees.CarryDirty(ctx, wt, from)
+}
+
+func TestFailedCarryCheckoutDoesNotStartTheChild(t *testing.T) {
+	h := newCarryHarness(t)
+	carryWrite(t, h.repo, "a.txt", "parent draft\n")
+	before := h.git(t, h.repo, "status", "--short")
+	h.o = New(Options{Sessions: h.s, Worktrees: lockingCarrier{h.wt, h, t}, After: (&timers{}).after})
+	if _, err := h.o.Delegate("root", CreateRequest{Agent: "codex", Prompt: "go", CarryDirty: true}); err == nil {
+		t.Fatal("the child started")
+	}
+	left, err := h.wt.List(context.Background())
+	if err != nil || len(left) != 0 || len(h.s.specs) != 0 || h.git(t, h.repo, "branch", "--list", "agent-desk/*") != "" {
+		t.Fatalf("left behind: worktrees %v %v, specs %d", left, err, len(h.s.specs))
+	}
+	if h.git(t, h.repo, "status", "--short") != before {
+		t.Fatal("the parent's changes moved")
+	}
+}

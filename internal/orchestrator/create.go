@@ -51,6 +51,17 @@ type CreateRequest struct {
 	// user hands on, for a task that says all it needs, as a review of a
 	// fixed diff does.
 	NoContext bool
+	// StartAt is a commit of the caller's repository the child's worktree
+	// is cut from, instead of the caller's checkout and its working state:
+	// for a task about fixed content, as a review of a frozen diff is. Only
+	// the user's own hand-offs may set it.
+	StartAt string
+}
+
+// startAtCreator is optionally implemented by Worktrees to cut a worktree
+// from a given commit.
+type startAtCreator interface {
+	CreateAt(ctx context.Context, dir, title, commit string) (gitx.Worktree, error)
 }
 
 // CreateAgent starts a child of the caller's session on a task: in its own
@@ -77,7 +88,11 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		return CreateResult{}, err
 	}
 	title := tidyTitle(req.Title, req.Prompt)
-	wt, err := o.worktree(caller.Cwd, title, req.CarryDirty)
+	startAt := ""
+	if byUser {
+		startAt = req.StartAt
+	}
+	wt, err := o.worktree(caller.Cwd, title, req.CarryDirty, startAt)
 	if err != nil {
 		return CreateResult{}, err
 	}
@@ -172,12 +187,26 @@ func (o *Orchestrator) dropWorktree(wt gitx.Worktree) {
 
 // worktree cuts a child's own worktree when dir is in a repository with a
 // commit to cut it from; otherwise the child shares dir.
-func (o *Orchestrator) worktree(dir, title string, carryDirty bool) (gitx.Worktree, error) {
+func (o *Orchestrator) worktree(dir, title string, carryDirty bool, startAt string) (gitx.Worktree, error) {
 	if o.wt == nil {
+		if startAt != "" {
+			return gitx.Worktree{}, errors.New("orchestrator: no worktrees to cut one at the given commit")
+		}
 		return gitx.Worktree{}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
+	if startAt != "" {
+		at, ok := o.wt.(startAtCreator)
+		if !ok {
+			return gitx.Worktree{}, errors.New("orchestrator: worktrees cannot be cut at a given commit")
+		}
+		wt, err := at.CreateAt(ctx, dir, title, startAt)
+		if err != nil {
+			return gitx.Worktree{}, fmt.Errorf("orchestrator: could not make the agent's git worktree: %w", err)
+		}
+		return wt, nil
+	}
 	wt, err := o.wt.Create(ctx, dir, title)
 	if errors.Is(err, gitx.ErrNotRepo) || errors.Is(err, gitx.ErrNoCommits) {
 		return gitx.Worktree{}, nil

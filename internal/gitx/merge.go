@@ -34,6 +34,16 @@ var (
 	ErrPatchTooLarge = errors.New("gitx: the changes are too large")
 )
 
+// MergeConflictError is a merge refused as ErrMergeConflict, with the
+// exact patch that clashed: what resolving that conflict is about.
+type MergeConflictError struct {
+	Patch []byte
+	err   error
+}
+
+func (e *MergeConflictError) Error() string { return e.err.Error() }
+func (e *MergeConflictError) Unwrap() error { return e.err }
+
 // Merge brings everything a worktree under Root changed since its base,
 // committed or not and new files too, into the checkout at intoDir, as
 // changes there not yet committed, for the user to look at and commit.
@@ -55,6 +65,9 @@ func (w Worktrees) Merge(ctx context.Context, from Worktree, intoDir string) (in
 		return 0, err
 	}
 	if err := w.Git.apply(ctx, root, patch); err != nil {
+		if errors.Is(err, ErrMergeConflict) {
+			return 0, &MergeConflictError{Patch: patch, err: err}
+		}
 		return 0, err
 	}
 	return bytes.Count(patch, []byte("\ndiff --git ")) + 1, nil
@@ -316,20 +329,56 @@ func PatchFiles(patch []byte) []string {
 	return out
 }
 
-// ReviewPatch is everything the checkout at dir changed since base, "" for
-// HEAD, committed or not, untracked files too, and the commit base is.
-func (w Worktrees) ReviewPatch(ctx context.Context, dir, base string) ([]byte, string, error) {
+// ReviewInput is a fixed set of changes to review: everything from Base to
+// Commit, and its patch, made from Commit, not the live files, so nothing
+// saved later changes it. Patch is nil when the changes are too large for
+// one patch; the commits still hold them.
+type ReviewInput struct {
+	Base, Commit string
+	Patch        []byte
+}
+
+// ReviewSnapshot freezes what the checkout at dir changed since base, ""
+// for HEAD, committed or not, untracked files too: its working state is
+// written as a commit, as CarryDirty writes one, and the patch is read from
+// that commit.
+func (w Worktrees) ReviewSnapshot(ctx context.Context, dir, base string) (ReviewInput, error) {
 	if base == "" {
 		base = "HEAD"
 	}
 	if !revRE.MatchString(base) {
-		return nil, "", fmt.Errorf("gitx: bad base %q", base)
+		return ReviewInput{}, fmt.Errorf("gitx: bad base %q", base)
 	}
-	out, err := w.Git.run(ctx, dir, "rev-parse", "--verify", "-q", base+"^{commit}")
+	root, err := w.Git.Root(ctx, dir)
 	if err != nil {
-		return nil, "", err
+		return ReviewInput{}, err
 	}
-	commit := strings.TrimSpace(out)
-	patch, err := w.Git.Patch(ctx, dir, commit)
-	return patch, commit, err
+	out, err := w.Git.run(ctx, root, "rev-parse", "--verify", "-q", base+"^{commit}")
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	in := ReviewInput{Base: strings.TrimSpace(out)}
+	head, err := w.Git.Head(ctx, root)
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	if in.Commit, err = w.Git.snapshotCommit(ctx, root, head); err != nil {
+		return ReviewInput{}, err
+	}
+	if in.Commit == "" {
+		in.Commit = head
+	}
+	s, err := w.Git.sealed(ctx, root)
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	patch, err := s.diff(ctx, root, append(append([]string{"diff"}, patchArgs...), in.Base, in.Commit, "--")...)
+	switch {
+	case errors.Is(err, ErrPatchTooLarge):
+	case err != nil:
+		return ReviewInput{}, err
+	default:
+		in.Patch = []byte(patch)
+	}
+	return in, nil
 }

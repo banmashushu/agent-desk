@@ -218,8 +218,19 @@ func (m *Model) merged(k agent.Snapshot, n int, err error) {
 		m.Refresh()
 	case errors.Is(err, app.ErrMergeConflict):
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: locales.MergeConflict(), Type: feedback.ToastWarning})
+		m.conflictPatch.Discard()
+		m.conflictPatch = nil
 		if k.ParentID != "" && k.Branch != "" {
 			m.mergeConflict = k.ID
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) && clash.ChildID == k.ID {
+				m.conflictPatch = clash
+			}
+		} else {
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) {
+				clash.Discard()
+			}
 		}
 	case errors.Is(err, app.ErrNothingToMerge):
 		m.toast(feedback.ToastProps{Title: locales.MergeNothing(), Type: feedback.ToastInfo})
@@ -248,8 +259,12 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.mergeConflict = ""
 	}
-	if yes && k.ParentID != "" {
+	switch {
+	case yes && k.ParentID != "":
 		m.resolveWithAgent(k)
+	case !open && m.conflictPatch != nil:
+		m.conflictPatch.Discard() // no agent will read it
+		m.conflictPatch = nil
 	}
 }
 
@@ -259,6 +274,8 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 // which the user may have discarded since.
 func (m *Model) resolveWithAgent(k agent.Snapshot) {
 	core := m.core
+	clash := m.conflictPatch
+	m.conflictPatch = nil
 	send := func(path string, files []string, err error) {
 		if err == nil {
 			list := make([]string, len(files))
@@ -268,6 +285,7 @@ func (m *Model) resolveWithAgent(k agent.Snapshot) {
 			err = core.Send(k.ParentID, locales.MergeResolvePrompt(k.Worktree, path, strings.Join(list, "\n")))
 		}
 		if err != nil {
+			clash.Discard()
 			slog.Warn("sending conflict resolution prompt failed", "error", err)
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
 			return
@@ -275,6 +293,12 @@ func (m *Model) resolveWithAgent(k agent.Snapshot) {
 		m.Select(k.ParentID)
 		m.Refresh()
 	}
+	if clash != nil && clash.ChildID == k.ID {
+		// The changes the user saw clash, not what the worktree holds now.
+		send(clash.Path, clash.Files, nil)
+		return
+	}
+	clash = nil
 	if m.post == nil {
 		send(core.ChildPatchFile(k.ID))
 		return

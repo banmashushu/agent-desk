@@ -78,6 +78,34 @@ const (
 	snapshotEmail   = "agent-desk@local"
 )
 
+// CreateAt cuts a worktree, as Create does, from commit, a commit of dir's
+// repository such as one ReviewSnapshot made, instead of what dir's
+// checkout is on. CarriedDirty is set when commit is not dir's HEAD.
+func (w Worktrees) CreateAt(ctx context.Context, dir, title, commit string) (Worktree, error) {
+	if !revRE.MatchString(commit) || commit == "HEAD" {
+		return Worktree{}, fmt.Errorf("gitx: bad commit %q", commit)
+	}
+	if _, err := w.Git.run(ctx, dir, "rev-parse", "--verify", "-q", commit+"^{commit}"); err != nil {
+		return Worktree{}, fmt.Errorf("gitx: no commit %q: %w", commit, err)
+	}
+	wt, err := w.Create(ctx, dir, title)
+	if err != nil {
+		return Worktree{}, err
+	}
+	if commit == wt.Base {
+		return wt, nil
+	}
+	s, err := w.Git.sealed(ctx, wt.Path)
+	if err == nil {
+		_, err = s.run(ctx, wt.Path, "reset", "--hard", "-q", commit)
+	}
+	if err != nil {
+		return Worktree{}, errors.Join(err, w.Git.resetClean(ctx, wt.Path, wt.Base), w.Remove(ctx, wt))
+	}
+	wt.Base, wt.CarriedDirty, wt.SourceDirty = commit, true, false
+	return wt, nil
+}
+
 // CarryDirty snapshots fromDir's working state, tracked edits, deletions,
 // untracked files and files staged though ignored, into a commit on top of
 // wt.Base, and moves wt onto it, so the child starts with the parent's

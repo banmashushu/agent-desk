@@ -274,6 +274,9 @@ type Model struct {
 	// merge; merging the one being merged; mergeConflict the one whose merge
 	// hit conflicts and can be handed to the parent agent.
 	confirmMerge, merging, mergeConflict string
+	// conflictPatch holds the very changes that clashed in mergeConflict's
+	// merge, when the core kept them.
+	conflictPatch *app.ConflictPatch
 
 	// seen is when the user last looked at each session; seeded is set once
 	// the sessions there at start counted as seen.
