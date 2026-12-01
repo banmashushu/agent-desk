@@ -217,6 +217,15 @@ func (f *fakeCore) RestoreCheckpoint(sessionID, ref string) error {
 	return nil
 }
 
+func (f *fakeCore) DiffCheckpoint(sessionID, ref string) ([]gitx.FileChange, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return nil, f.gitErr
+	}
+	return nil, nil
+}
+
 func (f *fakeCore) CommitChanges(sessionID, message string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

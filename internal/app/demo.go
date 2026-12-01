@@ -387,6 +387,10 @@ func (d *Demo) RevertFile(sessionID, _ string) error { return d.known(sessionID)
 // RestoreCheckpoint is a no-op for demo sessions.
 func (d *Demo) RestoreCheckpoint(sessionID, _ string) error { return d.known(sessionID) }
 
+func (d *Demo) DiffCheckpoint(sessionID, _ string) ([]gitx.FileChange, error) {
+	return nil, d.known(sessionID)
+}
+
 // CommitChanges returns a demo commit SHA.
 func (d *Demo) CommitChanges(sessionID, message string) (string, error) {
 	if err := d.known(sessionID); err != nil {

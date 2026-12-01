@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -224,6 +225,81 @@ func splitNull(raw string) []string {
 	return out
 }
 
+// DiffCheckpoint reports which files changed between the hidden checkpoint ref
+// and the current working tree (tracked and untracked non-ignored files),
+// without modifying the repository's real index.
+func (g Git) DiffCheckpoint(ctx context.Context, dir, ref string) ([]FileChange, error) {
+	if !checkpointRefRE.MatchString(ref) {
+		return nil, ErrBadCheckpointRef
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.run(ctx, root, "rev-parse", "--verify", ref+"^{tree}"); err != nil {
+		return nil, err
+	}
+	tmpIdx, cleanup, err := tempIndexPath()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	idxGit := s.withEnv("GIT_INDEX_FILE=" + tmpIdx)
+	if _, err := idxGit.run(ctx, root, "add", "-A"); err != nil {
+		return nil, err
+	}
+	if err := s.addTracked(ctx, root, idxGit); err != nil {
+		return nil, err
+	}
+	nsOut, err := idxGit.run(ctx, root, "diff", "--cached", "--name-status", ref)
+	if err != nil {
+		return nil, err
+	}
+	numOut, err := idxGit.run(ctx, root, "diff", "--cached", "--numstat", ref)
+	if err != nil {
+		return nil, err
+	}
+	stats := map[string][2]int{}
+	for _, line := range strings.Split(strings.TrimSpace(numOut), "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) < 3 {
+			continue
+		}
+		add, _ := strconv.Atoi(parts[0])
+		del, _ := strconv.Atoi(parts[1])
+		stats[parts[len(parts)-1]] = [2]int{add, del}
+	}
+	var out []FileChange
+	for _, line := range strings.Split(strings.TrimSpace(nsOut), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		code := parts[0]
+		path := parts[len(parts)-1]
+		st := "modified"
+		switch {
+		case strings.HasPrefix(code, "A"):
+			st = "added"
+		case strings.HasPrefix(code, "D"):
+			st = "deleted"
+		case strings.HasPrefix(code, "R"):
+			st = "renamed"
+		}
+		counts := stats[path]
+		out = append(out, FileChange{Path: path, Status: st, Added: counts[0], Deleted: counts[1]})
+	}
+	return out, nil
+}
+
 // SaveCheckpoint snapshots dir's working tree into a hidden git ref.
 func (w *Worktrees) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) (string, error) {
 	return w.Git.SaveCheckpoint(ctx, dir, sessionID, turnID)
@@ -232,4 +308,9 @@ func (w *Worktrees) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID s
 // RestoreCheckpoint restores dir's working tree from a hidden checkpoint ref.
 func (w *Worktrees) RestoreCheckpoint(ctx context.Context, dir, ref string) error {
 	return w.Git.RestoreCheckpoint(ctx, dir, ref)
+}
+
+// DiffCheckpoint lists the files changed between ref and dir's working tree.
+func (w *Worktrees) DiffCheckpoint(ctx context.Context, dir, ref string) ([]FileChange, error) {
+	return w.Git.DiffCheckpoint(ctx, dir, ref)
 }

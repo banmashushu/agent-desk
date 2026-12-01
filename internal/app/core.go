@@ -133,6 +133,9 @@ type Core interface {
 	// RestoreCheckpoint restores sessionID's working tree to a hidden turn
 	// checkpoint ref captured before an earlier user turn.
 	RestoreCheckpoint(sessionID, ref string) error
+	// DiffCheckpoint reports which files changed between ref and sessionID's
+	// current working tree so the user can preview what rolling back reverts.
+	DiffCheckpoint(sessionID, ref string) ([]gitx.FileChange, error)
 	// CommitChanges stages all changes in sessionID's repository and commits
 	// them with message, returning the short commit SHA.
 	CommitChanges(sessionID, message string) (string, error)

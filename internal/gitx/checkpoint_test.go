@@ -53,6 +53,15 @@ func TestSaveAndRestoreCheckpointPreservesHistoryAndIgnored(t *testing.T) {
 	_ = os.Remove(filepath.Join(repo, "draft.txt"))
 	writeFile("junk.go", "package main\n")
 
+	// DiffCheckpoint lists all 3 changed files (main.go, draft.txt, junk.go) before restore.
+	diffFiles, err := g.DiffCheckpoint(ctx, repo, ref)
+	if err != nil {
+		t.Fatalf("DiffCheckpoint: %v", err)
+	}
+	if len(diffFiles) != 3 {
+		t.Fatalf("DiffCheckpoint = %+v, want 3 changed files", diffFiles)
+	}
+
 	// Restore checkpoint.
 	if err := g.RestoreCheckpoint(ctx, repo, ref); err != nil {
 		t.Fatalf("RestoreCheckpoint: %v", err)
