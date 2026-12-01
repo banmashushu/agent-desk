@@ -7928,6 +7928,206 @@ func (msgs Messages) ReviewOpenDiff() string {
 	return Catalog.Format(msgs.locale, "reviewOpenDiff", nil)
 }
 
+// AutomationsTitle says "Scheduled Automations"
+// in the language the app shows.
+func AutomationsTitle() string { return In(i18n.Locale()).AutomationsTitle() }
+
+// AutomationsTitle says "Scheduled Automations"
+// in the language of msgs.
+func (msgs Messages) AutomationsTitle() string {
+	return Catalog.Format(msgs.locale, "automationsTitle", nil)
+}
+
+// AutomationsDesc says "Run background agents automatically on a cron schedule in isolated worktrees."
+// in the language the app shows.
+func AutomationsDesc() string { return In(i18n.Locale()).AutomationsDesc() }
+
+// AutomationsDesc says "Run background agents automatically on a cron schedule in isolated worktrees."
+// in the language of msgs.
+func (msgs Messages) AutomationsDesc() string {
+	return Catalog.Format(msgs.locale, "automationsDesc", nil)
+}
+
+// AutomationsNew says "New automation"
+// in the language the app shows.
+func AutomationsNew() string { return In(i18n.Locale()).AutomationsNew() }
+
+// AutomationsNew says "New automation"
+// in the language of msgs.
+func (msgs Messages) AutomationsNew() string {
+	return Catalog.Format(msgs.locale, "automationsNew", nil)
+}
+
+// AutomationsEmpty says "No scheduled automations yet. Create one to run recurring checks in the background."
+// in the language the app shows.
+func AutomationsEmpty() string { return In(i18n.Locale()).AutomationsEmpty() }
+
+// AutomationsEmpty says "No scheduled automations yet. Create one to run recurring checks in the background."
+// in the language of msgs.
+func (msgs Messages) AutomationsEmpty() string {
+	return Catalog.Format(msgs.locale, "automationsEmpty", nil)
+}
+
+// AutomationsPresetHourly says "Hourly"
+// in the language the app shows.
+func AutomationsPresetHourly() string { return In(i18n.Locale()).AutomationsPresetHourly() }
+
+// AutomationsPresetHourly says "Hourly"
+// in the language of msgs.
+func (msgs Messages) AutomationsPresetHourly() string {
+	return Catalog.Format(msgs.locale, "automationsPresetHourly", nil)
+}
+
+// AutomationsPresetDaily says "Daily 09:00"
+// in the language the app shows.
+func AutomationsPresetDaily() string { return In(i18n.Locale()).AutomationsPresetDaily() }
+
+// AutomationsPresetDaily says "Daily 09:00"
+// in the language of msgs.
+func (msgs Messages) AutomationsPresetDaily() string {
+	return Catalog.Format(msgs.locale, "automationsPresetDaily", nil)
+}
+
+// AutomationsPresetWeekdays says "Weekdays 09:00"
+// in the language the app shows.
+func AutomationsPresetWeekdays() string { return In(i18n.Locale()).AutomationsPresetWeekdays() }
+
+// AutomationsPresetWeekdays says "Weekdays 09:00"
+// in the language of msgs.
+func (msgs Messages) AutomationsPresetWeekdays() string {
+	return Catalog.Format(msgs.locale, "automationsPresetWeekdays", nil)
+}
+
+// AutomationsNamePlaceholder says "Daily regression tests"
+// in the language the app shows.
+func AutomationsNamePlaceholder() string { return In(i18n.Locale()).AutomationsNamePlaceholder() }
+
+// AutomationsNamePlaceholder says "Daily regression tests"
+// in the language of msgs.
+func (msgs Messages) AutomationsNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "automationsNamePlaceholder", nil)
+}
+
+// AutomationsCronLabel says "Cron schedule (5 fields)"
+// in the language the app shows.
+func AutomationsCronLabel() string { return In(i18n.Locale()).AutomationsCronLabel() }
+
+// AutomationsCronLabel says "Cron schedule (5 fields)"
+// in the language of msgs.
+func (msgs Messages) AutomationsCronLabel() string {
+	return Catalog.Format(msgs.locale, "automationsCronLabel", nil)
+}
+
+// AutomationsCronInvalid says "Invalid cron expression (use: min hour day month weekday)"
+// in the language the app shows.
+func AutomationsCronInvalid() string { return In(i18n.Locale()).AutomationsCronInvalid() }
+
+// AutomationsCronInvalid says "Invalid cron expression (use: min hour day month weekday)"
+// in the language of msgs.
+func (msgs Messages) AutomationsCronInvalid() string {
+	return Catalog.Format(msgs.locale, "automationsCronInvalid", nil)
+}
+
+// AutomationsNextRun says "Next run: {when}"
+// in the language the app shows.
+func AutomationsNextRun(when string) string { return In(i18n.Locale()).AutomationsNextRun(when) }
+
+// AutomationsNextRun says "Next run: {when}"
+// in the language of msgs.
+func (msgs Messages) AutomationsNextRun(when string) string {
+	return Catalog.Format(msgs.locale, "automationsNextRun", map[string]any{"when": when})
+}
+
+// AutomationsPromptLabel says "Task prompt"
+// in the language the app shows.
+func AutomationsPromptLabel() string { return In(i18n.Locale()).AutomationsPromptLabel() }
+
+// AutomationsPromptLabel says "Task prompt"
+// in the language of msgs.
+func (msgs Messages) AutomationsPromptLabel() string {
+	return Catalog.Format(msgs.locale, "automationsPromptLabel", nil)
+}
+
+// AutomationsPromptPlaceholder says "Run the test suite, check open PRs, and summarize any issues…"
+// in the language the app shows.
+func AutomationsPromptPlaceholder() string { return In(i18n.Locale()).AutomationsPromptPlaceholder() }
+
+// AutomationsPromptPlaceholder says "Run the test suite, check open PRs, and summarize any issues…"
+// in the language of msgs.
+func (msgs Messages) AutomationsPromptPlaceholder() string {
+	return Catalog.Format(msgs.locale, "automationsPromptPlaceholder", nil)
+}
+
+// AutomationsSave says "Save automation"
+// in the language the app shows.
+func AutomationsSave() string { return In(i18n.Locale()).AutomationsSave() }
+
+// AutomationsSave says "Save automation"
+// in the language of msgs.
+func (msgs Messages) AutomationsSave() string {
+	return Catalog.Format(msgs.locale, "automationsSave", nil)
+}
+
+// AutomationsSaved says "Saved scheduled automation"
+// in the language the app shows.
+func AutomationsSaved() string { return In(i18n.Locale()).AutomationsSaved() }
+
+// AutomationsSaved says "Saved scheduled automation"
+// in the language of msgs.
+func (msgs Messages) AutomationsSaved() string {
+	return Catalog.Format(msgs.locale, "automationsSaved", nil)
+}
+
+// AutomationsSaveFailed says "Failed to save automation."
+// in the language the app shows.
+func AutomationsSaveFailed() string { return In(i18n.Locale()).AutomationsSaveFailed() }
+
+// AutomationsSaveFailed says "Failed to save automation."
+// in the language of msgs.
+func (msgs Messages) AutomationsSaveFailed() string {
+	return Catalog.Format(msgs.locale, "automationsSaveFailed", nil)
+}
+
+// AutomationsRunNow says "Run now"
+// in the language the app shows.
+func AutomationsRunNow() string { return In(i18n.Locale()).AutomationsRunNow() }
+
+// AutomationsRunNow says "Run now"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunNow() string {
+	return Catalog.Format(msgs.locale, "automationsRunNow", nil)
+}
+
+// AutomationsOpenLast says "Last result"
+// in the language the app shows.
+func AutomationsOpenLast() string { return In(i18n.Locale()).AutomationsOpenLast() }
+
+// AutomationsOpenLast says "Last result"
+// in the language of msgs.
+func (msgs Messages) AutomationsOpenLast() string {
+	return Catalog.Format(msgs.locale, "automationsOpenLast", nil)
+}
+
+// AutomationsStarted says "Started automation \"{name}\""
+// in the language the app shows.
+func AutomationsStarted(name string) string { return In(i18n.Locale()).AutomationsStarted(name) }
+
+// AutomationsStarted says "Started automation \"{name}\""
+// in the language of msgs.
+func (msgs Messages) AutomationsStarted(name string) string {
+	return Catalog.Format(msgs.locale, "automationsStarted", map[string]any{"name": name})
+}
+
+// AutomationsRunFailed says "Failed to run automation"
+// in the language the app shows.
+func AutomationsRunFailed() string { return In(i18n.Locale()).AutomationsRunFailed() }
+
+// AutomationsRunFailed says "Failed to run automation"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunFailed() string {
+	return Catalog.Format(msgs.locale, "automationsRunFailed", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

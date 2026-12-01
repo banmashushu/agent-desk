@@ -40,6 +40,8 @@ type Settings struct {
 	Snippets *config.Snippets
 	// Workflows are the user's saved visual multi-agent workflow graphs.
 	Workflows *config.Workflows
+	// Automations are the user's scheduled background agent jobs.
+	Automations *config.Automations
 }
 
 // settingsState is the settings page's own state.

@@ -17,19 +17,20 @@ import (
 // badge, notifications and quitting. Its fields are used on the main
 // thread only.
 type shell struct {
-	eng      *engine
-	model    *view.Model
-	alerter  *alerter
-	guard    *quitGuard
-	tray     *trayController
-	quickAsk *quickAskController
-	sleep    *sleepGuard
-	watcher  *workspaceWatcher
-	win      *mygo.Window
-	unfollow func()
+	eng         *engine
+	model       *view.Model
+	alerter     *alerter
+	automations *automationScheduler
+	guard       *quitGuard
+	tray        *trayController
+	quickAsk    *quickAskController
+	sleep       *sleepGuard
+	watcher     *workspaceWatcher
+	win         *mygo.Window
+	unfollow    func()
 }
 
-func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows) *shell {
+func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -43,14 +44,17 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		Environments: envs,
 		Snippets:     snippets,
 		Workflows:    workflows,
+		Automations:  automations,
 		InUse:        eng.tools,
-		Relaunch:  s.guard.restart,
-		Locale:    mygo.App.ChosenLocale,
+		Relaunch:     s.guard.restart,
+		Locale:       mygo.App.ChosenLocale,
 		SetLocale: func(tag string) {
 			mygo.App.SetLocale(tag)
 			mygo.App.SetMenu(s.menu())
 		},
 	})
+	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger)
+	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
 	s.alerter.quotas = eng.desk.Quotas
 	s.alerter.active = mygo.App.IsActive
@@ -83,6 +87,7 @@ func (s *shell) install() {
 		s.openWindow()
 		go s.eng.start()
 		go s.alerter.run(s.eng.ctx)
+		go s.automations.run(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
 		s.eng.desk.Subscribe(s.sleep.sync)
 	})

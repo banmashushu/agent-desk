@@ -1,0 +1,280 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/store"
+)
+
+// Automation defines a scheduled background agent job (like Codex Automations)
+// that spawns an isolated worktree session on a 5-field cron schedule.
+type Automation struct {
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Schedule      string         `json:"schedule"` // standard 5-field cron: min hour dom month dow
+	Provider      agent.Provider `json:"provider"`
+	Cwd           string         `json:"cwd"`
+	Prompt        string         `json:"prompt"`
+	Worktree      bool           `json:"worktree"`
+	Enabled       bool           `json:"enabled"`
+	LastRunAt     time.Time      `json:"lastRunAt,omitempty"`
+	LastSessionID string         `json:"lastSessionId,omitempty"`
+	LastError     string         `json:"lastError,omitempty"`
+}
+
+// Automations persists scheduled automation definitions to disk.
+type Automations struct {
+	path string
+	mu   sync.Mutex
+	list []Automation
+}
+
+// OpenAutomations loads scheduled automations from path; a missing file starts empty.
+func OpenAutomations(path string) (*Automations, error) {
+	a := &Automations{path: path}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return a, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return a, nil
+	}
+	if err := json.Unmarshal(data, &a.list); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// List returns a copy of all saved automations.
+func (a *Automations) List() []Automation {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.list)
+}
+
+// Upsert creates or updates an automation after validating its cron schedule.
+func (a *Automations) Upsert(item Automation) (Automation, error) {
+	item.Name = strings.TrimSpace(item.Name)
+	item.Schedule = strings.TrimSpace(item.Schedule)
+	item.Cwd = strings.TrimSpace(item.Cwd)
+	item.Prompt = strings.TrimSpace(item.Prompt)
+	if item.Name == "" || item.Prompt == "" || item.Cwd == "" {
+		return Automation{}, errors.New("automation: name, workspace and prompt are required")
+	}
+	if _, err := ParseCron(item.Schedule); err != nil {
+		return Automation{}, fmt.Errorf("automation: invalid cron %q: %w", item.Schedule, err)
+	}
+	if !item.Provider.Valid() {
+		item.Provider = agent.Claude
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if item.ID == "" {
+		item.ID = fmt.Sprintf("auto-%d", time.Now().UnixNano())
+	}
+	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == item.ID })
+	if idx >= 0 {
+		a.list[idx] = item
+	} else {
+		a.list = append(a.list, item)
+	}
+	if err := a.saveLocked(); err != nil {
+		return Automation{}, err
+	}
+	return item, nil
+}
+
+// SetEnabled toggles an automation on or off.
+func (a *Automations) SetEnabled(id string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == id })
+	if idx < 0 {
+		return nil
+	}
+	a.list[idx].Enabled = enabled
+	return a.saveLocked()
+}
+
+// RecordRun updates an automation's last execution timestamp, session ID, and error.
+func (a *Automations) RecordRun(id string, at time.Time, sessionID string, runErr error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == id })
+	if idx < 0 {
+		return nil
+	}
+	a.list[idx].LastRunAt = at.UTC()
+	if sessionID != "" {
+		a.list[idx].LastSessionID = sessionID
+	}
+	if runErr != nil {
+		a.list[idx].LastError = runErr.Error()
+	} else {
+		a.list[idx].LastError = ""
+	}
+	return a.saveLocked()
+}
+
+// Delete removes an automation by ID.
+func (a *Automations) Delete(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := slices.DeleteFunc(slices.Clone(a.list), func(x Automation) bool { return x.ID == id })
+	if len(next) == len(a.list) {
+		return nil
+	}
+	a.list = next
+	return a.saveLocked()
+}
+
+func (a *Automations) saveLocked() error {
+	if a.path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(a.list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.WriteFileAtomic(a.path, append(data, '\n'))
+}
+
+// CronSchedule is a parsed 5-field cron expression (minute, hour, day-of-month,
+// month, day-of-week).
+type CronSchedule struct {
+	min   [60]bool
+	hour  [24]bool
+	dom   [32]bool // 1..31
+	month [13]bool // 1..12
+	dow   [7]bool  // 0..6 (Sunday=0, 7 also maps to 0)
+}
+
+// ParseCron parses a standard 5-field cron expression supporting *, */n,
+// single values, ranges (a-b), stepped ranges (a-b/n), and comma lists.
+func ParseCron(expr string) (CronSchedule, error) {
+	fields := strings.Fields(strings.TrimSpace(expr))
+	if len(fields) != 5 {
+		return CronSchedule{}, errors.New("expected 5 fields (min hour dom month dow)")
+	}
+	var cs CronSchedule
+	if err := parseCronField(fields[0], 0, 59, cs.min[:]); err != nil {
+		return CronSchedule{}, fmt.Errorf("minute: %w", err)
+	}
+	if err := parseCronField(fields[1], 0, 23, cs.hour[:]); err != nil {
+		return CronSchedule{}, fmt.Errorf("hour: %w", err)
+	}
+	if err := parseCronField(fields[2], 1, 31, cs.dom[:]); err != nil {
+		return CronSchedule{}, fmt.Errorf("day-of-month: %w", err)
+	}
+	if err := parseCronField(fields[3], 1, 12, cs.month[:]); err != nil {
+		return CronSchedule{}, fmt.Errorf("month: %w", err)
+	}
+	var dow8 [8]bool
+	if err := parseCronField(fields[4], 0, 7, dow8[:]); err != nil {
+		return CronSchedule{}, fmt.Errorf("day-of-week: %w", err)
+	}
+	for i := 0; i < 7; i++ {
+		cs.dow[i] = dow8[i]
+	}
+	if dow8[7] {
+		cs.dow[0] = true
+	}
+	return cs, nil
+}
+
+// Matches reports whether t (evaluated in its own timezone) satisfies cs.
+func (cs CronSchedule) Matches(t time.Time) bool {
+	return cs.min[t.Minute()] &&
+		cs.hour[t.Hour()] &&
+		cs.dom[t.Day()] &&
+		cs.month[int(t.Month())] &&
+		cs.dow[int(t.Weekday())]
+}
+
+// NextAfter returns the earliest minute strictly after after that matches cs,
+// searching up to 366 days ahead.
+func (cs CronSchedule) NextAfter(after time.Time) (time.Time, bool) {
+	cur := after.Truncate(time.Minute).Add(time.Minute)
+	limit := cur.Add(366 * 24 * time.Hour)
+	for !cur.After(limit) {
+		if !cs.month[int(cur.Month())] {
+			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, cur.Location())
+			continue
+		}
+		if !cs.dom[cur.Day()] || !cs.dow[int(cur.Weekday())] {
+			cur = time.Date(cur.Year(), cur.Month(), cur.Day()+1, 0, 0, 0, 0, cur.Location())
+			continue
+		}
+		if !cs.hour[cur.Hour()] {
+			cur = cur.Truncate(time.Hour).Add(time.Hour)
+			continue
+		}
+		if cs.min[cur.Minute()] {
+			return cur, true
+		}
+		cur = cur.Add(time.Minute)
+	}
+	return time.Time{}, false
+}
+
+func parseCronField(raw string, minVal, maxVal int, dst []bool) error {
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return errors.New("empty field")
+		}
+		step := 1
+		if base, stepStr, hasStep := strings.Cut(part, "/"); hasStep {
+			n, err := strconv.Atoi(stepStr)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("bad step %q", stepStr)
+			}
+			step = n
+			part = base
+		}
+		start, end := minVal, maxVal
+		if part != "*" {
+			if aStr, bStr, isRange := strings.Cut(part, "-"); isRange {
+				a, err1 := strconv.Atoi(aStr)
+				b, err2 := strconv.Atoi(bStr)
+				if err1 != nil || err2 != nil || a < minVal || b > maxVal || a > b {
+					return fmt.Errorf("bad range %q", part)
+				}
+				start, end = a, b
+			} else {
+				v, err := strconv.Atoi(part)
+				if err != nil || v < minVal || v > maxVal {
+					return fmt.Errorf("bad value %q", part)
+				}
+				start, end = v, v
+				if step > 1 {
+					end = maxVal
+				}
+			}
+		}
+		for v := start; v <= end; v += step {
+			dst[v] = true
+		}
+	}
+	return nil
+}

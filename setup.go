@@ -71,6 +71,14 @@ func openWorkflows(dir string, logger *slog.Logger) *config.Workflows {
 	return w
 }
 
+func openAutomations(dir string, logger *slog.Logger) *config.Automations {
+	a, err := config.OpenAutomations(filepath.Join(dir, "automations.json"))
+	if err != nil {
+		logger.Warn("automations unreadable", "error", err)
+	}
+	return a
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

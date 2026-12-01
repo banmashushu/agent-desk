@@ -111,6 +111,7 @@ type Model struct {
 	codeSearch    codeSearchState
 	fileTree      fileTreeState
 	mcpMgr        mcpManagerState
+	autoDlg       automationsModalState
 	quickAsk      quickAskState
 	scriptCache   map[string]scriptCacheEntry
 	handoff       handoffDialogState
