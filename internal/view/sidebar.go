@@ -21,6 +21,10 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Column(c).Fill().TextColor(tk.TextSecondary).Children(func() {
+			// Codex-style compact navigation rail for primary feature hubs.
+			m.sidebarNav(c, tk)
+			ui.Box(c).Height(1).Margin(4, 10).Background(tk.BorderSecondary)
+
 			ui.Row(c).Padding(4, 8, 4, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
 					FontWeight(500).TextColor(tk.TextDescription)
@@ -50,8 +54,78 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 				}
 				m.sessionRow(c, tk, items[i].row)
 			}).Grow(1).Basis(0).PaddingX(4).Gap(2)
+
+			// Pinned footer for Analytics & Settings (like Codex / Claude Desktop).
+			m.sidebarFooter(c, tk)
 		})
 	})
+}
+
+func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Padding(4, 6, 2, 6).Gap(2).Shrink(0).Children(func() {
+		if sidebarNavItem(c, tk, lucide.Workflow(), locales.WfCanvasOpen(), m.wfCanvas.open) {
+			if m.wfCanvas.open {
+				m.wfCanvas.open = false
+			} else {
+				m.OpenWorkflowCanvas()
+			}
+		}
+		if sidebarNavItem(c, tk, lucide.Clock(), locales.AutomationsTitle(), m.autoDlg.open) {
+			m.OpenAutomations()
+		}
+		if sidebarNavItem(c, tk, lucide.Plug(), locales.McpManagerOpen(), m.mcpMgr.open) {
+			m.OpenMCPManager()
+		}
+		if sidebarNavItem(c, tk, lucide.Network(), locales.OverviewTitle(), m.overviewOpen) {
+			if m.overviewOpen {
+				m.overviewOpen = false
+			} else {
+				m.OpenOverview()
+			}
+		}
+	})
+}
+
+func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Shrink(0).Padding(4, 6, 8, 6).Gap(2).Children(func() {
+		ui.Box(c).Height(1).Margin(0, 4, 4, 4).Background(tk.BorderSecondary)
+		if sidebarNavItem(c, tk, lucide.BarChart3(), locales.AnalyticsTitle(), m.analyticsDlg.open) {
+			m.OpenAnalytics()
+		}
+		if m.settings.hooks != nil {
+			if sidebarNavItem(c, tk, lucide.Settings(), locales.SettingsTitle(), m.settingsOpen) {
+				if m.settingsOpen {
+					m.CloseSettings()
+				} else {
+					m.OpenSettings()
+				}
+			}
+		}
+	})
+}
+
+func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool) bool {
+	row := ui.ButtonBase(c).Label(label).FillWidth().Row().Height(30).Padding(0, 8).Gap(8).
+		Radius(tk.BorderRadius).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
+	if active {
+		row.Background(tk.FillSecondary)
+	} else if row.Hovered() {
+		row.Background(tk.FillQuaternary)
+	}
+	iconColor := tk.TextDescription
+	textColor := tk.TextSecondary
+	if active {
+		iconColor = tk.Text
+		textColor = tk.Text
+	}
+	row.Children(func() {
+		ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)
+		t := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine()
+		if active {
+			t.FontWeight(500)
+		}
+	})
+	return row.Clicked()
 }
 
 func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {

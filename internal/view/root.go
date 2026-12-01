@@ -21,11 +21,11 @@ const (
 func WindowOptions(m *Model) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title:                locales.AppName(),
-		Width:                1280,
-		Height:               820,
+		Width:                1440,
+		Height:               920,
 		MinWidth:             960,
-		MinHeight:            600,
-		StateKey:             "main",
+		MinHeight:            640,
+		StateKey:             "main-v2",
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 12, Y: 12},
 		Vibrancy:             mygo.VibrancySidebar,
@@ -144,7 +144,9 @@ func (m *Model) windowTitle() string {
 	return locales.AppName()
 }
 
-// pageButtons open and close the palette, overview, inbox and settings.
+// pageButtons keep only essential window/workspace controls in the title bar
+// (Command Palette, Split View, Approvals Inbox); feature hubs live cleanly in
+// the left sidebar navigation rail like Codex Desktop.
 func (m *Model) pageButtons(c *ui.Context) {
 	if action.ActionIcon(c, lucide.Search(), small(locales.PaletteTitle())).Label(locales.PaletteTitle()).Clicked() {
 		m.OpenPalette()
@@ -152,37 +154,7 @@ func (m *Model) pageButtons(c *ui.Context) {
 	if action.ActionIcon(c, lucide.Columns2(), small(locales.MenuToggleSplit())).Label(locales.MenuToggleSplit()).Clicked() {
 		m.ToggleSplit()
 	}
-	if action.ActionIcon(c, lucide.Workflow(), small(locales.WfCanvasOpen())).Label(locales.WfCanvasOpen()).Clicked() {
-		if m.wfCanvas.open {
-			m.wfCanvas.open = false
-		} else {
-			m.OpenWorkflowCanvas()
-		}
-	}
-	if action.ActionIcon(c, lucide.Plug(), small(locales.McpManagerOpen())).Label(locales.McpManagerOpen()).Clicked() {
-		m.OpenMCPManager()
-	}
-	if action.ActionIcon(c, lucide.Clock(), small(locales.AutomationsTitle())).Label(locales.AutomationsTitle()).Clicked() {
-		m.OpenAutomations()
-	}
-	if action.ActionIcon(c, lucide.BarChart3(), small(locales.AnalyticsTitle())).Label(locales.AnalyticsTitle()).Clicked() {
-		m.OpenAnalytics()
-	}
-	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
-		if m.overviewOpen {
-			m.overviewOpen = false
-		} else {
-			m.OpenOverview()
-		}
-	}
 	m.inboxButton(c)
-	if m.settings.hooks != nil && action.ActionIcon(c, lucide.Settings(), small(locales.SettingsTitle())).Clicked() {
-		if m.settingsOpen {
-			m.CloseSettings()
-		} else {
-			m.OpenSettings()
-		}
-	}
 }
 
 // showPendingToast shows a failure the composer recorded outside the build.
