@@ -127,18 +127,15 @@ func TestConnectorsHubCloudToggleAndCatalogInstall(t *testing.T) {
 		t.Fatalf("codex config.toml after toggle = %q (err=%v)", string(raw), err)
 	}
 
-	// 3. Switch to Popular Catalog tab, click Configure & Install on Context7, then Save MCP -> writes to all 3 engines!
+	// 3. Switch to Popular Catalog tab, click 1-click Install on Context7 -> writes to all 3 engines immediately!
 	if err := tt.Click(locales.ConnectorsTabCatalog()); err != nil {
 		t.Fatalf("switch to catalog tab: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click(locales.ConnectorsInstall() + " context7"); err != nil {
+	if err := tt.Click(locales.ConnectorsQuickInstall() + " context7"); err != nil {
 		t.Fatalf("click install context7: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click(locales.McpAddButton()); err != nil {
-		t.Fatalf("save context7 to all 3 engines: %v", err)
-	}
 	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
 		list, err := st.Load(p)
 		if err != nil || len(list) != 1 || list[0].Name != "context7" {

@@ -67,3 +67,41 @@ func TestMCPStoreReadWriteSyncAndPreserveUnrelatedConfig(t *testing.T) {
 		t.Fatalf("codex unrelated settings lost after delete:\n%s", string(codexRaw))
 	}
 }
+
+func TestMCPStoreRemoteTransportAndOAuthTemplates(t *testing.T) {
+	dir := t.TempDir()
+	st := MCPStore{ClaudePath: filepath.Join(dir, ".claude.json")}
+
+	if err := st.Upsert(agent.Claude, MCPServerEntry{Name: "github", URL: "https://api.githubcopilot.com/mcp/"}); err != nil {
+		t.Fatalf("upsert http: %v", err)
+	}
+	if err := st.Upsert(agent.Claude, MCPServerEntry{Name: "legacy", URL: "https://mcp.example.com/v1/sse"}); err != nil {
+		t.Fatalf("upsert sse: %v", err)
+	}
+	raw, err := os.ReadFile(st.ClaudePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, `"type": "http"`) {
+		t.Fatalf("expected http transport for github:\n%s", text)
+	}
+	if !strings.Contains(text, `"type": "sse"`) {
+		t.Fatalf("expected sse transport for /sse endpoint:\n%s", text)
+	}
+
+	templates := PopularConnectorTemplates()
+	var gh *ConnectorTemplate
+	for i := range templates {
+		if templates[i].ID == "github" {
+			gh = &templates[i]
+			break
+		}
+	}
+	if gh == nil {
+		t.Fatal("github template missing")
+	}
+	if gh.AuthMode != ConnectorAuthOAuth || !strings.HasPrefix(gh.Entry.URL, "https://") {
+		t.Fatalf("github template should use remote OAuth, got %+v", gh)
+	}
+}

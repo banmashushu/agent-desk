@@ -7698,6 +7698,146 @@ func (msgs Messages) ConnectorsInstall() string {
 	return Catalog.Format(msgs.locale, "connectorsInstall", nil)
 }
 
+// ConnectorsConnectOAuth says "Connect with OAuth"
+// in the language the app shows.
+func ConnectorsConnectOAuth() string { return In(i18n.Locale()).ConnectorsConnectOAuth() }
+
+// ConnectorsConnectOAuth says "Connect with OAuth"
+// in the language of msgs.
+func (msgs Messages) ConnectorsConnectOAuth() string {
+	return Catalog.Format(msgs.locale, "connectorsConnectOAuth", nil)
+}
+
+// ConnectorsOAuthLogin says "OAuth Login"
+// in the language the app shows.
+func ConnectorsOAuthLogin() string { return In(i18n.Locale()).ConnectorsOAuthLogin() }
+
+// ConnectorsOAuthLogin says "OAuth Login"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthLogin() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthLogin", nil)
+}
+
+// ConnectorsQuickInstall says "Install"
+// in the language the app shows.
+func ConnectorsQuickInstall() string { return In(i18n.Locale()).ConnectorsQuickInstall() }
+
+// ConnectorsQuickInstall says "Install"
+// in the language of msgs.
+func (msgs Messages) ConnectorsQuickInstall() string {
+	return Catalog.Format(msgs.locale, "connectorsQuickInstall", nil)
+}
+
+// ConnectorsCustomize says "Customize"
+// in the language the app shows.
+func ConnectorsCustomize() string { return In(i18n.Locale()).ConnectorsCustomize() }
+
+// ConnectorsCustomize says "Customize"
+// in the language of msgs.
+func (msgs Messages) ConnectorsCustomize() string {
+	return Catalog.Format(msgs.locale, "connectorsCustomize", nil)
+}
+
+// ConnectorsOAuthPending says "Authorizing \"{name}\" in browser via {agent}…"
+// in the language the app shows.
+func ConnectorsOAuthPending(name string, agent string) string {
+	return In(i18n.Locale()).ConnectorsOAuthPending(name, agent)
+}
+
+// ConnectorsOAuthPending says "Authorizing \"{name}\" in browser via {agent}…"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthPending(name string, agent string) string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthPending", map[string]any{"name": name, "agent": agent})
+}
+
+// ConnectorsOAuthCancel says "Cancel auth"
+// in the language the app shows.
+func ConnectorsOAuthCancel() string { return In(i18n.Locale()).ConnectorsOAuthCancel() }
+
+// ConnectorsOAuthCancel says "Cancel auth"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthCancel() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthCancel", nil)
+}
+
+// ConnectorsOAuthDone says "Authorized \"{name}\" for {agent}"
+// in the language the app shows.
+func ConnectorsOAuthDone(name string, agent string) string {
+	return In(i18n.Locale()).ConnectorsOAuthDone(name, agent)
+}
+
+// ConnectorsOAuthDone says "Authorized \"{name}\" for {agent}"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthDone(name string, agent string) string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthDone", map[string]any{"name": name, "agent": agent})
+}
+
+// ConnectorsOAuthFailed says "OAuth for \"{name}\" ({agent}) failed: {detail}"
+// in the language the app shows.
+func ConnectorsOAuthFailed(name string, agent string, detail string) string {
+	return In(i18n.Locale()).ConnectorsOAuthFailed(name, agent, detail)
+}
+
+// ConnectorsOAuthFailed says "OAuth for \"{name}\" ({agent}) failed: {detail}"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthFailed(name string, agent string, detail string) string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthFailed", map[string]any{"name": name, "agent": agent, "detail": detail})
+}
+
+// ConnectorsOAuthFor says "{agent} OAuth"
+// in the language the app shows.
+func ConnectorsOAuthFor(agent string) string { return In(i18n.Locale()).ConnectorsOAuthFor(agent) }
+
+// ConnectorsOAuthFor says "{agent} OAuth"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthFor(agent string) string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthFor", map[string]any{"agent": agent})
+}
+
+// ConnectorsSearchPlaceholder says "Search connectors…"
+// in the language the app shows.
+func ConnectorsSearchPlaceholder() string { return In(i18n.Locale()).ConnectorsSearchPlaceholder() }
+
+// ConnectorsSearchPlaceholder says "Search connectors…"
+// in the language of msgs.
+func (msgs Messages) ConnectorsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "connectorsSearchPlaceholder", nil)
+}
+
+// ConnectorsFilterConnected says "Connected ({count})"
+// in the language the app shows.
+func ConnectorsFilterConnected(count string) string {
+	return In(i18n.Locale()).ConnectorsFilterConnected(count)
+}
+
+// ConnectorsFilterConnected says "Connected ({count})"
+// in the language of msgs.
+func (msgs Messages) ConnectorsFilterConnected(count string) string {
+	return Catalog.Format(msgs.locale, "connectorsFilterConnected", map[string]any{"count": count})
+}
+
+// ConnectorsFilterAll says "All ({count})"
+// in the language the app shows.
+func ConnectorsFilterAll(count string) string { return In(i18n.Locale()).ConnectorsFilterAll(count) }
+
+// ConnectorsFilterAll says "All ({count})"
+// in the language of msgs.
+func (msgs Messages) ConnectorsFilterAll(count string) string {
+	return Catalog.Format(msgs.locale, "connectorsFilterAll", map[string]any{"count": count})
+}
+
+// ConnectorsFilterUnconnected says "Not connected ({count})"
+// in the language the app shows.
+func ConnectorsFilterUnconnected(count string) string {
+	return In(i18n.Locale()).ConnectorsFilterUnconnected(count)
+}
+
+// ConnectorsFilterUnconnected says "Not connected ({count})"
+// in the language of msgs.
+func (msgs Messages) ConnectorsFilterUnconnected(count string) string {
+	return Catalog.Format(msgs.locale, "connectorsFilterUnconnected", map[string]any{"count": count})
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }
@@ -7766,6 +7906,16 @@ func McpAddTitle() string { return In(i18n.Locale()).McpAddTitle() }
 // in the language of msgs.
 func (msgs Messages) McpAddTitle() string {
 	return Catalog.Format(msgs.locale, "mcpAddTitle", nil)
+}
+
+// McpFormCollapse says "Close form"
+// in the language the app shows.
+func McpFormCollapse() string { return In(i18n.Locale()).McpFormCollapse() }
+
+// McpFormCollapse says "Close form"
+// in the language of msgs.
+func (msgs Messages) McpFormCollapse() string {
+	return Catalog.Format(msgs.locale, "mcpFormCollapse", nil)
 }
 
 // McpNameLabel says "Server name"

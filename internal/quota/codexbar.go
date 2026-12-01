@@ -83,10 +83,11 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	// CodexBar's Antigravity CLI probe occasionally returns a degraded 5-hour-only
-	// fallback before the local agy daemon finishes warming up its weekly summary
-	// endpoint. Retry once briefly so weekly windows populate reliably on startup.
-	if provider == "antigravity" && c.Run == nil && !hasWeeklyWindow(snap.Windows) {
+	// CodexBar's Antigravity CLI probe occasionally returns a degraded fallback
+	// (missing weekly or 5-hour summary buckets) before the local agy daemon
+	// finishes warming up its quota summary endpoint. Retry once briefly so all
+	// 4 summary buckets (Gemini 5h/weekly, Claude/GPT 5h/weekly) populate reliably.
+	if provider == "antigravity" && c.Run == nil && !isCompleteAntigravitySummary(snap.Windows) {
 		timer := time.NewTimer(1500 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -94,11 +95,25 @@ func (c CodexBar) Fetch(ctx context.Context) (Snapshot, error) {
 			return snap, nil
 		case <-timer.C:
 		}
-		if retry, rerr := c.fetchOnce(ctx, run, provider, args); rerr == nil && hasWeeklyWindow(retry.Windows) {
+		if retry, rerr := c.fetchOnce(ctx, run, provider, args); rerr == nil &&
+			(isCompleteAntigravitySummary(retry.Windows) || len(retry.Windows) > len(snap.Windows)) {
 			return retry, nil
 		}
 	}
 	return snap, nil
+}
+
+func hasFiveHourWindow(windows []Window) bool {
+	for _, w := range windows {
+		if w.Kind == FiveHour {
+			return true
+		}
+	}
+	return false
+}
+
+func isCompleteAntigravitySummary(windows []Window) bool {
+	return hasFiveHourWindow(windows) && hasWeeklyWindow(windows)
 }
 
 func (c CodexBar) fetchOnce(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), provider string, args []string) (Snapshot, error) {

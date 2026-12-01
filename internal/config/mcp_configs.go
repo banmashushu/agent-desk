@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -209,7 +210,7 @@ func upsertJSONMCPServer(path string, entry MCPServerEntry, antigravity bool) er
 		if antigravity {
 			obj["serverUrl"] = entry.URL
 		} else {
-			obj["type"] = "http"
+			obj["type"] = remoteMCPTransport(entry.URL)
 			obj["url"] = entry.URL
 		}
 	}
@@ -227,6 +228,17 @@ func upsertJSONMCPServer(path string, entry MCPServerEntry, antigravity bool) er
 		return err
 	}
 	return store.WriteFileAtomic(path, append(data, '\n'))
+}
+
+func remoteMCPTransport(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err == nil {
+		p := strings.TrimRight(strings.ToLower(u.Path), "/")
+		if strings.HasSuffix(p, "/sse") {
+			return "sse"
+		}
+	}
+	return "http"
 }
 
 func deleteJSONMCPServer(path, name string) error {

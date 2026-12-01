@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,18 +29,36 @@ const (
 	connectorsTabCatalog = 1
 	connectorsTabLocal   = 2
 
+	cloudFilterConnected   = 0
+	cloudFilterAll         = 1
+	cloudFilterUnconnected = 2
+
 	claudeConnectorsURL = "https://claude.ai/settings/connectors"
+	mcpOAuthTimeout     = 3 * time.Minute
 )
 
 type mcpModalKey string
+
+// MCPOAuthRunner triggers native OAuth browser authentication for a configured
+// MCP server on a given provider (e.g. `claude mcp login <name>` or `codex mcp login <name>`).
+type MCPOAuthRunner func(ctx context.Context, provider agent.Provider, serverName string) error
 
 type mcpManagerState struct {
 	open            bool
 	tab             int
 	store           config.MCPStore
 	connectorLoader func(ctx context.Context) ([]agent.Connector, error)
+	oauthRunner     MCPOAuthRunner
+	oauthActive     bool
+	oauthServer     string
+	oauthProvider   agent.Provider
+	oauthCancel     context.CancelFunc
+	oauthError      string
 	codexConnectors []agent.Connector
 	loadingCodex    bool
+	cloudFilter     int // 0=Connected, 1=All, 2=Unconnected
+	cloudQuery      string
+	cloudList       ui.ListState
 	byEngine        map[agent.Provider][]config.MCPServerEntry
 	filter          int // 0=All, 1=Claude, 2=Codex, 3=Antigravity
 	adding          bool
@@ -59,6 +78,17 @@ func (m *Model) SetConnectorLoader(fn func(ctx context.Context) ([]agent.Connect
 	m.mcpMgr.connectorLoader = fn
 }
 
+// SetMCPOAuthRunner installs the native CLI OAuth launcher used to authenticate
+// remote HTTP/SSE MCP servers in the user's browser.
+func (m *Model) SetMCPOAuthRunner(fn MCPOAuthRunner) {
+	m.mcpMgr.oauthRunner = fn
+}
+
+func (m *Model) closeMCPForm() {
+	m.mcpMgr.adding = false
+	m.mcpMgr.problem = ""
+}
+
 func (m *Model) mcpStore() config.MCPStore {
 	if m.mcpMgr.store.ClaudePath != "" || m.mcpMgr.store.CodexPath != "" || m.mcpMgr.store.AntigravityPath != "" {
 		return m.mcpMgr.store
@@ -70,7 +100,9 @@ func (m *Model) mcpStore() config.MCPStore {
 // live Codex connectors and 3-engine local MCP configurations.
 func (m *Model) OpenMCPManager() {
 	m.mcpMgr.open = true
+	m.mcpMgr.adding = false
 	m.mcpMgr.problem = ""
+	m.mcpMgr.oauthError = ""
 	if m.mcpMgr.targets == nil {
 		m.mcpMgr.targets = map[agent.Provider]bool{
 			agent.Claude:      true,
@@ -118,6 +150,8 @@ func (m *Model) reloadCodexConnectors() {
 
 func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.mcpMgr.open {
+		m.mcpMgr.adding = false
+		m.mcpMgr.problem = ""
 		closedDialog(c, &m.mcpMgr.open)
 		return
 	}
@@ -136,13 +170,19 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 						m.reloadMCPConfigs()
 						m.reloadCodexConnectors()
 					}
+					addLabel := locales.McpAddTitle()
 					addVar := action.Primary
 					if m.mcpMgr.adding {
+						addLabel = locales.McpFormCollapse()
 						addVar = 0
 					}
-					if action.Button(c, locales.McpAddTitle(), action.ButtonProps{Size: theme.Small, Variant: addVar}).Shrink(0).Clicked() {
-						m.mcpMgr.adding = !m.mcpMgr.adding
-						m.mcpMgr.problem = ""
+					if action.Button(c, addLabel, action.ButtonProps{Size: theme.Small, Variant: addVar}).Shrink(0).Clicked() {
+						if m.mcpMgr.adding {
+							m.closeMCPForm()
+						} else {
+							m.mcpMgr.adding = true
+							m.mcpMgr.problem = ""
+						}
 					}
 				})
 
@@ -162,12 +202,18 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 							v = action.Primary
 						}
 						if action.Button(c.Key(mcpModalKey("toptab:"+tb.label)), tb.label, action.ButtonProps{Size: theme.Small, Variant: v}).Clicked() {
-							m.mcpMgr.tab = tb.idx
+							if m.mcpMgr.tab != tb.idx {
+								m.mcpMgr.tab = tb.idx
+								m.closeMCPForm()
+							}
 						}
 					}
 				})
 
-				// Collapsible Add / Configure MCP server form (accessible from any tab!).
+				// Live OAuth progress / error banner.
+				m.mcpOAuthBanner(c, tk)
+
+				// Collapsible Add / Configure MCP server form (accessible from any tab).
 				if m.mcpMgr.adding {
 					m.mcpAddForm(c, tk)
 				}
@@ -185,56 +231,225 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+func (m *Model) mcpOAuthBanner(c *ui.Context, tk *theme.Tokens) {
+	if m.mcpMgr.oauthActive {
+		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
+			Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.FillQuaternary).Children(func() {
+			ui.Icon(c, lucide.ExternalLink()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+			ui.Text(c, locales.ConnectorsOAuthPending(m.mcpMgr.oauthServer, providerName(m.mcpMgr.oauthProvider))).
+				Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
+			if action.Button(c, locales.ConnectorsOAuthCancel(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.cancelMCPOAuth()
+			}
+		})
+		return
+	}
+	if m.mcpMgr.oauthError != "" {
+		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
+			Radius(tk.BorderRadius).Border(1, tk.ErrorText).Background(tk.FillQuaternary).Children(func() {
+			ui.Text(c, m.mcpMgr.oauthError).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.ErrorText)
+			if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
+				m.mcpMgr.oauthError = ""
+			}
+		})
+	}
+}
+
+type cloudListItemKind uint8
+
+const (
+	cloudItemCodexHeader cloudListItemKind = iota
+	cloudItemCodexEmpty
+	cloudItemCodexRow
+	cloudItemClaudeHeader
+	cloudItemClaudeEmpty
+	cloudItemClaudeRow
+)
+
+type cloudListItem struct {
+	kind     cloudListItemKind
+	codexIdx int
+	claude   agent.MCPStatus
+}
+
+func (it cloudListItem) key() mcpModalKey {
+	switch it.kind {
+	case cloudItemCodexHeader:
+		return "cloud:codex-hdr"
+	case cloudItemCodexEmpty:
+		return "cloud:codex-empty"
+	case cloudItemCodexRow:
+		return mcpModalKey("cloud:codex:" + string(rune(it.codexIdx)))
+	case cloudItemClaudeHeader:
+		return "cloud:claude-hdr"
+	case cloudItemClaudeEmpty:
+		return "cloud:claude-empty"
+	default:
+		return mcpModalKey("cloud:claude:" + it.claude.Name)
+	}
+}
+
 func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 	claudeConns := m.claudeCloudConnectors()
-	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(12).Children(func() {
-		// 1. Codex Apps / Connectors (from live app/list RPC).
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	connectedCount := 0
+	unconnectedCount := 0
+	for _, conn := range m.mcpMgr.codexConnectors {
+		if conn.Connected {
+			connectedCount++
+		} else {
+			unconnectedCount++
+		}
+	}
+	totalCodex := len(m.mcpMgr.codexConnectors)
+
+	// Filter pills + search input keep hundreds of connectors fast and easy to browse.
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		filters := []struct {
+			idx   int
+			label string
+		}{
+			{cloudFilterConnected, locales.ConnectorsFilterConnected(strconv.Itoa(connectedCount))},
+			{cloudFilterAll, locales.ConnectorsFilterAll(strconv.Itoa(totalCodex))},
+			{cloudFilterUnconnected, locales.ConnectorsFilterUnconnected(strconv.Itoa(unconnectedCount))},
+		}
+		for _, f := range filters {
+			v := action.ButtonVariant(0)
+			if m.mcpMgr.cloudFilter == f.idx {
+				v = action.Primary
+			}
+			if action.Button(c.Key(mcpModalKey("cflt:"+f.label)), f.label, action.ButtonProps{Size: theme.Small, Variant: v}).Shrink(0).Clicked() {
+				m.mcpMgr.cloudFilter = f.idx
+			}
+		}
+		ui.Box(c).Grow(1).MinWidth(160).Children(func() {
+			field.Input(c, &m.mcpMgr.cloudQuery, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.ConnectorsSearchPlaceholder(),
+			}).Label(locales.ConnectorsSearchPlaceholder())
+		})
+	})
+
+	query := strings.ToLower(strings.TrimSpace(m.mcpMgr.cloudQuery))
+	// If the user hasn't connected any Codex app yet and hasn't typed a filter,
+	// show all Codex apps on the default filter so the list isn't unexpectedly blank.
+	effectiveFilter := m.mcpMgr.cloudFilter
+	if effectiveFilter == cloudFilterConnected && connectedCount == 0 && totalCodex > 0 && query == "" {
+		effectiveFilter = cloudFilterAll
+	}
+
+	var codexMatches []int
+	for i, conn := range m.mcpMgr.codexConnectors {
+		switch effectiveFilter {
+		case cloudFilterConnected:
+			if !conn.Connected {
+				continue
+			}
+		case cloudFilterUnconnected:
+			if conn.Connected {
+				continue
+			}
+		}
+		if query != "" && !strings.Contains(strings.ToLower(conn.Name), query) &&
+			!strings.Contains(strings.ToLower(conn.ID), query) &&
+			!strings.Contains(strings.ToLower(conn.Description), query) {
+			continue
+		}
+		codexMatches = append(codexMatches, i)
+	}
+	slices.SortStableFunc(codexMatches, func(a, b int) int {
+		ca, cb := m.mcpMgr.codexConnectors[a], m.mcpMgr.codexConnectors[b]
+		if ca.Connected != cb.Connected {
+			if ca.Connected {
+				return -1
+			}
+			return 1
+		}
+		if ca.Enabled != cb.Enabled {
+			if ca.Enabled {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(ca.Name), strings.ToLower(cb.Name))
+	})
+
+	var claudeMatches []agent.MCPStatus
+	for _, srv := range claudeConns {
+		if query != "" && !strings.Contains(strings.ToLower(srv.Name), query) &&
+			!strings.Contains(strings.ToLower(srv.Source), query) {
+			continue
+		}
+		claudeMatches = append(claudeMatches, srv)
+	}
+
+	items := make([]cloudListItem, 0, len(codexMatches)+len(claudeMatches)+4)
+	items = append(items, cloudListItem{kind: cloudItemCodexHeader})
+	if !m.mcpMgr.loadingCodex && len(codexMatches) == 0 {
+		items = append(items, cloudListItem{kind: cloudItemCodexEmpty})
+	} else {
+		for _, idx := range codexMatches {
+			items = append(items, cloudListItem{kind: cloudItemCodexRow, codexIdx: idx})
+		}
+	}
+	items = append(items, cloudListItem{kind: cloudItemClaudeHeader})
+	if len(claudeMatches) == 0 {
+		items = append(items, cloudListItem{kind: cloudItemClaudeEmpty})
+	} else {
+		for _, srv := range claudeMatches {
+			items = append(items, cloudListItem{kind: cloudItemClaudeRow, claude: srv})
+		}
+	}
+
+	// Virtualized ui.List only builds the ~10 visible rows per frame, keeping
+	// scrolling smooth even when Codex returns hundreds of marketplace apps.
+	m.mcpMgr.cloudList.Key = func(i int) any {
+		it := items[i]
+		if it.kind == cloudItemCodexRow {
+			return mcpModalKey("cloud:codex:" + m.mcpMgr.codexConnectors[it.codexIdx].ID)
+		}
+		return it.key()
+	}
+	ui.List(c, &m.mcpMgr.cloudList, len(items), func(i int) {
+		it := items[i]
+		switch it.kind {
+		case cloudItemCodexHeader:
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
 				providerAvatar(c, tk, agent.Codex, agent.StatusIdle, 18)
 				ui.Text(c, locales.ConnectorsCodexHeader()).FontSize(13).FontWeight(600).TextColor(tk.Text)
 				if m.mcpMgr.loadingCodex {
 					display.Tag(c, locales.ConnectorsLoading(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
 				}
 			})
-			if !m.mcpMgr.loadingCodex && len(m.mcpMgr.codexConnectors) == 0 {
-				ui.Column(c).Padding(10, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-					ui.Text(c, locales.ConnectorsEmptyCodex()).FontSize(12).TextColor(tk.TextDescription)
-				})
-			} else {
-				for i := range m.mcpMgr.codexConnectors {
-					m.codexConnectorRow(c, tk, i)
-				}
-			}
-		})
-
-		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
-
-		// 2. Claude Cloud Connectors (aggregated from live Claude system/init).
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				providerAvatar(c, tk, agent.Claude, agent.StatusIdle, 18)
-				ui.Text(c, locales.ConnectorsClaudeHeader()).Grow(1).FontSize(13).FontWeight(600).TextColor(tk.Text)
-				if action.Button(c, locales.ConnectorsManageClaude(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-					_ = mygo.Shell.OpenExternal(claudeConnectorsURL)
-				}
+		case cloudItemCodexEmpty:
+			ui.Column(c).Padding(10, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+				ui.Text(c, locales.ConnectorsEmptyCodex()).FontSize(12).TextColor(tk.TextDescription)
 			})
-			if len(claudeConns) == 0 {
-				ui.Column(c).Padding(10, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-					ui.Text(c, locales.ConnectorsEmptyClaude()).FontSize(12).TextColor(tk.TextDescription)
+		case cloudItemCodexRow:
+			m.codexConnectorRow(c, tk, it.codexIdx)
+		case cloudItemClaudeHeader:
+			ui.Column(c).Gap(8).Padding(6, 0, 2, 0).Children(func() {
+				ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					providerAvatar(c, tk, agent.Claude, agent.StatusIdle, 18)
+					ui.Text(c, locales.ConnectorsClaudeHeader()).Grow(1).FontSize(13).FontWeight(600).TextColor(tk.Text)
+					if action.Button(c, locales.ConnectorsManageClaude(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						_ = mygo.Shell.OpenExternal(claudeConnectorsURL)
+					}
 				})
-			} else {
-				for _, srv := range claudeConns {
-					m.claudeConnectorRow(c, tk, srv)
-				}
-			}
-		})
-	})
+			})
+		case cloudItemClaudeEmpty:
+			ui.Column(c).Padding(10, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+				ui.Text(c, locales.ConnectorsEmptyClaude()).FontSize(12).TextColor(tk.TextDescription)
+			})
+		case cloudItemClaudeRow:
+			m.claudeConnectorRow(c, tk, it.claude)
+		}
+	}).Grow(1).Basis(0).MinHeight(0).Gap(6)
 }
 
 func (m *Model) codexConnectorRow(c *ui.Context, tk *theme.Tokens, idx int) {
 	conn := &m.mcpMgr.codexConnectors[idx]
-	ui.Row(c.Key(mcpModalKey("codex-app:"+conn.ID))).Padding(8, 12).Gap(10).AlignItems(ui.Center).
+	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).
 		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -251,7 +466,7 @@ func (m *Model) codexConnectorRow(c *ui.Context, tk *theme.Tokens, idx int) {
 				}
 			})
 			if conn.Description != "" {
-				ui.Text(c, conn.Description).FontSize(11).TextColor(tk.TextDescription).MaxLines(2)
+				ui.Text(c, conn.Description).FontSize(11).TextColor(tk.TextDescription).SingleLine()
 			}
 		})
 		if !conn.Connected && conn.InstallURL != "" {
@@ -294,6 +509,12 @@ func (m *Model) claudeConnectorRow(c *ui.Context, tk *theme.Tokens, srv agent.MC
 		}
 		if srv.Status != "" {
 			display.Tag(c, srv.Status, display.TagProps{Size: theme.Small, Color: col}).Shrink(0)
+		}
+		if !mcpHealthy(srv.Status) && m.mcpMgr.oauthRunner != nil {
+			if action.Button(c, locales.ConnectorsOAuthLogin(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
+				Label(locales.ConnectorsOAuthLogin()+" "+srv.Name).Shrink(0).Clicked() {
+				m.startMCPOAuth(agent.Claude, srv.Name)
+			}
 		}
 	})
 }
@@ -340,6 +561,9 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 						ui.Icon(c, lucide.Plug()).FontSize(13).TextColor(tk.Primary).Shrink(0)
 						ui.Text(c, tpl.Name).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
 						display.Tag(c, tpl.Category, display.TagProps{Size: theme.Small}).Shrink(0)
+						if tpl.AuthMode == config.ConnectorAuthOAuth {
+							display.Tag(c, "OAuth", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+						}
 						if cnt > 0 {
 							display.Tag(c, locales.ConnectorsInstalled(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
 						}
@@ -351,11 +575,36 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 					}
 					ui.Text(c, endpoint).Font("monospace").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
 				})
-				if action.Button(c, locales.ConnectorsInstall(), action.ButtonProps{
-					Size:    theme.Small,
-					Variant: action.Primary,
-				}).Label(locales.ConnectorsInstall()+" "+tpl.ID).Shrink(0).Clicked() {
+				if action.ActionIcon(c, lucide.SlidersHorizontal(), small(locales.ConnectorsCustomize())).
+					Label(locales.ConnectorsCustomize()+" "+tpl.ID).Clicked() {
 					m.prefillMCPTemplate(tpl)
+				}
+				switch tpl.AuthMode {
+				case config.ConnectorAuthOAuth:
+					btnLabel := locales.ConnectorsConnectOAuth()
+					if cnt > 0 {
+						btnLabel = locales.ConnectorsOAuthLogin()
+					}
+					if action.Button(c, btnLabel, action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Label(btnLabel+" "+tpl.ID).Shrink(0).Clicked() {
+						m.installAndAuthTemplate(tpl)
+					}
+				case config.ConnectorAuthNone:
+					if action.Button(c, locales.ConnectorsQuickInstall(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Label(locales.ConnectorsQuickInstall()+" "+tpl.ID).Shrink(0).Clicked() {
+						m.syncMCPServer(tpl.Entry, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
+					}
+				default:
+					if action.Button(c, locales.ConnectorsInstall(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Label(locales.ConnectorsInstall()+" "+tpl.ID).Shrink(0).Clicked() {
+						m.prefillMCPTemplate(tpl)
+					}
 				}
 			})
 		}
@@ -505,6 +754,17 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 		}
 
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+			if r.canonical.URL != "" && m.mcpMgr.oauthRunner != nil {
+				for _, p := range []agent.Provider{agent.Claude, agent.Codex} {
+					if _, ok := r.present[p]; !ok {
+						continue
+					}
+					if action.Button(c, locales.ConnectorsOAuthFor(providerName(p)), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
+						Label("oauth " + r.name + " " + string(p)).Shrink(0).Clicked() {
+						m.startMCPOAuth(p, r.name)
+					}
+				}
+			}
 			for _, p := range missing {
 				if action.Button(c, locales.McpSyncTo(providerName(p)), action.ButtonProps{Size: theme.Small}).
 					Label(locales.McpSyncTo(providerName(p))+" "+r.name).Shrink(0).Clicked() {
@@ -512,6 +772,10 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 				}
 			}
 			ui.Spacer(c)
+			if action.ActionIcon(c, lucide.Pencil(), small(locales.ConnectorsCustomize())).
+				Label("edit " + r.name).Clicked() {
+				m.prefillMCPEntry(r.canonical, r.present)
+			}
 			for _, p := range allProviders {
 				if _, ok := r.present[p]; !ok {
 					continue
@@ -525,8 +789,39 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 	})
 }
 
+func (m *Model) prefillMCPEntry(entry config.MCPServerEntry, present map[agent.Provider]config.MCPServerEntry) {
+	m.mcpMgr.adding = true
+	m.mcpMgr.problem = ""
+	m.mcpMgr.name = entry.Name
+	m.mcpMgr.command = entry.Command
+	m.mcpMgr.argsText = strings.Join(entry.Args, " ")
+	m.mcpMgr.url = entry.URL
+	if len(entry.Env) > 0 {
+		lines := make([]string, 0, len(entry.Env))
+		for _, k := range slices.Sorted(maps.Keys(entry.Env)) {
+			lines = append(lines, k+"="+entry.Env[k])
+		}
+		m.mcpMgr.envText = strings.Join(lines, "\n")
+	} else {
+		m.mcpMgr.envText = ""
+	}
+	m.mcpMgr.targets = map[agent.Provider]bool{
+		agent.Claude:      len(present) == 0 || present[agent.Claude].Name != "",
+		agent.Codex:       len(present) == 0 || present[agent.Codex].Name != "",
+		agent.Antigravity: len(present) == 0 || present[agent.Antigravity].Name != "",
+	}
+}
+
 func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
-	ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
+	ui.Column(c).Padding(10, 12).Gap(8).Shrink(0).Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Plug()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+			ui.Text(c, locales.McpAddTitle()).FontSize(12).FontWeight(600).TextColor(tk.Text)
+			ui.Spacer(c)
+			if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Label(locales.McpFormCollapse()).Clicked() {
+				m.closeMCPForm()
+			}
+		})
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.McpNameLabel())
@@ -544,20 +839,23 @@ func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.McpURLLabel())
-				field.Input(c, &m.mcpMgr.url, field.InputProps{Size: theme.Small, Placeholder: "https://mcp.example.com/sse"}).Label(locales.McpURLLabel())
+				field.Input(c, &m.mcpMgr.url, field.InputProps{Size: theme.Small, Placeholder: "https://mcp.example.com/mcp"}).Label(locales.McpURLLabel())
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.McpEnvLabel())
 				field.Input(c, &m.mcpMgr.envText, field.InputProps{Size: theme.Small, Placeholder: "API_KEY=xxx"}).Label(locales.McpEnvLabel())
 			})
 		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
 				v := m.mcpMgr.targets[p]
 				choice.Checkbox(c.Key(mcpModalKey("tgt:"+string(p))), &v, providerName(p), choice.CheckboxProps{})
 				m.mcpMgr.targets[p] = v
 			}
 			ui.Spacer(c)
+			if action.Button(c, locales.ConfirmCancel(), action.ButtonProps{Size: theme.Small}).Clicked() {
+				m.closeMCPForm()
+			}
 			if action.Button(c, locales.McpAddButton(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
 				m.saveNewMCPServer()
 			}
@@ -566,6 +864,118 @@ func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
 			ui.Text(c, m.mcpMgr.problem).FontSize(12).TextColor(tk.ErrorText)
 		}
 	})
+}
+
+func (m *Model) toolsInUse() config.Tools {
+	if m.settings.hooks != nil {
+		return m.settings.hooks.InUse
+	}
+	return config.Tools{}
+}
+
+func (m *Model) preferredOAuthProvider() agent.Provider {
+	inUse := m.toolsInUse()
+	if s, ok := m.Selected(); ok {
+		if s.Provider == agent.Codex && (inUse.Codex != "" || inUse.Claude == "") {
+			return agent.Codex
+		}
+		if s.Provider == agent.Claude && (inUse.Claude != "" || inUse.Codex == "") {
+			return agent.Claude
+		}
+	}
+	if inUse.Claude != "" {
+		return agent.Claude
+	}
+	if inUse.Codex != "" {
+		return agent.Codex
+	}
+	return agent.Claude
+}
+
+func (m *Model) installAndAuthTemplate(tpl config.ConnectorTemplate) {
+	// Ensure the remote MCP endpoint is written into all 3 engines first.
+	m.syncMCPServer(tpl.Entry, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
+	if m.mcpMgr.problem != "" {
+		return
+	}
+	// If the user has a Codex session active and Codex already exposes a cloud
+	// connector with an OAuth install URL for this service, open it directly;
+	// otherwise invoke native CLI OAuth (`claude mcp login` / `codex mcp login`).
+	provider := m.preferredOAuthProvider()
+	if provider == agent.Codex && strings.EqualFold(tpl.ID, "github") {
+		for _, conn := range m.mcpMgr.codexConnectors {
+			if (strings.EqualFold(conn.ID, tpl.ID) || strings.EqualFold(conn.Name, tpl.Name)) && conn.InstallURL != "" {
+				_ = mygo.Shell.OpenExternal(conn.InstallURL)
+				return
+			}
+		}
+		// GitHub's remote Copilot MCP uses standard OAuth via Claude CLI when available.
+		if m.toolsInUse().Claude != "" {
+			provider = agent.Claude
+		}
+	}
+	m.startMCPOAuth(provider, tpl.Entry.Name)
+}
+
+func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
+	runner := m.mcpMgr.oauthRunner
+	if runner == nil {
+		return
+	}
+	if m.mcpMgr.oauthCancel != nil {
+		m.mcpMgr.oauthCancel()
+		m.mcpMgr.oauthCancel = nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), mcpOAuthTimeout)
+	m.mcpMgr.oauthActive = true
+	m.mcpMgr.oauthServer = serverName
+	m.mcpMgr.oauthProvider = provider
+	m.mcpMgr.oauthCancel = cancel
+	m.mcpMgr.oauthError = ""
+
+	finish := func(err error) {
+		// Ignore stale completions if another OAuth flow superseded this one.
+		if m.mcpMgr.oauthServer == serverName && m.mcpMgr.oauthProvider == provider {
+			m.mcpMgr.oauthActive = false
+			m.mcpMgr.oauthCancel = nil
+		}
+		if err != nil {
+			if ctx.Err() == context.Canceled {
+				return
+			}
+			slog.Warn("mcp oauth login failed", "provider", provider, "server", serverName, "error", err)
+			m.mcpMgr.oauthError = locales.ConnectorsOAuthFailed(serverName, providerName(provider), err.Error())
+			m.toast(feedback.ToastProps{Title: m.mcpMgr.oauthError, Type: feedback.ToastError})
+			return
+		}
+		m.mcpMgr.oauthError = ""
+		m.reloadMCPConfigs()
+		m.reloadCodexConnectors()
+		m.toast(feedback.ToastProps{
+			Title: locales.ConnectorsOAuthDone(serverName, providerName(provider)),
+			Type:  feedback.ToastSuccess,
+		})
+	}
+
+	if m.post == nil {
+		defer cancel()
+		finish(runner(ctx, provider, serverName))
+		return
+	}
+	post := m.post
+	m.background(func() {
+		defer cancel()
+		err := runner(ctx, provider, serverName)
+		post(func() { finish(err) })
+	})
+}
+
+func (m *Model) cancelMCPOAuth() {
+	if m.mcpMgr.oauthCancel != nil {
+		m.mcpMgr.oauthCancel()
+		m.mcpMgr.oauthCancel = nil
+	}
+	m.mcpMgr.oauthActive = false
 }
 
 func (m *Model) saveNewMCPServer() {

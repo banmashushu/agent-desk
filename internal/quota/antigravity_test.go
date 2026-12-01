@@ -118,7 +118,31 @@ func TestServicePreservesAntigravityWeeklyOnDegradedPoll(t *testing.T) {
 		t.Fatalf("expected weekly windows to be preserved across degraded poll, got %+v", ag.Windows)
 	}
 	if len(ag.Windows) != 4 {
-		t.Fatalf("expected 4 windows (2 fresh 5h + 2 preserved weekly), got %+v", ag.Windows)
+		t.Fatalf("expected 4 windows (preserved full summary), got %+v", ag.Windows)
+	}
+	if ag.Windows[0].Label != "Gemini" || ag.Windows[0].Kind != FiveHour {
+		t.Fatalf("expected Gemini 5-hour preserved on degraded IDE fallback, got %+v", ag.Windows)
+	}
+}
+
+func TestServicePreservesGeminiFiveHourWhenFallbackDropsPrimary(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	prev := []Window{
+		{Kind: FiveHour, Label: "Gemini", UsedPercent: 3.5, ResetsAt: now.Add(4 * time.Hour)},
+		{Kind: Weekly, Label: "Gemini", UsedPercent: 6.4, ResetsAt: now.Add(5 * 24 * time.Hour)},
+		{Kind: FiveHour, Label: "Claude/GPT", UsedPercent: 9.3, ResetsAt: now.Add(2 * time.Hour)},
+		{Kind: Weekly, Label: "Claude/GPT", UsedPercent: 54.6, ResetsAt: now.Add(6 * 24 * time.Hour)},
+	}
+	// Degraded IDE fallback returning ONLY secondary "Claude and GPT" with windowMinutes=0 (OtherWindow).
+	next := []Window{
+		{Kind: OtherWindow, Label: "Claude and GPT", UsedPercent: 0, ResetsAt: now.Add(5 * time.Hour)},
+	}
+	got := mergeAntigravityWindows(prev, next, now)
+	if len(got) != 4 {
+		t.Fatalf("expected all 4 unexpired summary buckets preserved, got %+v", got)
+	}
+	if got[0].Label != "Gemini" || got[0].Kind != FiveHour || got[0].UsedPercent != 3.5 {
+		t.Fatalf("expected Gemini 5-hour intact, got %+v", got[0])
 	}
 }
 

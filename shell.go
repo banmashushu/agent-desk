@@ -69,6 +69,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	if eng.lazy != nil {
 		s.model.SetConnectorLoader(eng.lazy.Connectors)
 	}
+	s.model.SetMCPOAuthRunner(newMCPOAuthRunner(eng.tools, eng.env))
 	s.model.SetPredictors(newPromptPredictors(eng.tools, eng.env))
 	return s
 }

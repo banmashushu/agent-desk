@@ -230,16 +230,54 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 	s.antigravity.UpdatedAt = s.opts.Now()
 }
 
-// mergeAntigravityWindows keeps weekly windows from the previous snapshot when
-// a transient CodexBar fallback only reports 5-hour windows, unless a week
-// has reset by now: its old use would hold it full until the next poll.
+// mergeAntigravityWindows protects the complete 4-bucket Antigravity CLI
+// summary (Gemini 5h/weekly + Claude/GPT 5h/weekly) against transient degraded
+// CodexBar fallbacks that drop weekly buckets, drop Gemini 5h, or fall back to
+// unlabeled/OtherWindow IDE entries. Expired windows whose reset time has
+// already passed are never carried forward.
 func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
-	if hasWeeklyWindow(next) || !hasWeeklyWindow(prev) {
+	if isCompleteAntigravitySummary(next) {
 		return next
 	}
+	if len(prev) == 0 {
+		return next
+	}
+	unexpired := func(w Window) bool {
+		return w.ResetsAt.IsZero() || w.ResetsAt.After(now)
+	}
+	// If prev had a full CLI summary (both 5h and weekly) and next degraded to a
+	// partial IDE fallback with neither weekly nor 5h windows (e.g. only an
+	// OtherWindow "Claude and GPT" 0% entry), keep prev's unexpired summary
+	// windows instead of dropping Gemini 5-hour and replacing real usage.
+	if isCompleteAntigravitySummary(prev) && !hasWeeklyWindow(next) && !hasFiveHourWindow(next) {
+		var kept []Window
+		for _, w := range prev {
+			if unexpired(w) {
+				kept = append(kept, w)
+			}
+		}
+		if len(kept) > 0 {
+			return kept
+		}
+	}
+	// Otherwise next has some genuine windows (e.g. fresh 5h windows without
+	// weekly, or partial 5h windows): preserve unexpired windows from prev that
+	// next omitted (both weekly and any missing 5h bucket such as Gemini 5h).
 	out := append([]Window(nil), next...)
+	hasBucket := func(kind WindowKind, label string) bool {
+		for _, w := range out {
+			if w.Kind == kind && w.Label == label {
+				return true
+			}
+		}
+		return false
+	}
 	for _, w := range prev {
-		if w.Kind == Weekly && (w.ResetsAt.IsZero() || w.ResetsAt.After(now)) {
+		if !unexpired(w) {
+			continue
+		}
+		if (w.Kind == Weekly && !hasWeeklyWindow(next)) ||
+			(w.Kind == FiveHour && !hasBucket(FiveHour, w.Label)) {
 			out = append(out, w)
 		}
 	}

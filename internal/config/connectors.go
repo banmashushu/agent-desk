@@ -11,6 +11,17 @@ import (
 	"agent-desk/internal/store"
 )
 
+// ConnectorAuthMode describes how a curated connector authenticates after
+// installation so the UI can launch OAuth directly, install in one click, or
+// open the configuration form when custom connection details are required.
+type ConnectorAuthMode string
+
+const (
+	ConnectorAuthOAuth ConnectorAuthMode = "oauth"
+	ConnectorAuthNone  ConnectorAuthMode = "none"
+	ConnectorAuthForm  ConnectorAuthMode = "form"
+)
+
 // ConnectorTemplate describes a curated developer connector that users can
 // install into Claude Code, Codex CLI, and Antigravity CLI in one click.
 type ConnectorTemplate struct {
@@ -18,32 +29,90 @@ type ConnectorTemplate struct {
 	Name        string
 	Category    string
 	Description string
+	AuthMode    ConnectorAuthMode
 	Entry       MCPServerEntry
-	EnvHints    []string // e.g. ["GITHUB_PERSONAL_ACCESS_TOKEN"]
+	EnvHints    []string // e.g. ["API_KEY"] when using manual token setup
 }
 
 // PopularConnectorTemplates returns a curated catalog of widely used developer
-// connectors (GitHub, Context7, Playwright, Atlassian, Linear, Notion, Sentry,
-// Figma, PostgreSQL, Memory).
+// connectors (GitHub, Atlassian, Linear, Notion, Sentry, Figma, Context7,
+// Playwright, PostgreSQL, Memory). Remote OAuth-capable services use their
+// official Streamable HTTP MCP endpoints so OAuth browser sign-in launches
+// automatically without manual personal access tokens.
 func PopularConnectorTemplates() []ConnectorTemplate {
 	return []ConnectorTemplate{
 		{
 			ID:          "github",
 			Name:        "GitHub",
 			Category:    "Code & Git",
-			Description: "Issues, PRs, code review, Actions & repository management",
+			Description: "Issues, PRs, code review, Actions & repository management (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
 			Entry: MCPServerEntry{
-				Name:    "github",
-				Command: "npx",
-				Args:    []string{"-y", "@modelcontextprotocol/server-github"},
+				Name: "github",
+				URL:  "https://api.githubcopilot.com/mcp/",
 			},
-			EnvHints: []string{"GITHUB_PERSONAL_ACCESS_TOKEN"},
+		},
+		{
+			ID:          "atlassian",
+			Name:        "Atlassian (Jira & Confluence)",
+			Category:    "Project",
+			Description: "Query Jira issues, update tickets, and read/edit Confluence pages (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
+			Entry: MCPServerEntry{
+				Name: "atlassian",
+				URL:  "https://mcp.atlassian.com/v1/mcp",
+			},
+		},
+		{
+			ID:          "linear",
+			Name:        "Linear",
+			Category:    "Project",
+			Description: "Track Linear issues, cycles, projects and roadmaps (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
+			Entry: MCPServerEntry{
+				Name: "linear",
+				URL:  "https://mcp.linear.app/mcp",
+			},
+		},
+		{
+			ID:          "notion",
+			Name:        "Notion",
+			Category:    "Docs",
+			Description: "Search, read, and update Notion workspaces & design docs (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
+			Entry: MCPServerEntry{
+				Name: "notion",
+				URL:  "https://mcp.notion.com/mcp",
+			},
+		},
+		{
+			ID:          "sentry",
+			Name:        "Sentry",
+			Category:    "Observability",
+			Description: "Inspect production stack traces, crash groups & error trends (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
+			Entry: MCPServerEntry{
+				Name: "sentry",
+				URL:  "https://mcp.sentry.dev/mcp",
+			},
+		},
+		{
+			ID:          "figma",
+			Name:        "Figma",
+			Category:    "Design",
+			Description: "Read Figma frames, design tokens & component specs directly (OAuth)",
+			AuthMode:    ConnectorAuthOAuth,
+			Entry: MCPServerEntry{
+				Name: "figma",
+				URL:  "https://mcp.figma.com/mcp",
+			},
 		},
 		{
 			ID:          "context7",
 			Name:        "Context7 Docs",
 			Category:    "Docs",
 			Description: "Up-to-date official library documentation & API references",
+			AuthMode:    ConnectorAuthNone,
 			Entry: MCPServerEntry{
 				Name:    "context7",
 				Command: "npx",
@@ -55,6 +124,7 @@ func PopularConnectorTemplates() []ConnectorTemplate {
 			Name:        "Playwright Browser",
 			Category:    "Browser",
 			Description: "Headless/headed browser automation, DOM inspection & screenshots",
+			AuthMode:    ConnectorAuthNone,
 			Entry: MCPServerEntry{
 				Name:    "playwright",
 				Command: "npx",
@@ -62,53 +132,15 @@ func PopularConnectorTemplates() []ConnectorTemplate {
 			},
 		},
 		{
-			ID:          "atlassian",
-			Name:        "Atlassian (Jira & Confluence)",
-			Category:    "Project",
-			Description: "Query Jira issues, update tickets, and read/edit Confluence pages",
+			ID:          "memory",
+			Name:        "Persistent Memory",
+			Category:    "Knowledge",
+			Description: "Local knowledge-graph memory shared across coding sessions",
+			AuthMode:    ConnectorAuthNone,
 			Entry: MCPServerEntry{
-				Name: "atlassian",
-				URL:  "https://mcp.atlassian.com/v1/sse",
-			},
-		},
-		{
-			ID:          "linear",
-			Name:        "Linear",
-			Category:    "Project",
-			Description: "Track Linear issues, cycles, projects and roadmaps",
-			Entry: MCPServerEntry{
-				Name: "linear",
-				URL:  "https://mcp.linear.app/sse",
-			},
-		},
-		{
-			ID:          "notion",
-			Name:        "Notion",
-			Category:    "Docs",
-			Description: "Search, read, and update Notion workspaces & design docs",
-			Entry: MCPServerEntry{
-				Name: "notion",
-				URL:  "https://mcp.notion.com/mcp",
-			},
-		},
-		{
-			ID:          "sentry",
-			Name:        "Sentry",
-			Category:    "Observability",
-			Description: "Inspect production stack traces, crash groups & error trends",
-			Entry: MCPServerEntry{
-				Name: "sentry",
-				URL:  "https://mcp.sentry.dev/mcp",
-			},
-		},
-		{
-			ID:          "figma",
-			Name:        "Figma",
-			Category:    "Design",
-			Description: "Read Figma frames, design tokens & component specs directly",
-			Entry: MCPServerEntry{
-				Name: "figma",
-				URL:  "https://mcp.figma.com/mcp",
+				Name:    "memory",
+				Command: "npx",
+				Args:    []string{"-y", "@modelcontextprotocol/server-memory"},
 			},
 		},
 		{
@@ -116,21 +148,11 @@ func PopularConnectorTemplates() []ConnectorTemplate {
 			Name:        "PostgreSQL",
 			Category:    "Database",
 			Description: "Inspect schemas and run read-only SQL queries against Postgres",
+			AuthMode:    ConnectorAuthForm,
 			Entry: MCPServerEntry{
 				Name:    "postgres",
 				Command: "npx",
 				Args:    []string{"-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost:5432/postgres"},
-			},
-		},
-		{
-			ID:          "memory",
-			Name:        "Persistent Memory",
-			Category:    "Knowledge",
-			Description: "Local knowledge-graph memory shared across coding sessions",
-			Entry: MCPServerEntry{
-				Name:    "memory",
-				Command: "npx",
-				Args:    []string{"-y", "@modelcontextprotocol/server-memory"},
 			},
 		},
 	}
