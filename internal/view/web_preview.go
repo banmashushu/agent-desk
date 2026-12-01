@@ -1,8 +1,14 @@
 package view
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -59,6 +65,8 @@ type webPreviewState struct {
 	factory     func() (WebPreviewBrowser, error)
 	browser     WebPreviewBrowser
 	initErr     string
+	active      bool
+	savedWidth  float32
 	started     bool
 	urlInput    string
 	currentURL  string
@@ -78,12 +86,212 @@ func (m *Model) SetWebPreviewFactory(fn func() (WebPreviewBrowser, error)) {
 // it wide enough to browse web apps comfortably.
 func (m *Model) OpenWebPreview() {
 	m.showSession()
+	if !m.webPreview.active && m.panelWidth > 0 && m.panelWidth < previewMinPanelWidth {
+		m.webPreview.savedWidth = m.panelWidth
+	}
+	m.webPreview.active = true
 	m.panelOpen = true
 	m.fileTree.tab = panelTabPreview
 	if m.panelWidth < previewMinPanelWidth {
 		m.panelWidth = previewMinPanelWidth
 	}
 	m.ensureWebPreview()
+}
+
+// OpenWebPreviewURL pops open the embedded web preview and navigates to rawURL.
+func (m *Model) OpenWebPreviewURL(rawURL string) {
+	target := normalizePreviewURL(rawURL)
+	wasStarted := m.webPreview.started
+	m.webPreview.urlInput = target
+	m.webPreview.currentURL = target
+	m.OpenWebPreview()
+	if wasStarted {
+		m.navigateWebPreview(target)
+	}
+}
+
+// OpenWebPreviewFile opens a local HTML file inside the embedded web preview.
+func (m *Model) OpenWebPreviewFile(absPath string) {
+	if absPath == "" {
+		return
+	}
+	u := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absPath)}).String()
+	m.OpenWebPreviewURL(u)
+}
+
+// OpenWebPreviewHTML writes an HTML snippet to a private preview file and opens
+// it in the embedded web preview.
+func (m *Model) OpenWebPreviewHTML(html string) {
+	path, err := saveTempPreviewHTML(m.home, html)
+	if err != nil {
+		slog.Warn("saving HTML preview snippet failed", "error", err)
+		return
+	}
+	m.OpenWebPreviewFile(path)
+}
+
+// CloseWebPreview dismisses the on-demand preview tab and restores the panel.
+func (m *Model) CloseWebPreview() {
+	if m.webPreview.inspecting && m.webPreview.browser != nil {
+		m.webPreview.browser.SetInspecting(false)
+	}
+	m.webPreview.inspecting = false
+	m.webPreview.active = false
+	if m.fileTree.tab == panelTabPreview {
+		m.fileTree.tab = panelTabChanges
+	}
+	if m.webPreview.savedWidth >= 260 && m.panelWidth == previewMinPanelWidth {
+		m.panelWidth = m.webPreview.savedWidth
+	}
+	m.webPreview.savedWidth = 0
+}
+
+// HandleWebTargetClick opens target in the embedded preview on normal click,
+// or in the system's external browser when external is true (Cmd+Click).
+func (m *Model) HandleWebTargetClick(target string, external bool) {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return
+	}
+	lower := strings.ToLower(t)
+	if strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+		m.openExternalURL(t)
+		return
+	}
+	if !strings.Contains(t, "://") {
+		if resolved := m.resolveLocalHTMLTarget(t); resolved != "" {
+			m.HandleWebFileClick(resolved, external)
+			return
+		}
+	}
+	norm := normalizePreviewURL(t)
+	if external {
+		m.openExternalURL(norm)
+		return
+	}
+	m.OpenWebPreviewURL(norm)
+}
+
+// HandleWebFileClick opens a local HTML file in the embedded preview (normal
+// click) or in the external browser (Cmd+Click).
+func (m *Model) HandleWebFileClick(absPath string, external bool) {
+	if absPath == "" {
+		return
+	}
+	u := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absPath)}).String()
+	if external {
+		m.openExternalURL(u)
+		return
+	}
+	m.OpenWebPreviewURL(u)
+}
+
+// HandleWebHTMLClick previews an inline HTML code snippet (normal click) or
+// opens it in the external browser (Cmd+Click).
+func (m *Model) HandleWebHTMLClick(html string, external bool) {
+	path, err := saveTempPreviewHTML(m.home, html)
+	if err != nil {
+		slog.Warn("saving HTML preview snippet failed", "error", err)
+		return
+	}
+	m.HandleWebFileClick(path, external)
+}
+
+func (m *Model) resolveLocalHTMLTarget(raw string) string {
+	clean := strings.SplitN(raw, "#", 2)[0]
+	clean = strings.SplitN(clean, "?", 2)[0]
+	if !isHTMLFile(clean) {
+		return ""
+	}
+	if filepath.IsAbs(clean) {
+		if _, err := os.Stat(clean); err == nil {
+			return clean
+		}
+		return ""
+	}
+	if s, ok := m.Selected(); ok && s.Cwd != "" {
+		cand := filepath.Join(s.Cwd, filepath.FromSlash(clean))
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return ""
+}
+
+func (m *Model) openExternalURL(target string) {
+	if m.openExternal == nil || target == "" {
+		return
+	}
+	if err := m.openExternal(target); err != nil {
+		slog.Warn("opening URL in external browser failed", "url", target, "error", err)
+	}
+}
+
+func isHTMLFile(p string) bool {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(p)))
+	return ext == ".html" || ext == ".htm"
+}
+
+var (
+	reFencedHTML = regexp.MustCompile("(?is)```(?:html|htm)\\s*\\n([\\s\\S]*?)\\n```")
+	reToolURL    = regexp.MustCompile(`https?://[^\s"'<>()\[\]{}` + "`" + `]+`)
+)
+
+// extractHTMLSnippet returns the first fenced HTML block (or standalone HTML
+// document) found in an assistant reply, or "" when none is present.
+func extractHTMLSnippet(md string) string {
+	if m := reFencedHTML.FindStringSubmatch(md); len(m) == 2 {
+		body := strings.TrimSpace(m[1])
+		if body != "" {
+			return body
+		}
+	}
+	trimmed := strings.TrimSpace(md)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") {
+		return trimmed
+	}
+	return ""
+}
+
+// extractToolURLs finds up to 3 distinct http(s) URLs printed by a tool
+// (such as dev server startup output like http://localhost:5173).
+func extractToolURLs(text string) []string {
+	matches := reToolURL.FindAllString(text, 8)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range matches {
+		u := strings.TrimRight(raw, ".,;:!?")
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+		if len(out) >= 3 {
+			break
+		}
+	}
+	return out
+}
+
+func saveTempPreviewHTML(home, html string) (string, error) {
+	dir := filepath.Join(os.TempDir(), "agent-desk-preview")
+	if home != "" {
+		dir = filepath.Join(home, ".agent-desk", "preview")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(html))
+	name := "preview-" + hex.EncodeToString(sum[:6]) + ".html"
+	full := filepath.Join(dir, name)
+	if err := os.WriteFile(full, []byte(html), 0o600); err != nil {
+		return "", err
+	}
+	return full, nil
 }
 
 func (m *Model) previewAuthStore() *config.PreviewAuthStore {
@@ -359,6 +567,9 @@ func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
 			})
 			if action.ActionIcon(c, lucide.ExternalLink(), small(locales.WebPreviewOpenExternal())).Label(locales.WebPreviewOpenExternal()).Clicked() {
 				m.openExternalPreview()
+			}
+			if action.ActionIcon(c, lucide.X(), small(locales.WebPreviewClose())).Label(locales.WebPreviewClose()).Clicked() {
+				m.CloseWebPreview()
 			}
 		})
 

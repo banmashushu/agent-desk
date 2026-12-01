@@ -83,7 +83,13 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		}{
 			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel},
 			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles()},
-			{panelTabPreview, lucide.Globe(), locales.PanelTabPreview()},
+		}
+		if m.webPreview.active {
+			tabs = append(tabs, struct {
+				idx   int
+				icon  *ui.SVG
+				label string
+			}{panelTabPreview, lucide.Globe(), locales.PanelTabPreview()})
 		}
 		for _, tb := range tabs {
 			active := m.fileTree.tab == tb.idx
@@ -260,6 +266,12 @@ func (m *Model) fileTreeFileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		{Key: "reveal", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
 		{Key: "copy", Label: locales.FileTreeCopyPath(), Icon: lucide.Copy()},
 	}
+	if isHTMLFile(name) {
+		items = append([]overlay.MenuItem{
+			{Key: "web-preview", Label: locales.WebPreviewHTML(), Icon: lucide.Globe()},
+			{Key: "web-external", Label: locales.WebPreviewOpenExternal(), Icon: lucide.ExternalLink()},
+		}, items...)
+	}
 	line := ui.Row(c.Key(fileTreeKey("file:"+rel))).Gap(4).AlignItems(ui.Center).
 		Padding(2, 4, 2, float32(16+depth*12)).Radius(tk.BorderRadiusSM)
 	hovered := line.Hovered()
@@ -293,7 +305,11 @@ func (m *Model) fileTreeFileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 			}
 		})
 		if btn.Clicked() {
-			m.OpenCodePreview(s.ID, cwd, rel)
+			if isHTMLFile(name) {
+				m.HandleWebFileClick(fullPath, btn.ClickModifiers()&ui.Super != 0)
+			} else {
+				m.OpenCodePreview(s.ID, cwd, rel)
+			}
 		}
 
 		// Hover quick actions (@ mention + Open in IDE).
@@ -316,6 +332,14 @@ func (m *Model) fileTreeFileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 
 func (m *Model) handleFileTreeMenuAction(c *ui.Context, s agent.Snapshot, rel, fullPath string, isFile bool, chosen string) {
 	switch chosen {
+	case "web-preview":
+		if isFile {
+			m.HandleWebFileClick(fullPath, false)
+		}
+	case "web-external":
+		if isFile {
+			m.HandleWebFileClick(fullPath, true)
+		}
 	case "preview":
 		if isFile {
 			m.OpenCodePreview(s.ID, s.Cwd, rel)

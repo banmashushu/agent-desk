@@ -9,6 +9,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/markdown"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -26,14 +27,37 @@ const (
 // rowKey names an item of a session, for the window's per-item state.
 func rowKey(sessionID, itemID string) string { return sessionID + "/" + itemID }
 
-// agentReply is the agent's reply, with a button that copies its text.
+// agentReply is the agent's reply, with a copy button and on-demand HTML preview.
 func (m *Model) agentReply(c *ui.Context, it agent.Item, key string, streaming bool) {
+	tk := theme.TokensOf(c)
 	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
 		markdown.Markdown(c, it.Text, markdown.MarkdownProps{
 			Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
+			OnLink: func(u string) {
+				m.HandleWebTargetClick(u, c.Modifiers()&ui.Super != 0)
+			},
 		})
 		if !streaming && strings.TrimSpace(it.Text) != "" {
-			m.copyButton(c, key, it.Text)
+			htmlSnippet := extractHTMLSnippet(it.Text)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				m.copyButton(c, key, it.Text)
+				if htmlSnippet != "" {
+					btn := ui.ButtonBase(c.Key(itemKey("html-preview:"+key))).Label(locales.WebPreviewHTML()).
+						Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).Cursor(ui.CursorPointer)
+					if btn.Hovered() {
+						btn.Background(tk.FillSecondary)
+					}
+					btn.Children(func() {
+						ui.Icon(c, lucide.Globe()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, locales.WebPreviewHTML()).FontSize(11).FontWeight(500).TextColor(tk.Text).SingleLine()
+					})
+					overlay.Tooltip(c, btn, locales.WebPreviewHint(), overlay.TooltipProps{})
+					if btn.Clicked() {
+						m.HandleWebHTMLClick(htmlSnippet, btn.ClickModifiers()&ui.Super != 0)
+					}
+				}
+			})
 		}
 	})
 }
@@ -122,6 +146,27 @@ func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key str
 			shown = it.Text
 		}
 		ui.Text(c, shown).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+		if urls := extractToolURLs(it.Text); len(urls) > 0 {
+			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				for _, u := range urls {
+					target := u
+					chip := ui.ButtonBase(c.Key(itemKey("tool-url:"+key+":"+target))).Label(target).
+						Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).Cursor(ui.CursorPointer)
+					if chip.Hovered() {
+						chip.Background(tk.FillSecondary)
+					}
+					chip.Children(func() {
+						ui.Icon(c, lucide.Globe()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, target).Font("monospace").FontSize(11).TextColor(tk.Text).SingleLine().MaxWidth(320)
+					})
+					overlay.Tooltip(c, chip, locales.WebPreviewHint(), overlay.TooltipProps{})
+					if chip.Clicked() {
+						m.HandleWebTargetClick(target, chip.ClickModifiers()&ui.Super != 0)
+					}
+				}
+			})
+		}
 		if !cut {
 			return
 		}

@@ -78,6 +78,16 @@ func (m *Model) codePreviewToolbar(c *ui.Context, tk *theme.Tokens, modified boo
 		if m.codePreview.ed != nil {
 			m.codePreviewEditButtons(c, modified)
 		}
+		if m.codePreview.fullPath != "" && isHTMLFile(m.codePreview.fullPath) {
+			btn := action.ActionIcon(c, lucide.Globe(), small(locales.WebPreviewHint())).Label(locales.WebPreviewHTML())
+			if btn.Clicked() {
+				external := btn.ClickModifiers()&ui.Super != 0
+				if !external {
+					m.codePreview.open = false
+				}
+				m.HandleWebFileClick(m.codePreview.fullPath, external)
+			}
+		}
 		if m.codePreview.fullPath != "" {
 			ed := m.activeEditor()
 			if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {

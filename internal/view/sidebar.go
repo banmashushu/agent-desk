@@ -79,14 +79,6 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 		if sidebarNavItem(c, tk, lucide.Brain(), locales.MemoryTitle(), m.memDlg.open) {
 			m.OpenMemoryHub()
 		}
-		previewActive := m.panelOpen && m.fileTree.tab == panelTabPreview && !m.settingsOpen && !m.overviewOpen && !m.wfCanvas.open
-		if sidebarNavItem(c, tk, lucide.Globe(), locales.WebPreviewTitle(), previewActive) {
-			if previewActive {
-				m.fileTree.tab = panelTabChanges
-			} else {
-				m.OpenWebPreview()
-			}
-		}
 		if sidebarNavItem(c, tk, lucide.Network(), locales.OverviewTitle(), m.overviewOpen) {
 			if m.overviewOpen {
 				m.overviewOpen = false

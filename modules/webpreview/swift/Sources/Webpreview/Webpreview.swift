@@ -53,8 +53,17 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
     func navigate(rawURL: String) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if trimmed.hasPrefix("/") {
+            let fileURL = URL(fileURLWithPath: trimmed)
+            webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
+            return
+        }
         let normalized = trimmed.contains("://") ? trimmed : "http://" + trimmed
         guard let url = URL(string: normalized) else { return }
+        if url.isFileURL {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            return
+        }
 
         var req = URLRequest(url: url)
         if let origin = originOf(url), let auth = authByOrigin[origin] {
@@ -135,9 +144,24 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
         }
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.modifierFlags.contains(.command),
+           let url = navigationAction.request.url {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            webView.load(URLRequest(url: url))
+            if navigationAction.modifierFlags.contains(.command) {
+                NSWorkspace.shared.open(url)
+            } else {
+                webView.load(URLRequest(url: url))
+            }
         }
         return nil
     }

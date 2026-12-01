@@ -175,3 +175,79 @@ func TestNormalizePreviewURL(t *testing.T) {
 		}
 	}
 }
+
+func TestWebPreviewOnDemandClickAndCmdClickExternal(t *testing.T) {
+	dir := t.TempDir()
+	htmlFile := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(htmlFile, []byte("<h1>Hello</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &fakeCore{
+		sessions: []agent.Snapshot{{
+			ID:       "s1",
+			Provider: agent.Claude,
+			Cwd:      dir,
+			Title:    "HTML App",
+		}},
+	}
+	m := NewModel(c)
+	m.home = dir
+	fake := &fakeWebPreviewBrowser{}
+	m.SetWebPreviewFactory(func() (WebPreviewBrowser, error) { return fake, nil })
+
+	var externalURLs []string
+	m.openExternal = func(u string) error {
+		externalURLs = append(externalURLs, u)
+		return nil
+	}
+
+	// Default state: no preview tab shown, panel width stays default.
+	if m.webPreview.active {
+		t.Fatalf("expected web preview inactive by default")
+	}
+
+	// Cmd+Click on URL goes straight to external browser without opening embedded preview.
+	m.HandleWebTargetClick("http://localhost:5173/app", true)
+	if m.webPreview.active {
+		t.Fatalf("expected Cmd+Click not to open embedded preview")
+	}
+	if len(externalURLs) != 1 || externalURLs[0] != "http://localhost:5173/app" {
+		t.Fatalf("expected external browser open on Cmd+Click, got %+v", externalURLs)
+	}
+
+	// Normal click on local HTML file auto-opens embedded preview directly to file:// URL.
+	m.HandleWebFileClick(htmlFile, false)
+	if !m.webPreview.active || m.fileTree.tab != panelTabPreview {
+		t.Fatalf("expected embedded preview auto-opened on HTML click")
+	}
+	if len(fake.navigated) != 1 || !strings.HasPrefix(fake.navigated[0], "file://") || !strings.HasSuffix(fake.navigated[0], "/index.html") {
+		t.Fatalf("expected single navigation directly to file:// index.html, got %+v", fake.navigated)
+	}
+
+	// Cmd+Click on inline HTML snippet writes temp HTML and opens in external browser.
+	m.HandleWebHTMLClick("<!doctype html><html><body>Hi</body></html>", true)
+	if len(externalURLs) != 2 || !strings.HasPrefix(externalURLs[1], "file://") || !strings.HasSuffix(externalURLs[1], ".html") {
+		t.Fatalf("expected external browser open for HTML snippet Cmd+Click, got %+v", externalURLs)
+	}
+
+	// Closing preview hides the tab and restores panel width.
+	m.CloseWebPreview()
+	if m.webPreview.active || m.fileTree.tab != panelTabChanges {
+		t.Fatalf("expected preview closed and tab returned to changes, active=%v tab=%d", m.webPreview.active, m.fileTree.tab)
+	}
+	if m.panelWidth != defaultPanelWidth {
+		t.Fatalf("expected panel width restored to %v, got %v", defaultPanelWidth, m.panelWidth)
+	}
+}
+
+func TestExtractHTMLSnippetAndToolURLs(t *testing.T) {
+	md := "Here is your page:\n```html\n<div class=\"card\">Hello</div>\n```\nDone."
+	if got := extractHTMLSnippet(md); got != `<div class="card">Hello</div>` {
+		t.Fatalf("extractHTMLSnippet got %q", got)
+	}
+	toolOut := "  ➜  Local:   http://localhost:5173/\n  ➜  Docs: https://vitejs.dev/guide/."
+	urls := extractToolURLs(toolOut)
+	if len(urls) != 2 || urls[0] != "http://localhost:5173/" || urls[1] != "https://vitejs.dev/guide/" {
+		t.Fatalf("extractToolURLs got %+v", urls)
+	}
+}

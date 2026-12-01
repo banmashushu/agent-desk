@@ -916,5 +916,8 @@
   "webPreviewAuthCleared": "已清空 {origin} 的登录 Key",
   "webPreviewAuthSummary": "{cookies} Cookie · {local} localStorage · {session} sessionStorage · {headers} Header",
   "webPreviewAuthEmpty": "当前站点尚未导入登录 Key",
-  "webPreviewUnavailable": "当前环境暂不支持内置网页预览。"
+  "webPreviewUnavailable": "当前环境暂不支持内置网页预览。",
+  "webPreviewHTML": "预览 HTML",
+  "webPreviewHint": "点击内置预览 · ⌘+点击外部浏览器打开",
+  "webPreviewClose": "关闭预览"
 }

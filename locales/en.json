@@ -957,5 +957,8 @@
   "webPreviewAuthCleared": "Cleared saved keys for {origin}",
   "webPreviewAuthSummary": "{cookies} Cookies · {local} localStorage · {session} sessionStorage · {headers} Headers",
   "webPreviewAuthEmpty": "No saved keys for this origin yet",
-  "webPreviewUnavailable": "Native web preview is unavailable in this environment."
+  "webPreviewUnavailable": "Native web preview is unavailable in this environment.",
+  "webPreviewHTML": "Preview HTML",
+  "webPreviewHint": "Click to preview · ⌘+Click to open in external browser",
+  "webPreviewClose": "Close preview"
 }

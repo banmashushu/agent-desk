@@ -115,6 +115,13 @@ func statusColor(tk *theme.Tokens, f gitx.FileChange) ui.Color {
 
 // fileActions preview a file, open it in the IDE, reference it with @, or revert it.
 func (m *Model) fileActions(c *ui.Context, s agent.Snapshot, f gitx.FileChange, g groupRow) {
+	if s.Cwd != "" && f.Status != "deleted" && isHTMLFile(f.Path) {
+		btn := action.ActionIcon(c, lucide.Globe(), small(locales.WebPreviewHint())).Label(locales.WebPreviewHTML() + " " + f.Path)
+		if btn.Clicked() {
+			full := filepath.Join(m.repoRoot(s), filepath.FromSlash(f.Path))
+			m.HandleWebFileClick(full, btn.ClickModifiers()&ui.Super != 0)
+		}
+	}
 	if s.Cwd != "" && f.Status != "deleted" {
 		if action.ActionIcon(c, lucide.Eye(), small(locales.CodePreviewOpen(f.Path))).Label(locales.CodePreviewOpen(f.Path)).Clicked() {
 			m.OpenCodePreview(s.ID, m.repoRoot(s), f.Path)

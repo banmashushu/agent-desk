@@ -22,7 +22,7 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 				m.quotaSummary(c, tk)
 				m.panelTabBar(c, tk, s)
 			})
-			if m.fileTree.tab == panelTabPreview {
+			if m.fileTree.tab == panelTabPreview && m.webPreview.active {
 				m.webPreviewSection(c, tk)
 				return
 			}

@@ -9303,3 +9303,33 @@ func WebPreviewUnavailable() string { return In(i18n.Locale()).WebPreviewUnavail
 func (msgs Messages) WebPreviewUnavailable() string {
 	return Catalog.Format(msgs.locale, "webPreviewUnavailable", nil)
 }
+
+// WebPreviewHTML says "Preview HTML"
+// in the language the app shows.
+func WebPreviewHTML() string { return In(i18n.Locale()).WebPreviewHTML() }
+
+// WebPreviewHTML says "Preview HTML"
+// in the language of msgs.
+func (msgs Messages) WebPreviewHTML() string {
+	return Catalog.Format(msgs.locale, "webPreviewHTML", nil)
+}
+
+// WebPreviewHint says "Click to preview · ⌘+Click to open in external browser"
+// in the language the app shows.
+func WebPreviewHint() string { return In(i18n.Locale()).WebPreviewHint() }
+
+// WebPreviewHint says "Click to preview · ⌘+Click to open in external browser"
+// in the language of msgs.
+func (msgs Messages) WebPreviewHint() string {
+	return Catalog.Format(msgs.locale, "webPreviewHint", nil)
+}
+
+// WebPreviewClose says "Close preview"
+// in the language the app shows.
+func WebPreviewClose() string { return In(i18n.Locale()).WebPreviewClose() }
+
+// WebPreviewClose says "Close preview"
+// in the language of msgs.
+func (msgs Messages) WebPreviewClose() string {
+	return Catalog.Format(msgs.locale, "webPreviewClose", nil)
+}
