@@ -112,8 +112,8 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			// The tools and pickers wrap onto more lines when the composer is
 			// narrow; workflow, hand-off and send stay at the right, on a line
 			// of their own when even that is too narrow.
-			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).Wrap().AlignItems(ui.End).Children(func() {
-				ui.Row(c).Grow(1).Shrink(1).Basis(160).MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(4, 8, 8, 8).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).Shrink(1).Basis(160).MinWidth(0).MinHeight(32).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 					m.attachButton(c, id)
 					if action.ActionIcon(c, lucide.AtSign(), small(locales.ComposerMentionFile())).Label(locales.ComposerMentionFile()).Clicked() {
 						m.insertTrigger(id, '@')
@@ -128,9 +128,9 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					m.modelPickers(c, s)
 					m.contextMeter(c, tk, s)
 				})
-				ui.Row(c).Shrink(1).MinWidth(0).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Shrink(1).MinWidth(0).MinHeight(32).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).Gap(6).AlignItems(ui.Center).Children(func() {
 					if ghostSug != "" {
-						chip := ui.ButtonBase(c).Label(locales.ComposerTabAccept()).Row().Gap(4).Padding(2, 8).Height(22).
+						chip := ui.ButtonBase(c).Label(locales.ComposerTabAccept()).Row().Gap(4).Padding(0, 8).Height(24).
 							Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).
 							AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
 						if chip.Hovered() {
