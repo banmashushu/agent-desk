@@ -815,5 +815,7 @@
   "settingsFontSizeDesc": "Sidebar, panels, menus and dialogs.",
   "settingsChatFontSize": "Conversation text size",
   "settingsChatFontSizeDesc": "Replies, your messages and the composer.",
-  "settingsSizeDefault": "{size} (default)"
+  "settingsSizeDefault": "{size} (default)",
+  "codePreviewDraftKept": "Unsaved edits kept. Open the file again to go on.",
+  "codePreviewDraftStale": "The file changed after your unsaved edits. Saving replaces the newer text."
 }

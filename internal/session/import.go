@@ -218,3 +218,45 @@ func historyToAdd(have, skipped int, hist agent.SessionHistory) ([]agent.Item, i
 	}
 	return hist.Items[len(hist.Items)-fresh:], skipped
 }
+
+// historyHave is how many of items the agent's own history has too: all
+// but agent-desk's own notes.
+func historyHave(items []agent.Item) int {
+	n := 0
+	for _, it := range items {
+		if !localOnly(it) {
+			n++
+		}
+	}
+	return n
+}
+
+// localOnly reports whether only agent-desk has it. Only a task or a
+// child's result can reach the agent, as the message that hands it over;
+// every other note is agent-desk's alone, which also places the notes of
+// transcripts written before notes were marked.
+func localOnly(it agent.Item) bool {
+	if it.Local {
+		return true
+	}
+	return it.Kind == agent.ItemNote && it.Code != agent.NoteTask && it.Code != agent.NoteChildResult
+}
+
+// carrierNote is the note that stands for the message out hands the agent
+// when only notes show it, as results or a task: the agent's history keeps
+// that message once. It is -1 when there is no such note.
+func carrierNote(items []agent.Item, out outgoing) int {
+	if out.empty() {
+		return -1
+	}
+	first := -1
+	for i, it := range items {
+		if it.Kind != agent.ItemNote {
+			return -1
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
+}

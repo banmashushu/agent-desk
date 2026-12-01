@@ -44,6 +44,8 @@ type Model struct {
 	sendFailure string
 	// toasts are shown on the next frame, then cleared.
 	toasts []feedback.ToastProps
+	// codePreviewDrafts keeps unsaved code preview edits by real file path.
+	codePreviewDrafts map[string]codePreviewDraft
 
 	sidebarWidth float32
 	sidebarOpen  bool
@@ -236,7 +238,8 @@ type Model struct {
 	onSelect func(agent.Snapshot, bool)
 	// suggestions stores per-session ghost-text follow-up predictions.
 	suggestions map[string]*sugState
-	suggester   func(ctx context.Context, prompt string) (string, error)
+	// predictors are the next-prompt predictors, one per provider.
+	predictors map[agent.Provider]Predictor
 	// composerBound/composerLast/pendingDraft keep programmatic composer
 	// insertions (Tab ghost text, @ mentions, snippets, completions) routed
 	// through ReplaceText so Cmd+Z / Shift+Cmd+Z undo & redo always work.

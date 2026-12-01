@@ -1,0 +1,77 @@
+package view
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+
+	"agent-desk/locales"
+)
+
+// codePreviewDraft is text edited in the preview and not saved. The
+// preview closes on Escape, the close button, a click outside, or another
+// file opening; keeping the edits here means none of those throws them away.
+type codePreviewDraft struct {
+	text string // the edited text, as saving would write it
+	base string // the file's text when the edits started
+}
+
+// bufferText returns the text as saving writes it, each line with its own
+// line ending.
+func bufferText(buf *editor.Buffer) string {
+	var out strings.Builder
+	if _, err := buf.WriteTo(&out); err != nil {
+		return buf.String()
+	}
+	return out.String()
+}
+
+// keepCodePreviewDraft notes the preview's unsaved edits under its file,
+// or forgets the file's draft once nothing is left unsaved. It reports
+// whether a draft was kept.
+func (m *Model) keepCodePreviewDraft() bool {
+	st := &m.codePreview
+	if st.buf == nil || st.fullPath == "" {
+		return false
+	}
+	if !st.buf.Modified() {
+		delete(m.codePreviewDrafts, st.fullPath)
+		return false
+	}
+	if m.codePreviewDrafts == nil {
+		m.codePreviewDrafts = map[string]codePreviewDraft{}
+	}
+	m.codePreviewDrafts[st.fullPath] = codePreviewDraft{text: bufferText(st.buf), base: st.raw}
+	return true
+}
+
+// codePreviewClosed keeps unsaved edits as the preview closes, and says so,
+// so the user knows reopening the file brings them back.
+func (m *Model) codePreviewClosed() {
+	if m.keepCodePreviewDraft() {
+		m.toast(feedback.ToastProps{Title: locales.CodePreviewDraftKept(), Type: feedback.ToastInfo})
+	}
+}
+
+// restoreCodePreviewDraft puts the file's unsaved edits back into a preview
+// just loaded, in edit mode. Set is one edit, so Undo goes back to the
+// file's text. When the file changed on disk since, the edits still come
+// back, with a warning that saving replaces the newer text.
+func (m *Model) restoreCodePreviewDraft(st *codePreviewState) {
+	d, ok := m.codePreviewDrafts[st.fullPath]
+	if !ok || st.buf == nil || st.ed == nil {
+		return
+	}
+	if d.text == st.raw {
+		// The file already holds the edits, as after saving them elsewhere.
+		delete(m.codePreviewDrafts, st.fullPath)
+		return
+	}
+	st.buf.Set(d.text)
+	st.editing = true
+	st.ed.ReadOnly = false
+	if d.base != st.raw {
+		m.toast(feedback.ToastProps{Title: locales.CodePreviewDraftStale(), Type: feedback.ToastWarning})
+	}
+}

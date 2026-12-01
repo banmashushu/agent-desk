@@ -194,7 +194,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Pinned = m.pinned
 	case cmdHydrate:
 		if len(a.items) == 0 || m.replace {
-			add, skipped := historyToAdd(len(a.items), a.meta.HistorySkipped, m.hist)
+			add, skipped := historyToAdd(historyHave(a.items), a.meta.HistorySkipped, m.hist)
 			a.meta.HistorySkipped = skipped
 			for _, it := range add {
 				a.appendItem(it)
@@ -282,8 +282,10 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 	if a.meta.Title == "" {
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
-	for _, it := range items {
+	carrier := carrierNote(items, out)
+	for i, it := range items {
 		it.ID = itemPrefix(it.Kind) + newID()
+		it.Local = it.Kind == agent.ItemNote && i != carrier
 		if it.Kind == agent.ItemUser && !out.empty() && it.Checkpoint == "" && a.meta.Cwd != "" && a.m.opts.SaveCheckpoint != nil {
 			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			if ref, err := a.m.opts.SaveCheckpoint(cctx, a.meta.Cwd, a.id, it.ID); err == nil && ref != "" {
@@ -337,7 +339,7 @@ func (a *actor) interrupt(ctx context.Context) {
 	a.pendingQueue = nil
 	if a.cancelStart != nil {
 		if len(a.queued) > 0 {
-			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteNotSent})
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		}
 		a.stopStart()
 		a.finishInflight()
@@ -435,7 +437,7 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 		return
 	}
 	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteSendFailed})
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteSendFailed})
 }
 
 // shutdown closes the agent's session and writes the session's last state.

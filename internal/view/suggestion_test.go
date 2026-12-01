@@ -74,9 +74,11 @@ func TestGhostTextBackgroundAISuggesterAndFallback(t *testing.T) {
 	m.post = func(f func()) { f() }
 
 	var seenPrompt string
-	m.SetSuggester(func(_ context.Context, prompt string) (string, error) {
-		seenPrompt = prompt
-		return "「帮我把 Antigravity 权限改动跑一遍全量测试并提交」", nil
+	m.SetPredictors(map[agent.Provider]Predictor{
+		sessions[0].Provider: func(_ context.Context, prompt string, _ []string) (string, error) {
+			seenPrompt = prompt
+			return "「帮我把 Antigravity 权限改动跑一遍全量测试并提交」", nil
+		},
 	})
 	tt := newTester(t, m)
 

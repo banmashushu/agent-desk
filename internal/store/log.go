@@ -45,6 +45,8 @@ type logItem struct {
 	// Files are a message's attached files, by path.
 	Files      []string `json:"files,omitempty"`
 	Checkpoint string   `json:"checkpoint,omitempty"`
+	// Local marks an item only agent-desk has, not the agent's history.
+	Local bool `json:"local,omitempty"`
 }
 
 var kindNames = map[agent.ItemKind]string{
@@ -95,6 +97,7 @@ func (l *Log) Append(it agent.Item) error {
 	line, err := json.Marshal(logRecord{V: logVersion, Item: &logItem{
 		ID: it.ID, Kind: kindNames[it.Kind], Text: it.Text, Title: it.Title, Failed: it.Failed,
 		Code: string(it.Code), Ref: it.Ref, Files: it.Files, Checkpoint: it.Checkpoint,
+		Local: it.Local,
 	}})
 	if err != nil {
 		return fmt.Errorf("store: encode item: %w", err)
@@ -192,7 +195,7 @@ func decodeItem(line []byte) (agent.Item, bool) {
 		if name == rec.Item.Kind {
 			it := rec.Item
 			return agent.Item{
-				ID: it.ID, Kind: kind, Text: it.Text, Title: it.Title, Failed: it.Failed, Code: agent.NoteCode(it.Code), Ref: it.Ref, Files: it.Files, Checkpoint: it.Checkpoint,
+				ID: it.ID, Kind: kind, Text: it.Text, Title: it.Title, Failed: it.Failed, Code: agent.NoteCode(it.Code), Ref: it.Ref, Files: it.Files, Checkpoint: it.Checkpoint, Local: it.Local,
 			}, true
 		}
 	}

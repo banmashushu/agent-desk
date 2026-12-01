@@ -66,139 +66,110 @@ func (m *Model) workflowCanvasPage(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
-	ui.Row(c).Height(46).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, lucide.Workflow()).FontSize(15).TextColor(tk.Primary).Shrink(0)
+	// The editing tools wrap onto more lines in a narrow window, so the run
+	// controls pinned at the right (Stop above all) never leave the screen.
+	ui.Row(c).MinHeight(46).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).PaddingY(7).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Workflow()).FontSize(15).TextColor(tk.Primary).Shrink(0)
 
-		// Template & saved workflows dropdown.
-		builtIns := m.builtInWorkflowGraphs()
-		saved := m.savedWorkflowGraphs()
-		var items []overlay.MenuItem
-		for _, g := range builtIns {
-			items = append(items, overlay.MenuItem{
-				Key:   "b:" + g.ID,
-				Label: g.Name,
-				Icon:  lucide.Sparkles(),
-			})
-		}
-		if len(saved) > 0 {
-			items = append(items, overlay.MenuItem{Divider: true})
-			for _, g := range saved {
+			// Template & saved workflows dropdown.
+			builtIns := m.builtInWorkflowGraphs()
+			saved := m.savedWorkflowGraphs()
+			var items []overlay.MenuItem
+			for _, g := range builtIns {
 				items = append(items, overlay.MenuItem{
-					Key:   "s:" + g.ID,
+					Key:   "b:" + g.ID,
 					Label: g.Name,
-					Icon:  lucide.Bookmark(),
+					Icon:  lucide.Sparkles(),
 				})
 			}
-		}
-		open := m.wfCanvas.menuOpen
-		chosen := overlay.DropdownMenu(c.Key(wfCanvasKey("wf-menu")), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
-			t.Row().Gap(4).Padding(4, 8).Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).
-				Background(tk.FillQuaternary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Children(func() {
-				ui.Text(c, locales.WfCanvasTemplates()).FontSize(12).TextColor(tk.Text).SingleLine()
-				ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextSecondary)
+			if len(saved) > 0 {
+				items = append(items, overlay.MenuItem{Divider: true})
+				for _, g := range saved {
+					items = append(items, overlay.MenuItem{
+						Key:   "s:" + g.ID,
+						Label: g.Name,
+						Icon:  lucide.Bookmark(),
+					})
+				}
+			}
+			open := m.wfCanvas.menuOpen
+			chosen := overlay.DropdownMenu(c.Key(wfCanvasKey("wf-menu")), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+				t.Row().Gap(4).Padding(4, 8).Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).
+					Background(tk.FillQuaternary).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).Children(func() {
+					ui.Text(c, locales.WfCanvasTemplates()).FontSize(12).TextColor(tk.Text).SingleLine()
+					ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextSecondary)
+				})
 			})
+			m.wfCanvas.menuOpen = open
+			if chosen != "" {
+				for _, g := range builtIns {
+					if "b:"+g.ID == chosen {
+						m.loadWorkflowGraph(g)
+						break
+					}
+				}
+				for _, g := range saved {
+					if "s:"+g.ID == chosen {
+						m.loadWorkflowGraph(g)
+						break
+					}
+				}
+			}
+
+			// Editable workflow name.
+			field.Input(c, &m.wfCanvas.graph.Name, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.WfCanvasTitle(),
+			}).Width(200).Shrink(1).Label(locales.WfCanvasTitle())
+
+			if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
+				if action.ActionIcon(c, lucide.Save(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Clicked() {
+					m.saveCurrentWorkflow()
+				}
+				if !m.wfCanvas.graph.BuiltIn && m.wfCanvas.graph.ID != "" {
+					if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDelete())).Label(locales.WfCanvasDelete()).Clicked() {
+						m.deleteCurrentWorkflow()
+					}
+				}
+			}
+
+			ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
+			// Add node buttons.
+			if action.Button(c, locales.WfCanvasAddAgent(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.addWorkflowNode(config.NodeAgent)
+			}
+			if action.Button(c, locales.WfCanvasAddShell(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.addWorkflowNode(config.NodeShell)
+			}
+			if action.Button(c, locales.WfCanvasAddGate(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.addWorkflowNode(config.NodeGate)
+			}
+
+			ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
+			// Undo, Redo, and Delete Selected controls.
+			if action.ActionIcon(c, lucide.Undo2(), small(locales.WfCanvasUndo())).Label(locales.WfCanvasUndo()).Disabled(!m.canWorkflowUndo()).Clicked() {
+				m.undoWorkflow()
+			}
+			if action.ActionIcon(c, lucide.Redo2(), small(locales.WfCanvasRedo())).Label(locales.WfCanvasRedo()).Disabled(!m.canWorkflowRedo()).Clicked() {
+				m.redoWorkflow()
+			}
+			if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDeleteSelected())).Label(locales.WfCanvasDeleteSelected()).Disabled(!m.canDeleteSelectedWorkflowItem()).Clicked() {
+				m.deleteSelectedWorkflowItem()
+			}
+
+			ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
+
+			if action.ActionIcon(c, lucide.LayoutGrid(), small(locales.WfCanvasAutoLayout())).Label(locales.WfCanvasAutoLayout()).Clicked() {
+				m.autoLayoutWorkflowCanvas()
+			}
+			if action.ActionIcon(c, lucide.LocateFixed(), small(locales.WfCanvasResetView())).Label(locales.WfCanvasResetView()).Clicked() {
+				m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
+			}
 		})
-		m.wfCanvas.menuOpen = open
-		if chosen != "" {
-			for _, g := range builtIns {
-				if "b:"+g.ID == chosen {
-					m.loadWorkflowGraph(g)
-					break
-				}
-			}
-			for _, g := range saved {
-				if "s:"+g.ID == chosen {
-					m.loadWorkflowGraph(g)
-					break
-				}
-			}
-		}
-
-		// Editable workflow name.
-		field.Input(c, &m.wfCanvas.graph.Name, field.InputProps{
-			Size:        theme.Small,
-			Placeholder: locales.WfCanvasTitle(),
-		}).Width(200).Shrink(1).Label(locales.WfCanvasTitle())
-
-		if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
-			if action.ActionIcon(c, lucide.Save(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Clicked() {
-				m.saveCurrentWorkflow()
-			}
-			if !m.wfCanvas.graph.BuiltIn && m.wfCanvas.graph.ID != "" {
-				if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDelete())).Label(locales.WfCanvasDelete()).Clicked() {
-					m.deleteCurrentWorkflow()
-				}
-			}
-		}
-
-		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
-
-		// Add node buttons.
-		if action.Button(c, locales.WfCanvasAddAgent(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-			m.addWorkflowNode(config.NodeAgent)
-		}
-		if action.Button(c, locales.WfCanvasAddShell(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-			m.addWorkflowNode(config.NodeShell)
-		}
-		if action.Button(c, locales.WfCanvasAddGate(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-			m.addWorkflowNode(config.NodeGate)
-		}
-
-		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
-
-		// Undo, Redo, and Delete Selected controls.
-		if action.ActionIcon(c, lucide.Undo2(), small(locales.WfCanvasUndo())).Label(locales.WfCanvasUndo()).Disabled(!m.canWorkflowUndo()).Clicked() {
-			m.undoWorkflow()
-		}
-		if action.ActionIcon(c, lucide.Redo2(), small(locales.WfCanvasRedo())).Label(locales.WfCanvasRedo()).Disabled(!m.canWorkflowRedo()).Clicked() {
-			m.redoWorkflow()
-		}
-		if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDeleteSelected())).Label(locales.WfCanvasDeleteSelected()).Disabled(!m.canDeleteSelectedWorkflowItem()).Clicked() {
-			m.deleteSelectedWorkflowItem()
-		}
-
-		ui.Box(c).Width(1).Height(18).Shrink(0).Background(tk.BorderSecondary)
-
-		if action.ActionIcon(c, lucide.LayoutGrid(), small(locales.WfCanvasAutoLayout())).Label(locales.WfCanvasAutoLayout()).Clicked() {
-			m.autoLayoutWorkflowCanvas()
-		}
-		if action.ActionIcon(c, lucide.LocateFixed(), small(locales.WfCanvasResetView())).Label(locales.WfCanvasResetView()).Clicked() {
-			m.wfCanvas.panX, m.wfCanvas.panY = 0, 0
-		}
-
-		ui.Spacer(c)
-
-		// Run progress badge + Run / Stop buttons.
-		if len(m.wfCanvas.runtime) > 0 {
-			done, total := m.wfProgressCounts()
-			tagColor := display.TagProcessing
-			if done == total {
-				tagColor = display.TagSuccess
-			}
-			display.Tag(c, locales.WfCanvasProgress(strconv.Itoa(done), strconv.Itoa(total)), display.TagProps{
-				Size:  theme.Small,
-				Color: tagColor,
-			}).Shrink(0)
-		}
-
-		if m.wfCanvas.running {
-			if action.Button(c, locales.WfCanvasStop(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-				m.stopWorkflowCanvas()
-			}
-		} else {
-			if len(m.wfCanvas.runtime) > 0 {
-				if action.Button(c, locales.WfCanvasResetRun(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-					m.resetWorkflowRun()
-				}
-			}
-			if action.Button(c, locales.WfCanvasRun(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
-				m.startWorkflowCanvas()
-			}
-		}
-
-		if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
-			m.wfCanvas.open = false
-		}
+		m.wfRunControls(c)
 	})
 }
 
@@ -659,7 +630,11 @@ func wfTagColor(kind string) display.TagColor {
 }
 
 func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
-	ui.Scroll(c).Width(wfInspectorWidth).Shrink(0).Padding(12).Gap(12).Background(tk.BgContainer).Children(func() {
+	// Keyed by graph and node: each node's fields get their own edit
+	// history, so undo in one node's field can never write another node's
+	// old text, nor one of a graph loaded before.
+	key := wfCanvasKey("insp:" + strconv.Itoa(m.wfCanvas.loads) + ":" + m.wfCanvas.selectedNode)
+	ui.Scroll(c.Key(key)).Width(wfInspectorWidth).Shrink(0).Padding(12).Gap(12).Background(tk.BgContainer).Children(func() {
 		n, _ := m.wfNodeByID(m.wfCanvas.selectedNode)
 		if n == nil {
 			ui.Text(c, locales.WfCanvasNoEdges()).FontSize(12).TextColor(tk.TextDescription)

@@ -774,5 +774,7 @@
   "settingsFontSizeDesc": "侧栏、面板、菜单和弹窗里的文字。",
   "settingsChatFontSize": "对话字号",
   "settingsChatFontSizeDesc": "回复、你发的消息和输入框里的文字。",
-  "settingsSizeDefault": "{size}（默认）"
+  "settingsSizeDefault": "{size}（默认）",
+  "codePreviewDraftKept": "未保存的修改已保留，再次打开该文件即可继续。",
+  "codePreviewDraftStale": "该文件在你未保存的修改之后又有变动，保存会覆盖较新的内容。"
 }

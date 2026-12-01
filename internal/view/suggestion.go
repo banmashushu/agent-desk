@@ -17,14 +17,11 @@ type sugState struct {
 	text      string
 	loading   bool
 	dismissed bool
-	cancel    context.CancelFunc
-}
-
-// SetSuggester installs a background next-prompt predictor for composer ghost
-// text (used for Codex, Antigravity, and Claude turns without a native
-// prompt_suggestion event).
-func (m *Model) SetSuggester(fn func(ctx context.Context, prompt string) (string, error)) {
-	m.suggester = fn
+	// tried is set once a predictor ran for turnKey. Each frame asks for the
+	// suggestion, so a failed or empty prediction waits for the next turn
+	// instead of launching the CLI again on every redraw.
+	tried  bool
+	cancel context.CancelFunc
 }
 
 func suggestionTurnKey(s agent.Snapshot) string {
@@ -73,6 +70,7 @@ func (m *Model) activeSuggestion(s agent.Snapshot) string {
 		st.text = ""
 		st.loading = false
 		st.dismissed = false
+		st.tried = false
 	}
 	if st.dismissed {
 		return ""
@@ -84,7 +82,7 @@ func (m *Model) activeSuggestion(s agent.Snapshot) string {
 	if st.text != "" {
 		return st.text
 	}
-	if !st.loading {
+	if !st.loading && !st.tried {
 		m.startSuggestion(s, st, tk)
 	}
 	return st.text
@@ -107,7 +105,10 @@ func (m *Model) dismissSuggestion(s agent.Snapshot) {
 
 func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 	ch := m.core.Changes(s)
-	if m.suggester == nil {
+	predict := m.predictorFor(s)
+	if predict == nil {
+		// Local only: nothing leaves the machine, and it may improve once
+		// the session's changes have loaded, so it is cheap to ask again.
 		st.text = localFallbackSuggestion(s, ch)
 		return
 	}
@@ -118,8 +119,9 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
 	st.loading = true
-	suggester := m.suggester
+	st.tried = true
 	fallback := localFallbackSuggestion(s, ch)
+	env := m.predictorEnv(s)
 
 	finish := func(raw string, err error) {
 		if st.turnKey != tk || st.dismissed {
@@ -142,13 +144,13 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 	}
 
 	if m.post == nil {
-		raw, err := suggester(ctx, prompt)
+		raw, err := predict(ctx, prompt, env)
 		finish(raw, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		raw, err := suggester(ctx, prompt)
+		raw, err := predict(ctx, prompt, env)
 		post(func() { finish(raw, err) })
 	})
 }
@@ -208,7 +210,8 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 }
 
 // localFallbackSuggestion builds a sensible context-aware suggestion without
-// network calls (used when no fast CLI predictor is configured or offline).
+// network calls (used when the session's provider has no predictor, or the
+// prediction fails).
 func localFallbackSuggestion(s agent.Snapshot, ch changes.Result) string {
 	zh := prefersChinese(s)
 	// 1. Failed tool call -> offer to diagnose & fix.

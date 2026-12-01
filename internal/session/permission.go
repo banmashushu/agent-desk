@@ -136,7 +136,7 @@ func (a *actor) switchPermission(ctx context.Context) {
 		return
 	case errors.Is(err, agent.ErrPermissionNextTurn):
 		a.staleStart = false
-		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NotePermissionLater})
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NotePermissionLater})
 		return
 	case err != nil:
 		a.m.opts.Logger.Warn("session: the agent did not switch permission", "session", a.id, "error", err)
@@ -146,7 +146,7 @@ func (a *actor) switchPermission(ctx context.Context) {
 		return
 	}
 	a.staleStart = true
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NotePermissionLater})
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NotePermissionLater})
 }
 
 // onPermissionChanged follows the permission the agent says it has: one

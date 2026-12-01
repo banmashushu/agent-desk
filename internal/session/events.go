@@ -86,7 +86,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.disconnected(e)
 	case agent.Dropped:
 		if e.Count > 0 {
-			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteNotSent})
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		}
 	case agent.MCPStatusUpdated:
 		a.updateMCP(e)
@@ -217,7 +217,7 @@ func (a *actor) noteAgentError(msg string) {
 		return
 	}
 	a.turnError = msg
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteAgentError, Text: head(msg, maxNoteText)})
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteAgentError, Text: head(msg, maxNoteText)})
 }
 
 // head keeps the start of s within n bytes, cut at a character.
@@ -239,7 +239,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	a.approvals = nil
 	if a.meta.Status.Busy() {
 		a.finishInflight()
-		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteDisconnected})
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
 		a.setStatus(agent.StatusInterrupted)
 		a.syncLog()
 		a.turnOver()

@@ -67,6 +67,10 @@ type wfCanvasState struct {
 
 	running   bool
 	advancing bool
+	run       wfRun // what the current run started with
+	// loads counts the graphs loaded: templates share node IDs, so the
+	// inspector's fields are keyed by both to keep each graph's history.
+	loads int
 	nextSeq   int
 	runtime   map[string]*wfNodeRuntime
 }
@@ -201,6 +205,7 @@ func (m *Model) savedWorkflowGraphs() []config.WorkflowGraph {
 func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {
 	m.stopWorkflowCanvas()
 	m.wfCanvas.graph = g.Clone()
+	m.wfCanvas.loads++
 	m.wfCanvas.connectingFrom = ""
 	m.wfCanvas.selectedEdge = ""
 	m.wfCanvas.undoStack = nil
@@ -428,8 +433,9 @@ func (m *Model) startWorkflowCanvas() {
 	}
 	m.stopWorkflowCanvas()
 	m.wfCanvas.running = true
-	m.wfCanvas.runtime = make(map[string]*wfNodeRuntime, len(m.wfCanvas.graph.Nodes))
-	for _, n := range m.wfCanvas.graph.Nodes {
+	m.wfCanvas.run = m.newWorkflowRun(task)
+	m.wfCanvas.runtime = make(map[string]*wfNodeRuntime, len(m.wfCanvas.run.graph.Nodes))
+	for _, n := range m.wfCanvas.run.graph.Nodes {
 		rt := &wfNodeRuntime{status: wfNodeIdle}
 		if n.Kind == config.NodeInput {
 			rt.status = wfNodeDone
@@ -492,7 +498,7 @@ func (m *Model) advanceWorkflowCanvas() {
 	defer func() { m.wfCanvas.advancing = false }()
 
 	progressed := false
-	for _, n := range m.wfCanvas.graph.Nodes {
+	for _, n := range m.wfCanvas.run.graph.Nodes {
 		rt := m.wfCanvas.runtime[n.ID]
 		if rt == nil || rt.status != wfNodeRunning || n.Kind != config.NodeAgent || rt.sessionID == "" {
 			continue
@@ -529,7 +535,7 @@ func (m *Model) stepWorkflowCanvas() {
 		return
 	}
 	// Mark nodes blocked by failed upstream agents as skipped, and launch ready nodes.
-	for _, n := range m.wfCanvas.graph.Nodes {
+	for _, n := range m.wfCanvas.run.graph.Nodes {
 		rt := m.wfCanvas.runtime[n.ID]
 		if rt == nil || rt.status != wfNodeIdle {
 			continue
@@ -577,7 +583,7 @@ func (m *Model) updateWorkflowRunningFlag() {
 func (m *Model) executeWorkflowNode(n config.WorkflowNode, rt *wfNodeRuntime) {
 	switch n.Kind {
 	case config.NodeInput:
-		rt.output = strings.TrimSpace(m.wfCanvas.task)
+		rt.output = m.wfCanvas.run.task
 		rt.status = wfNodeDone
 	case config.NodeGate:
 		rt.output = m.upstreamSummary(n.ID)
@@ -603,57 +609,13 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 	if !perm.Valid() {
 		perm = m.newSessionPermission(p)
 	}
-	cwd := strings.TrimSpace(m.wfCanvas.cwd)
-	if cwd == "" {
-		cwd = m.home
-	}
+	cwd := m.wfCanvas.run.cwd
 	var envVars []string
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		envVars = env.EnvList()
 	}
-	prompt := m.renderWorkflowPrompt(n)
-	rt.status = wfNodeRunning
-
-	launch := func() (string, error) {
-		id, err := m.core.NewSession(app.NewSessionRequest{
-			Provider:   p,
-			Cwd:        cwd,
-			Permission: perm,
-			Env:        envVars,
-		})
-		if err != nil {
-			return "", err
-		}
-		_ = m.core.Rename(id, fmt.Sprintf("WF · %s", n.Title))
-		if err := m.core.Send(id, prompt); err != nil {
-			return id, err
-		}
-		return id, nil
-	}
-
-	finish := func(id string, err error) {
-		if err != nil {
-			slog.Warn("workflow agent node failed to launch", "node", n.ID, "error", err)
-			rt.errText = err.Error()
-			rt.output = err.Error()
-			rt.status = wfNodeFailed
-			m.stepWorkflowCanvas()
-			return
-		}
-		rt.sessionID = id
-		m.Refresh()
-	}
-
-	if m.post == nil {
-		id, err := launch()
-		finish(id, err)
-		return
-	}
-	post := m.post
-	m.background(func() {
-		id, err := launch()
-		post(func() { finish(id, err) })
-	})
+	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: perm, Env: envVars}
+	m.startWorkflowAgent(n.ID, n.Title, rt, req, m.renderWorkflowPrompt(n))
 }
 
 func (m *Model) runWorkflowShellNode(n config.WorkflowNode, rt *wfNodeRuntime) {
@@ -663,10 +625,7 @@ func (m *Model) runWorkflowShellNode(n config.WorkflowNode, rt *wfNodeRuntime) {
 		m.stepWorkflowCanvas()
 		return
 	}
-	cwd := strings.TrimSpace(m.wfCanvas.cwd)
-	if cwd == "" {
-		cwd = m.home
-	}
+	cwd := m.wfCanvas.run.cwd
 	var extraEnv []string
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		extraEnv = env.EnvList()
@@ -693,6 +652,9 @@ func (m *Model) runWorkflowShellNode(n config.WorkflowNode, rt *wfNodeRuntime) {
 
 	done := func(out string, code int) {
 		rt.cancel = nil
+		if ctx.Err() != nil {
+			return // Stopped: the node stays skipped and nothing after it starts.
+		}
 		rt.exitCode = code
 		rt.hasExit = true
 		if code != 0 {
@@ -719,7 +681,7 @@ func (m *Model) runWorkflowShellNode(n config.WorkflowNode, rt *wfNodeRuntime) {
 
 func (m *Model) upstreamNodeIDs(nodeID string) []string {
 	var ids []string
-	for _, e := range m.wfCanvas.graph.Edges {
+	for _, e := range m.wfCanvas.run.graph.Edges {
 		if e.To == nodeID && !slices.Contains(ids, e.From) {
 			ids = append(ids, e.From)
 		}
@@ -735,7 +697,7 @@ func (m *Model) upstreamSummary(nodeID string) string {
 		if rt == nil || strings.TrimSpace(rt.output) == "" {
 			continue
 		}
-		node, _ := m.wfNodeByID(pid)
+		node := m.wfCanvas.run.node(pid)
 		if node != nil && node.Kind == config.NodeInput {
 			continue
 		}
@@ -753,7 +715,7 @@ func (m *Model) upstreamSummary(nodeID string) string {
 
 func (m *Model) renderWorkflowPrompt(n config.WorkflowNode) string {
 	tmpl := strings.TrimSpace(n.Prompt)
-	task := strings.TrimSpace(m.wfCanvas.task)
+	task := m.wfCanvas.run.task
 	up := m.upstreamSummary(n.ID)
 	if tmpl == "" {
 		if up != "" {
@@ -793,8 +755,8 @@ func hasAgentReply(s agent.Snapshot) bool {
 }
 
 func (m *Model) wfProgressCounts() (done, total int) {
-	total = len(m.wfCanvas.graph.Nodes)
-	for _, n := range m.wfCanvas.graph.Nodes {
+	total = len(m.wfCanvas.run.graph.Nodes)
+	for _, n := range m.wfCanvas.run.graph.Nodes {
 		if rt := m.wfRuntimeOf(n.ID); rt != nil && rt.status == wfNodeDone {
 			done++
 		}

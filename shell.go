@@ -66,9 +66,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		}
 	})
 	s.model.SetOnSelect(s.watcher.Watch)
-	if suggester := newPromptSuggester(eng.tools, eng.env); suggester != nil {
-		s.model.SetSuggester(suggester)
-	}
+	s.model.SetPredictors(newPromptPredictors(eng.tools, eng.env))
 	return s
 }
 

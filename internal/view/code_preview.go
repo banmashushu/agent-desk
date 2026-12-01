@@ -2,18 +2,15 @@ package view
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/locales"
 )
@@ -41,9 +38,11 @@ type codePreviewState struct {
 }
 
 // OpenCodePreview loads a workspace file into the syntax-highlighted code
-// preview/editor modal. Paths escaping cwd, binary files, and files over 512 KB
-// are safely rejected with a clear message.
+// preview/editor modal. Paths whose real place is outside cwd, binary files,
+// and files over 512 KB are safely rejected with a clear message. Unsaved
+// edits of the file shown before are kept, and the file's own come back.
 func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
+	m.keepCodePreviewDraft()
 	st := codePreviewState{
 		open:      true,
 		sessionID: sessionID,
@@ -52,47 +51,38 @@ func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 		wrap:      m.codePreview.wrap,
 		box:       m.codePreview.box,
 	}
-	if cwd == "" || strings.TrimSpace(relPath) == "" {
-		st.problem = locales.CodePreviewFailed()
-		m.codePreview = st
-		return
+	st.problem = st.load()
+	if st.problem == "" {
+		m.restoreCodePreviewDraft(&st)
 	}
-	cleanCwd := filepath.Clean(cwd)
-	full := filepath.Clean(filepath.Join(cleanCwd, filepath.FromSlash(relPath)))
-	rel, err := filepath.Rel(cleanCwd, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		st.problem = locales.CodePreviewFailed()
-		m.codePreview = st
-		return
-	}
-	st.fullPath = full
-	st.relPath = filepath.ToSlash(rel)
+	m.codePreview = st
+}
 
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
-		st.problem = locales.CodePreviewFailed()
-		m.codePreview = st
-		return
+// load reads the file into the editor, or returns the problem to show
+// instead. The user sees no path or error detail; the log has them.
+func (st *codePreviewState) load() string {
+	if st.cwd == "" || strings.TrimSpace(st.relPath) == "" {
+		return locales.CodePreviewFailed()
 	}
-	st.fileMode = info.Mode().Perm()
+	full, rel, err := previewPath(st.cwd, st.relPath)
+	if err != nil {
+		slog.Warn("code preview refused a path", "path", st.relPath, "error", err)
+		return locales.CodePreviewFailed()
+	}
+	st.fullPath, st.relPath = full, rel
+	data, mode, err := readPreviewFile(full, maxCodePreviewBytes)
+	switch {
+	case errors.Is(err, errPreviewTooLarge):
+		return locales.CodePreviewTooLarge()
+	case err != nil:
+		slog.Warn("code preview could not read a file", "path", st.relPath, "error", err)
+		return locales.CodePreviewFailed()
+	case looksBinary(data):
+		return locales.CodePreviewBinary()
+	}
+	st.fileMode = mode
 	if st.fileMode == 0 {
 		st.fileMode = 0o644
-	}
-	if info.Size() > maxCodePreviewBytes {
-		st.problem = locales.CodePreviewTooLarge()
-		m.codePreview = st
-		return
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		st.problem = locales.CodePreviewFailed()
-		m.codePreview = st
-		return
-	}
-	if looksBinary(data) {
-		st.problem = locales.CodePreviewBinary()
-		m.codePreview = st
-		return
 	}
 	text := string(data)
 	st.raw = text
@@ -108,7 +98,24 @@ func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
 		NoScrollPastEnd: true,
 		Label:           st.relPath,
 	}
-	m.codePreview = st
+	return ""
+}
+
+// write checks the path again before writing: since the file was opened,
+// it or a folder above it may have become a link to somewhere else.
+func (st *codePreviewState) write(data []byte) error {
+	resolved, _, err := previewPath(st.cwd, st.relPath)
+	if err != nil {
+		return err
+	}
+	if resolved != st.fullPath {
+		return errPreviewMoved
+	}
+	mode := st.fileMode
+	if mode == 0 {
+		mode = 0o644
+	}
+	return writePreviewFile(resolved, data, mode)
 }
 
 // OpenCodePreviewAtLine opens a workspace file in the syntax-highlighted
@@ -140,11 +147,7 @@ func (m *Model) saveCodePreview() bool {
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
 		return false
 	}
-	mode := m.codePreview.fileMode
-	if mode == 0 {
-		mode = 0o644
-	}
-	if err := os.WriteFile(m.codePreview.fullPath, out.Bytes(), mode); err != nil {
+	if err := m.codePreview.write(out.Bytes()); err != nil {
 		slog.Warn("saving edited file failed", "path", m.codePreview.fullPath, "error", err)
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewSaveFailed(), Type: feedback.ToastError})
 		return false
@@ -193,113 +196,4 @@ func looksBinary(data []byte) bool {
 		sample = sample[:8192]
 	}
 	return bytes.IndexByte(sample, 0) >= 0
-}
-
-func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
-	if !m.codePreview.open {
-		closedDialog(c, &m.codePreview.open)
-		return
-	}
-	if m.codePreview.editing && m.codePreview.buf != nil && (c.Shortcut(ui.Super, ui.KeyS) || c.Shortcut(ui.Ctrl, ui.KeyS)) {
-		m.saveCodePreview()
-	}
-	width, height := m.codePreview.box.resolve(c, codePreviewDefaultW, codePreviewDefaultH)
-	title := m.codePreview.relPath
-	if title == "" {
-		title = locales.CodePreviewOpen("")
-	}
-	modified := m.codePreview.buf != nil && m.codePreview.buf.Modified()
-	if modified {
-		title = "● " + title
-	}
-	feedback.Modal(c, &m.codePreview.open, feedback.ModalProps{
-		Title:    title,
-		Width:    width,
-		NoFooter: true,
-	}, func() {
-		m.codePreview.box.resizeChrome(c, tk, width, height, func() {
-			ui.Column(c).Fill().Gap(8).Children(func() {
-				// Toolbar row: file path, Ask Selection, Edit/Save, Wrap, Open in IDE, @ mention, Copy.
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, m.codePreview.relPath).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextSecondary).SingleLine()
-
-					if m.codePreview.ed != nil {
-						hasSel := !m.codePreview.ed.Selection().Empty() && strings.TrimSpace(m.codePreview.ed.SelectedText()) != ""
-						if hasSel && m.codePreview.sessionID != "" {
-							if action.Button(c, locales.CodePreviewAskSelection(), action.ButtonProps{
-								Size:    theme.Small,
-								Variant: action.Primary,
-							}).Shrink(0).Clicked() {
-								m.askAgentAboutSelection()
-							}
-						}
-
-						editLabel := locales.CodePreviewEdit()
-						editVariant := action.ButtonVariant(0)
-						if m.codePreview.editing {
-							editLabel = locales.CodePreviewReadOnly()
-							editVariant = action.Primary
-						}
-						if action.Button(c, editLabel, action.ButtonProps{Size: theme.Small, Variant: editVariant}).Shrink(0).Clicked() {
-							m.codePreview.editing = !m.codePreview.editing
-							m.codePreview.ed.ReadOnly = !m.codePreview.editing
-						}
-						if m.codePreview.editing {
-							if action.Button(c, locales.CodePreviewSave(), action.ButtonProps{
-								Size:    theme.Small,
-								Variant: action.Primary,
-							}).Disabled(!modified).Shrink(0).Clicked() {
-								m.saveCodePreview()
-							}
-						}
-
-						wrapVariant := action.ButtonVariant(0)
-						if m.codePreview.wrap {
-							wrapVariant = action.Primary
-						}
-						if action.Button(c, locales.CodePreviewWrap(), action.ButtonProps{Size: theme.Small, Variant: wrapVariant}).Shrink(0).Clicked() {
-							m.codePreview.wrap = !m.codePreview.wrap
-							m.codePreview.ed.SoftWrap = m.codePreview.wrap
-						}
-					}
-					if m.codePreview.fullPath != "" {
-						ed := m.activeEditor()
-						if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {
-							m.launchEditor(m.codePreview.fullPath)
-						}
-					}
-					if m.codePreview.sessionID != "" && m.codePreview.relPath != "" {
-						if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(m.codePreview.relPath))).Label(locales.ChangesMention(m.codePreview.relPath)).Clicked() {
-							m.insertFileMention(m.codePreview.sessionID, m.codePreview.relPath)
-							m.codePreview.open = false
-							m.focusComposer = true
-						}
-					}
-					if m.codePreview.buf != nil {
-						m.copyButton(c, "code-preview:"+m.codePreview.relPath, m.codePreview.buf.String())
-					}
-				})
-
-				// Body: syntax-highlighted Zed-class editor or problem notice.
-				if m.codePreview.problem != "" {
-					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
-						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-						ui.Text(c, m.codePreview.problem).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-					})
-					return
-				}
-				if m.codePreview.raw == "" && !m.codePreview.editing {
-					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
-						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-						ui.Text(c, locales.CodePreviewEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-					})
-					return
-				}
-				ui.Box(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadius).
-					Border(1, tk.BorderSecondary).Clip().Children(func() {
-					editor.View(c, m.codePreview.ed).Fill()
-				})
-			})
-		})
-	})
 }

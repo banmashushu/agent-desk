@@ -7859,3 +7859,23 @@ func SettingsSizeDefault(size string) string { return In(i18n.Locale()).Settings
 func (msgs Messages) SettingsSizeDefault(size string) string {
 	return Catalog.Format(msgs.locale, "settingsSizeDefault", map[string]any{"size": size})
 }
+
+// CodePreviewDraftKept says "Unsaved edits kept. Open the file again to go on."
+// in the language the app shows.
+func CodePreviewDraftKept() string { return In(i18n.Locale()).CodePreviewDraftKept() }
+
+// CodePreviewDraftKept says "Unsaved edits kept. Open the file again to go on."
+// in the language of msgs.
+func (msgs Messages) CodePreviewDraftKept() string {
+	return Catalog.Format(msgs.locale, "codePreviewDraftKept", nil)
+}
+
+// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving replaces the newer text."
+// in the language the app shows.
+func CodePreviewDraftStale() string { return In(i18n.Locale()).CodePreviewDraftStale() }
+
+// CodePreviewDraftStale says "The file changed after your unsaved edits. Saving replaces the newer text."
+// in the language of msgs.
+func (msgs Messages) CodePreviewDraftStale() string {
+	return Catalog.Format(msgs.locale, "codePreviewDraftStale", nil)
+}

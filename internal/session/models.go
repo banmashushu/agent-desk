@@ -152,7 +152,7 @@ func (a *actor) onModelResult(ctx context.Context, r modelResult) {
 // connection, is.
 func (a *actor) noteFailedSwitch(r modelResult, refused bool) {
 	a.m.opts.Logger.Warn("session: switching the model failed", "session", a.id, "error", r.err)
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Code: agent.NoteModelFailed})
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteModelFailed})
 	if refused && a.choice() == r.tried {
 		a.meta.ModelChoice, a.meta.Effort = r.prev.model, r.prev.effort
 		a.startedModel = r.prev

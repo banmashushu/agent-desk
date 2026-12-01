@@ -78,6 +78,10 @@ type Item struct {
 	// Checkpoint is an optional hidden git ref capturing the workspace state
 	// right before a user turn, allowing one-click rollback.
 	Checkpoint string
+	// Local marks an item only agent-desk has, as a note of its own: the
+	// agent's history lacks it, so a sync with that history does not count
+	// it.
+	Local bool
 }
 
 // NoteCode names a note agent-desk adds to a transcript.

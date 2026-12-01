@@ -29,8 +29,12 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 	// Read the source's stored ProviderID (or pending ForkFrom if the source
 	// itself was forked and has not run a turn yet).
 	var forkFrom string
+	skipped := 0
 	for _, sm := range m.opts.Store.List() {
 		if sm.ID == sessionID {
+			// The fork's history is a copy of the source's, so it counts
+			// from where the source's import started.
+			skipped = sm.HistorySkipped
 			if sm.ProviderID != "" {
 				forkFrom = sm.ProviderID
 			} else {
@@ -67,19 +71,20 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		title += " (fork)"
 	}
 	meta := store.SessionMeta{
-		ID:          id,
-		Title:       title,
-		Provider:    snap.Provider,
-		Model:       snap.Model,
-		ModelChoice: snap.ModelChoice,
-		Effort:      snap.Effort,
-		ForkFrom:    forkFrom,
-		Cwd:         snap.Cwd,
-		Permission:  agent.FitPermission(snap.Provider, snap.Permission),
-		Repo:        snap.Repo,
-		Status:      agent.StatusIdle,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:             id,
+		Title:          title,
+		Provider:       snap.Provider,
+		Model:          snap.Model,
+		ModelChoice:    snap.ModelChoice,
+		Effort:         snap.Effort,
+		ForkFrom:       forkFrom,
+		Cwd:            snap.Cwd,
+		HistorySkipped: skipped,
+		Permission:     agent.FitPermission(snap.Provider, snap.Permission),
+		Repo:           snap.Repo,
+		Status:         agent.StatusIdle,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	if m.add(meta, store.SessionMeta{}, items) == nil {
 		return "", fmt.Errorf("session: fork: %w", agent.ErrClosed)
