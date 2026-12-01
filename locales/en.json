@@ -967,5 +967,6 @@
   "settingsChildModelDesc": "The model the agents a session hands work to run. Default is the agent's own default.",
   "settingsCodexChildModel": "Codex agents run",
   "settingsClaudeChildModel": "Claude agents run",
-  "settingsAntigravityChildModel": "Antigravity agents run"
+  "settingsAntigravityChildModel": "Antigravity agents run",
+  "sidebarActiveAgents": "Running ({count})"
 }

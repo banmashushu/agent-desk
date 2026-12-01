@@ -926,5 +926,6 @@
   "settingsChildModelDesc": "会话派出去的子 agent 用哪个模型。选“默认”就用 agent 自己的默认模型。",
   "settingsCodexChildModel": "Codex 子 agent 的模型",
   "settingsClaudeChildModel": "Claude 子 agent 的模型",
-  "settingsAntigravityChildModel": "Antigravity 子 agent 的模型"
+  "settingsAntigravityChildModel": "Antigravity 子 agent 的模型",
+  "sidebarActiveAgents": "正在运行 ({count})"
 }

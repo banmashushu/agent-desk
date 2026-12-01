@@ -244,6 +244,7 @@ type Model struct {
 	// searched keeps what searching each transcript found.
 	sidebarFilter int
 	sidebarQuery  string
+	foldedActive  bool
 	// filterKept is the session shown that the filter took; it stays.
 	filterKept keptRow
 	searched   map[string]searchHit

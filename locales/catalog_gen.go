@@ -9403,3 +9403,13 @@ func SettingsAntigravityChildModel() string { return In(i18n.Locale()).SettingsA
 func (msgs Messages) SettingsAntigravityChildModel() string {
 	return Catalog.Format(msgs.locale, "settingsAntigravityChildModel", nil)
 }
+
+// SidebarActiveAgents says "Running ({count})"
+// in the language the app shows.
+func SidebarActiveAgents(count string) string { return In(i18n.Locale()).SidebarActiveAgents(count) }
+
+// SidebarActiveAgents says "Running ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarActiveAgents(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarActiveAgents", map[string]any{"count": count})
+}

@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/field"
@@ -41,6 +43,7 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 				}
 			})
 			m.sidebarTools(c, tk)
+			m.sidebarActiveSection(c, tk)
 			// Rows read this build's sessions, never a later Refresh's.
 			items := m.sidebarItems()
 			if len(items) == 0 && len(m.sessions) > 0 {
@@ -274,12 +277,53 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 	if len(m.sessions) == 0 {
 		return
 	}
-	ui.Column(c).Padding(0, 8, 6, 8).Gap(6).Children(func() {
+	attention, running := m.sidebarFilterCounts()
+	ui.Column(c).Shrink(0).Padding(0, 8, 6, 8).Gap(6).Children(func() {
 		field.Input(c, &m.sidebarQuery, field.InputProps{
 			Placeholder: locales.SidebarSearch(), Size: theme.Small, Variant: field.InputFilled, Prefix: lucide.Search(),
 		}).Label(locales.SidebarSearch())
-		action.Segmented(c, &m.sidebarFilter, []string{
-			locales.SidebarFilterAll(), locales.SidebarFilterAttention(), locales.SidebarFilterRunning(),
-		}, action.SegmentedProps{Size: theme.Small, Block: true})
+		ui.Row(c).Padding(2).Gap(2).Radius(tk.BorderRadius).Background(tk.FillQuaternary).
+			AlignItems(ui.Center).Children(func() {
+			tabs := []struct {
+				idx   int
+				label string
+				count int
+			}{
+				{filterAll, locales.SidebarFilterAll(), 0},
+				{filterAttention, locales.SidebarFilterAttention(), attention},
+				{filterRunning, locales.SidebarFilterRunning(), running},
+			}
+			for _, tb := range tabs {
+				active := m.sidebarFilter == tb.idx
+				btn := ui.ButtonBase(c.Key(activeStripKey("flt:"+strconv.Itoa(tb.idx)))).Label(tb.label).
+					Row().Grow(1).Basis(0).Height(24).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
+					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+				if active {
+					btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
+				} else if btn.Hovered() {
+					btn.Background(tk.FillTertiary)
+				}
+				btn.Children(func() {
+					col := tk.TextSecondary
+					if active {
+						col = tk.Text
+					}
+					txt := ui.Text(c, tb.label).FontSize(12).TextColor(col).SingleLine()
+					if active {
+						txt.FontWeight(500)
+					}
+					if tb.count > 0 {
+						badgeCol := tk.TextDescription
+						if tb.idx == filterRunning {
+							badgeCol = tk.Primary
+						}
+						ui.Text(c, strconv.Itoa(tb.count)).FontSize(10).FontWeight(600).TextColor(badgeCol).SingleLine().Shrink(0)
+					}
+				})
+				if btn.Clicked() {
+					m.sidebarFilter = tb.idx
+				}
+			}
+		})
 	})
 }
