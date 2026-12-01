@@ -214,17 +214,25 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 // prediction fails).
 func localFallbackSuggestion(s agent.Snapshot, ch changes.Result) string {
 	zh := prefersChinese(s)
-	// 1. Failed tool call -> offer to diagnose & fix.
-	for i := len(s.Items) - 1; i >= 0; i-- {
-		it := s.Items[i]
-		if it.Kind == agent.ItemUser {
-			break
-		}
-		if it.Kind == agent.ItemTool && it.Failed && strings.TrimSpace(it.Title) != "" {
-			if zh {
-				return fmt.Sprintf("排查并修复刚才失败的操作：%s", truncateRunes(it.Title, 40))
+	// 1. Unresolved failed tool call -> only offer to diagnose & fix when the
+	// turn itself ended in failure and its last tool call failed. Transient tool
+	// errors during a turn that subsequently succeeded (e.g. a probe read_file,
+	// grep returning no matches, or a test run before a fix) are not failures.
+	if s.Status == agent.StatusFailed {
+		for i := len(s.Items) - 1; i >= 0; i-- {
+			it := s.Items[i]
+			if it.Kind == agent.ItemUser {
+				break
 			}
-			return fmt.Sprintf("Investigate and fix the failed step: %s", truncateRunes(it.Title, 48))
+			if it.Kind == agent.ItemTool {
+				if it.Failed && strings.TrimSpace(it.Title) != "" {
+					if zh {
+						return fmt.Sprintf("排查并修复刚才失败的操作：%s", truncateRunes(it.Title, 40))
+					}
+					return fmt.Sprintf("Investigate and fix the failed step: %s", truncateRunes(it.Title, 48))
+				}
+				break
+			}
 		}
 	}
 	// 2. Pending checklist step -> continue to next step.

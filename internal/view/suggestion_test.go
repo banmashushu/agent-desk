@@ -106,3 +106,31 @@ func TestGhostTextBackgroundAISuggesterAndFallback(t *testing.T) {
 		t.Fatalf("expected Chinese contextual fallback mentioning session.go, got %q", fb)
 	}
 }
+
+func TestLocalFallbackIgnoresTransientToolErrorsInCompletedTurn(t *testing.T) {
+	done := agent.Snapshot{
+		ID:     "s1",
+		Status: agent.StatusDone,
+		Items: []agent.Item{
+			{ID: "u1", Kind: agent.ItemUser, Text: "帮我修一下测试"},
+			{ID: "t1", Kind: agent.ItemTool, Title: "File GolandProjects/agent-desk/internal/view/archived.go", Failed: true},
+			{ID: "t2", Kind: agent.ItemTool, Title: "go test ./...", Failed: false},
+			{ID: "a1", Kind: agent.ItemAgent, Text: "全部修好并通过测试了。"},
+		},
+	}
+	if got := localFallbackSuggestion(done, changes.Result{}); got != "" {
+		t.Fatalf("completed turn should not suggest fixing transient tool error, got %q", got)
+	}
+
+	failed := agent.Snapshot{
+		ID:     "s2",
+		Status: agent.StatusFailed,
+		Items: []agent.Item{
+			{ID: "u1", Kind: agent.ItemUser, Text: "跑一下构建"},
+			{ID: "t1", Kind: agent.ItemTool, Title: "go build ./...", Failed: true},
+		},
+	}
+	if got := localFallbackSuggestion(failed, changes.Result{}); !strings.Contains(got, "go build") {
+		t.Fatalf("failed turn should still suggest fixing last failed tool, got %q", got)
+	}
+}
