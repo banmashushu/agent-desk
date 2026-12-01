@@ -44,9 +44,12 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		return
 	}
 	running := 0
+	var idleKids []agent.Snapshot
 	for _, k := range kids {
 		if atWork(k) {
 			running++
+		} else if !treeBusy(m.sessions, k.ID) {
+			idleKids = append(idleKids, k)
 		}
 	}
 	label := locales.ChildTasks() + " · " + strconv.Itoa(len(kids))
@@ -56,15 +59,70 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	open := !m.foldedChildren[s.ID]
 	ui.Column(c).Margin(0, 16, 8, 16).Padding(8).Gap(4).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		ui.Collapsible(c, label, &open, func() {
-			ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
-				for _, k := range kids {
-					m.childRow(c.Key(sessionKey(k.ID)), tk, k)
+		if len(idleKids) > 0 {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					ui.Collapsible(c, label, &open, func() {}).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
+				})
+				if action.Button(c.Key(menuKey{"child-archive-done", s.ID}), locales.ChildArchiveDone(strconv.Itoa(len(idleKids))), action.ButtonProps{
+					Variant: action.Link, Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.archiveDoneChildren(idleKids)
 				}
 			})
-		}).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
+			if open {
+				ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
+					for _, k := range kids {
+						m.childRow(c.Key(sessionKey(k.ID)), tk, k)
+					}
+				})
+			}
+		} else {
+			ui.Collapsible(c, label, &open, func() {
+				ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
+					for _, k := range kids {
+						m.childRow(c.Key(sessionKey(k.ID)), tk, k)
+					}
+				})
+			}).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary)
+		}
 	})
 	m.foldedChildren[s.ID] = !open
+}
+
+func (m *Model) archiveDoneChildren(kids []agent.Snapshot) {
+	if len(kids) == 0 {
+		return
+	}
+	if m.post == nil {
+		archived := 0
+		for _, k := range kids {
+			if err := m.core.Archive(k.ID); err == nil {
+				archived++
+			}
+		}
+		if archived > 0 {
+			m.toast(feedback.ToastProps{Title: locales.ChildArchiveDoneToast(strconv.Itoa(archived)), Type: feedback.ToastSuccess})
+			m.Refresh()
+		}
+		return
+	}
+	core, post := m.core, m.post
+	batch := slices.Clone(kids)
+	m.background(func() {
+		archived := 0
+		for _, k := range batch {
+			if err := core.Archive(k.ID); err == nil {
+				archived++
+			}
+		}
+		post(func() {
+			if archived > 0 {
+				m.toast(feedback.ToastProps{Title: locales.ChildArchiveDoneToast(strconv.Itoa(archived)), Type: feedback.ToastSuccess})
+				m.Refresh()
+			}
+		})
+	})
 }
 
 // childRow is one agent: a click opens it and focuses its composer, an idle

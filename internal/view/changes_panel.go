@@ -2,17 +2,21 @@ package view
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
 
@@ -41,6 +45,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 				}
 			}
 			if ok && res.State == changes.Ready && len(res.Changes.Files) > 0 {
+				m.crossReviewMenu(c, tk, s, res.Changes.Files)
 				m.byFolderToggle(c)
 				if action.ActionIcon(c, lucide.Maximize2(), small(locales.ChangesExpand())).Label(locales.ChangesExpand()).Clicked() {
 					m.openDiffModal(res.Changes.Files)
@@ -103,6 +108,62 @@ func (m *Model) changesBody(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, r
 		}
 		m.commitBar(c, tk, s)
 	}
+}
+
+func (m *Model) crossReviewMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, files []gitx.FileChange) {
+	var items []overlay.MenuItem
+	for _, p := range m.core.Providers() {
+		if p == s.Provider {
+			continue
+		}
+		items = append(items, overlay.MenuItem{
+			Key:   string(p),
+			Label: locales.ChangesCrossReview() + ": " + providerName(p),
+			Icon:  lucide.ShieldCheck(),
+		})
+	}
+	if len(items) == 0 {
+		return
+	}
+	if m.crossReviewOpen == nil {
+		m.crossReviewOpen = map[string]bool{}
+	}
+	open := m.crossReviewOpen[s.ID]
+	chosen := overlay.DropdownMenu(c.Key(menuKey{"cross-review", s.ID}), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+		t.Label(locales.ChangesCrossReview()).Row().Size(24, 24).Radius(tk.BorderRadiusSM).
+			AlignItems(ui.Center).Justify(ui.Center).TextColor(tk.TextSecondary).Cursor(ui.CursorPointer).Shrink(0)
+		if t.Hovered() || open {
+			t.Background(tk.FillQuaternary).TextColor(tk.Text)
+		}
+		t.Children(func() {
+			ui.Icon(c, lucide.ShieldCheck()).FontSize(14)
+		})
+	})
+	m.crossReviewOpen[s.ID] = open
+	if chosen != "" {
+		m.launchCrossEngineReview(s, agent.Provider(chosen), files)
+	}
+}
+
+func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provider, files []gitx.FileChange) {
+	var list []string
+	for i, f := range files {
+		if i >= 25 {
+			list = append(list, fmt.Sprintf("... (+%d more files)", len(files)-i))
+			break
+		}
+		list = append(list, fmt.Sprintf("- %s (%s, +%d/-%d)", f.Path, f.Status, f.Added, f.Deleted))
+	}
+	prompt := "Please perform an independent, thorough code review of the current git diff in this repository.\n\n" +
+		"Changed files:\n" + strings.Join(list, "\n") + "\n\n" +
+		"Run `git diff` to inspect all changes carefully. Report any bugs, edge cases, race conditions, security issues, or regressions with exact `file:line` references, severity (P0/P1/P2), and concise fix recommendations. Do not modify files."
+	if _, err := m.core.Delegate(s.ID, []agent.Provider{reviewer}, prompt); err != nil {
+		slog.Warn("cross-engine review delegation failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	m.toast(feedback.ToastProps{Title: locales.ChangesCrossReviewStarted(providerName(reviewer)), Type: feedback.ToastSuccess})
+	m.Refresh()
 }
 
 func patchView(c *ui.Context, tk *theme.Tokens, lines []string, more int) {

@@ -17,6 +17,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/config"
 	"agent-desk/internal/quota"
 	"agent-desk/locales"
 )
@@ -31,9 +32,10 @@ const (
 
 // Model is the state of the main window.
 type Model struct {
-	core     app.Core
-	sessions []agent.Snapshot
-	selected string
+	core         app.Core
+	sessions     []agent.Snapshot
+	selected     string
+	prevSelected string
 
 	// drafts are the composers' texts, one per session, attached the files
 	// to send with them, and pastedBlocks large pasted text snippets collapsed
@@ -42,10 +44,12 @@ type Model struct {
 	attached     map[string][]string
 	pastedBlocks map[string][]pastedBlock
 	pastedSeq    int
-	pastePreview pastePreviewState
-	imagePreview imagePreviewState
-	bgTaskModal  bgTaskModalState
-	imageCache   map[string]cachedImgEntry
+	pastePreview      pastePreviewState
+	imagePreview      imagePreviewState
+	bgTaskModal       bgTaskModalState
+	companionDlg      companionModalState
+	companionFallback config.Companion
+	imageCache        map[string]cachedImgEntry
 	// newBuildReady lights up a subtle 1-click Relaunch pill in the title bar
 	// when the running agent-desk binary has been rebuilt on disk.
 	newBuildReady bool
@@ -122,6 +126,7 @@ type Model struct {
 	codeSearch    codeSearchState
 	fileTree      fileTreeState
 	mcpMgr        mcpManagerState
+	skillsDlg     skillsModalState
 	autoDlg       automationsModalState
 	memDlg        memoryModalState
 	analyticsDlg  analyticsModalState
@@ -210,6 +215,7 @@ type Model struct {
 	diffRevealed     string
 	diffFile         string
 	diffComments     map[string][]diffComment
+	crossReviewOpen  map[string]bool
 	diffCommentKey       string
 	diffCommentDraft     string
 	diffCommentEditID    string
@@ -384,6 +390,9 @@ func (m *Model) SetOnSelect(fn func(agent.Snapshot, bool)) {
 func (m *Model) Select(id string) {
 	for _, s := range m.sessions {
 		if s.ID == id {
+			if m.selected != "" && m.selected != id {
+				m.prevSelected = m.selected
+			}
 			m.keepShown(id)
 			m.selected = id
 			m.seen[id] = s.UpdatedAt
@@ -460,7 +469,7 @@ func (m *Model) sendFrom(id string) error {
 		return nil
 	}
 	text, files := m.draft(id), m.attached[id]
-	composed := m.composeMessageText(id, *text)
+	composed := m.applyCompanionInstructions(id, m.composeMessageText(id, *text))
 	var err error
 	if len(files) > 0 {
 		err = m.core.SendFiles(id, composed, files)

@@ -99,6 +99,17 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 	if hasSel {
+		if m.prevSelected != "" && m.prevSelected != m.selected {
+			addAction("last-session", locales.CmdLastSession(), "previous last back switch toggle session ctrl+tab", lucide.ArrowLeftRight(), func(*ui.Context) {
+				m.SelectPreviousSession()
+			})
+		}
+		addAction("companion", m.companionConfig().EffectiveName()+" ("+locales.CompanionSubtitle()+")", "dot companion assistant chief kun", lucide.Sparkles(), func(*ui.Context) {
+			m.openCompanion()
+		})
+		addAction("skills-hub", locales.SkillsModalTitle(), "skills hub .agents claude codex", lucide.Sparkles(), func(*ui.Context) {
+			m.OpenSkillsHub()
+		})
 		addAction("split", locales.MenuToggleSplit(), "split compare side by side dual pane", lucide.Columns2(), func(*ui.Context) {
 			m.ToggleSplit()
 		})

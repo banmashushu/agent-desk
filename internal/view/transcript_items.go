@@ -42,6 +42,12 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 		if !streaming && strings.TrimSpace(it.Text) != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				m.copyButton(c, key, it.Text)
+				if s.ID != "" {
+					if action.ActionIcon(c.Key(itemKey("quote:"+key)), lucide.CornerUpLeft(), small(locales.ReplyQuote())).
+						Label(locales.ReplyQuote() + " " + it.ID).Clicked() {
+						m.quoteIntoComposer(s.ID, it.Text)
+					}
+				}
 				if htmlSnippet != "" {
 					btn := ui.ButtonBase(c.Key(itemKey("html-preview:"+key))).Label(locales.WebPreviewHTML()).
 						Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).
@@ -74,6 +80,29 @@ func (m *Model) copyButton(c *ui.Context, key, text string) {
 		c.WriteClipboard(text)
 		m.copied = key
 	}
+}
+
+func (m *Model) quoteIntoComposer(sessionID, reply string) {
+	lines := strings.Split(strings.TrimSpace(reply), "\n")
+	if len(lines) > 6 {
+		lines = append(lines[:6], "…")
+	}
+	var quoted []string
+	for _, ln := range lines {
+		ln = strings.TrimRight(ln, "\r")
+		if r := []rune(ln); len(r) > 140 {
+			ln = string(r[:140]) + "…"
+		}
+		quoted = append(quoted, "> "+ln)
+	}
+	block := strings.Join(quoted, "\n") + "\n\n"
+	cur := *m.draft(sessionID)
+	if strings.TrimSpace(cur) == "" {
+		m.queueDraftReplace(sessionID, block)
+	} else {
+		m.queueDraftReplace(sessionID, block+cur)
+	}
+	m.focusComposer = true
 }
 
 // thinkingCard shows the agent's reasoning or thinking summary: open while

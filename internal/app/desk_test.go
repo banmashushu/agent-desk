@@ -178,6 +178,7 @@ func (f fakeWorktrees) Merge(_ context.Context, from gitx.Worktree, into string)
 }
 
 func (f fakeWorktrees) RevertFile(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) RevertPatch(_ context.Context, _, _ string) error { return f.err }
 
 func (f fakeWorktrees) RestoreCheckpoint(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) DiffCheckpoint(_ context.Context, _, _ string) ([]gitx.FileChange, error) {

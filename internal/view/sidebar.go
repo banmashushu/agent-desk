@@ -23,6 +23,8 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 		NoBorder:  true,
 	}, func() {
 		ui.Column(c).Fill().TextColor(tk.TextSecondary).Children(func() {
+			// Pinned personal assistant ("Dot") at the top of the sidebar.
+			m.sidebarCompanion(c, tk)
 			// Codex-style compact navigation rail for primary feature hubs.
 			m.sidebarNav(c, tk)
 			ui.Box(c).Height(1).Margin(4, 10).Background(tk.BorderSecondary)
@@ -78,6 +80,9 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 		}
 		if sidebarNavItem(c, tk, lucide.Plug(), locales.McpManagerOpen(), m.mcpMgr.open) {
 			m.OpenMCPManager()
+		}
+		if sidebarNavItem(c, tk, lucide.Sparkles(), locales.SkillsNavTitle(), m.skillsDlg.open) {
+			m.OpenSkillsHub()
 		}
 		if sidebarNavItem(c, tk, lucide.Brain(), locales.MemoryTitle(), m.memDlg.open) {
 			m.OpenMemoryHub()

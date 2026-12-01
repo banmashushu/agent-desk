@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,12 @@ type automationCore interface {
 	NewSession(req app.NewSessionRequest) (string, error)
 	Rename(sessionID, title string) error
 	Send(sessionID, text string) error
+}
+
+type companionReporter interface {
+	Sessions() []agent.Snapshot
+	Subscribe(fn func()) (cancel func())
+	Record(sessionID string, notes []agent.Item) error
 }
 
 // automationScheduler periodically evaluates saved cron automations and runs
@@ -136,5 +143,105 @@ func (s *automationScheduler) RunJob(_ context.Context, job config.Automation) (
 	if s.store != nil {
 		_ = s.store.RecordRun(job.ID, now, sessionID, nil)
 	}
+	s.watchForCompanion(job, sessionID)
 	return sessionID, nil
+}
+
+// watchForCompanion watches a scheduled automation run and posts its final
+// summary into the user's Companion ("Dot") timeline once it finishes.
+func (s *automationScheduler) watchForCompanion(job config.Automation, runSessionID string) {
+	if s.settings == nil {
+		return
+	}
+	comp := s.settings.Get().Companion
+	if !comp.DeliverAutomations || comp.SessionID == "" || comp.SessionID == runSessionID {
+		return
+	}
+	rep, ok := s.core.(companionReporter)
+	if !ok {
+		return
+	}
+	go func() {
+		doneCh := make(chan struct{}, 1)
+		unsub := rep.Subscribe(func() {
+			select {
+			case doneCh <- struct{}{}:
+			default:
+			}
+		})
+		defer unsub()
+
+		deadline := time.NewTimer(15 * time.Minute)
+		defer deadline.Stop()
+		sawWork := false
+
+		check := func() (agent.Snapshot, bool) {
+			for _, sn := range rep.Sessions() {
+				if sn.ID == runSessionID {
+					if sn.AtWork() {
+						sawWork = true
+						return sn, false
+					}
+					if sawWork || sn.Status == agent.StatusDone || sn.Status == agent.StatusFailed || sn.Status == agent.StatusInterrupted {
+						return sn, true
+					}
+					return sn, false
+				}
+			}
+			return agent.Snapshot{}, true
+		}
+
+		for {
+			if sn, finished := check(); finished {
+				if sn.ID == "" {
+					return
+				}
+				summary := lastAgentSummary(sn)
+				if summary == "" {
+					switch sn.Status {
+					case agent.StatusFailed:
+						summary = "failed"
+					case agent.StatusInterrupted:
+						summary = "interrupted"
+					default:
+						summary = "completed"
+					}
+				}
+				title := job.Name
+				if title == "" {
+					title = "Automation"
+				}
+				note := agent.Item{
+					Kind:  agent.ItemNote,
+					Code:  agent.NoteChildResult,
+					Title: "[Auto] " + title,
+					Text:  summary,
+					Ref:   runSessionID,
+				}
+				if err := rep.Record(comp.SessionID, []agent.Item{note}); err != nil {
+					s.logger.Debug("companion automation briefing failed", "error", err)
+				}
+				return
+			}
+			select {
+			case <-doneCh:
+			case <-deadline.C:
+				return
+			}
+		}
+	}()
+}
+
+func lastAgentSummary(s agent.Snapshot) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemAgent {
+			if t := strings.TrimSpace(s.Items[i].Text); t != "" {
+				if r := []rune(t); len(r) > 600 {
+					return string(r[:600]) + "…"
+				}
+				return t
+			}
+		}
+	}
+	return ""
 }

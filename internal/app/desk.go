@@ -78,6 +78,7 @@ type Worktrees interface {
 	ForgetArchived(ctx context.Context, repo, key string) error
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 	RevertFile(ctx context.Context, dir, relPath string) error
+	RevertPatch(ctx context.Context, dir, patch string) error
 	RestoreCheckpoint(ctx context.Context, dir, ref string) error
 	DiffCheckpoint(ctx context.Context, dir, ref string) ([]gitx.FileChange, error)
 	CommitAll(ctx context.Context, dir, message string) (string, error)
@@ -239,6 +240,10 @@ func (d *Desk) SendFiles(sessionID, text string, files []string) error {
 	return d.sessions.SendFiles(sessionID, text, files)
 }
 
+func (d *Desk) Record(sessionID string, notes []agent.Item) error {
+	return d.sessions.Record(sessionID, notes)
+}
+
 func (d *Desk) Interrupt(sessionID string) error { return d.sessions.Interrupt(sessionID) }
 
 func (d *Desk) Compact(sessionID string) error { return d.sessions.Compact(sessionID) }
@@ -291,6 +296,23 @@ func (d *Desk) RevertFile(sessionID, relPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
 	if err := d.worktrees.RevertFile(ctx, s.Cwd, relPath); err != nil {
+		return err
+	}
+	d.RefreshChanges(s)
+	return nil
+}
+
+func (d *Desk) RevertPatch(sessionID, patch string) error {
+	if d.worktrees == nil {
+		return errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	if err := d.worktrees.RevertPatch(ctx, s.Cwd, patch); err != nil {
 		return err
 	}
 	d.RefreshChanges(s)

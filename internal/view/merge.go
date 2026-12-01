@@ -7,12 +7,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/changes"
 	"agent-desk/locales"
 )
 
@@ -25,11 +27,13 @@ func (m *Model) mergeButton(c *ui.Context, k agent.Snapshot) {
 	b := action.ActionIcon(c, lucide.GitMerge(), small(locales.MergeChild())).Label(locales.MergeChild() + " " + sessionTitle(k)).
 		Disabled(m.merging != "")
 	if b.Clicked() {
+		m.core.RefreshChanges(k)
 		m.confirmMerge = k.ID
 	}
 }
 
-// mergeDialog asks before merging, saying what a merge does.
+// mergeDialog asks before merging, previewing the child's changed files and
+// line counts before applying them to the parent's working tree.
 func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	k, ok := m.session(m.confirmMerge)
 	if !ok {
@@ -37,10 +41,19 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	}
 	open := ok
 	k = linger(m, "merge", k, open)
+	var res changes.Result
+	if open && k.ID != "" {
+		res = m.core.Changes(k)
+	}
 	yes := feedback.Modal(c, &open, feedback.ModalProps{
-		Title: locales.MergeTitle(sessionTitle(k)), OkText: locales.MergeConfirm(), CancelText: locales.QuitCancel(),
+		Title: locales.MergeTitle(sessionTitle(k)), Width: 560, OkText: locales.MergeConfirm(), CancelText: locales.QuitCancel(),
 	}, func() {
-		ui.Text(c, locales.MergeBody()).TextColor(tk.TextSecondary)
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Text(c, locales.MergeBody()).TextColor(tk.TextSecondary)
+			if k.ID != "" {
+				m.mergePreviewList(c, tk, k, res)
+			}
+		})
 	})
 	if !open || yes {
 		m.confirmMerge = ""
@@ -48,6 +61,67 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	if yes && k.ID != "" {
 		m.merge(k)
 	}
+}
+
+func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapshot, res changes.Result) {
+	files := res.Changes.Files
+	ui.Column(c).FillWidth().Padding(8, 10).Gap(6).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		if (res.State == changes.Loading || res.State == changes.Unknown) && len(files) == 0 {
+			ui.Text(c, locales.MergePreviewLoading()).FontSize(12).TextColor(tk.TextDescription)
+			return
+		}
+		if len(files) == 0 {
+			ui.Text(c, locales.MergePreviewEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			return
+		}
+		var totalAdd, totalDel int
+		for _, f := range files {
+			totalAdd += f.Added
+			totalDel += f.Deleted
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, locales.MergePreviewSummary(strconv.Itoa(len(files)))).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
+			if totalAdd > 0 {
+				ui.Text(c, "+"+strconv.Itoa(totalAdd)).Font("monospace").FontSize(11).TextColor(tk.SuccessText)
+			}
+			if totalDel > 0 {
+				ui.Text(c, "-"+strconv.Itoa(totalDel)).Font("monospace").FontSize(11).TextColor(tk.ErrorText)
+			}
+		})
+		ui.Scroll(c).MaxHeight(200).Gap(2).Children(func() {
+			for _, f := range files {
+				row := ui.ButtonBase(c.Key(itemKey("mp:"+f.Path))).Label(f.Path).Row().FillWidth().
+					Padding(3, 6).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+				if row.Hovered() {
+					row.Background(tk.FillTertiary)
+				}
+				row.Children(func() {
+					tag, color := "M", display.TagWarning
+					switch f.Status {
+					case "added":
+						tag, color = "A", display.TagSuccess
+					case "deleted":
+						tag, color = "D", display.TagError
+					}
+					display.Tag(c, tag, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
+					ui.Text(c, f.Path).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+					if f.Added > 0 {
+						ui.Text(c, "+"+strconv.Itoa(f.Added)).Font("monospace").FontSize(11).TextColor(tk.SuccessText).Shrink(0)
+					}
+					if f.Deleted > 0 {
+						ui.Text(c, "-"+strconv.Itoa(f.Deleted)).Font("monospace").FontSize(11).TextColor(tk.ErrorText).Shrink(0)
+					}
+				})
+				if row.Clicked() {
+					m.confirmMerge = ""
+					m.OpenSession(k.ID)
+					m.diffFile = f.Path
+					m.openDiffModal(files)
+				}
+			}
+		})
+	})
 }
 
 // merge runs git off the main thread, then says how it went.

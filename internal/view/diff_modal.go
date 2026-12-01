@@ -150,7 +150,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 							if m.diffUnified {
 								for i, dl := range numbered {
-									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl)
+									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl, lines)
 								}
 							} else {
 								m.splitDiffView(c, tk, s.ID, m.diffFile, lines)
@@ -167,7 +167,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, dl numberedDiffLine) {
+func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, dl numberedDiffLine, allLines []string) {
 	color := tk.TextSecondary
 	switch {
 	case strings.HasPrefix(dl.text, "+"):
@@ -179,17 +179,60 @@ func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file s
 	}
 	lineKey := diffLineID(file, idx, dl)
 	canComment := !dl.isHunk && dl.lineNum > 0
-	ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Start).Children(func() {
+	ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Center).Children(func() {
 		number := ""
 		if canComment {
 			number = diffLineLabel(dl)
 		}
 		m.diffGutter(c, tk, number, number, lineKey, canComment)
 		ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(color).Selectable()
+		if dl.isHunk && strings.HasPrefix(dl.text, "@@") {
+			if patch := buildSingleHunkPatch(file, allLines, idx); patch != "" {
+				if action.ActionIcon(c.Key(diffLineKey{file + ":hunk", idx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
+					Label(locales.DiffRevertHunk()).Clicked() {
+					m.revertHunk(sessionID, patch)
+				}
+			}
+		}
 	})
 	if canComment {
 		m.diffLineExtras(c, tk, sessionID, file, lineKey, dl)
 	}
+}
+
+// buildSingleHunkPatch constructs a standalone unified patch for the single
+// hunk whose "@@ ..." header sits at lines[hunkIdx].
+func buildSingleHunkPatch(file string, lines []string, hunkIdx int) string {
+	if hunkIdx < 0 || hunkIdx >= len(lines) || !strings.HasPrefix(lines[hunkIdx], "@@") {
+		return ""
+	}
+	end := hunkIdx + 1
+	for end < len(lines) && !strings.HasPrefix(lines[end], "@@") {
+		end++
+	}
+	if end <= hunkIdx+1 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "--- a/%s\n+++ b/%s\n", file, file)
+	for _, ln := range lines[hunkIdx:end] {
+		b.WriteString(ln)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (m *Model) revertHunk(sessionID, patch string) {
+	if err := m.core.RevertPatch(sessionID, patch); err != nil {
+		slog.Warn("reverting diff hunk failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.DiffHunkRevertFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	m.toast(feedback.ToastProps{Title: locales.DiffHunkReverted(), Type: feedback.ToastSuccess})
+	if s, ok := m.session(sessionID); ok {
+		m.core.RefreshChanges(s)
+	}
+	m.Refresh()
 }
 
 func (m *Model) diffReviewBar(c *ui.Context, tk *theme.Tokens, sessionID string) {

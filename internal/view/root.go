@@ -81,6 +81,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.codePreviewModal(c, tk)
 		m.codeSearchModal(c, tk)
 		m.mcpModal(c, tk)
+		m.skillsModal(c, tk)
 		m.automationsModal(c, tk)
 		m.memoryModal(c, tk)
 		m.webPreviewAuthModal(c, tk)
@@ -99,6 +100,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.pastePreviewModal(c, tk)
 		m.imagePreviewModal(c, tk)
 		m.backgroundTaskModal(c, tk)
+		m.companionModal(c, tk)
 	})
 }
 

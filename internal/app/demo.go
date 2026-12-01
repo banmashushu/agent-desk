@@ -391,6 +391,9 @@ func (d *Demo) SyncSession(_ context.Context, sessionID string) error { return d
 // RevertFile is a no-op for demo sessions.
 func (d *Demo) RevertFile(sessionID, _ string) error { return d.known(sessionID) }
 
+// RevertPatch is a no-op for demo sessions.
+func (d *Demo) RevertPatch(sessionID, _ string) error { return d.known(sessionID) }
+
 // RestoreCheckpoint is a no-op for demo sessions.
 func (d *Demo) RestoreCheckpoint(sessionID, _ string) error { return d.known(sessionID) }
 

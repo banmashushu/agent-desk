@@ -108,6 +108,27 @@ func TestCompletedChildCanBeContinuedOrArchivedFromParentStrip(t *testing.T) {
 	}
 }
 
+func TestArchiveAllDoneChildrenButton(t *testing.T) {
+	core := newFakeCore()
+	core.replace(append(core.Sessions(),
+		agent.Snapshot{ID: "kid-1", ParentID: "s-claude", Title: "Done 1", Provider: agent.Claude, Status: agent.StatusDone},
+		agent.Snapshot{ID: "kid-2", ParentID: "s-claude", Title: "Done 2", Provider: agent.Codex, Status: agent.StatusDone},
+		agent.Snapshot{ID: "kid-3", ParentID: "s-claude", Title: "Busy 3", Provider: agent.Codex, Status: agent.StatusWorking},
+	))
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if err := tt.Click(locales.ChildArchiveDone("2")); err != nil {
+		t.Fatalf("click archive done: %v", err)
+	}
+	tt.Frame()
+	if inSnapshotList(core.Sessions(), "kid-1") || inSnapshotList(core.Sessions(), "kid-2") {
+		t.Fatalf("done children should be archived: %+v", core.Sessions())
+	}
+	if !inSnapshotList(core.Sessions(), "kid-3") {
+		t.Fatalf("working child should remain active: %+v", core.Sessions())
+	}
+}
+
 func TestActivitySaysWhatASessionDoesNow(t *testing.T) {
 	cases := []struct {
 		s    agent.Snapshot

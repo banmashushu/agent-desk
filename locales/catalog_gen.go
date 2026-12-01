@@ -9620,6 +9620,432 @@ func (msgs Messages) TaskAutoRefresh() string {
 	return Catalog.Format(msgs.locale, "taskAutoRefresh", nil)
 }
 
+// CompanionSubtitle says "Personal assistant"
+// in the language the app shows.
+func CompanionSubtitle() string { return In(i18n.Locale()).CompanionSubtitle() }
+
+// CompanionSubtitle says "Personal assistant"
+// in the language of msgs.
+func (msgs Messages) CompanionSubtitle() string {
+	return Catalog.Format(msgs.locale, "companionSubtitle", nil)
+}
+
+// CompanionSettings says "Configure assistant"
+// in the language the app shows.
+func CompanionSettings() string { return In(i18n.Locale()).CompanionSettings() }
+
+// CompanionSettings says "Configure assistant"
+// in the language of msgs.
+func (msgs Messages) CompanionSettings() string {
+	return Catalog.Format(msgs.locale, "companionSettings", nil)
+}
+
+// CompanionName says "Name"
+// in the language the app shows.
+func CompanionName() string { return In(i18n.Locale()).CompanionName() }
+
+// CompanionName says "Name"
+// in the language of msgs.
+func (msgs Messages) CompanionName() string {
+	return Catalog.Format(msgs.locale, "companionName", nil)
+}
+
+// CompanionEngine says "Engine"
+// in the language the app shows.
+func CompanionEngine() string { return In(i18n.Locale()).CompanionEngine() }
+
+// CompanionEngine says "Engine"
+// in the language of msgs.
+func (msgs Messages) CompanionEngine() string {
+	return Catalog.Format(msgs.locale, "companionEngine", nil)
+}
+
+// CompanionAvatar says "Avatar image"
+// in the language the app shows.
+func CompanionAvatar() string { return In(i18n.Locale()).CompanionAvatar() }
+
+// CompanionAvatar says "Avatar image"
+// in the language of msgs.
+func (msgs Messages) CompanionAvatar() string {
+	return Catalog.Format(msgs.locale, "companionAvatar", nil)
+}
+
+// CompanionAvatarPick says "Choose image"
+// in the language the app shows.
+func CompanionAvatarPick() string { return In(i18n.Locale()).CompanionAvatarPick() }
+
+// CompanionAvatarPick says "Choose image"
+// in the language of msgs.
+func (msgs Messages) CompanionAvatarPick() string {
+	return Catalog.Format(msgs.locale, "companionAvatarPick", nil)
+}
+
+// CompanionAvatarClear says "Reset"
+// in the language the app shows.
+func CompanionAvatarClear() string { return In(i18n.Locale()).CompanionAvatarClear() }
+
+// CompanionAvatarClear says "Reset"
+// in the language of msgs.
+func (msgs Messages) CompanionAvatarClear() string {
+	return Catalog.Format(msgs.locale, "companionAvatarClear", nil)
+}
+
+// CompanionDeliverAuto says "Deliver scheduled Automation summaries here"
+// in the language the app shows.
+func CompanionDeliverAuto() string { return In(i18n.Locale()).CompanionDeliverAuto() }
+
+// CompanionDeliverAuto says "Deliver scheduled Automation summaries here"
+// in the language of msgs.
+func (msgs Messages) CompanionDeliverAuto() string {
+	return Catalog.Format(msgs.locale, "companionDeliverAuto", nil)
+}
+
+// CompanionInstructions says "Persona & instructions (applied to new threads)"
+// in the language the app shows.
+func CompanionInstructions() string { return In(i18n.Locale()).CompanionInstructions() }
+
+// CompanionInstructions says "Persona & instructions (applied to new threads)"
+// in the language of msgs.
+func (msgs Messages) CompanionInstructions() string {
+	return Catalog.Format(msgs.locale, "companionInstructions", nil)
+}
+
+// CompanionInstructionsPlaceholder says "e.g. You are my cross-project assistant tracking releases, Jira, Slack, and delegating tasks…"
+// in the language the app shows.
+func CompanionInstructionsPlaceholder() string {
+	return In(i18n.Locale()).CompanionInstructionsPlaceholder()
+}
+
+// CompanionInstructionsPlaceholder says "e.g. You are my cross-project assistant tracking releases, Jira, Slack, and delegating tasks…"
+// in the language of msgs.
+func (msgs Messages) CompanionInstructionsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "companionInstructionsPlaceholder", nil)
+}
+
+// CompanionNewThread says "New thread"
+// in the language the app shows.
+func CompanionNewThread() string { return In(i18n.Locale()).CompanionNewThread() }
+
+// CompanionNewThread says "New thread"
+// in the language of msgs.
+func (msgs Messages) CompanionNewThread() string {
+	return Catalog.Format(msgs.locale, "companionNewThread", nil)
+}
+
+// CompanionSaved says "Assistant updated"
+// in the language the app shows.
+func CompanionSaved() string { return In(i18n.Locale()).CompanionSaved() }
+
+// CompanionSaved says "Assistant updated"
+// in the language of msgs.
+func (msgs Messages) CompanionSaved() string {
+	return Catalog.Format(msgs.locale, "companionSaved", nil)
+}
+
+// SkillsNavTitle says "Skills"
+// in the language the app shows.
+func SkillsNavTitle() string { return In(i18n.Locale()).SkillsNavTitle() }
+
+// SkillsNavTitle says "Skills"
+// in the language of msgs.
+func (msgs Messages) SkillsNavTitle() string {
+	return Catalog.Format(msgs.locale, "skillsNavTitle", nil)
+}
+
+// SkillsModalTitle says "Skills Hub"
+// in the language the app shows.
+func SkillsModalTitle() string { return In(i18n.Locale()).SkillsModalTitle() }
+
+// SkillsModalTitle says "Skills Hub"
+// in the language of msgs.
+func (msgs Messages) SkillsModalTitle() string {
+	return Catalog.Format(msgs.locale, "skillsModalTitle", nil)
+}
+
+// SkillsSearchPlaceholder says "Search skills…"
+// in the language the app shows.
+func SkillsSearchPlaceholder() string { return In(i18n.Locale()).SkillsSearchPlaceholder() }
+
+// SkillsSearchPlaceholder says "Search skills…"
+// in the language of msgs.
+func (msgs Messages) SkillsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "skillsSearchPlaceholder", nil)
+}
+
+// SkillsNewButton says "New Skill"
+// in the language the app shows.
+func SkillsNewButton() string { return In(i18n.Locale()).SkillsNewButton() }
+
+// SkillsNewButton says "New Skill"
+// in the language of msgs.
+func (msgs Messages) SkillsNewButton() string {
+	return Catalog.Format(msgs.locale, "skillsNewButton", nil)
+}
+
+// SkillsSyncClaude says "Sync to ~/.claude/skills"
+// in the language the app shows.
+func SkillsSyncClaude() string { return In(i18n.Locale()).SkillsSyncClaude() }
+
+// SkillsSyncClaude says "Sync to ~/.claude/skills"
+// in the language of msgs.
+func (msgs Messages) SkillsSyncClaude() string {
+	return Catalog.Format(msgs.locale, "skillsSyncClaude", nil)
+}
+
+// SkillsSyncedToast says "Synced {count} skills to ~/.claude/skills"
+// in the language the app shows.
+func SkillsSyncedToast(count string) string { return In(i18n.Locale()).SkillsSyncedToast(count) }
+
+// SkillsSyncedToast says "Synced {count} skills to ~/.claude/skills"
+// in the language of msgs.
+func (msgs Messages) SkillsSyncedToast(count string) string {
+	return Catalog.Format(msgs.locale, "skillsSyncedToast", map[string]any{"count": count})
+}
+
+// SkillsSyncUpToDate says "~/.claude/skills is already up to date"
+// in the language the app shows.
+func SkillsSyncUpToDate() string { return In(i18n.Locale()).SkillsSyncUpToDate() }
+
+// SkillsSyncUpToDate says "~/.claude/skills is already up to date"
+// in the language of msgs.
+func (msgs Messages) SkillsSyncUpToDate() string {
+	return Catalog.Format(msgs.locale, "skillsSyncUpToDate", nil)
+}
+
+// SkillsEmpty says "No skills found for this workspace."
+// in the language the app shows.
+func SkillsEmpty() string { return In(i18n.Locale()).SkillsEmpty() }
+
+// SkillsEmpty says "No skills found for this workspace."
+// in the language of msgs.
+func (msgs Messages) SkillsEmpty() string {
+	return Catalog.Format(msgs.locale, "skillsEmpty", nil)
+}
+
+// SkillsSelectHint says "Select a skill on the left to view or edit its SKILL.md."
+// in the language the app shows.
+func SkillsSelectHint() string { return In(i18n.Locale()).SkillsSelectHint() }
+
+// SkillsSelectHint says "Select a skill on the left to view or edit its SKILL.md."
+// in the language of msgs.
+func (msgs Messages) SkillsSelectHint() string {
+	return Catalog.Format(msgs.locale, "skillsSelectHint", nil)
+}
+
+// SkillsSaved says "Saved SKILL.md"
+// in the language the app shows.
+func SkillsSaved() string { return In(i18n.Locale()).SkillsSaved() }
+
+// SkillsSaved says "Saved SKILL.md"
+// in the language of msgs.
+func (msgs Messages) SkillsSaved() string {
+	return Catalog.Format(msgs.locale, "skillsSaved", nil)
+}
+
+// SkillsCreateTitle says "Create Skill"
+// in the language the app shows.
+func SkillsCreateTitle() string { return In(i18n.Locale()).SkillsCreateTitle() }
+
+// SkillsCreateTitle says "Create Skill"
+// in the language of msgs.
+func (msgs Messages) SkillsCreateTitle() string {
+	return Catalog.Format(msgs.locale, "skillsCreateTitle", nil)
+}
+
+// SkillsNameLabel says "Skill name (slug)"
+// in the language the app shows.
+func SkillsNameLabel() string { return In(i18n.Locale()).SkillsNameLabel() }
+
+// SkillsNameLabel says "Skill name (slug)"
+// in the language of msgs.
+func (msgs Messages) SkillsNameLabel() string {
+	return Catalog.Format(msgs.locale, "skillsNameLabel", nil)
+}
+
+// SkillsDescLabel says "Description"
+// in the language the app shows.
+func SkillsDescLabel() string { return In(i18n.Locale()).SkillsDescLabel() }
+
+// SkillsDescLabel says "Description"
+// in the language of msgs.
+func (msgs Messages) SkillsDescLabel() string {
+	return Catalog.Format(msgs.locale, "skillsDescLabel", nil)
+}
+
+// SkillsScopeProject says "Project (.agents/skills)"
+// in the language the app shows.
+func SkillsScopeProject() string { return In(i18n.Locale()).SkillsScopeProject() }
+
+// SkillsScopeProject says "Project (.agents/skills)"
+// in the language of msgs.
+func (msgs Messages) SkillsScopeProject() string {
+	return Catalog.Format(msgs.locale, "skillsScopeProject", nil)
+}
+
+// SkillsScopeUser says "User (~/.agents/skills)"
+// in the language the app shows.
+func SkillsScopeUser() string { return In(i18n.Locale()).SkillsScopeUser() }
+
+// SkillsScopeUser says "User (~/.agents/skills)"
+// in the language of msgs.
+func (msgs Messages) SkillsScopeUser() string {
+	return Catalog.Format(msgs.locale, "skillsScopeUser", nil)
+}
+
+// SkillsCreatedToast says "Created skill “{name}”"
+// in the language the app shows.
+func SkillsCreatedToast(name string) string { return In(i18n.Locale()).SkillsCreatedToast(name) }
+
+// SkillsCreatedToast says "Created skill “{name}”"
+// in the language of msgs.
+func (msgs Messages) SkillsCreatedToast(name string) string {
+	return Catalog.Format(msgs.locale, "skillsCreatedToast", map[string]any{"name": name})
+}
+
+// ChildArchiveDone says "Archive {count} done"
+// in the language the app shows.
+func ChildArchiveDone(count string) string { return In(i18n.Locale()).ChildArchiveDone(count) }
+
+// ChildArchiveDone says "Archive {count} done"
+// in the language of msgs.
+func (msgs Messages) ChildArchiveDone(count string) string {
+	return Catalog.Format(msgs.locale, "childArchiveDone", map[string]any{"count": count})
+}
+
+// ChildArchiveDoneToast says "Archived {count} completed sub-agents"
+// in the language the app shows.
+func ChildArchiveDoneToast(count string) string {
+	return In(i18n.Locale()).ChildArchiveDoneToast(count)
+}
+
+// ChildArchiveDoneToast says "Archived {count} completed sub-agents"
+// in the language of msgs.
+func (msgs Messages) ChildArchiveDoneToast(count string) string {
+	return Catalog.Format(msgs.locale, "childArchiveDoneToast", map[string]any{"count": count})
+}
+
+// MergePreviewLoading says "Inspecting changes…"
+// in the language the app shows.
+func MergePreviewLoading() string { return In(i18n.Locale()).MergePreviewLoading() }
+
+// MergePreviewLoading says "Inspecting changes…"
+// in the language of msgs.
+func (msgs Messages) MergePreviewLoading() string {
+	return Catalog.Format(msgs.locale, "mergePreviewLoading", nil)
+}
+
+// MergePreviewSummary says "{count} files changed"
+// in the language the app shows.
+func MergePreviewSummary(count string) string { return In(i18n.Locale()).MergePreviewSummary(count) }
+
+// MergePreviewSummary says "{count} files changed"
+// in the language of msgs.
+func (msgs Messages) MergePreviewSummary(count string) string {
+	return Catalog.Format(msgs.locale, "mergePreviewSummary", map[string]any{"count": count})
+}
+
+// MergePreviewEmpty says "No file changes to merge from this worktree."
+// in the language the app shows.
+func MergePreviewEmpty() string { return In(i18n.Locale()).MergePreviewEmpty() }
+
+// MergePreviewEmpty says "No file changes to merge from this worktree."
+// in the language of msgs.
+func (msgs Messages) MergePreviewEmpty() string {
+	return Catalog.Format(msgs.locale, "mergePreviewEmpty", nil)
+}
+
+// ReplyQuote says "Quote reply"
+// in the language the app shows.
+func ReplyQuote() string { return In(i18n.Locale()).ReplyQuote() }
+
+// ReplyQuote says "Quote reply"
+// in the language of msgs.
+func (msgs Messages) ReplyQuote() string {
+	return Catalog.Format(msgs.locale, "replyQuote", nil)
+}
+
+// UserEditResend says "Edit & resend"
+// in the language the app shows.
+func UserEditResend() string { return In(i18n.Locale()).UserEditResend() }
+
+// UserEditResend says "Edit & resend"
+// in the language of msgs.
+func (msgs Messages) UserEditResend() string {
+	return Catalog.Format(msgs.locale, "userEditResend", nil)
+}
+
+// UserEditRollback says "Edit & rollback code"
+// in the language the app shows.
+func UserEditRollback() string { return In(i18n.Locale()).UserEditRollback() }
+
+// UserEditRollback says "Edit & rollback code"
+// in the language of msgs.
+func (msgs Messages) UserEditRollback() string {
+	return Catalog.Format(msgs.locale, "userEditRollback", nil)
+}
+
+// CmdLastSession says "Switch to previous session"
+// in the language the app shows.
+func CmdLastSession() string { return In(i18n.Locale()).CmdLastSession() }
+
+// CmdLastSession says "Switch to previous session"
+// in the language of msgs.
+func (msgs Messages) CmdLastSession() string {
+	return Catalog.Format(msgs.locale, "cmdLastSession", nil)
+}
+
+// ChangesCrossReview says "Cross-Review"
+// in the language the app shows.
+func ChangesCrossReview() string { return In(i18n.Locale()).ChangesCrossReview() }
+
+// ChangesCrossReview says "Cross-Review"
+// in the language of msgs.
+func (msgs Messages) ChangesCrossReview() string {
+	return Catalog.Format(msgs.locale, "changesCrossReview", nil)
+}
+
+// ChangesCrossReviewStarted says "Sent diff review to {agent}"
+// in the language the app shows.
+func ChangesCrossReviewStarted(agent string) string {
+	return In(i18n.Locale()).ChangesCrossReviewStarted(agent)
+}
+
+// ChangesCrossReviewStarted says "Sent diff review to {agent}"
+// in the language of msgs.
+func (msgs Messages) ChangesCrossReviewStarted(agent string) string {
+	return Catalog.Format(msgs.locale, "changesCrossReviewStarted", map[string]any{"agent": agent})
+}
+
+// DiffRevertHunk says "Revert hunk"
+// in the language the app shows.
+func DiffRevertHunk() string { return In(i18n.Locale()).DiffRevertHunk() }
+
+// DiffRevertHunk says "Revert hunk"
+// in the language of msgs.
+func (msgs Messages) DiffRevertHunk() string {
+	return Catalog.Format(msgs.locale, "diffRevertHunk", nil)
+}
+
+// DiffHunkReverted says "Reverted hunk"
+// in the language the app shows.
+func DiffHunkReverted() string { return In(i18n.Locale()).DiffHunkReverted() }
+
+// DiffHunkReverted says "Reverted hunk"
+// in the language of msgs.
+func (msgs Messages) DiffHunkReverted() string {
+	return Catalog.Format(msgs.locale, "diffHunkReverted", nil)
+}
+
+// DiffHunkRevertFailed says "Could not revert hunk"
+// in the language the app shows.
+func DiffHunkRevertFailed() string { return In(i18n.Locale()).DiffHunkRevertFailed() }
+
+// DiffHunkRevertFailed says "Could not revert hunk"
+// in the language of msgs.
+func (msgs Messages) DiffHunkRevertFailed() string {
+	return Catalog.Format(msgs.locale, "diffHunkRevertFailed", nil)
+}
+
 // PasteChipLabel says "Pasted text · {lines} lines"
 // in the language the app shows.
 func PasteChipLabel(lines string) string { return In(i18n.Locale()).PasteChipLabel(lines) }

@@ -327,7 +327,10 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 					if it.Text != "" {
 						if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt()+" "+it.ID).Clicked() {
-							*m.draft(s.ID) = it.Text
+							m.queueDraftReplace(s.ID, it.Text)
+							if len(it.Files) > 0 {
+								m.attach(s.ID, it.Files)
+							}
 							m.focusComposer = true
 						}
 						if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {

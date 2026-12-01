@@ -44,6 +44,8 @@ type Settings struct {
 	Editor string `json:"editor,omitempty"`
 	// Appearance is how the window's text looks.
 	Appearance Appearance `json:"appearance"`
+	// Companion is the pinned personal assistant ("Dot") at the top of the sidebar.
+	Companion Companion `json:"companion"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.
@@ -71,6 +73,7 @@ func Defaults() Settings {
 		CodexPermission:       agent.DefaultPermission(agent.Codex),
 		ClaudePermission:      agent.DefaultPermission(agent.Claude),
 		AntigravityPermission: agent.DefaultPermission(agent.Antigravity),
+		Companion:             DefaultCompanion(),
 	}
 }
 

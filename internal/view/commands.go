@@ -57,6 +57,18 @@ func (m *Model) SelectIndex(idx int) {
 	m.Select(rows[idx].ID)
 }
 
+// SelectPreviousSession switches back to the previously viewed session (Ctrl+Tab).
+func (m *Model) SelectPreviousSession() {
+	if m.prevSelected == "" || m.prevSelected == m.selected {
+		return
+	}
+	if _, ok := m.session(m.prevSelected); !ok {
+		return
+	}
+	m.showSession()
+	m.Select(m.prevSelected)
+}
+
 // OpenSession selects a session and shows it, as a notification's click
 // does.
 func (m *Model) OpenSession(id string) {
@@ -117,6 +129,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		mygo.Separator(),
 		{Label: locales.MenuPreviousSession(), Accelerator: "Alt+CmdOrCtrl+Up", Click: run(func() { m.SelectAdjacent(-1) })},
 		{Label: locales.MenuNextSession(), Accelerator: "Alt+CmdOrCtrl+Down", Click: run(func() { m.SelectAdjacent(1) })},
+		{Label: locales.CmdLastSession(), Accelerator: "Ctrl+Tab", Click: run(m.SelectPreviousSession)},
 		mygo.Separator(),
 		{Label: locales.MenuInbox(), Accelerator: "Shift+CmdOrCtrl+I", Click: run(m.ToggleInbox)},
 		{Label: locales.MenuOverview(), Accelerator: "Shift+CmdOrCtrl+O", Click: run(m.OpenOverview)},

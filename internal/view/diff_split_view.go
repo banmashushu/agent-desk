@@ -2,6 +2,7 @@ package view
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -38,10 +39,33 @@ func splitDiffHeader(c *ui.Context, tk *theme.Tokens) {
 
 // splitDiffView shows a file's diff lines side by side.
 func (m *Model) splitDiffView(c *ui.Context, tk *theme.Tokens, sessionID, file string, lines []string) {
+	hunkIndices := make([]int, 0, 8)
+	for idx, ln := range lines {
+		if strings.HasPrefix(ln, "@@") {
+			hunkIndices = append(hunkIndices, idx)
+		}
+	}
+	hunkPos := 0
 	for i, r := range splitRows(lines) {
 		if r.banner != "" {
-			ui.Text(c.Key(diffLineKey{file, -1 - i}), r.banner).Margin(4, 0).Padding(2, 8).Font("monospace").FontSize(11).
-				TextColor(tk.TextDescription).Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).SingleLine()
+			hunkIdx := -1
+			if strings.HasPrefix(r.banner, "@@") && hunkPos < len(hunkIndices) {
+				hunkIdx = hunkIndices[hunkPos]
+				hunkPos++
+			}
+			ui.Row(c.Key(diffLineKey{file, -1 - i})).Margin(4, 0).Padding(2, 8).Gap(6).AlignItems(ui.Center).
+				Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
+				ui.Text(c, r.banner).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
+					TextColor(tk.TextDescription).SingleLine()
+				if hunkIdx >= 0 {
+					if patch := buildSingleHunkPatch(file, lines, hunkIdx); patch != "" {
+						if action.ActionIcon(c.Key(diffLineKey{file + ":shunk", hunkIdx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
+							Label(locales.DiffRevertHunk()).Clicked() {
+							m.revertHunk(sessionID, patch)
+						}
+					}
+				}
+			})
 			continue
 		}
 		ui.Row(c.Key(diffLineKey{file, -1 - i})).AlignItems(ui.Stretch).Gap(1).Children(func() {

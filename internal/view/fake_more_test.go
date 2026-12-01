@@ -216,6 +216,16 @@ func (f *fakeCore) RevertFile(sessionID, relPath string) error {
 	return nil
 }
 
+func (f *fakeCore) RevertPatch(sessionID, patch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return f.gitErr
+	}
+	f.reverted = append(f.reverted, sessionID+":hunk")
+	return nil
+}
+
 func (f *fakeCore) RestoreCheckpoint(sessionID, ref string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

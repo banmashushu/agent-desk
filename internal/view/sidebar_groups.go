@@ -48,19 +48,28 @@ func (m *Model) shownRows() []sessionRow {
 // active sessions yet.
 func (m *Model) sidebarItems() []sidebarItem {
 	rows := m.sidebarRows()
+	searching := strings.TrimSpace(m.sidebarQuery) != ""
+	compID := ""
+	if !searching && m.sidebarFilter == 0 {
+		compID = m.companionSessionID()
+	}
 	var order []string
 	groups := map[string][]sessionRow{}
 	project := ""
+	skipComp := false
 	for _, r := range rows {
 		if r.depth == 0 {
+			skipComp = compID != "" && r.ID == compID
 			project = projectOf(r.Snapshot)
+		}
+		if skipComp {
+			continue
 		}
 		if _, ok := groups[project]; !ok {
 			order = append(order, project)
 		}
 		groups[project] = append(groups[project], r)
 	}
-	searching := strings.TrimSpace(m.sidebarQuery) != ""
 	if !searching && m.sidebarFilter == 0 {
 		if envs := m.environments(); envs != nil {
 			for _, env := range envs.List() {

@@ -118,6 +118,47 @@ func (w *Worktrees) RevertFile(ctx context.Context, dir, relPath string) error {
 	return w.Git.RevertFile(ctx, dir, relPath)
 }
 
+// RevertPatch reverse-applies a single unified diff patch (such as one hunk)
+// to dir's working tree when it applies cleanly.
+func (g Git) RevertPatch(ctx context.Context, dir, patch string) error {
+	if strings.TrimSpace(patch) == "" {
+		return errors.New("gitx: empty patch")
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp("", "agent-desk-hunk-*.patch")
+	if err != nil {
+		return fmt.Errorf("gitx: revert hunk: %w", err)
+	}
+	defer os.Remove(f.Name())
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	if _, err := f.WriteString(patch); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("gitx: revert hunk: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("gitx: revert hunk: %w", err)
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	if _, err := s.run(ctx, root, "apply", "--reverse", "--check", "--whitespace=nowarn", f.Name()); err != nil {
+		return fmt.Errorf("gitx: revert hunk: %w", err)
+	}
+	_, err = s.run(ctx, root, "apply", "--reverse", "--whitespace=nowarn", f.Name())
+	return err
+}
+
+// RevertPatch reverse-applies a unified diff patch inside dir's repository.
+func (w *Worktrees) RevertPatch(ctx context.Context, dir, patch string) error {
+	return w.Git.RevertPatch(ctx, dir, patch)
+}
+
 // CommitAll commits what is staged in dir's repository, or every change
 // when nothing is.
 func (w *Worktrees) CommitAll(ctx context.Context, dir, message string) (string, error) {
