@@ -31,7 +31,7 @@ const Name = "agent_desk"
 const (
 	maxBody      = 1 << 20
 	headerWait   = 10 * time.Second
-	closeTimeout = 5 * time.Second
+	closeTimeout = 300 * time.Millisecond
 )
 
 // Agents starts child sessions and acts on them; see
@@ -114,11 +114,16 @@ func (s *Server) Issue(sessionID string) (*agent.MCPServer, func()) {
 	return &agent.MCPServer{Name: Name, URL: s.url, Token: token}, revoke
 }
 
-// Close stops serving.
+// Close stops serving promptly, force-closing lingering agent HTTP streams if
+// graceful shutdown exceeds closeTimeout.
 func (s *Server) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 	defer cancel()
-	return s.http.Shutdown(ctx)
+	if err := s.http.Shutdown(ctx); err != nil {
+		_ = s.http.Close()
+		return err
+	}
+	return nil
 }
 
 // verify looks the token up by its hash, so how long the lookup takes says

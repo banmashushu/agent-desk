@@ -22,7 +22,7 @@ import (
 
 // closeWait bounds how long Close waits for sessions to wind down.
 const (
-	closeWait          = 10 * time.Second
+	closeWait          = 2 * time.Second
 	defaultIdleTimeout = 20 * time.Minute
 )
 

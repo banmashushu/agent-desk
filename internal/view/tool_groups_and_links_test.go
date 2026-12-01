@@ -63,6 +63,46 @@ func TestConsecutiveToolCallsGroupAndExpand(t *testing.T) {
 	}
 }
 
+func TestInterleavedThinkingAndToolsGroupIntoOneCard(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "audit repo"},
+		{ID: "t1", Kind: agent.ItemTool, Title: "ls -1", Text: "a.go"},
+		{ID: "t2", Kind: agent.ItemTool, Title: "git diff", Text: "ok"},
+		{ID: "th1", Kind: agent.ItemThinking, Text: "**Preparing isolated workspace**\nDetails 1"},
+		{ID: "th2", Kind: agent.ItemThinking, Text: "**Checking changes**\nDetails 2"},
+		{ID: "t3", Kind: agent.ItemTool, Title: "rg -n func", Text: "hit"},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "All done."},
+	}
+	core.replace(sessions)
+
+	entries := buildTranscriptEntries(sessions[0])
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 entries (user, 1 unified activity group, agent), got %d", len(entries))
+	}
+	if len(entries[1].tools) != 5 {
+		t.Fatalf("expected 5 grouped items (2 thinking + 3 tools), got %d", len(entries[1].tools))
+	}
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	summary := locales.ActivityGroupMixed("2", "3")
+	if !tt.HasText(summary) {
+		t.Fatalf("expected unified thinking+tools summary %q; texts = %q", summary, tt.Texts())
+	}
+	if tt.HasText("ls -1") {
+		t.Fatalf("expected grouped tool rows hidden until expanded")
+	}
+	if err := tt.Click(summary); err != nil {
+		t.Fatalf("expand unified card: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("ls -1") || !tt.HasText("**Preparing isolated workspace**") {
+		t.Fatalf("expected expanded unified card to reveal both tools and thinking; texts = %q", tt.Texts())
+	}
+}
+
 func TestLinkifyFileRefsAndHandleMarkdownLink(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "internal", "view")

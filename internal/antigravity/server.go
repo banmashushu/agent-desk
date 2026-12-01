@@ -13,7 +13,7 @@ import (
 	"agent-desk/internal/proc"
 )
 
-const stopGrace = 3 * time.Second
+const stopGrace = 1 * time.Second
 
 // ServerOptions configures StartServer.
 type ServerOptions struct {
@@ -77,7 +77,10 @@ func (s *Server) Stop() {
 		_ = s.client.Close()
 		s.process.Stop(stopGrace)
 	})
-	<-s.done
+	select {
+	case <-s.done:
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 func (s *Server) watch() {

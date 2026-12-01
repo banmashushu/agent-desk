@@ -25,6 +25,7 @@ const (
 	appVersion       = "0.1.0"
 	startTimeout     = 30 * time.Second
 	shellTimeout     = 5 * time.Second
+	shutdownTimeout  = 2500 * time.Millisecond
 	quotaRefreshTick = 5 * time.Minute
 	// maxCodexRestarts is how often a crashed app server is started again.
 	maxCodexRestarts = 3
@@ -404,11 +405,10 @@ func (e *engine) watchAntigravity(srv *antigravity.Server) {
 	}
 }
 
-// shutdown ends the sessions, then stops the refreshes and the Codex &
-// Antigravity servers.
+// shutdown cancels background loops first, then stops sessions, the MCP server,
+// and the Codex & Antigravity subprocesses in parallel within a hard deadline
+// so quitting while agents are busy can never freeze the main thread.
 func (e *engine) shutdown() {
-	e.sessions.Close()
-	e.agents.close(e.logger)
 	e.cancel()
 	e.mu.Lock()
 	srv := e.server
@@ -416,10 +416,31 @@ func (e *engine) shutdown() {
 	agySrv := e.agyServer
 	e.agyServer = nil
 	e.mu.Unlock()
+
+	var wg sync.WaitGroup
+	run := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	run(func() { e.sessions.Close() })
+	run(func() { e.agents.close(e.logger) })
 	if srv != nil {
-		srv.Stop()
+		run(srv.Stop)
 	}
 	if agySrv != nil {
-		agySrv.Stop()
+		run(agySrv.Stop)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownTimeout):
+		e.logger.Warn("shutdown timed out; exiting immediately")
 	}
 }

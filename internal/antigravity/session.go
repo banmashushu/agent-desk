@@ -304,9 +304,11 @@ func (s *acpSession) Close() error {
 	}
 	s.client.unregister(s)
 
-	ctx, stop := context.WithTimeout(context.Background(), closeRPCTimeout)
-	defer stop()
-	_ = s.client.call(ctx, "session/close", map[string]any{"sessionId": s.id}, nil)
+	go func(c *Client, sid string) {
+		ctx, stop := context.WithTimeout(context.Background(), closeRPCTimeout)
+		defer stop()
+		_ = c.call(ctx, "session/close", map[string]any{"sessionId": sid}, nil)
+	}(s.client, s.id)
 	return nil
 }
 

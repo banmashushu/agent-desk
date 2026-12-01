@@ -15,22 +15,29 @@ import (
 )
 
 // transcriptEntry is one visual row in the virtualized transcript list: either
-// a single transcript item or a collapsed burst of 2+ consecutive tool calls.
+// a single transcript item or a collapsed burst of 2+ consecutive thinking and
+// tool activity items between messages.
 type transcriptEntry struct {
 	key       string
-	item      agent.Item
+	item      agent.Item   // set when len(tools) == 0
 	streaming bool
-	tools     []agent.Item
-	liveLast  bool
+	tools     []agent.Item // len >= 2 when grouped consecutive thinking/tool activity
+	liveLast  bool         // true if tools[len(tools)-1] is s.Live
 }
 
-// buildTranscriptEntries groups consecutive visible ItemTool rows (2 or more)
-// into compact collapsible bursts while keeping standalone tool calls as
-// single-line tool cards and dropping redundant steps meta-tools.
+func isActivityItem(it agent.Item) bool {
+	if it.Kind == agent.ItemTool {
+		return true
+	}
+	return it.Kind == agent.ItemThinking && strings.TrimSpace(it.Text) != ""
+}
+
+// buildTranscriptEntries groups consecutive visible thinking & tool items (2 or
+// more) into a single compact collapsible "思考与执行" activity card while
+// keeping standalone items ungrouped and dropping redundant steps meta-tools.
 func buildTranscriptEntries(s agent.Snapshot) []transcriptEntry {
 	total := len(s.Items)
-	hasLive := s.Live != nil
-	if hasLive {
+	if s.Live != nil {
 		total++
 	}
 	if total == 0 {
@@ -46,12 +53,23 @@ func buildTranscriptEntries(s agent.Snapshot) []transcriptEntry {
 	out := make([]transcriptEntry, 0, total)
 	for i := 0; i < total; {
 		it, live := at(i)
-		if it.Kind != agent.ItemTool {
+		if live && it.Kind == agent.ItemThinking {
+			if strings.TrimSpace(it.Text) != "" {
+				out = append(out, transcriptEntry{key: it.ID, item: it, streaming: true})
+			}
+			i++
+			continue
+		}
+		if !isActivityItem(it) {
+			if it.Kind == agent.ItemThinking && strings.TrimSpace(it.Text) == "" {
+				i++
+				continue
+			}
 			out = append(out, transcriptEntry{key: it.ID, item: it, streaming: live})
 			i++
 			continue
 		}
-		if hideSteps && isStepsMetaTool(it) {
+		if it.Kind == agent.ItemTool && hideSteps && isStepsMetaTool(it) {
 			i++
 			continue
 		}
@@ -59,11 +77,18 @@ func buildTranscriptEntries(s agent.Snapshot) []transcriptEntry {
 		runLive := false
 		for i < total {
 			cur, curLive := at(i)
-			if cur.Kind != agent.ItemTool {
+			if curLive && cur.Kind == agent.ItemThinking {
+				break
+			}
+			if cur.Kind == agent.ItemThinking && strings.TrimSpace(cur.Text) == "" {
+				i++
+				continue
+			}
+			if !isActivityItem(cur) {
 				break
 			}
 			i++
-			if hideSteps && isStepsMetaTool(cur) {
+			if cur.Kind == agent.ItemTool && hideSteps && isStepsMetaTool(cur) {
 				continue
 			}
 			run = append(run, cur)
@@ -110,35 +135,62 @@ func findEntryMatches(entries []transcriptEntry, query string) []int {
 	return out
 }
 
+func activityPreview(it agent.Item) string {
+	if it.Kind == agent.ItemThinking {
+		s := strings.TrimSpace(firstLine(it.Text))
+		s = strings.Trim(s, "*#` ")
+		return s
+	}
+	return strings.TrimSpace(it.Title)
+}
+
 func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, e transcriptEntry) {
 	groupKey := rowKey(s.ID, e.key)
 	open := m.openToolGroups[groupKey]
 
+	thinkCount := 0
+	toolCount := 0
 	failed := 0
 	var urls []string
 	seenURL := map[string]bool{}
 	for _, it := range e.tools {
-		if it.Failed {
-			failed++
-		}
-		if len(urls) < 2 {
-			for _, u := range m.cachedToolURLs(rowKey(s.ID, it.ID), it.Text) {
-				if !seenURL[u] {
-					seenURL[u] = true
-					urls = append(urls, u)
-					if len(urls) >= 2 {
-						break
+		switch it.Kind {
+		case agent.ItemThinking:
+			thinkCount++
+		case agent.ItemTool:
+			toolCount++
+			if it.Failed {
+				failed++
+			}
+			if len(urls) < 2 {
+				for _, u := range m.cachedToolURLs(rowKey(s.ID, it.ID), it.Text) {
+					if !seenURL[u] {
+						seenURL[u] = true
+						urls = append(urls, u)
+						if len(urls) >= 2 {
+							break
+						}
 					}
 				}
 			}
 		}
 	}
-	countStr := strconv.Itoa(len(e.tools))
-	summary := locales.ToolGroupSummary(countStr)
-	if e.liveLast {
-		summary = locales.ToolGroupRunning(countStr)
+
+	var summary string
+	switch {
+	case thinkCount > 0 && toolCount > 0 && e.liveLast:
+		summary = locales.ActivityGroupWorking(strconv.Itoa(thinkCount), strconv.Itoa(toolCount))
+	case thinkCount > 0 && toolCount > 0:
+		summary = locales.ActivityGroupMixed(strconv.Itoa(thinkCount), strconv.Itoa(toolCount))
+	case toolCount == 0:
+		summary = locales.ActivityGroupThinking(strconv.Itoa(thinkCount))
+	case e.liveLast:
+		summary = locales.ToolGroupRunning(strconv.Itoa(toolCount))
+	default:
+		summary = locales.ToolGroupSummary(strconv.Itoa(toolCount))
 	}
-	latestTitle := strings.TrimSpace(e.tools[len(e.tools)-1].Title)
+
+	latestPreview := activityPreview(e.tools[len(e.tools)-1])
 
 	ui.Column(c).MaxWidth(760).Gap(6).Children(func() {
 		ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).
@@ -153,12 +205,14 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 				ui.Icon(c, chev).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 				if e.liveLast {
 					spinningStepIcon(c, lucide.LoaderCircle(), 12, tk.Primary)
+				} else if thinkCount > 0 {
+					ui.Icon(c, lucide.Brain()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 				} else {
 					ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 				}
 				ui.Text(c, summary).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine().Shrink(0)
-				if latestTitle != "" && !open {
-					ui.Text(c, "· "+latestTitle).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
+				if latestPreview != "" && !open {
+					ui.Text(c, "· "+latestPreview).Grow(1).MinWidth(0).FontSize(11).
 						TextColor(tk.TextDescription).SingleLine()
 				} else {
 					ui.Spacer(c)
@@ -199,8 +253,14 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 			return
 		}
 		ui.Column(c).Padding(0, 0, 0, 12).Gap(4).Children(func() {
-			for _, it := range e.tools {
-				m.toolCard(c.Key(itemKey(it.ID)), tk, it, rowKey(s.ID, it.ID))
+			for idx, it := range e.tools {
+				isLive := e.liveLast && idx == len(e.tools)-1
+				switch it.Kind {
+				case agent.ItemThinking:
+					m.thinkingCard(c.Key(itemKey(it.ID)), tk, it, rowKey(s.ID, it.ID), isLive)
+				case agent.ItemTool:
+					m.toolCard(c.Key(itemKey(it.ID)), tk, it, rowKey(s.ID, it.ID))
+				}
 			}
 		})
 	})

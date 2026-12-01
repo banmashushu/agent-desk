@@ -113,7 +113,8 @@ func (p *Process) Err() error {
 }
 
 // Stop closes stdin, asks the process group to terminate, and kills it if it
-// is still running after grace. It returns once the process has exited.
+// is still running after grace. It bounds the post-SIGKILL wait so a detached
+// grandchild holding a descriptor can never stall app shutdown indefinitely.
 func (p *Process) Stop(grace time.Duration) {
 	p.stopOnce.Do(func() {
 		_ = p.stdio.Close()
@@ -124,7 +125,10 @@ func (p *Process) Stop(grace time.Duration) {
 			p.signalGroup(syscall.SIGKILL)
 		}
 	})
-	<-p.done
+	select {
+	case <-p.done:
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 func (p *Process) signalGroup(sig syscall.Signal) {

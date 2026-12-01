@@ -114,6 +114,10 @@ func (s *shell) install() {
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { s.guard.before(e, e.SessionEnding) })
 	mygo.App.OnQuitCanceled(s.guard.canceled)
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if s.unfollow != nil {
+			s.unfollow()
+			s.unfollow = nil
+		}
 		s.watcher.Close()
 		s.quickAsk.destroy()
 		s.sleep.close()

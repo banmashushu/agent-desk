@@ -9443,3 +9443,39 @@ func ToolGroupFailed(count string) string { return In(i18n.Locale()).ToolGroupFa
 func (msgs Messages) ToolGroupFailed(count string) string {
 	return Catalog.Format(msgs.locale, "toolGroupFailed", map[string]any{"count": count})
 }
+
+// ActivityGroupMixed says "Thought ({thoughts}) & {tools} actions"
+// in the language the app shows.
+func ActivityGroupMixed(thoughts string, tools string) string {
+	return In(i18n.Locale()).ActivityGroupMixed(thoughts, tools)
+}
+
+// ActivityGroupMixed says "Thought ({thoughts}) & {tools} actions"
+// in the language of msgs.
+func (msgs Messages) ActivityGroupMixed(thoughts string, tools string) string {
+	return Catalog.Format(msgs.locale, "activityGroupMixed", map[string]any{"thoughts": thoughts, "tools": tools})
+}
+
+// ActivityGroupThinking says "Thought ({count} steps)"
+// in the language the app shows.
+func ActivityGroupThinking(count string) string {
+	return In(i18n.Locale()).ActivityGroupThinking(count)
+}
+
+// ActivityGroupThinking says "Thought ({count} steps)"
+// in the language of msgs.
+func (msgs Messages) ActivityGroupThinking(count string) string {
+	return Catalog.Format(msgs.locale, "activityGroupThinking", map[string]any{"count": count})
+}
+
+// ActivityGroupWorking says "Working · {thoughts} thoughts, {tools} actions…"
+// in the language the app shows.
+func ActivityGroupWorking(thoughts string, tools string) string {
+	return In(i18n.Locale()).ActivityGroupWorking(thoughts, tools)
+}
+
+// ActivityGroupWorking says "Working · {thoughts} thoughts, {tools} actions…"
+// in the language of msgs.
+func (msgs Messages) ActivityGroupWorking(thoughts string, tools string) string {
+	return Catalog.Format(msgs.locale, "activityGroupWorking", map[string]any{"thoughts": thoughts, "tools": tools})
+}

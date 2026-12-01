@@ -971,5 +971,8 @@
   "sidebarActiveAgents": "Running ({count})",
   "toolGroupSummary": "Ran {count} actions",
   "toolGroupRunning": "Running action {count}…",
-  "toolGroupFailed": "{count} failed"
+  "toolGroupFailed": "{count} failed",
+  "activityGroupMixed": "Thought ({thoughts}) & {tools} actions",
+  "activityGroupThinking": "Thought ({count} steps)",
+  "activityGroupWorking": "Working · {thoughts} thoughts, {tools} actions…"
 }

@@ -21,7 +21,7 @@ import (
 )
 
 // stopGrace is how long Claude Code gets to exit before it is killed.
-const stopGrace = 2 * time.Second
+const stopGrace = 1 * time.Second
 
 // baseArgs run Claude Code headless on the user's own login: stream-json
 // both ways, and every permission question sent to agent-desk, which asks

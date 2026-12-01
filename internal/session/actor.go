@@ -481,11 +481,11 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: code})
 }
 
-// shutdown closes the agent's session and writes the session's last state.
+// shutdown persists the session's final state first, then closes the agent's
+// subprocess so a slow child exit can never lose transcript or status updates.
 func (a *actor) shutdown() {
 	a.pendingQueue = nil
 	a.stopStart()
-	a.dropSession()
 	a.approvals = nil
 	if a.meta.Status.Busy() {
 		a.finishInflight()
@@ -502,6 +502,7 @@ func (a *actor) shutdown() {
 		}
 		a.log = nil
 	}
+	a.dropSession()
 }
 
 // discardLeftovers takes no more messages once the actor is done, and

@@ -930,5 +930,8 @@
   "sidebarActiveAgents": "正在运行 ({count})",
   "toolGroupSummary": "已执行 {count} 项操作",
   "toolGroupRunning": "正在执行第 {count} 项操作…",
-  "toolGroupFailed": "{count} 项失败"
+  "toolGroupFailed": "{count} 项失败",
+  "activityGroupMixed": "思考与执行 · {thoughts} 段思考 · {tools} 项操作",
+  "activityGroupThinking": "思考过程 · {count} 段",
+  "activityGroupWorking": "思考与执行中 · {thoughts} 段思考 · {tools} 项操作…"
 }
