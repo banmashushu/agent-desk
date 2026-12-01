@@ -62,9 +62,9 @@ type Options struct {
 	// Worktrees gives each child its own git worktree when its parent works
 	// in a repository; without it children share their parent's folder.
 	Worktrees Worktrees
-	// StartPermission is how the user starts sessions of an agent, which
-	// its children never exceed; the agent's default without it.
-	StartPermission func(agent.Provider) agent.Permission
+	// ChildModel is the model the user chose for the children of an agent:
+	// the agent's default when it returns "" or is nil.
+	ChildModel func(agent.Provider) string
 }
 
 // Orchestrator tracks which children report to which parent.
@@ -73,7 +73,7 @@ type Orchestrator struct {
 	wt    Worktrees
 	log   *slog.Logger
 	after func(time.Duration, func())
-	start func(agent.Provider) agent.Permission
+	model func(agent.Provider) string
 
 	// createMu makes checking the limits and creating a child one step, so
 	// calls at the same time cannot all pass the check.
@@ -122,7 +122,7 @@ type report struct {
 // New returns an Orchestrator over opts.Sessions.
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
-		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, start: opts.StartPermission,
+		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, model: opts.ChildModel,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},

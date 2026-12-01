@@ -361,11 +361,34 @@ func (a *actor) interrupt(ctx context.Context) {
 	if a.sess == nil {
 		return
 	}
+	if a.waitingBetweenTurns() {
+		a.stopBetweenTurns()
+		return
+	}
 	sctx, cancel := context.WithTimeout(ctx, interruptTimeout)
 	defer cancel()
 	if err := a.sess.Interrupt(sctx); err != nil {
 		a.m.opts.Logger.Warn("session: interrupt failed", "session", a.id, "error", err)
 	}
+}
+
+// stopBetweenTurns stops what asks while no turn runs, as Claude's
+// background agents do after the turn that started them ended: there is no
+// turn to interrupt, so the agent's process goes, and they with it. The
+// next message starts the agent again.
+func (a *actor) stopBetweenTurns() {
+	a.dropSession()
+	a.finishInflight()
+	a.approvals = nil
+	a.setStatus(agent.StatusInterrupted)
+	a.syncLog()
+	a.turnOver()
+}
+
+// waitingBetweenTurns reports whether what waits on the user asked after
+// the agent's turn ended.
+func (a *actor) waitingBetweenTurns() bool {
+	return a.meta.Status == agent.StatusWaiting && !a.beforeWaiting.Busy()
 }
 
 func (a *actor) compact(ctx context.Context) {
@@ -396,6 +419,10 @@ func (a *actor) respond(c cmdRespond) {
 	}
 	if err != nil {
 		a.m.opts.Logger.Warn("session: answering an approval failed", "session", a.id, "error", err)
+	}
+	if c.decision == agent.DenyAndStop && a.waitingBetweenTurns() {
+		// No turn to stop: the work that asked goes, as a stop takes it.
+		a.stopBetweenTurns()
 	}
 }
 
@@ -447,7 +474,11 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 		return
 	}
 	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteSendFailed})
+	code := agent.NoteSendFailed
+	if errors.Is(err, agent.ErrHeldElsewhere) {
+		code = agent.NoteHeldElsewhere // trying again fails until that client lets go
+	}
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: code})
 }
 
 // shutdown closes the agent's session and writes the session's last state.

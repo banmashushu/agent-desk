@@ -2160,11 +2160,11 @@ func (msgs Messages) SettingsClaudePermission() string {
 	return Catalog.Format(msgs.locale, "settingsClaudePermission", nil)
 }
 
-// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has, except that under Approve for me they approve fo…"
+// SettingsPermissionDesc says "Agents a session starts follow its permission, never working more freely than it does; under Approve for me they appr…"
 // in the language the app shows.
 func SettingsPermissionDesc() string { return In(i18n.Locale()).SettingsPermissionDesc() }
 
-// SettingsPermissionDesc says "Agents a session starts never get more freedom than the session has, except that under Approve for me they approve fo…"
+// SettingsPermissionDesc says "Agents a session starts follow its permission, never working more freely than it does; under Approve for me they appr…"
 // in the language of msgs.
 func (msgs Messages) SettingsPermissionDesc() string {
 	return Catalog.Format(msgs.locale, "settingsPermissionDesc", nil)
@@ -9332,4 +9332,74 @@ func WebPreviewClose() string { return In(i18n.Locale()).WebPreviewClose() }
 // in the language of msgs.
 func (msgs Messages) WebPreviewClose() string {
 	return Catalog.Format(msgs.locale, "webPreviewClose", nil)
+}
+
+// NoteHeldElsewhere says "This session is open in another client, such as the Codex app, and Codex lets only one of them write to it at a time.…"
+// in the language the app shows.
+func NoteHeldElsewhere() string { return In(i18n.Locale()).NoteHeldElsewhere() }
+
+// NoteHeldElsewhere says "This session is open in another client, such as the Codex app, and Codex lets only one of them write to it at a time.…"
+// in the language of msgs.
+func (msgs Messages) NoteHeldElsewhere() string {
+	return Catalog.Format(msgs.locale, "noteHeldElsewhere", nil)
+}
+
+// PermissionFreerThanParent says "An agent's session works no more freely than the session that started it. Change that session's permission, and the a…"
+// in the language the app shows.
+func PermissionFreerThanParent() string { return In(i18n.Locale()).PermissionFreerThanParent() }
+
+// PermissionFreerThanParent says "An agent's session works no more freely than the session that started it. Change that session's permission, and the a…"
+// in the language of msgs.
+func (msgs Messages) PermissionFreerThanParent() string {
+	return Catalog.Format(msgs.locale, "permissionFreerThanParent", nil)
+}
+
+// SettingsChildAgents says "Agents a session starts"
+// in the language the app shows.
+func SettingsChildAgents() string { return In(i18n.Locale()).SettingsChildAgents() }
+
+// SettingsChildAgents says "Agents a session starts"
+// in the language of msgs.
+func (msgs Messages) SettingsChildAgents() string {
+	return Catalog.Format(msgs.locale, "settingsChildAgents", nil)
+}
+
+// SettingsChildModelDesc says "The model the agents a session hands work to run. Default is the agent's own default."
+// in the language the app shows.
+func SettingsChildModelDesc() string { return In(i18n.Locale()).SettingsChildModelDesc() }
+
+// SettingsChildModelDesc says "The model the agents a session hands work to run. Default is the agent's own default."
+// in the language of msgs.
+func (msgs Messages) SettingsChildModelDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChildModelDesc", nil)
+}
+
+// SettingsCodexChildModel says "Codex agents run"
+// in the language the app shows.
+func SettingsCodexChildModel() string { return In(i18n.Locale()).SettingsCodexChildModel() }
+
+// SettingsCodexChildModel says "Codex agents run"
+// in the language of msgs.
+func (msgs Messages) SettingsCodexChildModel() string {
+	return Catalog.Format(msgs.locale, "settingsCodexChildModel", nil)
+}
+
+// SettingsClaudeChildModel says "Claude agents run"
+// in the language the app shows.
+func SettingsClaudeChildModel() string { return In(i18n.Locale()).SettingsClaudeChildModel() }
+
+// SettingsClaudeChildModel says "Claude agents run"
+// in the language of msgs.
+func (msgs Messages) SettingsClaudeChildModel() string {
+	return Catalog.Format(msgs.locale, "settingsClaudeChildModel", nil)
+}
+
+// SettingsAntigravityChildModel says "Antigravity agents run"
+// in the language the app shows.
+func SettingsAntigravityChildModel() string { return In(i18n.Locale()).SettingsAntigravityChildModel() }
+
+// SettingsAntigravityChildModel says "Antigravity agents run"
+// in the language of msgs.
+func (msgs Messages) SettingsAntigravityChildModel() string {
+	return Catalog.Format(msgs.locale, "settingsAntigravityChildModel", nil)
 }

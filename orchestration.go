@@ -36,10 +36,10 @@ func startOrchestration(logger *slog.Logger) *orchestration {
 }
 
 // attach puts the orchestrator over the session engine; with worktrees,
-// children of a session in a repository get their own. start is how the
-// user starts each agent's sessions, which children never exceed.
-func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees, start func(agent.Provider) agent.Permission) {
-	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees, StartPermission: start}))
+// children of a session in a repository get their own. model is the model
+// the user chose for each agent's children.
+func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees, model func(agent.Provider) string) {
+	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees, ChildModel: model}))
 }
 
 // CreateAgent serves the MCP server's create_agent.

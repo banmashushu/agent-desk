@@ -19,13 +19,21 @@ type (
 	decisionKey string
 )
 
+const (
+	// approvalTextHeight bounds what an approval asks about, as a long
+	// command: it scrolls, and the answers stay in reach below it.
+	approvalTextHeight = 200
+	// approvalsHeight bounds the approvals waiting together; more scroll.
+	approvalsHeight = 420
+)
+
 // approvalCards shows what the session waits on, above the composer, so it
 // never scrolls out of sight. Only these buttons answer an approval.
 func (m *Model) approvalCards(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if len(s.Approvals) == 0 {
 		return
 	}
-	ui.Column(c).Gap(8).Padding(0, 16, 8, 16).Children(func() {
+	ui.Scroll(c).MaxHeight(approvalsHeight).Shrink(0).Gap(8).Padding(0, 16, 8, 16).Children(func() {
 		for _, a := range s.Approvals {
 			m.approvalCard(c.Key(approvalKey(a.ID)), tk, s.ID, a)
 		}
@@ -43,11 +51,15 @@ func (m *Model) approvalCard(c *ui.Context, tk *theme.Tokens, sessionID string, 
 			display.Tag(c, approvalKindLabel(a.Kind), display.TagProps{Size: theme.Small, Color: display.TagWarning})
 			ui.Text(c, locales.ApprovalWaiting()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		})
-		if a.Title != "" {
-			ui.Text(c, a.Title).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).Selectable()
-		}
-		if a.Detail != "" {
-			ui.Text(c, a.Detail).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+		if a.Title != "" || a.Detail != "" {
+			ui.Scroll(c).MaxHeight(approvalTextHeight).Gap(8).Children(func() {
+				if a.Title != "" {
+					ui.Text(c, a.Title).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).Selectable()
+				}
+				if a.Detail != "" {
+					ui.Text(c, a.Detail).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+				}
+			})
 		}
 		accessList(c, tk, a.Access)
 		if a.Partial {

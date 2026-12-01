@@ -94,6 +94,9 @@ const (
 	NoteDisconnected NoteCode = "disconnected"
 	// NoteSendFailed means agent-desk could not reach the agent.
 	NoteSendFailed NoteCode = "sendFailed"
+	// NoteHeldElsewhere means agent-desk could not reach the agent because
+	// another of its clients has the session open for writing.
+	NoteHeldElsewhere NoteCode = "heldElsewhere"
 	// NoteNotSent means the user stopped the session before the messages
 	// above reached the agent.
 	NoteNotSent NoteCode = "notSent"

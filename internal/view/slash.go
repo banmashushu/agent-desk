@@ -99,7 +99,12 @@ func splitCommand(s string) (name, arg string) {
 
 func (m *Model) slashPermission(p agent.Permission) func(agent.Snapshot, string) {
 	return func(s agent.Snapshot, _ string) {
-		m.slashDone(m.core.SetPermission(s.ID, p), "changing a session's permission failed", locales.PermissionFailed())
+		if err := m.core.SetPermission(s.ID, p); err != nil {
+			slog.Warn("changing a session's permission failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
+			return
+		}
+		m.Refresh()
 	}
 }
 

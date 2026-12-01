@@ -32,6 +32,9 @@ var (
 	ErrNoCommits = gitx.ErrNoCommits
 	// ErrBusy is returned when archiving a session at work, or one under it.
 	ErrBusy = session.ErrBusy
+	// ErrFreerThanParent is returned for a permission freer than the
+	// session's parent works with.
+	ErrFreerThanParent = session.ErrFreerThanParent
 	// ErrTooDeep, ErrTooMany and ErrOutOfTime say why a task could not be
 	// handed on: the session is too deep, its tree has all the agents it
 	// may, or the tree's agents used up their time.

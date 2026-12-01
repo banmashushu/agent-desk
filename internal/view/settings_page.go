@@ -93,6 +93,7 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 		permissionRow(c, tk, &next.ClaudePermission, agent.Claude, locales.SettingsClaudePermission())
 		permissionRow(c, tk, &next.AntigravityPermission, agent.Antigravity, locales.SettingsAntigravityPermission())
 	})
+	m.childModelSettings(c, tk, &next.ChildModels)
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		switchRow(c, tk, &next.Notify.Approvals, locales.SettingsNotifyApprovals(), "")

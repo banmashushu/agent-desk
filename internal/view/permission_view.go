@@ -1,12 +1,14 @@
 package view
 
 import (
+	"errors"
 	"log/slog"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/locales"
 )
 
@@ -66,10 +68,25 @@ func (m *Model) permissionPicker(c *ui.Context, s agent.Snapshot) {
 	if chosen == current {
 		return
 	}
-	if err := m.core.SetPermission(s.ID, agent.Permission(chosen)); err != nil {
+	m.setPermission(c, s, agent.Permission(chosen))
+}
+
+// setPermission changes how freely s's agent works, saying why when it
+// may not.
+func (m *Model) setPermission(c *ui.Context, s agent.Snapshot, p agent.Permission) {
+	if err := m.core.SetPermission(s.ID, p); err != nil {
 		slog.Warn("changing a session's permission failed", "error", err)
-		feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Type: feedback.ToastError})
+		feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
 		return
 	}
 	m.Refresh()
+}
+
+// permissionProblem says why a permission was not taken, where the user
+// can do something about it.
+func permissionProblem(err error) string {
+	if errors.Is(err, app.ErrFreerThanParent) {
+		return locales.PermissionFreerThanParent()
+	}
+	return ""
 }

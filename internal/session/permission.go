@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -22,8 +23,8 @@ var (
 // SetPermission changes how freely a session's agent works. A running
 // agent switches from its next step or turn; one that cannot switch while
 // it runs takes the permission when it starts again. A session never gets
-// more freedom than its parent; the sessions under it come down to what
-// it has, if they had more.
+// more freedom than its parent; the sessions under it follow it, up or
+// down, as freely as each can work without passing its own parent.
 func (m *Manager) SetPermission(sessionID string, p agent.Permission) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -74,7 +75,8 @@ func (m *Manager) donePermit(id string, seq uint64) {
 }
 
 // permissionChanges are the permissions to set: sessionID's, then those of
-// the sessions under it that would be freer than their parent. m.mu is held.
+// the sessions under it whose permission follows it to another. Choosing
+// the permission it has changes nothing. m.mu is held.
 func (m *Manager) permissionChanges(sessionID string, p agent.Permission) ([]permissionChange, error) {
 	a, ok := m.actors[sessionID]
 	if !ok {
@@ -84,24 +86,50 @@ func (m *Manager) permissionChanges(sessionID string, p agent.Permission) ([]per
 	if !slices.Contains(agent.Permissions(s.Provider), p) {
 		return nil, fmt.Errorf("%w: %q", ErrNoSuchPermission, p)
 	}
+	if p == agent.FitPermission(s.Provider, m.permissionLocked(a)) {
+		return nil, nil
+	}
+	free := agent.Freedom(s.Provider, p)
 	if parent, ok := m.actors[s.ParentID]; ok {
-		ps := parent.published.Load()
-		if agent.Freedom(s.Provider, p) > agent.Freedom(ps.Provider, m.permissionLocked(parent)) {
+		most := m.mostLocked(parent, s.Provider)
+		if free > agent.Freedom(s.Provider, most) {
 			return nil, ErrFreerThanParent
 		}
+		free = min(free, m.freedomLocked(parent))
 	}
-	limit := map[string]int{sessionID: agent.Freedom(s.Provider, p)}
+	// The agents under it follow it, up as well as down: each works as
+	// freely as it can without working more freely than any session above
+	// it, as an agent with no plan mode asks under one that plans.
+	limit := map[string]int{sessionID: free}
 	out := []permissionChange{{sessionID, p}}
 	for _, k := range m.treeLocked(sessionID)[1:] {
 		ks := k.published.Load()
-		perm := agent.FitPermission(ks.Provider, m.permissionLocked(k))
-		if agent.Freedom(ks.Provider, perm) > limit[ks.ParentID] {
-			perm = agent.Within(ks.Provider, limit[ks.ParentID])
+		perm := agent.Within(ks.Provider, limit[ks.ParentID])
+		if perm != agent.FitPermission(ks.Provider, m.permissionLocked(k)) {
 			out = append(out, permissionChange{k.id, perm})
 		}
-		limit[k.id] = agent.Freedom(ks.Provider, perm)
+		limit[k.id] = min(limit[ks.ParentID], agent.Freedom(ks.Provider, perm))
 	}
 	return out, nil
+}
+
+// freedomLocked is how freely the sessions under a may work: no more
+// freely than a, nor than any session above it. m.mu is held.
+func (m *Manager) freedomLocked(a *actor) int {
+	limit := math.MaxInt
+	for seen := map[string]bool{}; a != nil && !seen[a.id]; {
+		seen[a.id] = true
+		s := a.published.Load()
+		limit = min(limit, agent.Freedom(s.Provider, m.permissionLocked(a)))
+		a = m.actors[s.ParentID]
+	}
+	return limit
+}
+
+// mostLocked is the freest permission a session of agent p may have under
+// parent. m.mu is held.
+func (m *Manager) mostLocked(parent *actor, p agent.Provider) agent.Permission {
+	return agent.Within(p, m.freedomLocked(parent))
 }
 
 // permissionTimeout bounds asking a running agent to switch permission.

@@ -25,6 +25,7 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 		}
 	}
 	var out []agent.ExternalSession
+	at := map[string]int{} // where each listed session is in out
 	for _, p := range m.Providers() {
 		lister, ok := m.opts.Drivers[p].(agent.SessionLister)
 		if !ok {
@@ -39,9 +40,17 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 			if ext.ProviderID == "" || !filepath.IsAbs(ext.Cwd) {
 				continue
 			}
-			if known[string(ext.Provider)+":"+ext.ProviderID] {
+			key := string(ext.Provider) + ":" + ext.ProviderID
+			if known[key] {
 				continue
 			}
+			if i, twice := at[key]; twice { // an agent may list a session twice
+				if ext.UpdatedAt.After(out[i].UpdatedAt) {
+					out[i] = ext
+				}
+				continue
+			}
+			at[key] = len(out)
 			out = append(out, ext)
 		}
 	}
@@ -114,7 +123,7 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 		Model:          hist.Model,
 		Usage:          hist.Usage,
 		Cwd:            filepath.Clean(ext.Cwd),
-		Permission:     agent.DefaultPermission(ext.Provider),
+		Permission:     m.startPermission(ext.Provider),
 		Status:         agent.StatusIdle,
 		CreatedAt:      now,
 		UpdatedAt:      updated,
@@ -264,4 +273,12 @@ func carrierNote(items []agent.Item, out outgoing) int {
 		}
 	}
 	return first
+}
+
+// startPermission is how the user starts sessions of agent p.
+func (m *Manager) startPermission(p agent.Provider) agent.Permission {
+	if m.opts.StartPermission == nil {
+		return agent.DefaultPermission(p)
+	}
+	return agent.FitPermission(p, m.opts.StartPermission(p))
 }

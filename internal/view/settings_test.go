@@ -46,7 +46,7 @@ func newSettingsRig(t *testing.T) *settingsRig {
 
 func openSettingsPage(t *testing.T, r *settingsRig) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(r.m.Root, 1280, 1800) // tall enough for the whole page
+	tt := ui.NewTester(r.m.Root, 1280, 2400) // tall enough for the whole page
 	if err := tt.Click(locales.SettingsTitle()); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"agent-desk/internal/agent"
@@ -128,7 +129,7 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 		Cwd         string `json:"cwd"`
 	}
 	if err := c.call(ctx, method, params, &res); err != nil {
-		return nil, err
+		return nil, heldElsewhere(err)
 	}
 	if res.Thread.ID == "" {
 		return nil, fmt.Errorf("codex: %s: no thread in the answer", method)
@@ -428,4 +429,13 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// heldElsewhere marks the error Codex gives for a thread another of its
+// clients, such as the Codex app, has open: it lets one write at a time.
+func heldElsewhere(err error) error {
+	if strings.Contains(err.Error(), "active writer") {
+		return fmt.Errorf("%w: %w", agent.ErrHeldElsewhere, err)
+	}
+	return err
 }

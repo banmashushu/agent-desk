@@ -245,7 +245,7 @@
   "notePermissionLater": "The agent keeps its old permission for this turn; the new one holds from its next turn.",
   "settingsCodexPermission": "Codex sessions start in",
   "settingsClaudePermission": "Claude sessions start in",
-  "settingsPermissionDesc": "Agents a session starts never get more freedom than the session has, except that under Approve for me they approve for you too.",
+  "settingsPermissionDesc": "Agents a session starts follow its permission, never working more freely than it does; under Approve for me they approve for you too. Imported sessions start with these too.",
   "childTasks": "Agents it started",
   "childTasksRunning": "{count} at work",
   "childOpen": "Open",
@@ -960,5 +960,12 @@
   "webPreviewUnavailable": "Native web preview is unavailable in this environment.",
   "webPreviewHTML": "Preview HTML",
   "webPreviewHint": "Click to preview · ⌘+Click to open in external browser",
-  "webPreviewClose": "Close preview"
+  "webPreviewClose": "Close preview",
+  "noteHeldElsewhere": "This session is open in another client, such as the Codex app, and Codex lets only one of them write to it at a time. Close it there, then send again.",
+  "permissionFreerThanParent": "An agent's session works no more freely than the session that started it. Change that session's permission, and the agents under it follow.",
+  "settingsChildAgents": "Agents a session starts",
+  "settingsChildModelDesc": "The model the agents a session hands work to run. Default is the agent's own default.",
+  "settingsCodexChildModel": "Codex agents run",
+  "settingsClaudeChildModel": "Claude agents run",
+  "settingsAntigravityChildModel": "Antigravity agents run"
 }

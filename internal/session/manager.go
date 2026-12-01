@@ -55,6 +55,9 @@ type Options struct {
 	// SaveCheckpoint optionally snapshots dir into a hidden git ref before a
 	// user turn starts so the user can later revert the workspace to that turn.
 	SaveCheckpoint func(ctx context.Context, dir, sessionID, turnID string) (string, error)
+	// StartPermission is how the user starts sessions of an agent, which
+	// an imported session works with too. Nil means the agent's default.
+	StartPermission func(agent.Provider) agent.Permission
 }
 
 // Spec describes a new session.
@@ -175,6 +178,9 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	if !filepath.IsAbs(spec.Cwd) {
 		return "", fmt.Errorf("session: working directory %q is not absolute", spec.Cwd)
 	}
+	if spec.Model != "" && !modelRE.MatchString(spec.Model) {
+		return "", fmt.Errorf("session: model %q is not a model name", spec.Model)
+	}
 	if spec.ParentID != "" {
 		if _, err := m.actor(spec.ParentID); err != nil {
 			return "", err
@@ -187,11 +193,26 @@ func (m *Manager) Create(spec Spec) (string, error) {
 		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo, EnvText: strings.Join(spec.Env, "\n"),
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 	}
-	if m.add(meta, store.SessionMeta{}, nil) == nil {
+	if !m.addChild(meta) {
 		return "", fmt.Errorf("session: new session: %w", agent.ErrClosed)
 	}
 	m.changes.Notify()
 	return meta.ID, nil
+}
+
+// addChild starts the actor of a new session, held to its parent's
+// permission as it is now: the parent may have come down since the spec
+// was written, and its change reached the sessions under it then.
+func (m *Manager) addChild(meta store.SessionMeta) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if parent, ok := m.actors[meta.ParentID]; ok {
+		most := m.mostLocked(parent, meta.Provider)
+		if agent.Freedom(meta.Provider, meta.Permission) > agent.Freedom(meta.Provider, most) {
+			meta.Permission = most
+		}
+	}
+	return m.addLocked(meta, store.SessionMeta{}, nil) != nil
 }
 
 // add starts an actor for a session. saved is the session as stored, so
@@ -199,6 +220,11 @@ func (m *Manager) Create(spec Spec) (string, error) {
 func (m *Manager) add(meta, saved store.SessionMeta, items []agent.Item) *actor {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.addLocked(meta, saved, items)
+}
+
+// addLocked is add with m.mu held.
+func (m *Manager) addLocked(meta, saved store.SessionMeta, items []agent.Item) *actor {
 	if m.closed {
 		return nil
 	}

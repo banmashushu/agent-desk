@@ -427,12 +427,7 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 				for _, opt := range permissionOptions(s.Provider) {
 					if settingsChoiceRow(c.Key(menuKey{"pm:" + opt.Value, id}), tk, opt.Label, opt.Detail, opt.Value == curPerm) {
 						if opt.Value != curPerm {
-							if err := m.core.SetPermission(s.ID, agent.Permission(opt.Value)); err != nil {
-								slog.Warn("changing a session's permission failed", "error", err)
-								feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Type: feedback.ToastError})
-							} else {
-								m.Refresh()
-							}
+							m.setPermission(c, s, agent.Permission(opt.Value))
 						}
 						open = false
 					}

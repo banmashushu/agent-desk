@@ -74,7 +74,7 @@ func (f *fakeSessions) Create(spec session.Spec) (string, error) {
 	id := fmt.Sprintf("child-%d", f.next)
 	f.snaps[id] = agent.Snapshot{
 		ID: id, Title: spec.Title, Provider: spec.Provider, Cwd: spec.Cwd, ParentID: spec.ParentID,
-		Permission: spec.Permission, Reporting: spec.Reporting,
+		Permission: spec.Permission, Reporting: spec.Reporting, ModelChoice: spec.Model,
 	}
 	return id, nil
 }

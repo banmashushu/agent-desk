@@ -228,15 +228,16 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		Store: sessions, Drivers: drivers, Logger: logger,
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
 		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived,
-		SaveCheckpoint: saveCheckpoint,
+		SaveCheckpoint:  saveCheckpoint,
+		StartPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
-	startPermission := func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) }
+	childModel := func(p agent.Provider) string { return settings.Get().ChildModel(p) }
 	if e.worktrees != nil {
-		e.agents.attach(e.sessions, logger, e.worktrees, startPermission)
+		e.agents.attach(e.sessions, logger, e.worktrees, childModel)
 		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(changes.New(e.worktrees.Git, time.Now))
 	} else {
-		e.agents.attach(e.sessions, logger, nil, startPermission)
+		e.agents.attach(e.sessions, logger, nil, childModel)
 	}
 	return e, nil
 }

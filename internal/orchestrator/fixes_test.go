@@ -33,43 +33,52 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 		parent     agent.Provider
 		parentPerm agent.Permission
 		child      agent.Provider
-		start      agent.Permission
 		want       agent.Permission
 	}{
 		// Claude's auto-edit asks before commands; Codex's does not: under
 		// it a Codex child asks.
-		{agent.Claude, agent.PermissionEdit, agent.Codex, agent.PermissionEdit, agent.PermissionAsk},
-		{agent.Claude, agent.PermissionPlan, agent.Codex, agent.PermissionEdit, agent.PermissionAsk}, // Codex has no plan
-		{agent.Claude, agent.PermissionPlan, agent.Claude, agent.PermissionEdit, agent.PermissionPlan},
-		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionAsk, agent.PermissionAsk}, // as the user starts Claude
-		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionEdit, agent.PermissionEdit},
-		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionAsk, agent.PermissionAsk}, // the user starts Codex asking
-		{agent.Codex, "", agent.Codex, agent.PermissionEdit, agent.PermissionEdit},
+		{agent.Claude, agent.PermissionEdit, agent.Codex, agent.PermissionAsk},
+		{agent.Claude, agent.PermissionPlan, agent.Codex, agent.PermissionAsk}, // Codex has no plan
+		{agent.Claude, agent.PermissionPlan, agent.Claude, agent.PermissionPlan},
+		// Children follow their parent, however the user starts their agent.
+		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionEdit},
+		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionEdit},
+		{agent.Codex, agent.PermissionAsk, agent.Claude, agent.PermissionAsk},
+		{agent.Codex, "", agent.Codex, agent.PermissionEdit},
 		// Under a session the user lets its reviewer answer for, agents
-		// follow it, whatever their agent's start.
-		{agent.Claude, agent.PermissionAuto, agent.Codex, agent.PermissionAsk, agent.PermissionAuto},
-		{agent.Codex, agent.PermissionAuto, agent.Claude, agent.PermissionPlan, agent.PermissionAuto},
-		// Otherwise no child gets there on its own.
-		{agent.Codex, agent.PermissionEdit, agent.Codex, agent.PermissionAuto, agent.PermissionEdit},
+		// let it answer for them too.
+		{agent.Claude, agent.PermissionAuto, agent.Codex, agent.PermissionAuto},
+		{agent.Codex, agent.PermissionAuto, agent.Claude, agent.PermissionAuto},
 	}
 	for _, c := range cases {
-		got := childPermission(agent.Snapshot{Provider: c.parent, Permission: c.parentPerm}, c.child, c.start)
+		got := childPermission(agent.Snapshot{Provider: c.parent, Permission: c.parentPerm}, c.child)
 		if got != c.want {
 			t.Errorf("%s/%q parent, %s child = %q, want %q", c.parent, c.parentPerm, c.child, got, c.want)
 		}
 	}
 }
 
-func TestChildrenFollowHowTheUserStartsTheirAgent(t *testing.T) {
+// TestChildrenRunTheModelTheUserChoseForThem starts a child on the model
+// the user chose for its agent's children, and on the agent's default
+// when the user chose none.
+func TestChildrenRunTheModelTheUserChoseForThem(t *testing.T) {
 	f, tm := newFake(), &timers{}
 	f.snaps["root"] = agent.Snapshot{ID: "root", Provider: agent.Codex, Cwd: "/repo", Permission: agent.PermissionEdit}
-	o := New(Options{Sessions: f, After: tm.after, StartPermission: func(agent.Provider) agent.Permission { return agent.PermissionAsk }})
-	id, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
+	models := map[agent.Provider]string{agent.Claude: "claude-sonnet-5-5"}
+	o := New(Options{Sessions: f, After: tm.after, ChildModel: func(p agent.Provider) string { return models[p] }})
+	claude, err := createID(o, "root", CreateRequest{Agent: "claude", Prompt: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.snaps[id].Permission; got != agent.PermissionAsk {
-		t.Fatalf("a Codex child when the user starts Codex asking = %q", got)
+	codex, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.snaps[claude].ModelChoice; got != "claude-sonnet-5-5" {
+		t.Fatalf("a Claude child runs %q", got)
+	}
+	if got := f.snaps[codex].ModelChoice; got != "" {
+		t.Fatalf("a Codex child runs %q, want the default", got)
 	}
 }
 

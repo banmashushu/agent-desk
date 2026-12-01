@@ -78,8 +78,8 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		return CreateResult{}, err
 	}
 	id, err := o.s.Create(session.Spec{
-		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title,
-		Permission: childPermission(caller, provider, o.startPermission(provider)), Reporting: true,
+		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: o.childModel(provider),
+		Permission: childPermission(caller, provider), Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
 	})
 	if err != nil {
@@ -168,26 +168,22 @@ func (o *Orchestrator) worktree(dir, title string) (gitx.Worktree, error) {
 	return wt, nil
 }
 
-// childPermission is how freely a child works: as the user starts that
-// agent's sessions, but never more freely than the session that started
-// it, as freedom compares across agents, so handing work on never buys
-// more freedom than the session had.
-func childPermission(caller agent.Snapshot, child agent.Provider, start agent.Permission) agent.Permission {
-	if agent.FitPermission(caller.Provider, caller.Permission) == agent.PermissionAuto {
-		// The user lets this tree's reviewers answer for them: its agents
-		// work as it does.
-		return agent.PermissionAuto
-	}
-	limit := min(agent.Freedom(caller.Provider, caller.Permission), agent.Freedom(child, start))
-	return agent.Within(child, limit)
+// childPermission is how freely a child works: as its parent does, as
+// far as its agent can without working more freely than the parent, as
+// freedom compares across agents. So a reviewer answering for the parent
+// answers for its children, and handing work on never buys more freedom
+// than the session had.
+func childPermission(caller agent.Snapshot, child agent.Provider) agent.Permission {
+	return agent.Within(child, agent.Freedom(caller.Provider, caller.Permission))
 }
 
-// startPermission is how the user starts sessions of agent p.
-func (o *Orchestrator) startPermission(p agent.Provider) agent.Permission {
-	if o.start != nil {
-		return agent.FitPermission(p, o.start(p))
+// childModel is the model the user chose for children of agent p: its
+// default when none.
+func (o *Orchestrator) childModel(p agent.Provider) string {
+	if o.model == nil {
+		return ""
 	}
-	return agent.DefaultPermission(p)
+	return strings.TrimSpace(o.model(p))
 }
 
 func (o *Orchestrator) checkRequest(req CreateRequest) (agent.Provider, error) {

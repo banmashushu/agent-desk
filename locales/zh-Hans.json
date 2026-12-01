@@ -211,7 +211,7 @@
   "notePermissionLater": "这一轮 agent 还按原来的权限工作，下一轮起用新的权限。",
   "settingsCodexPermission": "Codex 新会话的权限",
   "settingsClaudePermission": "Claude 新会话的权限",
-  "settingsPermissionDesc": "会话启动的子 agent，权限不会超过这个会话自己；父会话是“替我审批”时，子 agent 也替你审批。",
+  "settingsPermissionDesc": "会话启动的子 agent 跟随这个会话的权限，不会比它更自由；父会话是“替我审批”时，子 agent 也替你审批。导入的会话也按这里的权限。",
   "childTasks": "子任务",
   "childTasksRunning": "{count} 个在运行",
   "childOpen": "打开",
@@ -919,5 +919,12 @@
   "webPreviewUnavailable": "当前环境暂不支持内置网页预览。",
   "webPreviewHTML": "预览 HTML",
   "webPreviewHint": "点击内置预览 · ⌘+点击外部浏览器打开",
-  "webPreviewClose": "关闭预览"
+  "webPreviewClose": "关闭预览",
+  "noteHeldElsewhere": "这个会话正在另一个客户端（比如 Codex App）里打开，Codex 一次只让一处写入。在那边关掉它后再发一次。",
+  "permissionFreerThanParent": "子 agent 跟随派它的会话，不能比它更自由。改一下那个会话的权限，它下面的子 agent 会跟着变。",
+  "settingsChildAgents": "子 agent",
+  "settingsChildModelDesc": "会话派出去的子 agent 用哪个模型。选“默认”就用 agent 自己的默认模型。",
+  "settingsCodexChildModel": "Codex 子 agent 的模型",
+  "settingsClaudeChildModel": "Claude 子 agent 的模型",
+  "settingsAntigravityChildModel": "Antigravity 子 agent 的模型"
 }

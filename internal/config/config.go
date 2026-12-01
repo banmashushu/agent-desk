@@ -34,6 +34,8 @@ type Settings struct {
 	CodexPermission       agent.Permission `json:"codexPermission"`
 	ClaudePermission      agent.Permission `json:"claudePermission"`
 	AntigravityPermission agent.Permission `json:"antigravityPermission"`
+	// ChildModels are the models the agents a session starts run.
+	ChildModels ChildModels `json:"childModels"`
 	// Notify chooses the system notifications shown while agent-desk is
 	// in the background.
 	Notify Notify `json:"notify"`

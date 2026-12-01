@@ -167,6 +167,10 @@ type Model struct {
 // starts again, as it cannot take it while it runs.
 var ErrNeedsRestart = errors.New("agent: the change holds once the agent starts again")
 
+// ErrHeldElsewhere is returned for a session another client of the agent,
+// such as its own app, has open for writing: only one may write to it.
+var ErrHeldElsewhere = errors.New("agent: the session is open in another client")
+
 // ModelLister is a Driver that can list the models it runs.
 type ModelLister interface {
 	Models(ctx context.Context) ([]Model, error)
