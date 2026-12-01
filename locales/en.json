@@ -901,5 +901,15 @@
   "codePreviewConflictBody": "Overwrite replaces that change with your edits. Reload shows the file as it is now; Undo brings your edits back.",
   "codePreviewOverwrite": "Overwrite",
   "codePreviewReload": "Reload",
-  "delegateBusy": "Still handing on the last task; send this once it is on its way"
+  "delegateBusy": "Still handing on the last task; send this once it is on its way",
+  "importPick": "Select {title}",
+  "importSelectAll": "Select all",
+  "importPickedCount": "{count} selected",
+  "importPicked": "Import selected",
+  "importAll": "Import all ({count})",
+  "importOpen": "Import and open",
+  "importProgress": "Importing {done} of {total}…",
+  "importStop": "Stop",
+  "importBatchDone": "Imported {count} sessions",
+  "importBatchPartial": "Imported {count}; {failed} failed"
 }

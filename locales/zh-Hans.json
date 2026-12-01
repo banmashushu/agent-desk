@@ -860,5 +860,15 @@
   "codePreviewConflictBody": "覆盖会用你的修改替换那些改动。重新加载会显示文件现在的内容，撤销可找回你的修改。",
   "codePreviewOverwrite": "覆盖",
   "codePreviewReload": "重新加载",
-  "delegateBusy": "上一个任务还在派出，等它派出去再发"
+  "delegateBusy": "上一个任务还在派出，等它派出去再发",
+  "importPick": "选择“{title}”",
+  "importSelectAll": "全选",
+  "importPickedCount": "已选 {count} 个",
+  "importPicked": "导入所选",
+  "importAll": "全部导入（{count}）",
+  "importOpen": "导入并打开",
+  "importProgress": "正在导入 {done}/{total}…",
+  "importStop": "停止",
+  "importBatchDone": "已导入 {count} 个会话",
+  "importBatchPartial": "已导入 {count} 个，{failed} 个失败"
 }

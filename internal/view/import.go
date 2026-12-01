@@ -3,12 +3,10 @@ package view
 import (
 	"context"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -32,14 +30,20 @@ type importDialogState struct {
 	importing bool
 	query     string
 	items     []agent.ExternalSession
+	// picked are the sessions ticked to import, by importID; folded the
+	// projects folded away, by folder.
+	picked map[string]bool
+	folded map[string]bool
+	batch  importBatch
 }
 
 func (m *Model) openImportDialog() {
 	m.importDlg.open = true
 	m.importDlg.query = ""
-	if m.importDlg.loading {
+	if m.importDlg.loading || m.importDlg.batch.running {
 		return
 	}
+	m.importDlg.picked = nil
 	m.importDlg.loading = true
 	core, post := m.core, m.post
 	done := func(items []agent.ExternalSession, err error) {
@@ -84,41 +88,26 @@ func (m *Model) importModal(c *ui.Context, tk *theme.Tokens) {
 			shown := filterExternal(m.importDlg.items, m.importDlg.query)
 			if len(shown) == 0 {
 				ui.Text(c, locales.ImportEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-				return
+			} else {
+				ui.Scroll(c).MaxHeight(importListHeight).Gap(2).Children(func() {
+					for _, g := range m.importGroups(shown) {
+						m.importGroupView(c.Key(importKey("group:"+g.path)), tk, g)
+					}
+				})
 			}
-			ui.Scroll(c).MaxHeight(importListHeight).Gap(4).Children(func() {
-				for _, ext := range shown {
-					m.importRow(c.Key(importKey(string(ext.Provider)+":"+ext.ProviderID)), tk, ext)
-				}
-			})
+			// The footer stays while anything is left to import: what is
+			// ticked stays importable though the search shows none of it.
+			if len(m.importDlg.items) > 0 || m.importDlg.batch.running {
+				ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+				m.importFooter(c, tk, shown)
+			}
 		})
 	})
 }
 
-func (m *Model) importRow(c *ui.Context, tk *theme.Tokens, ext agent.ExternalSession) {
-	title := ext.Title
-	if title == "" {
-		title = filepath.Base(ext.Cwd)
-	}
-	row := ui.ButtonBase(c).Label(title).Row().Padding(8, 10).Gap(10).AlignItems(ui.Center).
-		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(tk.FillTertiary)
-	}
-	row.Children(func() {
-		display.Tag(c, providerName(ext.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
-			ui.Text(c, ext.Cwd).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
-		})
-	})
-	if row.Clicked() {
-		m.importExternal(ext, title)
-	}
-}
-
+// importExternal imports one session alone and opens it.
 func (m *Model) importExternal(ext agent.ExternalSession, title string) {
-	if m.importDlg.importing {
+	if m.importDlg.importing || m.importDlg.batch.running || m.importDlg.loading {
 		return
 	}
 	done := func(id string, err error) {

@@ -51,7 +51,7 @@ func TestMCPPanelImportModalAndDeleteArchived(t *testing.T) {
 	if !tt.HasText("Fix cache bug") || !tt.HasText("/src/api") {
 		t.Fatalf("import modal missing item; texts = %q", tt.Texts())
 	}
-	if err := tt.Click("Fix cache bug"); err != nil {
+	if err := tt.Click(locales.ImportOpen() + " Fix cache bug"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

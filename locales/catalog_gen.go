@@ -8731,3 +8731,107 @@ func DelegateBusy() string { return In(i18n.Locale()).DelegateBusy() }
 func (msgs Messages) DelegateBusy() string {
 	return Catalog.Format(msgs.locale, "delegateBusy", nil)
 }
+
+// ImportPick says "Select {title}"
+// in the language the app shows.
+func ImportPick(title string) string { return In(i18n.Locale()).ImportPick(title) }
+
+// ImportPick says "Select {title}"
+// in the language of msgs.
+func (msgs Messages) ImportPick(title string) string {
+	return Catalog.Format(msgs.locale, "importPick", map[string]any{"title": title})
+}
+
+// ImportSelectAll says "Select all"
+// in the language the app shows.
+func ImportSelectAll() string { return In(i18n.Locale()).ImportSelectAll() }
+
+// ImportSelectAll says "Select all"
+// in the language of msgs.
+func (msgs Messages) ImportSelectAll() string {
+	return Catalog.Format(msgs.locale, "importSelectAll", nil)
+}
+
+// ImportPickedCount says "{count} selected"
+// in the language the app shows.
+func ImportPickedCount(count string) string { return In(i18n.Locale()).ImportPickedCount(count) }
+
+// ImportPickedCount says "{count} selected"
+// in the language of msgs.
+func (msgs Messages) ImportPickedCount(count string) string {
+	return Catalog.Format(msgs.locale, "importPickedCount", map[string]any{"count": count})
+}
+
+// ImportPicked says "Import selected"
+// in the language the app shows.
+func ImportPicked() string { return In(i18n.Locale()).ImportPicked() }
+
+// ImportPicked says "Import selected"
+// in the language of msgs.
+func (msgs Messages) ImportPicked() string {
+	return Catalog.Format(msgs.locale, "importPicked", nil)
+}
+
+// ImportAll says "Import all ({count})"
+// in the language the app shows.
+func ImportAll(count string) string { return In(i18n.Locale()).ImportAll(count) }
+
+// ImportAll says "Import all ({count})"
+// in the language of msgs.
+func (msgs Messages) ImportAll(count string) string {
+	return Catalog.Format(msgs.locale, "importAll", map[string]any{"count": count})
+}
+
+// ImportOpen says "Import and open"
+// in the language the app shows.
+func ImportOpen() string { return In(i18n.Locale()).ImportOpen() }
+
+// ImportOpen says "Import and open"
+// in the language of msgs.
+func (msgs Messages) ImportOpen() string {
+	return Catalog.Format(msgs.locale, "importOpen", nil)
+}
+
+// ImportProgress says "Importing {done} of {total}…"
+// in the language the app shows.
+func ImportProgress(done string, total string) string {
+	return In(i18n.Locale()).ImportProgress(done, total)
+}
+
+// ImportProgress says "Importing {done} of {total}…"
+// in the language of msgs.
+func (msgs Messages) ImportProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "importProgress", map[string]any{"done": done, "total": total})
+}
+
+// ImportStop says "Stop"
+// in the language the app shows.
+func ImportStop() string { return In(i18n.Locale()).ImportStop() }
+
+// ImportStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) ImportStop() string {
+	return Catalog.Format(msgs.locale, "importStop", nil)
+}
+
+// ImportBatchDone says "Imported {count} sessions"
+// in the language the app shows.
+func ImportBatchDone(count string) string { return In(i18n.Locale()).ImportBatchDone(count) }
+
+// ImportBatchDone says "Imported {count} sessions"
+// in the language of msgs.
+func (msgs Messages) ImportBatchDone(count string) string {
+	return Catalog.Format(msgs.locale, "importBatchDone", map[string]any{"count": count})
+}
+
+// ImportBatchPartial says "Imported {count}; {failed} failed"
+// in the language the app shows.
+func ImportBatchPartial(count string, failed string) string {
+	return In(i18n.Locale()).ImportBatchPartial(count, failed)
+}
+
+// ImportBatchPartial says "Imported {count}; {failed} failed"
+// in the language of msgs.
+func (msgs Messages) ImportBatchPartial(count string, failed string) string {
+	return Catalog.Format(msgs.locale, "importBatchPartial", map[string]any{"count": count, "failed": failed})
+}
