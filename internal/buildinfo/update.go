@@ -18,10 +18,11 @@ const DefaultReleaseRepo = "banmashushu/agent-desk"
 
 // UpdateResult summarizes an update check against GitHub Releases or local git tags.
 type UpdateResult struct {
-	Current    string
-	Latest     string
-	ReleaseURL string
-	HasUpdate  bool
+	Current      string
+	Latest       string
+	ReleaseURL   string
+	ReleaseNotes string
+	HasUpdate    bool
 }
 
 // CompareVersions compares two semantic versions ("v0.3.0" vs "0.2.1"),
@@ -143,6 +144,7 @@ func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, er
 	var payload struct {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
+		Body    string `json:"body"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return UpdateResult{}, err
@@ -152,9 +154,10 @@ func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, er
 		latest = cur
 	}
 	return UpdateResult{
-		Current:    cur,
-		Latest:     latest,
-		ReleaseURL: payload.HTMLURL,
-		HasUpdate:  CompareVersions(cur, latest) < 0,
+		Current:      cur,
+		Latest:       latest,
+		ReleaseURL:   payload.HTMLURL,
+		ReleaseNotes: strings.TrimSpace(payload.Body),
+		HasUpdate:    CompareVersions(cur, latest) < 0,
 	}, nil
 }

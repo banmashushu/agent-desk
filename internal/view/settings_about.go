@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -15,12 +16,15 @@ import (
 )
 
 type updateCheckState struct {
-	checking   bool
-	done       bool
-	hasUpdate  bool
-	latest     string
-	releaseURL string
-	err        string
+	checking     bool
+	done         bool
+	quiet        bool
+	autoStarted  bool
+	hasUpdate    bool
+	latest       string
+	releaseURL   string
+	releaseNotes string
+	err          string
 }
 
 // aboutSettings shows Agent Desk's version, embedded git commit/build time,
@@ -63,26 +67,64 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 		})
 		if m.updateCheck.done {
 			switch {
-			case m.updateCheck.err != "":
+			case m.updateCheck.err != "" && !m.updateCheck.quiet:
 				ui.Text(c, locales.AboutUpdateFailed(m.updateCheck.err)).FontSize(12).TextColor(tk.ErrorText)
 			case m.updateCheck.hasUpdate:
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).TextColor(tk.Primary)
-					if m.updateCheck.releaseURL != "" {
-						if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Link}).Clicked() {
-							m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
+				ui.Column(c).Gap(6).FillWidth().Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).FontWeight(500).TextColor(tk.Primary)
+						if m.updateCheck.releaseURL != "" {
+							if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+								m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
+							}
 						}
+					})
+					if m.updateCheck.releaseNotes != "" {
+						ui.Scroll(c).MaxHeight(160).FillWidth().Padding(8, 10).Radius(tk.BorderRadius).
+							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+							markdown.Markdown(c, m.updateCheck.releaseNotes, markdown.MarkdownProps{
+								Variant: markdown.Chat, FontSize: 12, LineHeight: 1.5,
+							})
+						})
 					}
 				})
-			default:
+			case !m.updateCheck.quiet:
 				ui.Text(c, locales.AboutUpToDate(m.updateCheck.latest)).FontSize(12).TextColor(tk.SuccessText)
 			}
 		}
 	})
 }
 
+// ScheduleAutoUpdateCheck runs a single quiet background release check shortly
+// after the window opens, lighting up the sidebar update pill if a newer
+// GitHub Release exists.
+func (m *Model) ScheduleAutoUpdateCheck() {
+	if m.updateCheck.autoStarted || m.post == nil {
+		return
+	}
+	m.updateCheck.autoStarted = true
+	post := m.post
+	ver := buildinfo.Current().Version
+	m.after(3*time.Second, func() {
+		post(func() {
+			if m.updateCheck.checking || m.updateCheck.done {
+				return
+			}
+			m.startUpdateCheckMode(ver, true)
+		})
+	})
+}
+
 func (m *Model) startUpdateCheck(currentVersion string) {
-	m.updateCheck = updateCheckState{checking: true}
+	m.startUpdateCheckMode(currentVersion, false)
+}
+
+func (m *Model) startUpdateCheckMode(currentVersion string, quiet bool) {
+	m.updateCheck = updateCheckState{
+		checking:    true,
+		quiet:       quiet,
+		autoStarted: m.updateCheck.autoStarted,
+	}
 	repoDir, _ := os.Getwd()
 	if m.post == nil {
 		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
@@ -106,6 +148,7 @@ func (m *Model) finishUpdateCheck(res buildinfo.UpdateResult, err error) {
 	m.updateCheck.hasUpdate = res.HasUpdate
 	m.updateCheck.latest = res.Latest
 	m.updateCheck.releaseURL = res.ReleaseURL
+	m.updateCheck.releaseNotes = res.ReleaseNotes
 }
 
 func (m *Model) changelogModal(c *ui.Context, tk *theme.Tokens) {

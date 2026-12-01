@@ -117,13 +117,17 @@ func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
 			}
 		}
 		ver := buildinfo.Current().Label()
-		verBtn := ui.ButtonBase(c).Label(ver).Row().FillWidth().Padding(2, 8).AlignItems(ui.Center).
+		verBtn := ui.ButtonBase(c).Label(ver).Row().FillWidth().Gap(6).Padding(2, 8).AlignItems(ui.Center).
 			Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 		if verBtn.Hovered() {
 			verBtn.Background(tk.FillQuaternary)
 		}
 		verBtn.Children(func() {
 			ui.Text(c, ver).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+			if m.updateCheck.hasUpdate && m.updateCheck.latest != "" {
+				ui.Spacer(c)
+				ui.Text(c, "↑ "+m.updateCheck.latest).Font("monospace").FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine().Shrink(0)
+			}
 		})
 		if verBtn.Clicked() && m.settings.hooks != nil {
 			m.OpenSettings()
