@@ -58,7 +58,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	}
 	tree := m.treeLocked(id)
 	for _, a := range tree {
-		if a.published.Load().Status.Busy() || a.inbox.holds(startsWork) {
+		if a.published.Load().AtWork() || a.inbox.holds(startsWork) {
 			return nil, ErrBusy
 		}
 	}

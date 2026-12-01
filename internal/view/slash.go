@@ -123,7 +123,7 @@ func (m *Model) slashRename(s agent.Snapshot, title string) {
 }
 
 func (m *Model) slashStop(s agent.Snapshot, _ string) {
-	if s.Status.Busy() {
+	if s.AtWork() {
 		m.slashDone(m.core.Interrupt(s.ID), "stopping a turn failed", locales.SlashStopFailed())
 	}
 }

@@ -27,7 +27,7 @@ func (t tree) root() agent.Snapshot { return t.rows[0].Snapshot }
 // active reports whether a session of the tree works or waits.
 func (t tree) active() bool {
 	for _, r := range t.rows {
-		if r.Status.Busy() {
+		if atWork(r.Snapshot) {
 			return true
 		}
 	}
@@ -136,7 +136,7 @@ func (m *Model) overviewHeader(c *ui.Context, tk *theme.Tokens) {
 		switch {
 		case len(s.Approvals) > 0:
 			waiting++
-		case s.Status.Busy():
+		case atWork(s):
 			running++
 		case s.ParentID != "" && s.Status == agent.StatusDone:
 			done++
@@ -178,7 +178,7 @@ func (m *Model) overviewRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			open.Background(tk.FillTertiary)
 		}
 		open.Children(func() {
-			providerAvatar(c, tk, s.Provider, s.Status, 26)
+			providerAvatar(c, tk, s.Provider, avatarStatus(s), 26)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				weight := 500
 				if r.depth == 0 {
@@ -194,12 +194,12 @@ func (m *Model) overviewRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 			if n := len(s.Approvals); n > 0 {
 				display.Tag(c, locales.ChildWaiting(strconv.Itoa(n)), display.TagProps{Size: theme.Small, Color: display.TagWarning})
 			}
-			display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)})
+			display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)})
 		})
 		if open.Clicked() {
 			m.OpenSession(s.ID)
 		}
-		if s.Status.Busy() {
+		if atWork(s) {
 			stop := action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + sessionTitle(s))
 			if stop.Clicked() {
 				m.stopChild(c, s)

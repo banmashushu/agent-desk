@@ -64,6 +64,13 @@ type session struct {
 	thinking     map[string]bool   // thinking blocks that emitted ItemStarted
 	tasks        []claudeTask      // TaskCreate/TaskUpdate steps
 	pending      map[string]waiting
+	// running are Claude Code's tasks, agents and shells, those that ended
+	// kept until the user's next turn; background are those in the
+	// background, as last reported, and taskSeq numbers them as they start.
+	running    map[string]task
+	background []agent.BackgroundTask
+	taskSeq    int
+	sawLiveSet bool // Claude Code sends its set of live background tasks
 }
 
 type claudeTask struct {
@@ -92,7 +99,7 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 		o.Logger = slog.Default()
 	}
 	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, effort: o.Effort,
-		blocks: map[string]int{}, tools: map[string]string{}, thinking: map[string]bool{}, pending: map[string]waiting{}}
+		blocks: map[string]int{}, tools: map[string]string{}, thinking: map[string]bool{}, pending: map[string]waiting{}, running: map[string]task{}}
 	ready := make(chan struct{})
 	s.conn = NewConn(rwc, ConnOptions{Logger: o.Logger, OnMessage: func(m Message) { <-ready; s.onMessage(m) }})
 	close(ready)
@@ -203,6 +210,7 @@ func (s *session) SendFiles(_ context.Context, text string, files []string) erro
 		return nil
 	}
 	s.startTurnLocked()
+	s.forgetEndedTasksLocked()
 	s.mu.Unlock()
 	return s.writeUser(content)
 }

@@ -158,7 +158,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
-			providerAvatar(c, tk, s.Provider, s.Status, 28)
+			providerAvatar(c, tk, s.Provider, avatarStatus(s), 28)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				text := tk.TextSecondary
 				if active {
@@ -168,7 +168,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 				if m.unread(s) {
 					label.FontWeight(600).TextColor(tk.Text)
 				}
-				ui.Text(c, providerName(s.Provider)+" · "+statusLabel(s.Status)).
+				ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
 					FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 			})
 			waitingTag(c, s)

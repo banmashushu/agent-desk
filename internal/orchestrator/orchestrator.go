@@ -160,7 +160,7 @@ func (o *Orchestrator) adopt() {
 		}
 		o.awaiting[s.ID], o.parentOf[s.ID] = true, s.ParentID
 		o.startClockLocked(root(tree, s.ID))
-		if !s.Status.Busy() {
+		if !s.AtWork() {
 			o.settleLaterLocked(s.ID, s.ParentID)
 		}
 	}
@@ -193,7 +193,7 @@ func (o *Orchestrator) settle(id string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.settling, id)
-	if !ok || !o.awaiting[id] || s.Status.Busy() || o.outstandingLocked(id) {
+	if !ok || !o.awaiting[id] || s.AtWork() || o.outstandingLocked(id) {
 		return
 	}
 	if countTasks(s) < o.tasks[id] && o.waits[id] < maxWaits {

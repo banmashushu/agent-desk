@@ -19,7 +19,7 @@ import (
 // mergeButton offers to bring an agent's changes, from its own worktree,
 // into this session's folder, once the agent is done.
 func (m *Model) mergeButton(c *ui.Context, k agent.Snapshot) {
-	if k.Worktree == "" || k.Status.Busy() {
+	if k.Worktree == "" || k.AtWork() {
 		return
 	}
 	b := action.ActionIcon(c, lucide.GitMerge(), small(locales.MergeChild())).Label(locales.MergeChild() + " " + sessionTitle(k)).

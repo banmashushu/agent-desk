@@ -215,6 +215,9 @@ type Snapshot struct {
 	MCPServers []MCPStatus
 	// Steps is the agent's latest live plan / task checklist, if any.
 	Steps []Step
+	// Background are the tasks the agent runs in the background, as agents
+	// it left running past its turn, and those that ended since.
+	Background []BackgroundTask
 	// Suggestion is an optional predicted next user follow-up prompt emitted
 	// natively by the agent (e.g. Claude Code --prompt-suggestions).
 	Suggestion string

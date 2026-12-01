@@ -38,7 +38,7 @@ func (d *Desk) MergeChild(childID string) (int, error) {
 		return 0, fmt.Errorf("%w: %q", agent.ErrUnknownSession, childID)
 	case child.Worktree == "" || child.Base == "" || parent.ID == "":
 		return 0, ErrNoWorktree
-	case child.Status.Busy() || parent.Status.Busy():
+	case child.AtWork() || parent.AtWork():
 		// Neither may be writing the files meanwhile.
 		return 0, ErrBusy
 	}

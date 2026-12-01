@@ -82,11 +82,11 @@ func (o *Orchestrator) timeUp(rootID string, gen int) {
 // atWorkLocked reports whether a tree is busy with handed-on work: a
 // session in it works, or a child still owes its result.
 func (o *Orchestrator) atWorkLocked(tree map[string]agent.Snapshot, rootID string, subtree []string) bool {
-	if tree[rootID].Status.Busy() {
+	if tree[rootID].AtWork() {
 		return true
 	}
 	for _, id := range subtree {
-		if o.awaiting[id] || tree[id].Status.Busy() {
+		if o.awaiting[id] || tree[id].AtWork() {
 			return true
 		}
 	}

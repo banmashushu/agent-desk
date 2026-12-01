@@ -26,7 +26,7 @@ type activeStripKey string
 func (m *Model) sidebarActiveSessions() []agent.Snapshot {
 	var out []agent.Snapshot
 	for _, s := range m.sessions {
-		if len(s.Approvals) > 0 || s.Status.Busy() || m.unread(s) {
+		if len(s.Approvals) > 0 || s.AtWork() || m.unread(s) {
 			out = append(out, s)
 		}
 	}
@@ -44,7 +44,7 @@ func activePriority(s agent.Snapshot) int {
 	switch {
 	case len(s.Approvals) > 0 || s.Status == agent.StatusWaiting:
 		return 0
-	case s.Status == agent.StatusWorking:
+	case s.Status == agent.StatusWorking || inBackground(s):
 		return 1
 	default:
 		return 2
@@ -56,7 +56,7 @@ func (m *Model) sidebarFilterCounts() (attention, running int) {
 		if m.needsUser(s) {
 			attention++
 		}
-		if s.Status.Busy() {
+		if s.AtWork() {
 			running++
 		}
 	}
@@ -166,7 +166,7 @@ func (m *Model) sidebarActiveRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 			m.showSession()
 		}
 
-		if outer.Hovered() && s.Status.Busy() {
+		if outer.Hovered() && s.AtWork() {
 			if action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + s.ID).Clicked() {
 				if err := m.core.Interrupt(s.ID); err != nil {
 					slog.Warn("stopping active agent failed", "session", s.ID, "error", err)
@@ -175,7 +175,7 @@ func (m *Model) sidebarActiveRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 			}
 		} else if len(s.Approvals) > 0 {
 			waitingTag(c, s)
-		} else if s.Status == agent.StatusWorking {
+		} else if s.Status == agent.StatusWorking || inBackground(s) {
 			spinningStepIcon(c, lucide.LoaderCircle(), 11, tk.Primary)
 		} else if m.unread(s) {
 			dotColor := tk.Primary

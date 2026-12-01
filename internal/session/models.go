@@ -169,9 +169,10 @@ func (a *actor) noteFailedSwitch(r modelResult, refused bool) {
 }
 
 // restartForSettings has the agent start again with the session's
-// settings: now when it is idle, otherwise before its next turn.
+// settings: now when it is idle, otherwise before its next turn, and
+// never while tasks of its run in the background: they would end.
 func (a *actor) restartForSettings() {
-	if a.sess != nil && !a.meta.Status.Busy() {
+	if a.sess != nil && !a.meta.Status.Busy() && a.backgroundRunning() == 0 {
 		a.dropSession()
 		return
 	}

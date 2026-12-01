@@ -1,0 +1,48 @@
+package session
+
+import (
+	"time"
+
+	"agent-desk/internal/agent"
+)
+
+// defaultBackgroundGrace is how long a session whose background work ended
+// waits for the turn its agent starts on its own to report that work,
+// before its turn counts as over.
+const defaultBackgroundGrace = 20 * time.Second
+
+// cmdBackgroundSettled says the grace after the session's background work
+// ended is up: gen is the agent it was armed for, turns how many turns it
+// had started then.
+type cmdBackgroundSettled struct{ gen, turns int }
+
+// backgroundRunning is how many of the agent's background tasks run.
+func (a *actor) backgroundRunning() int {
+	return agent.Snapshot{Background: a.background}.BackgroundRunning()
+}
+
+// backgroundChanged takes the agent's background tasks. Once the last of
+// them ends between turns, the agent usually starts a turn of its own to
+// report what they did: the session's turn counts as over only if none
+// comes within the grace, so no one takes what it said before for its
+// result.
+func (a *actor) backgroundChanged(tasks []agent.BackgroundTask) {
+	was := a.backgroundRunning()
+	a.background = tasks
+	if was == 0 || a.backgroundRunning() > 0 || a.meta.Status.Busy() {
+		return
+	}
+	gen, turns := a.gen, a.turns
+	time.AfterFunc(a.m.opts.BackgroundGrace, func() {
+		a.inbox.push(cmdBackgroundSettled{gen: gen, turns: turns})
+	})
+}
+
+// backgroundSettled ends the session's turn for those who watch turns,
+// unless the agent started another, or works again, since.
+func (a *actor) backgroundSettled(c cmdBackgroundSettled) {
+	if c.gen != a.gen || c.turns != a.turns || a.meta.Status.Busy() || a.backgroundRunning() > 0 {
+		return
+	}
+	a.turnOver()
+}

@@ -74,7 +74,7 @@ func (o *Orchestrator) assign(tree map[string]agent.Snapshot, callerID, id strin
 	// A child about to report reports now, so its result is not lost to the
 	// new task's turn. The report it was about to make waits until the
 	// session shows the new task.
-	if s := tree[id]; owed && o.settling[id] && !s.Status.Busy() && !o.outstandingLocked(id) {
+	if s := tree[id]; owed && o.settling[id] && !s.AtWork() && !o.outstandingLocked(id) {
 		o.reportLocked(s)
 		owed = false
 	}
@@ -164,7 +164,7 @@ func (o *Orchestrator) UserSent(sessionID string) {
 func (o *Orchestrator) claimBusyLocked(tree map[string]agent.Snapshot, ids []string) []string {
 	var out []string
 	for _, id := range ids {
-		if tree[id].Status.Busy() && !o.stopping[id] {
+		if tree[id].AtWork() && !o.stopping[id] {
 			o.stopping[id] = true
 			out = append(out, id)
 		}

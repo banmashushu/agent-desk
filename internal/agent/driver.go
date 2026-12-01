@@ -123,6 +123,7 @@ func (Dropped) isEvent()           {}
 func (MCPStatusUpdated) isEvent()  {}
 func (PlanUpdated) isEvent()       {}
 func (PromptSuggestion) isEvent()  {}
+func (BackgroundTasks) isEvent()   {}
 
 // StartOptions configures a new or resumed session.
 type StartOptions struct {

@@ -17,7 +17,7 @@ func (m *Model) NewSession() { m.openNewSession() }
 // StopSelected stops the selected session's running turn, while it shows.
 func (m *Model) StopSelected() {
 	s, ok := m.Selected()
-	if !ok || !s.Status.Busy() || m.pageOpen() {
+	if !ok || !s.AtWork() || m.pageOpen() {
 		return
 	}
 	if err := m.core.Interrupt(s.ID); err != nil {

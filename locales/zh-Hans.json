@@ -933,5 +933,8 @@
   "toolGroupFailed": "{count} 项失败",
   "activityGroupMixed": "思考与执行 · {thoughts} 段思考 · {tools} 项操作",
   "activityGroupThinking": "思考过程 · {count} 段",
-  "activityGroupWorking": "思考与执行中 · {thoughts} 段思考 · {tools} 项操作…"
+  "activityGroupWorking": "思考与执行中 · {thoughts} 段思考 · {tools} 项操作…",
+  "statusBackground": "后台运行 {count} 个",
+  "backgroundTasksTitle": "后台任务",
+  "taskToolUses": "{count} 次工具调用"
 }

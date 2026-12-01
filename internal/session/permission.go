@@ -169,7 +169,7 @@ func (a *actor) switchPermission(ctx context.Context) {
 	case err != nil:
 		a.m.opts.Logger.Warn("session: the agent did not switch permission", "session", a.id, "error", err)
 	}
-	if !a.meta.Status.Busy() {
+	if !a.meta.Status.Busy() && a.backgroundRunning() == 0 {
 		a.dropSession() // idle: it starts again with the new permission
 		return
 	}

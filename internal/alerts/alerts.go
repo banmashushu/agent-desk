@@ -58,7 +58,7 @@ func (w *Watcher) Look(sessions []agent.Snapshot) []Alert {
 				out = append(out, Alert{ID: key, Kind: Approval, SessionID: s.ID, Session: s.Title, Detail: a.Title})
 			}
 		}
-		busy[s.ID] = s.Status.Busy()
+		busy[s.ID] = s.AtWork() // done once its background work is too
 		if w.primed && w.busy[s.ID] && s.ParentID == "" {
 			if a, ok := finished(s); ok {
 				out = append(out, a)

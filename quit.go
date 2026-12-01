@@ -73,11 +73,11 @@ func (g *quitGuard) before(e preventer, sessionEnding bool) {
 	}()
 }
 
-// busySessions counts the sessions with a turn in progress.
+// busySessions counts the sessions at work: in a turn, or in the background.
 func busySessions(sessions []agent.Snapshot) int {
 	n := 0
 	for _, s := range sessions {
-		if s.Status.Busy() {
+		if s.AtWork() {
 			n++
 		}
 	}

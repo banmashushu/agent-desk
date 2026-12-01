@@ -45,7 +45,7 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	}
 	running := 0
 	for _, k := range kids {
-		if k.Status.Busy() {
+		if atWork(k) {
 			running++
 		}
 	}
@@ -77,7 +77,7 @@ func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 			open.Background(tk.FillTertiary)
 		}
 		open.Children(func() {
-			providerAvatar(c, tk, k.Provider, k.Status, 22)
+			providerAvatar(c, tk, k.Provider, avatarStatus(k), 22)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, sessionTitle(k)).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
 				ui.Text(c, providerName(k.Provider)+" · "+activity(k)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
@@ -85,13 +85,13 @@ func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
 			if n := len(k.Approvals); n > 0 {
 				display.Tag(c, locales.ChildWaiting(strconv.Itoa(n)), display.TagProps{Size: theme.Small, Color: display.TagWarning})
 			}
-			display.Tag(c, statusLabel(k.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(k.Status)})
+			display.Tag(c, sessionStatus(k), display.TagProps{Size: theme.Small, Color: sessionStatusColor(k)})
 		})
 		if open.Clicked() {
 			m.OpenSession(k.ID)
 		}
 		m.mergeButton(c, k)
-		if k.Status.Busy() {
+		if atWork(k) {
 			stop := action.ActionIcon(c, lucide.Square(), small(locales.ComposerStop())).Label(locales.ComposerStop() + " " + sessionTitle(k))
 			if stop.Clicked() {
 				m.stopChild(c, k)
@@ -126,7 +126,7 @@ func activity(s agent.Snapshot) string {
 	if s.Status.Busy() {
 		return locales.ChildStarting()
 	}
-	return statusLabel(s.Status)
+	return sessionStatus(s)
 }
 
 func itemLine(it agent.Item) string {

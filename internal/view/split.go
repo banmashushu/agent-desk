@@ -86,7 +86,7 @@ func (m *Model) splitOptions() []pickOption {
 		out = append(out, pickOption{
 			Value:  s.ID,
 			Label:  sessionTitle(s),
-			Detail: providerName(s.Provider) + " · " + statusLabel(s.Status),
+			Detail: providerName(s.Provider) + " · " + sessionStatus(s),
 		})
 	}
 	return out
@@ -135,7 +135,7 @@ func (m *Model) splitHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			ui.Text(c, sessionTitle(s)).FontWeight(600).TextColor(tk.Text).SingleLine()
 		}
 		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
-		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)}).Shrink(0)
+		display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
 		ui.Spacer(c)
 		if pct, ok := s.Usage.ContextPercent(); ok {
 			display.Tag(c, locales.ContextUsage(pct), display.TagProps{Size: theme.Small}).Shrink(0)

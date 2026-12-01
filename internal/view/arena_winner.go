@@ -18,7 +18,7 @@ func (m *Model) pickArenaWinner(winner arenaRun) {
 		s, ok := m.session(r.sessionID)
 		switch {
 		case r.sessionID == winner.sessionID || !ok:
-		case s.Status.Busy():
+		case s.AtWork():
 			if err := m.core.Interrupt(s.ID); err != nil {
 				slog.Warn("stopping an arena run failed", "error", err)
 				continue

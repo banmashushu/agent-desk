@@ -80,7 +80,7 @@ func (m *Model) titleEditor(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 func treeBusy(sessions []agent.Snapshot, id string) bool {
 	busy := false
 	for _, r := range subtree(sessions, id) {
-		busy = busy || r.Status.Busy()
+		busy = busy || r.AtWork()
 	}
 	return busy
 }

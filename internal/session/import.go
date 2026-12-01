@@ -257,7 +257,7 @@ func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	snap := *a.published.Load()
-	if snap.Status.Busy() {
+	if snap.AtWork() {
 		return ErrBusy
 	}
 	var providerID string

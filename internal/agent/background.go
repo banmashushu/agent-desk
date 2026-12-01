@@ -1,0 +1,53 @@
+package agent
+
+import "time"
+
+// BackgroundTask is a task the agent runs in the background: an agent or a
+// shell it left running past its turn, shown until the user's next turn
+// once it ended.
+type BackgroundTask struct {
+	ID          string
+	Description string
+	// Kind is the agent's type, as "general-purpose", or "shell".
+	Kind string
+	// Status is "running" until the task ends: "completed", "failed",
+	// "killed" and the like.
+	Status string
+	// LastTool is the tool it used last, ToolUses how many it used.
+	LastTool string
+	ToolUses int
+	// Summary is what it last said it does, or did.
+	Summary          string
+	Started, Stopped time.Time
+}
+
+// Running reports whether the task still runs.
+func (t BackgroundTask) Running() bool { return !TaskEnded(t.Status) }
+
+// TaskEnded reports whether a task with status is over.
+func TaskEnded(status string) bool {
+	switch status {
+	case "", "pending", "running", "paused":
+		return false
+	}
+	return true
+}
+
+// BackgroundTasks reports the tasks the agent runs in the background, and
+// those that ended since the user's last turn.
+type BackgroundTasks struct{ Tasks []BackgroundTask }
+
+// BackgroundRunning is how many of the session's background tasks run.
+func (s Snapshot) BackgroundRunning() int {
+	n := 0
+	for _, t := range s.Background {
+		if t.Running() {
+			n++
+		}
+	}
+	return n
+}
+
+// AtWork reports whether the session's agent works: in a turn, or on tasks
+// it runs in the background.
+func (s Snapshot) AtWork() bool { return s.Status.Busy() || s.BackgroundRunning() > 0 }

@@ -65,7 +65,7 @@ func (m *Model) inboxSession(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 		open := ui.ButtonBase(c).Label(locales.InboxOpen(title)).Row().Gap(8).AlignItems(ui.Center).
 			Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
 		open.Children(func() {
-			providerAvatar(c, tk, s.Provider, s.Status, 20)
+			providerAvatar(c, tk, s.Provider, avatarStatus(s), 20)
 			ui.Text(c, title).Grow(1).MinWidth(0).FontWeight(600).TextColor(tk.Text).SingleLine()
 			ui.Text(c, providerName(s.Provider)).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		})

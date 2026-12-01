@@ -106,6 +106,11 @@ type actor struct {
 	steps []agent.Step
 	// suggestion is the predicted next user follow-up prompt, if any.
 	suggestion string
+	// background are the tasks the agent runs in the background, and those
+	// that ended since the user's last turn; turns counts the turns its
+	// agents started.
+	background []agent.BackgroundTask
+	turns      int
 	// startedModel is the model and effort the agent was started or last
 	// switched with.
 	startedModel modelChoice
@@ -261,6 +266,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.compact(ctx)
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
+	case cmdBackgroundSettled:
+		a.backgroundSettled(m)
 	case cmdEvict:
 		if m.gen == a.gen && a.canEvictIdle() {
 			a.m.opts.Logger.Debug("session: stopping idle Claude process; will resume on next message", "session", a.id)
@@ -309,7 +316,7 @@ func (a *actor) cancelQueued(queueID string) {
 // post records items in the transcript, then hands the message to the
 // agent, unless it is empty.
 func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
-	if a.staleStart && a.sess != nil && !a.meta.Status.Busy() && !out.empty() {
+	if a.staleStart && a.sess != nil && !a.meta.Status.Busy() && !out.empty() && a.backgroundRunning() == 0 {
 		a.dropSession() // resumed with the permission the user chose
 		a.staleStart = false
 	}
@@ -391,7 +398,7 @@ func (a *actor) interrupt(ctx context.Context) {
 	if a.sess == nil {
 		return
 	}
-	if a.waitingBetweenTurns() {
+	if a.waitingBetweenTurns() || (a.backgroundRunning() > 0 && !a.meta.Status.Busy()) {
 		a.stopBetweenTurns()
 		return
 	}
@@ -574,13 +581,15 @@ func (a *actor) dropSession() {
 		a.m.opts.Logger.Debug("session: closing the agent's session failed", "session", a.id, "error", err)
 	}
 	a.sess = nil
+	a.background = nil // they went with the agent's process
 	a.gen++
 	a.releaseMCP()
 }
 
 func (a *actor) canEvictIdle() bool {
 	return a.meta.Provider == agent.Claude && a.sess != nil && a.meta.ProviderID != "" &&
-		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0
+		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0 &&
+		a.backgroundRunning() == 0 // letting it go would end its background tasks
 }
 
 func (a *actor) stopIdleTimer() {
@@ -630,6 +639,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Usage:      a.meta.Usage,
 		Suggestion: a.suggestion,
+		Background: a.background,
 	}
 	if n := len(a.pendingQueue); n > 0 {
 		s.Queued = make([]agent.QueuedMessage, n)

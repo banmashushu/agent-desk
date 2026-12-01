@@ -60,6 +60,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 	case agent.UsageReported:
 		a.addUsage(e)
 	case agent.TurnStarted:
+		a.turns++
 		a.turnError = ""
 		a.suggestion = ""
 		if a.meta.Status == agent.StatusWaiting {
@@ -98,6 +99,8 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.meta.StepsJSON = encodeStepsJSON(a.steps)
 	case agent.PromptSuggestion:
 		a.suggestion = strings.TrimSpace(e.Text)
+	case agent.BackgroundTasks:
+		a.backgroundChanged(e.Tasks)
 	}
 }
 
@@ -236,6 +239,7 @@ func head(s string, n int) string {
 
 func (a *actor) disconnected(e agent.Disconnected) {
 	a.m.opts.Logger.Warn("session: the agent went away", "session", a.id, "error", e.Err)
+	inBackground := a.backgroundRunning() > 0 // its background work went with it
 	a.pendingQueue = nil
 	a.stopStart()
 	a.dropSession()
@@ -249,6 +253,9 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		return
 	}
 	a.syncLog()
+	if inBackground {
+		a.turnOver()
+	}
 }
 
 // finishInflight keeps the items being written as they stand, when the

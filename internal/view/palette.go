@@ -196,7 +196,7 @@ func (m *Model) paletteItems() []paletteItem {
 			key:      "sess:" + sid,
 			title:    title,
 			subtitle: sub,
-			badge:    statusLabel(s.Status),
+			badge:    sessionStatus(s),
 			icon:     lucide.MessageSquare(),
 			run: func(*ui.Context) {
 				m.Select(sid)

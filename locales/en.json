@@ -974,5 +974,8 @@
   "toolGroupFailed": "{count} failed",
   "activityGroupMixed": "Thought ({thoughts}) & {tools} actions",
   "activityGroupThinking": "Thought ({count} steps)",
-  "activityGroupWorking": "Working · {thoughts} thoughts, {tools} actions…"
+  "activityGroupWorking": "Working · {thoughts} thoughts, {tools} actions…",
+  "statusBackground": "{count} running in background",
+  "backgroundTasksTitle": "Background tasks",
+  "taskToolUses": "{count} tool calls"
 }

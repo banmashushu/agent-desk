@@ -14,8 +14,15 @@ import (
 func (s *session) onMessage(m Message) {
 	switch m.Type {
 	case "system":
-		if m.Subtype == "init" {
+		switch m.Subtype {
+		case "init":
 			s.onInit(m.Raw)
+		case "task_started", "task_progress", "task_updated", "task_notification":
+			s.onTask(m.Subtype, m.Raw)
+			return
+		case "background_tasks_changed":
+			s.onLiveTasks(m.Raw)
+			return
 		}
 		s.onPermissionMode(m.Raw)
 	case "stream_event":
@@ -358,6 +365,7 @@ func (s *session) onResult(raw json.RawMessage) {
 	}
 	end := turnEnd(m.Subtype, m.IsError, m.Result, m.Errors, s.interrupting)
 	s.busy, s.interrupting = false, false
+	s.endForegroundTasksLocked()
 	clear(s.blocks)
 	clear(s.tools)
 	clear(s.thinking)
@@ -369,6 +377,7 @@ func (s *session) onResult(raw json.RawMessage) {
 	if more {
 		next, s.queue = s.queue[0], s.queue[1:]
 		s.startTurnLocked()
+		s.forgetEndedTasksLocked() // the user's turn, as it was queued
 		written = make(chan struct{})
 		s.writing = written
 	}

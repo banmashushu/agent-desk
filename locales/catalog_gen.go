@@ -9479,3 +9479,33 @@ func ActivityGroupWorking(thoughts string, tools string) string {
 func (msgs Messages) ActivityGroupWorking(thoughts string, tools string) string {
 	return Catalog.Format(msgs.locale, "activityGroupWorking", map[string]any{"thoughts": thoughts, "tools": tools})
 }
+
+// StatusBackground says "{count} running in background"
+// in the language the app shows.
+func StatusBackground(count string) string { return In(i18n.Locale()).StatusBackground(count) }
+
+// StatusBackground says "{count} running in background"
+// in the language of msgs.
+func (msgs Messages) StatusBackground(count string) string {
+	return Catalog.Format(msgs.locale, "statusBackground", map[string]any{"count": count})
+}
+
+// BackgroundTasksTitle says "Background tasks"
+// in the language the app shows.
+func BackgroundTasksTitle() string { return In(i18n.Locale()).BackgroundTasksTitle() }
+
+// BackgroundTasksTitle says "Background tasks"
+// in the language of msgs.
+func (msgs Messages) BackgroundTasksTitle() string {
+	return Catalog.Format(msgs.locale, "backgroundTasksTitle", nil)
+}
+
+// TaskToolUses says "{count} tool calls"
+// in the language the app shows.
+func TaskToolUses(count string) string { return In(i18n.Locale()).TaskToolUses(count) }
+
+// TaskToolUses says "{count} tool calls"
+// in the language of msgs.
+func (msgs Messages) TaskToolUses(count string) string {
+	return Catalog.Format(msgs.locale, "taskToolUses", map[string]any{"count": count})
+}

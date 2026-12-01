@@ -44,6 +44,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.transcriptView(c, tk, s)
 		m.approvalCards(c, tk, s)
 		m.childTasks(c, tk, s)
+		m.backgroundTasks(c, tk, s)
 		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)
 		m.reviewCommentsStrip(c, tk, s)
@@ -95,7 +96,7 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 			}
 		}
 		ui.Spacer(c).MinWidth(8)
-		display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)}).Shrink(0)
+		display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
 		if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {
 			if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
 				m.retryLastUserMessage(s)
@@ -312,7 +313,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 						}
 					}
 					if it.Checkpoint != "" {
-						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
+						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert()+" "+it.ID).Disabled(s.AtWork()).Clicked() {
 							m.requestCheckpointRevert(s.ID, it.Checkpoint, it.Text)
 						}
 					}

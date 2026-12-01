@@ -107,7 +107,7 @@ func (m *Model) filterMatches(s agent.Snapshot) bool {
 	case filterAttention:
 		return m.needsUser(s)
 	case filterRunning:
-		return s.Status.Busy()
+		return atWork(s)
 	}
 	return true
 }

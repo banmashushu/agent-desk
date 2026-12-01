@@ -80,7 +80,7 @@ func (m *Model) commitBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			m.doCommitChanges(s.ID, strings.TrimSpace(m.commitMsg))
 		}
 		if action.ActionIcon(c, lucide.Sparkles(), small(locales.ChangesAICommit())).
-			Label(locales.ChangesAICommit()).Disabled(s.Status.Busy()).Clicked() {
+			Label(locales.ChangesAICommit()).Disabled(s.AtWork()).Clicked() {
 			m.sendAICommitPrompt(s.ID)
 		}
 		if action.ActionIcon(c, lucide.GitPullRequest(), small(locales.PrCreateTitle())).

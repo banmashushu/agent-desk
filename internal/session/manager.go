@@ -52,6 +52,10 @@ type Options struct {
 	OnInterrupt func(sessionID string)
 	// OnArchive sees the sessions put away together. It must not block.
 	OnArchive func(sessionIDs []string)
+	// BackgroundGrace is how long a session whose background work ended
+	// waits for its agent's own turn reporting it; zero means
+	// defaultBackgroundGrace.
+	BackgroundGrace time.Duration
 	// SaveCheckpoint optionally snapshots dir into a hidden git ref before a
 	// user turn starts so the user can later revert the workspace to that turn.
 	SaveCheckpoint func(ctx context.Context, dir, sessionID, turnID string) (string, error)
@@ -120,6 +124,9 @@ func NewManager(opts Options) *Manager {
 	}
 	if opts.IdleTimeout == 0 {
 		opts.IdleTimeout = defaultIdleTimeout
+	}
+	if opts.BackgroundGrace <= 0 {
+		opts.BackgroundGrace = defaultBackgroundGrace
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{

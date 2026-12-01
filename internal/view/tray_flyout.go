@@ -94,7 +94,7 @@ func (m *Model) TrayFlyoutView(c *ui.Context, hooks TrayFlyoutHooks) {
 					for _, s := range waiting {
 						ui.Column(c.Key(traySessionKey("wait:"+s.ID))).Gap(6).Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								providerAvatar(c, tk, s.Provider, s.Status, 18)
+								providerAvatar(c, tk, s.Provider, avatarStatus(s), 18)
 								ui.Text(c, sessionTitle(s)).Grow(1).MinWidth(0).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
 							})
 							for _, a := range s.Approvals {
@@ -157,7 +157,7 @@ func (m *Model) traySessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		row.Background(tk.FillQuaternary)
 	}
 	row.Children(func() {
-		providerAvatar(c, tk, s.Provider, s.Status, 22)
+		providerAvatar(c, tk, s.Provider, avatarStatus(s), 22)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
 			sub := providerName(s.Provider)
@@ -169,7 +169,7 @@ func (m *Model) traySessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		if len(s.Approvals) > 0 {
 			display.Tag(c, strconv.Itoa(len(s.Approvals)), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
 		} else {
-			display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)}).Shrink(0)
+			display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
 		}
 	})
 	if row.Clicked() {

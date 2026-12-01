@@ -278,7 +278,7 @@ func (m *Model) arenaColumn(c *ui.Context, tk *theme.Tokens, r arenaRun) {
 			providerAvatar(c, tk, r.provider, status, 24)
 			ui.Text(c, providerName(r.provider)).FontWeight(600).TextColor(tk.Text).Shrink(0)
 			if ok {
-				display.Tag(c, statusLabel(s.Status), display.TagProps{Size: theme.Small, Color: statusTagColor(s.Status)}).Shrink(0)
+				display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
 			}
 			ui.Spacer(c)
 			if isWinner {
@@ -362,7 +362,7 @@ func (m *Model) arenaColumn(c *ui.Context, tk *theme.Tokens, r arenaRun) {
 			}
 			ui.Spacer(c)
 			if action.Button(c, locales.ArenaPickWinner(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).
-				Label(locales.ArenaPickWinner() + " " + s.ID).Disabled(s.Status.Busy()).Clicked() {
+				Label(locales.ArenaPickWinner() + " " + s.ID).Disabled(s.AtWork()).Clicked() {
 				m.pickArenaWinner(r)
 			}
 		})
