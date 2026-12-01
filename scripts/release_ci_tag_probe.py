@@ -31,7 +31,7 @@ record('top-level token read-only; write only on the release job',
 record('release job concurrency keyed by resolved tag, not github.ref',
        rel['concurrency']['group'] == 'release-${{ needs.resolve.outputs.tag }}' and rel['concurrency']['cancel-in-progress'] is False and 'concurrency' not in doc)
 record('release job checks out the resolved commit', next(s for s in rel['steps'] if s['name'] == 'Checkout')['with']['ref'] == '${{ needs.resolve.outputs.commit }}')
-record('gh release create/edit use --verify-tag', 'gh release edit "$RELEASE_TAG" --verify-tag' in publish_step['run'] and re.search(r'gh release create "\$RELEASE_TAG" dist/\* \\\n\s+--verify-tag', publish_step['run']) is not None)
+record('steps run no repository script (logic comes from this workflow)', not any(re.search(r'\bscripts/', s.get('run', '')) for j in jobs.values() for s in j['steps']))
 
 root = Path(tempfile.mkdtemp(prefix='release-probe-'))
 base_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0',
@@ -56,8 +56,7 @@ def fixture(name):
     bare = root / (name + '.git')
     git(root, 'init', '-q', '--bare', str(bare))
     git(d, 'init', '-q', '-b', 'main')
-    (d / 'scripts').mkdir(); (d / 'internal/buildinfo').mkdir(parents=True)
-    shutil.copy(src / 'scripts/release-ci-tag.sh', d / 'scripts/')
+    (d / 'internal/buildinfo').mkdir(parents=True)
     shutil.copy(src / 'mygo.json', d / 'mygo.json')
     shutil.copy(src / 'internal/buildinfo/buildinfo.go', d / 'internal/buildinfo/')
     git(d, 'remote', 'add', 'origin', str(bare))
@@ -78,6 +77,16 @@ def run_step(d, step, env):
 def resolve(d, **env):
     return run_step(d, resolve_step, env)
 
+def release_clone(d, commit):
+    """A fresh runner for the release job: a clone of origin at the commit."""
+    bare = d.parent / (d.name + '.git')
+    r = d.parent / (d.name + '-release-' + commit[:7])
+    if r.exists():
+        shutil.rmtree(r)
+    git(d.parent, 'clone', '-q', '--no-hardlinks', str(bare), str(r))
+    git(r, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', commit)
+    return r
+
 # Fixture A: v0.2.0, v0.3.0 (app 0.3.0), prerelease v0.4.0-rc.1, a non-version
 # tag, a branch named v9.9.9 still at app 0.3.0, and a tag v0.5.0 whose app
 # version was never bumped.
@@ -93,11 +102,13 @@ cbad = commit(a, '0.4.0-rc.1', 'forgot to bump'); git(a, 'tag', 'v0.5.0')
 git(a, 'push', '-q', 'origin', 'main', 'v9.9.9', '--tags')
 
 r, o = resolve(a, EVENT_NAME='workflow_dispatch', INPUT_TAG='v0.3.0')
-record('manual v0.3.0 (annotated tag) selected and checked out', r.returncode == 0 and o.get('commit') == c030 and git(a, 'rev-parse', 'HEAD') == c030 and git(a, 'rev-parse', '--abbrev-ref', 'HEAD') == 'HEAD', f"exit={r.returncode} out={o} {r.stdout.strip()}{r.stderr.strip()}")
-git(a, 'switch', '-q', 'main')
+record('manual v0.3.0 (annotated tag) resolved to its commit', r.returncode == 0 and o.get('commit') == c030 and o.get('version') == '0.3.0', f"exit={r.returncode} out={o} {r.stdout.strip()}{r.stderr.strip()}")
+rel = release_clone(a, c030)
+rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.0', RELEASE_COMMIT=c030))
+record('release job on a fresh clone at v0.3.0 passes its check', rr.returncode == 0, rr.stdout.strip() + rr.stderr.strip())
 
 r, o = resolve(a, EVENT_NAME='workflow_dispatch', INPUT_TAG='v9.9.9')
-record('manual v9.9.9 (branch only, app 0.3.0) rejected before build', r.returncode != 0 and not o and git(a, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main', r.stderr.strip())
+record('manual v9.9.9 (branch only, app 0.3.0) rejected before build', r.returncode != 0 and not o, r.stderr.strip())
 
 r, o = resolve(a, EVENT_NAME='workflow_dispatch', INPUT_TAG='v0.5.0')
 record('tag v0.5.0 whose app version is 0.4.0-rc.1 rejected', r.returncode != 0 and not o, r.stderr.strip())
@@ -127,17 +138,20 @@ c3 = commit(b, '0.3.0', 'v0.3.0'); git(b, 'tag', 'v0.3.0')
 commit(b, '0.4.0-rc.1', 'rc'); git(b, 'tag', 'v0.4.0-rc.1'); git(b, 'tag', 'version-notes')
 git(b, 'push', '-q', 'origin', 'main', '--tags')
 r, o = resolve(b, EVENT_NAME='workflow_dispatch', INPUT_TAG='')
-record('default selection = v0.3.0 (skips v0.4.0-rc.1 and version-notes)', r.returncode == 0 and o.get('tag') == 'v0.3.0' and o.get('commit') == c3 and git(b, 'rev-parse', 'HEAD') == c3, r.stdout.strip() + r.stderr.strip())
+record('default selection = v0.3.0 (skips v0.4.0-rc.1 and version-notes)', r.returncode == 0 and o.get('tag') == 'v0.3.0' and o.get('commit') == c3, r.stdout.strip() + r.stderr.strip())
 
-# Release job re-check with the resolved outputs.
-rr, _ = run_step(b, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_COMMIT=c3))
+# Release job re-check with the resolved outputs, on its own clone.
+rel = release_clone(b, c3)
+rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.0', RELEASE_COMMIT=c3))
 record('release job re-check passes at resolved commit', rr.returncode == 0, rr.stdout.strip() + rr.stderr.strip())
-rr, _ = run_step(b, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_COMMIT='0' * 40))
-record('release job re-check refuses a tag that moved since resolve', rr.returncode != 0, rr.stderr.strip())
+rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.0', RELEASE_COMMIT='0' * 40))
+record('release job re-check refuses a commit other than the checkout', rr.returncode != 0, rr.stderr.strip())
+rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.1', RELEASE_COMMIT=c3))
+record('release job re-check refuses a version other than the checkout', rr.returncode != 0, rr.stderr.strip())
 
 c31 = commit(b, '0.3.1', 'local only'); git(b, 'tag', 'v0.3.1')
 r, o = resolve(b, EVENT_NAME='workflow_dispatch', INPUT_TAG='v0.3.1')
-record('tag missing on origin rejected', r.returncode != 0 and 'not on remote' in r.stderr, r.stderr.strip())
+record('tag missing on origin rejected', r.returncode != 0 and 'not on origin' in r.stderr, r.stderr.strip())
 git(b, 'switch', '-q', 'main')
 
 # verify-remote before publishing.
@@ -161,12 +175,38 @@ log = root / 'gh.log'
 (fake / 'gh').write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\nif [[ "$1 $2" == "release view" ]]; then exit "${GH_VIEW_EXIT:-1}"; fi\n')
 (fake / 'gh').chmod(0o755)
 (b / 'dist').mkdir(exist_ok=True); (b / 'dist/agent-desk-0.3.0-darwin-arm64.zip').write_text('x'); (b / 'release-notes.md').write_text('notes')
-for view_exit, label in [('1', 'new release'), ('0', 'existing release')]:
+for tag, view_exit, label in [('v0.3.0', '1', 'new stable'), ('v0.3.0', '0', 'existing stable'), ('v0.4.0-rc.1', '1', 'new RC'), ('v0.4.0-rc.1', '0', 'existing RC')]:
     log.write_text('')
-    p, _ = run_step(b, publish_step, dict(PATH=f"{fake}:{os.environ['PATH']}", GH_LOG=str(log), GH_VIEW_EXIT=view_exit, RELEASE_TAG='v0.3.0', GH_TOKEN='fake'))
+    p, _ = run_step(b, publish_step, dict(PATH=f"{fake}:{os.environ['PATH']}", GH_LOG=str(log), GH_VIEW_EXIT=view_exit, RELEASE_TAG=tag, GH_TOKEN='fake'))
     calls = log.read_text().splitlines()
-    ok = p.returncode == 0 and all('--verify-tag' in c for c in calls if c.startswith(('release create', 'release edit'))) and any(c.startswith(('release create', 'release edit')) for c in calls)
-    record(f'publish ({label}) calls gh with --verify-tag', ok, ' | '.join(calls))
+    action = next((c for c in calls if c.startswith(('release create', 'release edit'))), '')
+    rc = '-' in tag
+    marks = ('--prerelease=true' in action and '--latest=false' in action) if rc else ('--prerelease=false' in action and '--latest' not in action)
+    record(f'publish ({label} {tag}): --verify-tag and prerelease marks', p.returncode == 0 and '--verify-tag' in action and marks, ' | '.join(calls) + p.stderr)
+
+# Real history: the workflow at this commit releases this repository's own
+# v0.3.0, which predates it. Resolve runs on a clone at the workflow commit;
+# the release job on a separate fresh clone at the tag's commit.
+real_bare = root / 'real.git'
+git(root, 'clone', '-q', '--bare', '--no-hardlinks', str(src), str(real_bare))
+head = git(src, 'rev-parse', 'HEAD')
+git(real_bare, 'update-ref', 'refs/heads/workflow-under-test', head)
+for inp in ['v0.3.0', '']:
+    wfc = root / ('real-resolve-' + (inp or 'default'))
+    git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(wfc))
+    git(wfc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head)
+    r, o = resolve(wfc, EVENT_NAME='workflow_dispatch', REF_TYPE='branch', REF_NAME='main', INPUT_TAG=inp)
+    ok = r.returncode == 0 and o.get('tag') == 'v0.3.0'
+    rr = None
+    if ok:
+        relc = root / ('real-release-' + (inp or 'default'))
+        git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(relc))
+        git(relc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', o['commit'])
+        old_has_logic = (relc / 'scripts/release-ci-tag.sh').exists()
+        rr, _ = run_step(relc, check_step, dict(RELEASE_TAG=o['tag'], RELEASE_VERSION=o['version'], RELEASE_COMMIT=o['commit']))
+        ok = rr.returncode == 0 and not old_has_logic and git(relc, 'status', '--porcelain') == ''
+    record(f"real history: {inp or '(default)'} -> v0.3.0 built from its own clean checkout", ok,
+           (r.stdout + r.stderr).strip() + ' | ' + ((rr.stdout + rr.stderr).strip() if rr else ''))
 
 print()
 failed = [n for n, ok in results if not ok]

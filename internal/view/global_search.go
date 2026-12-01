@@ -44,8 +44,8 @@ type globalSearchState struct {
 	hits         []agent.SessionSearchHit
 	hitsQuery    string
 	hitsArchived bool
-	// opening counts results opened; a restore that finishes after
-	// another result was opened does not move the selection.
+	// opening counts the user's searches opened and results chosen; a
+	// restore that finishes after either does not move the selection.
 	opening     int
 	focusInput  bool
 	inputHandle ui.Handle
@@ -53,6 +53,7 @@ type globalSearchState struct {
 
 // OpenGlobalSearch opens the cross-session full-text search modal (⌥⌘F).
 func (m *Model) OpenGlobalSearch() {
+	m.globalSearch.opening++
 	if !m.globalSearch.open {
 		m.globalSearch.includeArchived = true
 	}
@@ -282,9 +283,10 @@ func (m *Model) openGlobalSearchHit(h agent.SessionSearchHit, query string) {
 	m.background(func() {
 		err := core.Unarchive(root)
 		post(func() {
-			if m.globalSearch.opening != opening || m.selected != from {
-				// The user went on to another session or result while
-				// this one was being restored: show it back, stay put.
+			if m.restoreOverridden(opening, from) {
+				// The user went on to another session, search, result or
+				// page while this one was being restored: show it back,
+				// stay where they are.
 				if err != nil && !errors.Is(err, app.ErrWorktreeNotRestored) {
 					slog.Warn("restoring a searched session failed", "error", err)
 					m.toast(feedback.ToastProps{Title: locales.ArchiveFailed(), Type: feedback.ToastError})
@@ -295,6 +297,13 @@ func (m *Model) openGlobalSearchHit(h agent.SessionSearchHit, query string) {
 			m.searchHitRestored(h, query, err)
 		})
 	})
+}
+
+// restoreOverridden reports whether the user moved on since choosing the
+// result being restored: chose another session or result, opened the
+// search again, or opened a page such as Settings over the sessions.
+func (m *Model) restoreOverridden(opening int, from string) bool {
+	return m.globalSearch.opening != opening || m.selected != from || m.globalSearch.open || m.pageOpen()
 }
 
 // searchHitRestored opens the result once its session is back. Sessions

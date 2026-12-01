@@ -16,8 +16,9 @@ permissions:
 
 jobs:
   # Picks the tag and its commit, read-only. The manual input reaches the
-  # script as data (env), and the script accepts only an existing
-  # refs/tags/vX.Y.Z[-pre] whose commit carries that app version.
+  # step as data (env), which accepts only an existing refs/tags/vX.Y.Z[-pre]
+  # on origin whose commit carries that app version. The steps' scripts are
+  # all inline: they come from this workflow, never from the tag released.
   resolve:
     name: Resolve release tag
     runs-on: ubuntu-latest
@@ -39,7 +40,51 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
-        run: bash scripts/release-ci-tag.sh resolve
+        run: |
+          # The release logic lives in this workflow file, the version that
+          # runs: an older tag being released need not carry any of it.
+          set -euo pipefail
+          TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          case "${EVENT_NAME:-}" in
+            push)
+              [[ "${REF_TYPE:-}" == "tag" ]] || die "a push release runs for tags only, not ${REF_TYPE:-?} ${REF_NAME:-?}"
+              TAG="${REF_NAME:-}"; SOURCE="pushed tag" ;;
+            workflow_dispatch)
+              if [[ -n "${INPUT_TAG:-}" ]]; then
+                TAG="$INPUT_TAG"; SOURCE="manual input"
+              else
+                TAG=""
+                while IFS= read -r t; do
+                  if [[ "$t" =~ $STABLE_RE ]]; then TAG="$t"; break; fi
+                done < <(git tag --list 'v*' --sort=-v:refname)
+                [[ -n "$TAG" ]] || die "no stable version tag to release"
+                SOURCE="latest stable tag"
+              fi ;;
+            *) die "unexpected event ${EVENT_NAME:-<none>}" ;;
+          esac
+          [[ ${#TAG} -le 64 && "$TAG" =~ $TAG_RE ]] || die "not a release tag (want vMAJOR.MINOR.PATCH[-PRERELEASE]): $(printf '%q' "$TAG")"
+          # Only refs/tags/<tag> counts: a branch of the same name is no release.
+          COMMIT="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" || true)"
+          [[ -n "$COMMIT" ]] || die "refs/tags/$TAG does not exist (a branch named $TAG is not a release)"
+          REFS="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")" || die "cannot list tags of origin"
+          REMOTE="$(awk -v r="refs/tags/$TAG^{}" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || REMOTE="$(awk -v r="refs/tags/$TAG" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || die "$TAG is not on origin"
+          [[ "$REMOTE" == "$COMMIT" ]] || die "$TAG names $COMMIT locally but $REMOTE on origin"
+          # The tag's own files must carry its version.
+          VERSION="${TAG#v}"
+          MANIFEST="$(git show "$COMMIT:mygo.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+          DEFAULT="$(git show "$COMMIT:internal/buildinfo/buildinfo.go" | sed -n 's/^const DefaultVersion = "\([^"]*\)"$/\1/p')"
+          [[ "$MANIFEST" == "$VERSION" ]] || die "$TAG builds app version $MANIFEST (mygo.json), not $VERSION"
+          [[ "$DEFAULT" == "$VERSION" ]] || die "$TAG builds DefaultVersion $DEFAULT (internal/buildinfo), not $VERSION"
+          echo "release: $SOURCE $TAG -> $COMMIT, app version $VERSION"
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "commit=$COMMIT"
+          } >> "$GITHUB_OUTPUT"
 
   release-macos:
     name: Build & Publish macOS Release
@@ -66,9 +111,22 @@ jobs:
           fetch-tags: true
 
       - name: Check release tag
-        # The same checks again on this runner: the tag still names the
-        # commit resolved, which is the one checked out.
-        run: bash scripts/release-ci-tag.sh resolve
+        # The tag still names the commit resolved, which is the one checked
+        # out, with the version resolved.
+        run: |
+          # Runs as written in this workflow, against the tag's checkout,
+          # which only supplies what is built.
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          MANIFEST="$(python3 -c 'import json,sys; print(json.load(open("mygo.json"))["version"])')"
+          DEFAULT="$(sed -n 's/^const DefaultVersion = "\([^"]*\)"$/\1/p' internal/buildinfo/buildinfo.go)"
+          [[ "$MANIFEST" == "$RELEASE_VERSION" && "$DEFAULT" == "$RELEASE_VERSION" ]] || die "checkout builds $MANIFEST/$DEFAULT, not $RELEASE_VERSION"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -125,20 +183,42 @@ jobs:
           cat release-notes.md
 
       - name: Check tag on GitHub
-        run: bash scripts/release-ci-tag.sh verify-remote
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "the build is of $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          REFS="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")" || die "cannot list tags of origin"
+          REMOTE="$(awk -v r="refs/tags/$RELEASE_TAG^{}" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || REMOTE="$(awk -v r="refs/tags/$RELEASE_TAG" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || die "$RELEASE_TAG is not on origin; refusing to let the release create it"
+          [[ "$REMOTE" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG on origin names $REMOTE, not the built $RELEASE_COMMIT"
+          echo "release: origin has $RELEASE_TAG at the built commit $RELEASE_COMMIT"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          # A version with a prerelease part (v0.4.0-rc.1) is published as a
+          # prerelease and never as latest. A stable one is not a prerelease,
+          # and GitHub picks latest by version, so releasing an older stable
+          # version again does not make it latest. Editing sets the marks
+          # again, so a release marked wrongly before is corrected.
+          STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_TAG" =~ $STABLE_RE ]]; then
+            MARKS=(--prerelease=true --latest=false)
+          else
+            MARKS=(--prerelease=false)
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --verify-tag --notes-file release-notes.md
+            gh release edit "$RELEASE_TAG" --verify-tag "${MARKS[@]}" --notes-file release-notes.md
             gh release upload "$RELEASE_TAG" dist/* --clobber
           else
             # --verify-tag: never let gh create a missing tag from the
             # default branch.
             gh release create "$RELEASE_TAG" dist/* \
               --verify-tag \
+              "${MARKS[@]}" \
               --title "Agent Desk ${RELEASE_TAG}" \
               --notes-file release-notes.md
           fi

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -208,9 +209,18 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	includePre := curOK && curSemver.prerelease()
 	latest, releaseURL, err := latestGitHubRelease(ctx, cur, slug)
+	if err == nil && !includePre {
+		// GitHub's "latest" is the newest release not marked as a
+		// prerelease. A release candidate published unmarked, by mistake
+		// or before releases were marked, is still not for a stable
+		// build: look for the stable versions instead.
+		if v, _ := parseSemver(latest); v.prerelease() {
+			err = errNoRelease
+		}
+	}
 	if errors.Is(err, errNoRelease) {
-		includePre := curOK && curSemver.prerelease()
 		if repoDir != "" && checkoutOf(ctx, repoDir) == slug {
 			latest, err = latestLocalTag(ctx, repoDir, includePre)
 		} else {
@@ -275,27 +285,57 @@ func highestVersion(tags []string, includePre bool) string {
 	return bestTag
 }
 
+// maxTagPages bounds how many pages of tags the fallback reads.
+const maxTagPages = 10
+
 func githubGet(ctx context.Context, cur, path string, into any) error {
+	_, err := githubGetPage(ctx, cur, "https://api.github.com"+path, into)
+	return err
+}
+
+// githubGetPage decodes one page of the GitHub API at rawURL and returns the
+// URL of the next page from its Link header, if any.
+func githubGetPage(ctx context.Context, cur, rawURL string, into any) (string, error) {
 	c, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(c, http.MethodGet, "https://api.github.com"+path, nil)
+	req, err := http.NewRequestWithContext(c, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return errNoRelease
+		return "", errNoRelease
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(into)
+	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+		return "", err
+	}
+	return nextLink(resp.Header.Get("Link")), nil
+}
+
+// nextLink is the rel="next" URL of an RFC 8288 Link header.
+func nextLink(header string) string {
+	for _, part := range strings.Split(header, ",") {
+		target, params, ok := strings.Cut(strings.TrimSpace(part), ";")
+		if !ok || !strings.HasPrefix(target, "<") || !strings.HasSuffix(target, ">") {
+			continue
+		}
+		for _, p := range strings.Split(params, ";") {
+			k, v, _ := strings.Cut(strings.TrimSpace(p), "=")
+			if strings.EqualFold(k, "rel") && slices.Contains(strings.Fields(strings.Trim(v, `"`)), "next") {
+				return strings.TrimSuffix(strings.TrimPrefix(target, "<"), ">")
+			}
+		}
+	}
+	return ""
 }
 
 // latestGitHubRelease is the tag and page of slug's latest published
@@ -315,20 +355,32 @@ func latestGitHubRelease(ctx context.Context, cur, slug string) (string, string,
 	return tag, payload.HTMLURL, nil
 }
 
-// latestGitHubTag is the highest version tag of slug on GitHub.
+// latestGitHubTag is the highest version tag of slug on GitHub, reading the
+// tag list page by page: the API lists tags by name, not by version, so a
+// stable version may follow a page of newer release candidates. Only pages
+// of the same repository's tag list are followed.
 func latestGitHubTag(ctx context.Context, cur, slug string, includePre bool) (string, error) {
-	var payload []struct {
-		Name string `json:"name"`
-	}
-	if err := githubGet(ctx, cur, "/repos/"+slug+"/tags?per_page=100", &payload); err != nil {
-		if errors.Is(err, errNoRelease) {
-			return "", fmt.Errorf("%s: %w", slug, err)
+	listPath := "/repos/" + slug + "/tags"
+	next := "https://api.github.com" + listPath + "?per_page=100"
+	var tags []string
+	for page := 0; next != "" && page < maxTagPages; page++ {
+		var payload []struct {
+			Name string `json:"name"`
 		}
-		return "", err
-	}
-	tags := make([]string, len(payload))
-	for i, t := range payload {
-		tags[i] = t.Name
+		link, err := githubGetPage(ctx, cur, next, &payload)
+		if err != nil {
+			if errors.Is(err, errNoRelease) {
+				return "", fmt.Errorf("%s: %w", slug, err)
+			}
+			return "", err
+		}
+		for _, t := range payload {
+			tags = append(tags, t.Name)
+		}
+		next = ""
+		if u, err := url.Parse(link); err == nil && link != "" && u.Scheme == "https" && u.Host == "api.github.com" && u.Path == listPath {
+			next = u.String()
+		}
 	}
 	return highestVersion(tags, includePre), nil
 }
