@@ -77,11 +77,12 @@ type providerUse struct {
 func highestUse(snaps []quota.Snapshot) []providerUse {
 	var out []providerUse
 	for _, s := range snaps {
-		if !s.Available || len(s.Windows) == 0 {
+		wins := s.PrimaryWindows()
+		if !s.Available || len(wins) == 0 {
 			continue
 		}
 		top := 0.0
-		for _, w := range s.Windows {
+		for _, w := range wins {
 			top = max(top, w.UsedPercent)
 		}
 		out = append(out, providerUse{s.Provider, top})

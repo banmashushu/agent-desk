@@ -50,7 +50,7 @@ func (w *QuotaWatcher) Look(snaps []quota.Snapshot) []QuotaAlert {
 		if !s.Available {
 			continue
 		}
-		for _, win := range s.Windows {
+		for _, win := range s.PrimaryWindows() {
 			if a, ok := w.lookAt(s.Provider, win); ok && w.primed[s.Provider] {
 				out = append(out, a)
 			}

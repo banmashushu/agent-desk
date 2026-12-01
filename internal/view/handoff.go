@@ -38,11 +38,12 @@ type handoffDialogState struct {
 // among the live quota windows for p.
 func (m *Model) providerHeadroom(p agent.Provider) (int, bool) {
 	for _, snap := range m.quotas {
-		if snap.Provider != p || !snap.Available || len(snap.Windows) == 0 {
+		wins := snap.PrimaryWindows()
+		if snap.Provider != p || !snap.Available || len(wins) == 0 {
 			continue
 		}
 		minRem := 100.0
-		for _, w := range snap.Windows {
+		for _, w := range wins {
 			rem := 100.0 - w.UsedPercent
 			if rem < 0 {
 				rem = 0

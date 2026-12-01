@@ -161,3 +161,20 @@ func TestAWeeklyWindowPastItsResetIsNotKept(t *testing.T) {
 		t.Fatalf("windows = %+v", got)
 	}
 }
+
+func TestAntigravityPrimaryWindowsPrioritizesGemini(t *testing.T) {
+	snap := Snapshot{
+		Provider:  agent.Antigravity,
+		Available: true,
+		Windows: []Window{
+			{Kind: FiveHour, Label: "Gemini", UsedPercent: 3},
+			{Kind: Weekly, Label: "Gemini", UsedPercent: 7},
+			{Kind: FiveHour, Label: "Claude/GPT", UsedPercent: 9},
+			{Kind: Weekly, Label: "Claude/GPT", UsedPercent: 55},
+		},
+	}
+	primary := snap.PrimaryWindows()
+	if len(primary) != 2 || primary[0].Label != "Gemini" || primary[1].Label != "Gemini" {
+		t.Fatalf("PrimaryWindows = %+v, want only Gemini windows", primary)
+	}
+}

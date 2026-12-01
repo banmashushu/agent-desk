@@ -207,11 +207,12 @@ func (m *Model) trayQuotaRow(c *ui.Context, tk *theme.Tokens, q quota.Snapshot) 
 }
 
 func trayMaxQuotaPct(q quota.Snapshot) (float64, bool) {
-	if !q.Configured || !q.Available || len(q.Windows) == 0 {
+	wins := q.PrimaryWindows()
+	if !q.Configured || !q.Available || len(wins) == 0 {
 		return 0, false
 	}
-	best := q.Windows[0].UsedPercent
-	for _, w := range q.Windows[1:] {
+	best := wins[0].UsedPercent
+	for _, w := range wins[1:] {
 		if w.UsedPercent > best {
 			best = w.UsedPercent
 		}

@@ -5,6 +5,7 @@ package quota
 import (
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -107,6 +108,26 @@ func (s Snapshot) clone() Snapshot {
 		s.Result = &r
 	}
 	return s
+}
+
+// PrimaryWindows returns the windows representing an agent's primary quota.
+// Antigravity exposes both native Gemini buckets and third-party Claude/GPT
+// buckets; when Gemini buckets are present, PrimaryWindows returns only Gemini
+// so summaries, tray meters, headroom routing, and alerts stay Gemini-first.
+func (s Snapshot) PrimaryWindows() []Window {
+	if s.Provider != agent.Antigravity || len(s.Windows) == 0 {
+		return s.Windows
+	}
+	var gemini []Window
+	for _, w := range s.Windows {
+		if strings.Contains(strings.ToLower(w.Label), "gemini") {
+			gemini = append(gemini, w)
+		}
+	}
+	if len(gemini) > 0 {
+		return gemini
+	}
+	return s.Windows
 }
 
 func codexWindows(snap codex.Snapshot) []Window {

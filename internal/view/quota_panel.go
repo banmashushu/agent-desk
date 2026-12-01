@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
@@ -58,8 +60,19 @@ func (m *Model) providerQuota(c *ui.Context, tk *theme.Tokens, s quota.Snapshot)
 	if s.Failed {
 		note(locales.QuotaFailed())
 	}
-	for i, w := range s.Windows {
+	primary := s.PrimaryWindows()
+	for i, w := range primary {
 		m.windowRow(c.Key(i), tk, w)
+	}
+	if s.Provider == agent.Antigravity && len(primary) < len(s.Windows) {
+		ui.Column(c).Gap(6).Padding(4, 0, 0, 0).Opacity(0.65).Children(func() {
+			for i, w := range s.Windows {
+				if strings.Contains(strings.ToLower(w.Label), "gemini") {
+					continue
+				}
+				m.windowRow(c.Key(100+i), tk, w)
+			}
+		})
 	}
 	if s.Provider == agent.Codex {
 		m.cardList(c, tk, s.Cards)
