@@ -29,9 +29,14 @@ type codePreviewState struct {
 	fullPath  string
 	fileMode  os.FileMode
 	problem   string
-	wrap      bool
-	editing   bool
-	raw       string // the file's text as loaded or last saved
+	wrap             bool
+	editing          bool
+	commenting       bool
+	commentDraft     string
+	commentStartLine int
+	commentEndLine   int
+	commentSnippet   string
+	raw              string // the file's text as loaded or last saved
 	base      string // the file's text the edits started from; saving checks the disk still holds it
 	conflict  bool   // a save found the file changed on disk; the user chooses what to do
 	buf       *editor.Buffer
@@ -220,6 +225,35 @@ func (m *Model) askAgentAboutSelection() {
 	}
 	m.codePreview.open = false
 	m.focusComposer = true
+}
+
+// beginCodePreviewComment opens the inline review comment composer for the
+// selected lines (or current cursor line when nothing is selected).
+func (m *Model) beginCodePreviewComment() {
+	if m.codePreview.ed == nil || m.codePreview.buf == nil || m.codePreview.sessionID == "" {
+		return
+	}
+	sel := m.codePreview.ed.Selection()
+	startLine := m.codePreview.buf.Pos(sel.Start()).Line + 1
+	endLine := m.codePreview.buf.Pos(sel.End()).Line + 1
+	if startLine <= 0 {
+		startLine = 1
+	}
+	if endLine < startLine {
+		endLine = startLine
+	}
+	snippet := strings.TrimSpace(m.codePreview.ed.SelectedText())
+	if snippet == "" && startLine-1 < m.codePreview.buf.LineCount() {
+		snippet = strings.TrimSpace(m.codePreview.buf.Line(startLine - 1))
+	}
+	if idx := strings.IndexByte(snippet, '\n'); idx >= 0 {
+		snippet = strings.TrimSpace(snippet[:idx]) + " …"
+	}
+	m.codePreview.commenting = true
+	m.codePreview.commentDraft = ""
+	m.codePreview.commentStartLine = startLine
+	m.codePreview.commentEndLine = endLine
+	m.codePreview.commentSnippet = snippet
 }
 
 func looksBinary(data []byte) bool {

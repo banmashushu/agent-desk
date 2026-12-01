@@ -7888,6 +7888,46 @@ func (msgs Messages) ComposerFastOff() string {
 	return Catalog.Format(msgs.locale, "composerFastOff", nil)
 }
 
+// ReviewAddComment says "Add review note"
+// in the language the app shows.
+func ReviewAddComment() string { return In(i18n.Locale()).ReviewAddComment() }
+
+// ReviewAddComment says "Add review note"
+// in the language of msgs.
+func (msgs Messages) ReviewAddComment() string {
+	return Catalog.Format(msgs.locale, "reviewAddComment", nil)
+}
+
+// ReviewEditComment says "Edit comment"
+// in the language the app shows.
+func ReviewEditComment() string { return In(i18n.Locale()).ReviewEditComment() }
+
+// ReviewEditComment says "Edit comment"
+// in the language of msgs.
+func (msgs Messages) ReviewEditComment() string {
+	return Catalog.Format(msgs.locale, "reviewEditComment", nil)
+}
+
+// ReviewPendingBanner says "{count} queued review comments"
+// in the language the app shows.
+func ReviewPendingBanner(count string) string { return In(i18n.Locale()).ReviewPendingBanner(count) }
+
+// ReviewPendingBanner says "{count} queued review comments"
+// in the language of msgs.
+func (msgs Messages) ReviewPendingBanner(count string) string {
+	return Catalog.Format(msgs.locale, "reviewPendingBanner", map[string]any{"count": count})
+}
+
+// ReviewOpenDiff says "Review in Diff"
+// in the language the app shows.
+func ReviewOpenDiff() string { return In(i18n.Locale()).ReviewOpenDiff() }
+
+// ReviewOpenDiff says "Review in Diff"
+// in the language of msgs.
+func (msgs Messages) ReviewOpenDiff() string {
+	return Catalog.Format(msgs.locale, "reviewOpenDiff", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

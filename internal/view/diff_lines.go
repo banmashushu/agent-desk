@@ -69,10 +69,37 @@ func (m *Model) diffLineExtras(c *ui.Context, tk *theme.Tokens, sessionID, file,
 		if cm.File != file || cm.Line != dl.lineNum || cm.OldLine != dl.oldLine {
 			continue
 		}
+		if m.diffCommentEditID == cm.ID {
+			ui.Row(c.Key(diffFileKey("cm-edit:"+cm.ID))).Margin(2, 0, 4, 50).Padding(6, 8).Gap(6).AlignItems(ui.Center).
+				Radius(tk.BorderRadiusSM).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					field.Input(c, &m.diffCommentEditDraft, field.InputProps{
+						Placeholder: locales.DiffCommentPlaceholder(),
+						Size:        theme.Small,
+						Variant:     field.InputBorderless,
+					}).Label(locales.ReviewEditComment())
+				})
+				canSave := strings.TrimSpace(m.diffCommentEditDraft) != ""
+				if action.Button(c, locales.DiffCommentSave(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Disabled(!canSave).Clicked() {
+					m.updateDiffComment(sessionID, cm.ID, m.diffCommentEditDraft)
+					m.diffCommentEditID = ""
+					m.diffCommentEditDraft = ""
+				}
+				if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
+					m.diffCommentEditID = ""
+					m.diffCommentEditDraft = ""
+				}
+			})
+			continue
+		}
 		ui.Row(c.Key(diffFileKey("cm:"+cm.ID))).Margin(2, 0, 4, 50).Padding(6, 10).Gap(8).AlignItems(ui.Center).
 			Radius(tk.BorderRadiusSM).Border(1, tk.Border).Background(tk.BgElevated).Children(func() {
 			ui.Icon(c, lucide.MessageSquare()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, cm.Body).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
+			if action.ActionIcon(c, lucide.Pencil(), small(locales.ReviewEditComment())).Label(locales.ReviewEditComment() + " " + cm.ID).Clicked() {
+				m.diffCommentEditID = cm.ID
+				m.diffCommentEditDraft = cm.Body
+			}
 			if action.ActionIcon(c, lucide.X(), small(locales.DiffCommentDelete())).Label(locales.DiffCommentDelete() + " " + cm.ID).Clicked() {
 				m.removeDiffComment(sessionID, cm.ID)
 			}

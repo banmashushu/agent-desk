@@ -46,6 +46,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.childTasks(c, tk, s)
 		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)
+		m.reviewCommentsStrip(c, tk, s)
 		m.slashHints(c, tk, s)
 		// Keyed, so the composer keeps the focus while the cards and
 		// hints above it come and go.

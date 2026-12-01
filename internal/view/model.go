@@ -189,8 +189,10 @@ type Model struct {
 	diffRevealed     string
 	diffFile         string
 	diffComments     map[string][]diffComment
-	diffCommentKey   string
-	diffCommentDraft string
+	diffCommentKey       string
+	diffCommentDraft     string
+	diffCommentEditID    string
+	diffCommentEditDraft string
 	revertTarget     revertReq
 	checkpointTarget checkpointReq
 	commitMsg        string

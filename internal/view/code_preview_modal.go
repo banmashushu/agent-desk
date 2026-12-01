@@ -1,12 +1,15 @@
 package view
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -39,7 +42,9 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 				if m.codePreview.conflict {
 					m.codePreviewConflictBar(c, tk)
 				}
+				m.codePreviewCommentBar(c, tk)
 				m.codePreviewBody(c, tk)
+				m.codePreviewReviewQueue(c, tk)
 			})
 		})
 	})
@@ -103,6 +108,11 @@ func (m *Model) codePreviewEditButtons(c *ui.Context, modified bool) {
 			m.askAgentAboutSelection()
 		}
 	}
+	if m.codePreview.sessionID != "" {
+		if action.Button(c, locales.ReviewAddComment(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			m.beginCodePreviewComment()
+		}
+	}
 
 	editLabel := locales.CodePreviewEdit()
 	editVariant := action.ButtonVariant(0)
@@ -146,6 +156,86 @@ func (m *Model) codePreviewBody(c *ui.Context, tk *theme.Tokens) {
 	ui.Box(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Clip().Children(func() {
 		editor.View(c, m.codePreview.ed).Fill()
+	})
+}
+
+func (m *Model) codePreviewCommentBar(c *ui.Context, tk *theme.Tokens) {
+	if !m.codePreview.commenting || m.codePreview.sessionID == "" {
+		return
+	}
+	loc := fmt.Sprintf("L%d", m.codePreview.commentStartLine)
+	if m.codePreview.commentEndLine > m.codePreview.commentStartLine {
+		loc = fmt.Sprintf("L%d-L%d", m.codePreview.commentStartLine, m.codePreview.commentEndLine)
+	}
+	ui.Row(c).Padding(6, 10).Gap(8).AlignItems(ui.Center).Shrink(0).
+		Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
+		ui.Text(c, loc).Font("monospace").FontSize(11).FontWeight(600).TextColor(tk.Primary).Shrink(0)
+		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+			field.Input(c, &m.codePreview.commentDraft, field.InputProps{
+				Placeholder: locales.DiffCommentPlaceholder(),
+				Size:        theme.Small,
+				Variant:     field.InputBorderless,
+			}).Label(locales.DiffCommentPlaceholder())
+		})
+		canSave := strings.TrimSpace(m.codePreview.commentDraft) != ""
+		if action.Button(c, locales.DiffCommentSave(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Disabled(!canSave).Shrink(0).Clicked() {
+			m.addRangeReviewComment(
+				m.codePreview.sessionID,
+				m.codePreview.relPath,
+				m.codePreview.commentStartLine,
+				m.codePreview.commentEndLine,
+				false,
+				m.codePreview.commentSnippet,
+				m.codePreview.commentDraft,
+			)
+			m.codePreview.commenting = false
+			m.codePreview.commentDraft = ""
+		}
+		if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
+			m.codePreview.commenting = false
+			m.codePreview.commentDraft = ""
+		}
+	})
+}
+
+func (m *Model) codePreviewReviewQueue(c *ui.Context, tk *theme.Tokens) {
+	sid := m.codePreview.sessionID
+	if sid == "" {
+		return
+	}
+	comments := m.diffComments[sid]
+	if len(comments) == 0 {
+		return
+	}
+	ui.Column(c).Gap(6).Padding(8, 10).Shrink(0).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		for _, cm := range comments {
+			if cm.File != m.codePreview.relPath {
+				continue
+			}
+			loc := fmt.Sprintf("L%d", cm.Line)
+			if cm.EndLine > cm.Line {
+				loc = fmt.Sprintf("L%d-L%d", cm.Line, cm.EndLine)
+			}
+			ui.Row(c.Key(diffFileKey("cp-cm:"+cm.ID))).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.MessageSquare()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, loc).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).Shrink(0)
+				ui.Text(c, cm.Body).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text).SingleLine()
+				if action.ActionIcon(c, lucide.X(), small(locales.DiffCommentDelete())).Label(locales.DiffCommentDelete() + " " + cm.ID).Clicked() {
+					m.removeDiffComment(sid, cm.ID)
+				}
+			})
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, locales.ReviewPendingBanner(strconv.Itoa(len(comments)))).FontSize(12).TextColor(tk.TextSecondary)
+			ui.Spacer(c)
+			if action.Button(c, locales.DiffCommentsClear(), action.ButtonProps{Size: theme.Small}).Clicked() {
+				delete(m.diffComments, sid)
+			}
+			if action.Button(c, locales.DiffSendComments(strconv.Itoa(len(comments))), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+				m.sendDiffComments(sid)
+			}
+		})
 	})
 }
 

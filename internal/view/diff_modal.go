@@ -14,6 +14,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
 	"agent-desk/locales"
@@ -36,6 +37,7 @@ type diffComment struct {
 	ID       string
 	File     string
 	Line     int
+	EndLine  int
 	OldLine  bool
 	LineText string
 	Body     string
@@ -202,7 +204,37 @@ func (m *Model) diffReviewBar(c *ui.Context, tk *theme.Tokens, sessionID string)
 	})
 }
 
+// reviewCommentsStrip surfaces queued inline review comments directly above
+// the composer pill so users can send or manage them even after closing Diff
+// or Code Preview.
+func (m *Model) reviewCommentsStrip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	comments := m.diffComments[s.ID]
+	if len(comments) == 0 {
+		return
+	}
+	ui.Row(c.Key(diffFileKey("strip:"+s.ID))).Margin(0, 16, 6, 16).Padding(6, 10).Gap(8).AlignItems(ui.Center).
+		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		ui.Icon(c, lucide.MessageSquare()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+		ui.Text(c, locales.ReviewPendingBanner(strconv.Itoa(len(comments)))).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text).SingleLine()
+		if res := m.core.Changes(s); res.State == changes.Ready && len(res.Changes.Files) > 0 {
+			if action.Button(c, locales.ReviewOpenDiff(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+				m.openDiffModal(res.Changes.Files)
+			}
+		}
+		if action.Button(c, locales.DiffCommentsClear(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			delete(m.diffComments, s.ID)
+		}
+		if action.Button(c, locales.DiffSendComments(strconv.Itoa(len(comments))), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+			m.sendDiffComments(s.ID)
+		}
+	})
+}
+
 func (m *Model) addDiffComment(sessionID, file string, line int, oldLine bool, lineText, body string) {
+	m.addRangeReviewComment(sessionID, file, line, line, oldLine, lineText, body)
+}
+
+func (m *Model) addRangeReviewComment(sessionID, file string, startLine, endLine int, oldLine bool, lineText, body string) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return
@@ -210,20 +242,42 @@ func (m *Model) addDiffComment(sessionID, file string, line int, oldLine bool, l
 	if m.diffComments == nil {
 		m.diffComments = map[string][]diffComment{}
 	}
+	if endLine < startLine {
+		endLine = startLine
+	}
 	id := fmt.Sprintf("c%d", len(m.diffComments[sessionID])+1)
 	m.diffComments[sessionID] = append(m.diffComments[sessionID], diffComment{
 		ID:       id,
 		File:     file,
-		Line:     line,
+		Line:     startLine,
+		EndLine:  endLine,
 		OldLine:  oldLine,
 		LineText: strings.TrimSpace(lineText),
 		Body:     body,
 	})
 }
 
+func (m *Model) updateDiffComment(sessionID, id, body string) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return
+	}
+	list := m.diffComments[sessionID]
+	for i := range list {
+		if list[i].ID == id {
+			list[i].Body = body
+			break
+		}
+	}
+}
+
 func (m *Model) removeDiffComment(sessionID, id string) {
 	list := m.diffComments[sessionID]
 	m.diffComments[sessionID] = slices.DeleteFunc(list, func(cm diffComment) bool { return cm.ID == id })
+	if m.diffCommentEditID == id {
+		m.diffCommentEditID = ""
+		m.diffCommentEditDraft = ""
+	}
 }
 
 func (m *Model) sendDiffComments(sessionID string) {
@@ -241,7 +295,10 @@ func (m *Model) sendDiffComments(sessionID string) {
 	delete(m.diffComments, sessionID)
 	m.diffCommentKey = ""
 	m.diffCommentDraft = ""
+	m.diffCommentEditID = ""
+	m.diffCommentEditDraft = ""
 	m.diffOpen = false
+	m.codePreview.open = false
 	m.Refresh()
 	m.toast(feedback.ToastProps{Title: locales.DiffCommentsSent(strconv.Itoa(n)), Type: feedback.ToastSuccess})
 }
@@ -251,6 +308,9 @@ func formatReviewComments(comments []diffComment) string {
 	b.WriteString("Please address the following code review comments:\n")
 	for i, cm := range comments {
 		loc := fmt.Sprintf("%s:%d", cm.File, cm.Line)
+		if cm.EndLine > cm.Line {
+			loc = fmt.Sprintf("%s:%d-%d", cm.File, cm.Line, cm.EndLine)
+		}
 		if cm.OldLine {
 			loc = fmt.Sprintf("%s (removed line %d)", cm.File, cm.Line)
 		}
