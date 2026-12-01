@@ -63,14 +63,17 @@ type mcpManagerState struct {
 	filter          int // 0=All, 1=Claude, 2=Codex, 3=Antigravity
 	adding          bool
 	editing         bool // opened on a server: it shows args and env in full, so saving writes them exactly
-	name            string
-	command         string
-	argsText        string
-	url             string
-	envText         string
-	targets         map[agent.Provider]bool
-	problem         string
-	box             modalBoxSize
+	// editOrigin is each engine's server as the edit form was opened on it;
+	// an engine whose server already is what the form saves is not written.
+	editOrigin map[agent.Provider]config.MCPServerEntry
+	name       string
+	command    string
+	argsText   string
+	url        string
+	envText    string
+	targets    map[agent.Provider]bool
+	problem    string
+	box        modalBoxSize
 }
 
 // SetConnectorLoader installs an async loader for live Codex connectors
@@ -473,7 +476,7 @@ func (m *Model) codexConnectorRow(c *ui.Context, tk *theme.Tokens, idx int) {
 		})
 		if !conn.Connected && conn.InstallURL != "" {
 			if action.Button(c, locales.ConnectorsConnect(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
-				Label(locales.ConnectorsConnect()+" "+conn.ID).Shrink(0).Clicked() {
+				Label(locales.ConnectorsConnect() + " " + conn.ID).Shrink(0).Clicked() {
 				_ = mygo.Shell.OpenExternal(conn.InstallURL)
 			}
 		}
@@ -482,7 +485,7 @@ func (m *Model) codexConnectorRow(c *ui.Context, tk *theme.Tokens, idx int) {
 			toggleLabel = locales.ConnectorsDisable()
 		}
 		if action.Button(c, toggleLabel, action.ButtonProps{Size: theme.Small}).
-			Label(toggleLabel+" "+conn.ID).Shrink(0).Clicked() {
+			Label(toggleLabel + " " + conn.ID).Shrink(0).Clicked() {
 			nextEnabled := !conn.Enabled
 			if err := m.mcpStore().SetCodexAppEnabled(conn.ID, nextEnabled); err != nil {
 				slog.Warn("toggling codex connector failed", "id", conn.ID, "error", err)
@@ -514,7 +517,7 @@ func (m *Model) claudeConnectorRow(c *ui.Context, tk *theme.Tokens, srv agent.MC
 		}
 		if !mcpHealthy(srv.Status) && m.mcpMgr.oauthRunner != nil {
 			if action.Button(c, locales.ConnectorsOAuthLogin(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
-				Label(locales.ConnectorsOAuthLogin()+" "+srv.Name).Shrink(0).Clicked() {
+				Label(locales.ConnectorsOAuthLogin() + " " + srv.Name).Shrink(0).Clicked() {
 				m.startMCPOAuth(agent.Claude, srv.Name)
 			}
 		}
@@ -578,7 +581,7 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 					ui.Text(c, endpoint).Font("monospace").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
 				})
 				if action.ActionIcon(c, lucide.SlidersHorizontal(), small(locales.ConnectorsCustomize())).
-					Label(locales.ConnectorsCustomize()+" "+tpl.ID).Clicked() {
+					Label(locales.ConnectorsCustomize() + " " + tpl.ID).Clicked() {
 					m.prefillMCPTemplate(tpl)
 				}
 				switch tpl.AuthMode {
@@ -590,21 +593,21 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 					if action.Button(c, btnLabel, action.ButtonProps{
 						Size:    theme.Small,
 						Variant: action.Primary,
-					}).Label(btnLabel+" "+tpl.ID).Shrink(0).Clicked() {
+					}).Label(btnLabel + " " + tpl.ID).Shrink(0).Clicked() {
 						m.installAndAuthTemplate(tpl)
 					}
 				case config.ConnectorAuthNone:
 					if action.Button(c, locales.ConnectorsQuickInstall(), action.ButtonProps{
 						Size:    theme.Small,
 						Variant: action.Primary,
-					}).Label(locales.ConnectorsQuickInstall()+" "+tpl.ID).Shrink(0).Clicked() {
+					}).Label(locales.ConnectorsQuickInstall() + " " + tpl.ID).Shrink(0).Clicked() {
 						m.syncMCPServer(tpl.Entry, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
 					}
 				default:
 					if action.Button(c, locales.ConnectorsInstall(), action.ButtonProps{
 						Size:    theme.Small,
 						Variant: action.Primary,
-					}).Label(locales.ConnectorsInstall()+" "+tpl.ID).Shrink(0).Clicked() {
+					}).Label(locales.ConnectorsInstall() + " " + tpl.ID).Shrink(0).Clicked() {
 						m.prefillMCPTemplate(tpl)
 					}
 				}
@@ -619,7 +622,8 @@ func (m *Model) prefillMCPTemplate(tpl config.ConnectorTemplate) {
 	m.mcpMgr.problem = ""
 	m.mcpMgr.name = tpl.Entry.Name
 	m.mcpMgr.command = tpl.Entry.Command
-	m.mcpMgr.argsText = strings.Join(tpl.Entry.Args, " ")
+	m.mcpMgr.editOrigin = nil
+	m.mcpMgr.argsText = formatMCPArgs(tpl.Entry.Args)
 	m.mcpMgr.url = tpl.Entry.URL
 	if len(tpl.EnvHints) > 0 {
 		lines := make([]string, len(tpl.EnvHints))
@@ -739,7 +743,7 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 			ui.Spacer(c)
 			if len(missing) > 0 {
 				if action.Button(c, locales.McpSyncAll(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
-					Label(locales.McpSyncAll()+" "+r.name).Shrink(0).Clicked() {
+					Label(locales.McpSyncAll() + " " + r.name).Shrink(0).Clicked() {
 					m.syncMCPServer(r.canonical, missing)
 				}
 			}
@@ -770,7 +774,7 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 			}
 			for _, p := range missing {
 				if action.Button(c, locales.McpSyncTo(providerName(p)), action.ButtonProps{Size: theme.Small}).
-					Label(locales.McpSyncTo(providerName(p))+" "+r.name).Shrink(0).Clicked() {
+					Label(locales.McpSyncTo(providerName(p)) + " " + r.name).Shrink(0).Clicked() {
 					m.syncMCPServer(r.canonical, []agent.Provider{p})
 				}
 			}
@@ -798,22 +802,25 @@ func (m *Model) prefillMCPEntry(entry config.MCPServerEntry, present map[agent.P
 	m.mcpMgr.problem = ""
 	m.mcpMgr.name = entry.Name
 	m.mcpMgr.command = entry.Command
-	m.mcpMgr.argsText = strings.Join(entry.Args, " ")
+	m.mcpMgr.argsText = formatMCPArgs(entry.Args)
 	m.mcpMgr.url = entry.URL
-	if len(entry.Env) > 0 {
-		lines := make([]string, 0, len(entry.Env))
-		for _, k := range slices.Sorted(maps.Keys(entry.Env)) {
-			lines = append(lines, k+"="+entry.Env[k])
-		}
-		m.mcpMgr.envText = strings.Join(lines, "\n")
-	} else {
-		m.mcpMgr.envText = ""
+	m.mcpMgr.envText = formatMCPEnv(entry.Env)
+	m.mcpMgr.editOrigin = maps.Clone(present)
+	// The form shows one engine's server. Tick only the engines whose server
+	// is that same one: another engine may hold a different server under
+	// this name (a remote URL with its auth), which saving must not replace.
+	m.mcpMgr.targets = map[agent.Provider]bool{}
+	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		e, ok := present[p]
+		m.mcpMgr.targets[p] = len(present) == 0 || (ok && sameMCPEntry(e, entry))
 	}
-	m.mcpMgr.targets = map[agent.Provider]bool{
-		agent.Claude:      len(present) == 0 || present[agent.Claude].Name != "",
-		agent.Codex:       len(present) == 0 || present[agent.Codex].Name != "",
-		agent.Antigravity: len(present) == 0 || present[agent.Antigravity].Name != "",
-	}
+}
+
+// sameMCPEntry reports whether a and b are the same server as the form
+// shows it: name, command, args, url and env.
+func sameMCPEntry(a, b config.MCPServerEntry) bool {
+	return a.Name == b.Name && a.Command == b.Command && a.URL == b.URL &&
+		slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env)
 }
 
 func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
@@ -837,7 +844,8 @@ func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.McpArgsLabel())
-				field.Input(c, &m.mcpMgr.argsText, field.InputProps{Size: theme.Small, Placeholder: "-y @upstash/context7-mcp"}).Label(locales.McpArgsLabel())
+				// One arg per line, so an arg with spaces stays whole.
+				field.TextArea(c, &m.mcpMgr.argsText, field.TextAreaProps{Placeholder: "-y\n@upstash/context7-mcp", MinRows: 2, MaxRows: 5}).Label(locales.McpArgsLabel())
 			})
 		})
 		ui.Row(c).Gap(8).Children(func() {
@@ -847,7 +855,8 @@ func (m *Model) mcpAddForm(c *ui.Context, tk *theme.Tokens) {
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.McpEnvLabel())
-				field.Input(c, &m.mcpMgr.envText, field.InputProps{Size: theme.Small, Placeholder: "API_KEY=xxx"}).Label(locales.McpEnvLabel())
+				// One KEY=VALUE per line; a multi-line value is shown quoted ("a\nb").
+				field.TextArea(c, &m.mcpMgr.envText, field.TextAreaProps{Placeholder: "API_KEY=xxx", MinRows: 2, MaxRows: 5}).Label(locales.McpEnvLabel())
 			})
 		})
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -897,10 +906,15 @@ func (m *Model) preferredOAuthProvider() agent.Provider {
 }
 
 func (m *Model) installAndAuthTemplate(tpl config.ConnectorTemplate) {
-	// Ensure the remote MCP endpoint is written into all 3 engines first.
-	m.syncMCPServer(tpl.Entry, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
-	if m.mcpMgr.problem != "" {
-		return
+	installed := m.installedMCPEntries(tpl.Entry.Name)
+	if len(installed) == 0 {
+		// Not set up yet: write the remote MCP endpoint into all 3 engines.
+		// A connector already set up keeps its own URL (a proxy, say) and
+		// auth: signing in never rewrites it.
+		m.syncMCPServer(tpl.Entry, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
+		if m.mcpMgr.problem != "" {
+			return
+		}
 	}
 	// If the user has a Codex session active and Codex already exposes a cloud
 	// connector with an OAuth install URL for this service, open it directly;
@@ -918,7 +932,48 @@ func (m *Model) installAndAuthTemplate(tpl config.ConnectorTemplate) {
 			provider = agent.Claude
 		}
 	}
-	m.startMCPOAuth(provider, tpl.Entry.Name)
+	name := tpl.Entry.Name
+	if len(installed) > 0 {
+		var ok bool
+		if provider, name, ok = m.oauthTargetForInstalled(installed, provider); !ok {
+			return
+		}
+	}
+	m.startMCPOAuth(provider, name)
+}
+
+// installedMCPEntries returns, per engine, the configured server whose
+// name matches name, ignoring case.
+func (m *Model) installedMCPEntries(name string) map[agent.Provider]config.MCPServerEntry {
+	out := map[agent.Provider]config.MCPServerEntry{}
+	for p, list := range m.mcpMgr.byEngine {
+		for _, e := range list {
+			if strings.EqualFold(e.Name, name) {
+				out[p] = e
+				break
+			}
+		}
+	}
+	return out
+}
+
+// oauthTargetForInstalled picks the engine to sign in on for a connector
+// already set up: preferred if it has the server, else the other CLI that
+// has it. If neither CLI has it, the server as configured (not the catalog
+// template) is copied to preferred, which had none.
+func (m *Model) oauthTargetForInstalled(installed map[agent.Provider]config.MCPServerEntry, preferred agent.Provider) (agent.Provider, string, bool) {
+	for _, p := range []agent.Provider{preferred, agent.Claude, agent.Codex} {
+		if e, ok := installed[p]; ok {
+			return p, e.Name, true
+		}
+	}
+	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		if e, ok := installed[p]; ok {
+			m.syncMCPServer(e, []agent.Provider{preferred})
+			return preferred, e.Name, m.mcpMgr.problem == ""
+		}
+	}
+	return preferred, "", false
 }
 
 func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
@@ -986,16 +1041,11 @@ func (m *Model) saveNewMCPServer() {
 	entry := config.MCPServerEntry{
 		Name:    strings.TrimSpace(m.mcpMgr.name),
 		Command: strings.TrimSpace(m.mcpMgr.command),
-		Args:    strings.Fields(m.mcpMgr.argsText),
+		Args:    parseMCPArgs(m.mcpMgr.argsText),
 		URL:     strings.TrimSpace(m.mcpMgr.url),
 	}
-	if strings.TrimSpace(m.mcpMgr.envText) != "" {
-		entry.Env = map[string]string{}
-		for _, line := range strings.Split(m.mcpMgr.envText, "\n") {
-			if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-				entry.Env[strings.TrimSpace(k)] = strings.TrimSpace(v)
-			}
-		}
+	if env := parseMCPEnv(m.mcpMgr.envText); len(env) > 0 {
+		entry.Env = env
 	}
 	var targets []agent.Provider
 	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
@@ -1007,7 +1057,17 @@ func (m *Model) saveNewMCPServer() {
 		m.mcpMgr.problem = locales.McpSyncFailed()
 		return
 	}
-	m.writeMCPServer(entry, targets, m.mcpMgr.editing)
+	if m.mcpMgr.editing {
+		// An engine whose server already is what the form saves is left
+		// alone, so saving an edit without a change writes nothing.
+		targets = slices.DeleteFunc(targets, func(p agent.Provider) bool {
+			orig, ok := m.mcpMgr.editOrigin[p]
+			return ok && sameMCPEntry(orig, entry)
+		})
+	}
+	if len(targets) > 0 {
+		m.writeMCPServer(entry, targets, m.mcpMgr.editing)
+	}
 	if m.mcpMgr.problem == "" {
 		m.mcpMgr.name = ""
 		m.mcpMgr.command = ""
@@ -1016,6 +1076,7 @@ func (m *Model) saveNewMCPServer() {
 		m.mcpMgr.envText = ""
 		m.mcpMgr.adding = false
 		m.mcpMgr.editing = false
+		m.mcpMgr.editOrigin = nil
 	}
 }
 

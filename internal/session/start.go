@@ -23,7 +23,7 @@ func (a *actor) beginStart(ctx context.Context) {
 	}
 	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom
 	opts.MCP = a.issueMCP()
-	a.startedModel, a.startedPermission = a.choice(), a.meta.Permission
+	a.startedModel, a.startedPermission, a.startedServiceTier = a.choice(), a.meta.Permission, a.meta.ServiceTier
 	drv := a.m.opts.Drivers[provider]
 	sctx, cancel := context.WithTimeout(ctx, startTimeout)
 	a.cancelStart = cancel
@@ -78,6 +78,9 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	if a.startedPermission != a.meta.Permission {
 		a.switchPermission(ctx) // chosen while the agent started
 	}
+	if a.startedServiceTier != a.meta.ServiceTier {
+		a.switchServiceTier(ctx) // chosen while the agent started
+	}
 	running := false
 	for _, out := range waiting {
 		if a.sess == nil {
@@ -89,6 +92,19 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 		}
 		running = a.deliver(ctx, out, running) || running
 	}
+}
+
+// switchServiceTier asks the started agent for the chosen speed tier.
+func (a *actor) switchServiceTier(ctx context.Context) {
+	sw, ok := a.sess.(agent.ServiceTierSwitcher)
+	if !ok {
+		return
+	}
+	if err := sw.SetServiceTier(ctx, a.meta.ServiceTier); err != nil {
+		a.m.opts.Logger.Warn("session: switching the speed tier failed", "session", a.id, "error", err)
+		return
+	}
+	a.startedServiceTier = a.meta.ServiceTier
 }
 
 // stopStart abandons a starting session and the messages waiting for it.

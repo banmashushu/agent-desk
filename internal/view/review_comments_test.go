@@ -59,3 +59,25 @@ func TestCodePreviewReviewCommentQueueEditAndSend(t *testing.T) {
 		t.Fatalf("sent = %+v", sent)
 	}
 }
+
+// A comment's ID is never given again, even when one before it is gone:
+// editing or deleting one touches only that one.
+func TestReviewCommentIDsAreNeverReused(t *testing.T) {
+	m := NewModel(newFakeCore())
+	m.addDiffComment("s-claude", "a.go", 1, false, "", "first")
+	m.addDiffComment("s-claude", "a.go", 2, false, "", "second")
+	m.removeDiffComment("s-claude", m.diffComments["s-claude"][0].ID)
+	m.addDiffComment("s-claude", "a.go", 3, false, "", "third")
+	list := m.diffComments["s-claude"]
+	if len(list) != 2 || list[0].ID == list[1].ID {
+		t.Fatalf("comments = %+v", list)
+	}
+	m.updateDiffComment("s-claude", list[1].ID, "third, edited")
+	if got := m.diffComments["s-claude"]; got[0].Body != "second" || got[1].Body != "third, edited" {
+		t.Fatalf("comments = %+v", got)
+	}
+	m.removeDiffComment("s-claude", list[1].ID)
+	if got := m.diffComments["s-claude"]; len(got) != 1 || got[0].Body != "second" {
+		t.Fatalf("comments = %+v", got)
+	}
+}

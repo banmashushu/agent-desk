@@ -10,10 +10,16 @@ import (
 
 // StashEntry describes one entry in `git stash list`.
 type StashEntry struct {
-	Ref     string // e.g. "stash@{0}"
+	Ref     string // e.g. "stash@{0}"; for display only, it renumbers as stashes come and go
+	SHA     string // the stash commit's object ID, which names this entry for good
 	Message string
 	RelDate string
 }
+
+// ID names the entry for StashApply, StashPop and StashDrop: its commit SHA,
+// which, unlike Ref, still names the same entry after other stashes are
+// pushed or dropped.
+func (e StashEntry) ID() string { return e.SHA }
 
 // ResetMode selects soft, mixed, or hard git reset.
 type ResetMode string
@@ -25,13 +31,17 @@ const (
 )
 
 var (
-	// ErrBadStashRef is returned when a stash reference is malformed.
+	// ErrBadStashRef is returned when a stash ID is not a full commit SHA.
 	ErrBadStashRef = errors.New("gitx: invalid stash ref")
-	stashRefRE     = regexp.MustCompile(`^stash@\{[0-9]{1,4}\}$`)
+	// ErrStashGone is returned when the stash named by an ID is no longer in
+	// the stash list (dropped or popped elsewhere since it was listed).
+	ErrStashGone = errors.New("gitx: that stash is no longer in the stash list; refresh and try again")
+	stashRefRE   = regexp.MustCompile(`^stash@\{[0-9]{1,4}\}$`)
+	shaRE        = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 func (g Git) listStashes(ctx context.Context, root string) []StashEntry {
-	raw, err := g.run(ctx, root, "stash", "list", "--format=%gd\x1f%gs\x1f%cr")
+	raw, err := g.run(ctx, root, "stash", "list", "--format=%gd\x1f%H\x1f%gs\x1f%cr")
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -40,17 +50,57 @@ func (g Git) listStashes(ctx context.Context, root string) []StashEntry {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\x1f", 3)
-		if len(parts) < 3 || !stashRefRE.MatchString(parts[0]) {
+		parts := strings.SplitN(line, "\x1f", 4)
+		if len(parts) < 4 || !stashRefRE.MatchString(parts[0]) || !shaRE.MatchString(parts[1]) {
 			continue
 		}
 		out = append(out, StashEntry{
 			Ref:     parts[0],
-			Message: parts[1],
-			RelDate: parts[2],
+			SHA:     parts[1],
+			Message: parts[2],
+			RelDate: parts[3],
 		})
 	}
 	return out
+}
+
+// resolveStash finds where the stash whose commit is sha now sits in the
+// stash list, and returns its current stash@{N} ref. It returns ErrStashGone
+// when the stash has been dropped or popped since it was listed.
+func (g Git) resolveStash(ctx context.Context, root, sha string) (string, error) {
+	raw, err := g.run(ctx, root, "stash", "list", "--format=%gd\x1f%H")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(strings.TrimRight(raw, "\n"), "\n") {
+		ref, h, ok := strings.Cut(line, "\x1f")
+		if ok && h == sha && stashRefRE.MatchString(ref) {
+			return ref, nil
+		}
+	}
+	return "", ErrStashGone
+}
+
+// stashOp checks id, opens dir's repository, and finds id's current place in
+// the stash list before running `git stash <verb>` on it.
+func (g Git) stashOp(ctx context.Context, dir, id, verb string) error {
+	if !shaRE.MatchString(id) {
+		return ErrBadStashRef
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	ref, err := s.resolveStash(ctx, root, id)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(ctx, root, "stash", verb, ref)
+	return err
 }
 
 // Fetch runs `git fetch --all --prune`.
@@ -264,55 +314,23 @@ func (g Git) hasInProgress(ctx context.Context, root, ref string) bool {
 	return err == nil
 }
 
-// StashApply applies a stash entry without dropping it.
-func (g Git) StashApply(ctx context.Context, dir, ref string) error {
-	if !stashRefRE.MatchString(ref) {
-		return ErrBadStashRef
-	}
-	root, err := g.Root(ctx, dir)
-	if err != nil {
-		return err
-	}
-	s, err := g.sealed(ctx, root)
-	if err != nil {
-		return err
-	}
-	_, err = s.run(ctx, root, "stash", "apply", ref)
-	return err
+// StashApply applies the stash whose commit is id (StashEntry.ID) without
+// dropping it, refusing with ErrStashGone if it is no longer listed.
+func (g Git) StashApply(ctx context.Context, dir, id string) error {
+	return g.stashOp(ctx, dir, id, "apply")
 }
 
-// StashPop applies and removes a stash entry.
-func (g Git) StashPop(ctx context.Context, dir, ref string) error {
-	if !stashRefRE.MatchString(ref) {
-		return ErrBadStashRef
-	}
-	root, err := g.Root(ctx, dir)
-	if err != nil {
-		return err
-	}
-	s, err := g.sealed(ctx, root)
-	if err != nil {
-		return err
-	}
-	_, err = s.run(ctx, root, "stash", "pop", ref)
-	return err
+// StashPop applies and removes the stash whose commit is id (StashEntry.ID),
+// refusing with ErrStashGone if it is no longer listed.
+func (g Git) StashPop(ctx context.Context, dir, id string) error {
+	return g.stashOp(ctx, dir, id, "pop")
 }
 
-// StashDrop permanently drops a stash entry.
-func (g Git) StashDrop(ctx context.Context, dir, ref string) error {
-	if !stashRefRE.MatchString(ref) {
-		return ErrBadStashRef
-	}
-	root, err := g.Root(ctx, dir)
-	if err != nil {
-		return err
-	}
-	s, err := g.sealed(ctx, root)
-	if err != nil {
-		return err
-	}
-	_, err = s.run(ctx, root, "stash", "drop", ref)
-	return err
+// StashDrop permanently drops the stash whose commit is id (StashEntry.ID),
+// refusing with ErrStashGone if it is no longer listed, so a stash pushed
+// since the list was read is never dropped in its place.
+func (g Git) StashDrop(ctx context.Context, dir, id string) error {
+	return g.stashOp(ctx, dir, id, "drop")
 }
 
 func (w *Worktrees) Fetch(ctx context.Context, dir string) error { return w.Git.Fetch(ctx, dir) }

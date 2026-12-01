@@ -131,6 +131,9 @@ type Model struct {
 	// post runs a function on the main thread and draws a frame; Follow
 	// sets it.
 	post func(func())
+	// relay posts slow work's results to the window followed when they
+	// come, not to the one followed when the work began.
+	relay mainRelay
 	// after runs a function after a delay, as time.AfterFunc does.
 	after func(time.Duration, func())
 	// background runs slow work, such as a system dialog, off the main thread.
@@ -324,11 +327,18 @@ func NewModel(core app.Core) *Model {
 // Follow refreshes the model when the core changes. post runs a function on
 // the main thread and draws a frame, as Window.Update does. Changes that come
 // close together, as a streamed reply's, are drawn in one frame. The returned
-// function stops following.
+// function stops following; as the window goes with it, so does dictation
+// into it.
 func (m *Model) Follow(post func(func())) (cancel func()) {
 	m.post = post
+	unrelay := m.relay.follow(post)
 	k := &coalescer{after: m.after, flush: func() { post(m.Refresh) }}
-	return m.core.Subscribe(k.poke)
+	unsubscribe := m.core.Subscribe(k.poke)
+	return func() {
+		unsubscribe()
+		unrelay()
+		m.StopVoice()
+	}
 }
 
 // Sessions returns the sessions the window shows.
@@ -391,6 +401,7 @@ func (m *Model) Refresh() {
 	pruneBySessionPrefix(m.openThinking, live)
 	pruneBySessionPrefix(m.replyCache, live)
 	pruneBySessionPrefix(m.toolURLCache, live)
+	m.stopVoiceIfGone(live)
 	for id, d := range m.drafts {
 		// A draft of an archived session waits for it to come back.
 		if !live[id] && strings.TrimSpace(*d) == "" {

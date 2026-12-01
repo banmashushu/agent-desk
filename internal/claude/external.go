@@ -299,7 +299,8 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 						usage.ContextWindow = 1_000_000
 					}
 				}
-				usage.Input += u.Input + u.CacheCreate
+				// Input holds every input token, cached ones too, as the live stream counts it.
+				usage.Input += u.Input + u.CacheCreate + u.CacheRead
 				usage.Cached += u.CacheRead
 				usage.Output += u.Output
 			}

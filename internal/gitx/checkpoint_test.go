@@ -95,3 +95,37 @@ func TestSaveAndRestoreCheckpointPreservesHistoryAndIgnored(t *testing.T) {
 		t.Fatal("expected rejection of bad session id")
 	}
 }
+
+// TestRestoreCheckpointKeepsStagedOnlyEdits stages new content, puts the disk
+// copy back to the checkpoint's, and restores: the preview lists nothing to
+// change, so the restore must not change anything either, the index included.
+func TestRestoreCheckpointKeepsStagedOnlyEdits(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+	ref, err := g.SaveCheckpoint(ctx, repo, "s1", "staged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := readT(t, filepath.Join(repo, "a.txt"))
+	write(t, filepath.Join(repo, "a.txt"), "staged work\n")
+	gitT(t, repo, "add", "a.txt")
+	write(t, filepath.Join(repo, "a.txt"), orig)
+
+	files, err := g.DiffCheckpoint(ctx, repo, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("preview = %+v, want no changes", files)
+	}
+	if err := g.RestoreCheckpoint(ctx, repo, ref); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := g.run(ctx, repo, "show", ":a.txt")
+	if err != nil || staged != "staged work\n" {
+		t.Fatalf("staged a.txt = %q, err=%v; restore wiped the index", staged, err)
+	}
+	if got := readT(t, filepath.Join(repo, "a.txt")); got != orig {
+		t.Fatalf("a.txt = %q, want %q", got, orig)
+	}
+}

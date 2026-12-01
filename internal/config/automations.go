@@ -89,13 +89,14 @@ func (a *Automations) Upsert(item Automation) (Automation, error) {
 	if item.ID == "" {
 		item.ID = fmt.Sprintf("auto-%d", time.Now().UnixNano())
 	}
-	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == item.ID })
+	next := slices.Clone(a.list)
+	idx := slices.IndexFunc(next, func(x Automation) bool { return x.ID == item.ID })
 	if idx >= 0 {
-		a.list[idx] = item
+		next[idx] = item
 	} else {
-		a.list = append(a.list, item)
+		next = append(next, item)
 	}
-	if err := a.saveLocked(); err != nil {
+	if err := a.commitLocked(next); err != nil {
 		return Automation{}, err
 	}
 	return item, nil
@@ -109,8 +110,9 @@ func (a *Automations) SetEnabled(id string, enabled bool) error {
 	if idx < 0 {
 		return nil
 	}
-	a.list[idx].Enabled = enabled
-	return a.saveLocked()
+	next := slices.Clone(a.list)
+	next[idx].Enabled = enabled
+	return a.commitLocked(next)
 }
 
 // RecordRun updates an automation's last execution timestamp, session ID, and error.
@@ -121,16 +123,17 @@ func (a *Automations) RecordRun(id string, at time.Time, sessionID string, runEr
 	if idx < 0 {
 		return nil
 	}
-	a.list[idx].LastRunAt = at.UTC()
+	next := slices.Clone(a.list)
+	next[idx].LastRunAt = at.UTC()
 	if sessionID != "" {
-		a.list[idx].LastSessionID = sessionID
+		next[idx].LastSessionID = sessionID
 	}
 	if runErr != nil {
-		a.list[idx].LastError = runErr.Error()
+		next[idx].LastError = runErr.Error()
 	} else {
-		a.list[idx].LastError = ""
+		next[idx].LastError = ""
 	}
-	return a.saveLocked()
+	return a.commitLocked(next)
 }
 
 // Delete removes an automation by ID.
@@ -141,22 +144,27 @@ func (a *Automations) Delete(id string) error {
 	if len(next) == len(a.list) {
 		return nil
 	}
-	a.list = next
-	return a.saveLocked()
+	return a.commitLocked(next)
 }
 
-func (a *Automations) saveLocked() error {
-	if a.path == "" {
-		return nil
+// commitLocked writes next to disk and only then makes it the live list,
+// so a failed write leaves memory matching what was last saved: the
+// scheduler never runs a job the user was told could not be saved.
+func (a *Automations) commitLocked(next []Automation) error {
+	if a.path != "" {
+		if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := store.WriteFileAtomic(a.path, append(data, '\n')); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(a.list, "", "  ")
-	if err != nil {
-		return err
-	}
-	return store.WriteFileAtomic(a.path, append(data, '\n'))
+	a.list = next
+	return nil
 }
 
 // CronSchedule is a parsed 5-field cron expression (minute, hour, day-of-month,
@@ -167,6 +175,11 @@ type CronSchedule struct {
 	dom   [32]bool // 1..31
 	month [13]bool // 1..12
 	dow   [7]bool  // 0..6 (Sunday=0, 7 also maps to 0)
+	// domStar and dowStar record a day field written as * (or */n). As in
+	// Vixie cron, when both day fields are restricted a day matches when
+	// either one does; when one is *, only the other restricts.
+	domStar bool
+	dowStar bool
 }
 
 // ParseCron parses a standard 5-field cron expression supporting *, */n,
@@ -183,6 +196,8 @@ func ParseCron(expr string) (CronSchedule, error) {
 	if err := parseCronField(fields[1], 0, 23, cs.hour[:]); err != nil {
 		return CronSchedule{}, fmt.Errorf("hour: %w", err)
 	}
+	cs.domStar = strings.HasPrefix(fields[2], "*")
+	cs.dowStar = strings.HasPrefix(fields[4], "*")
 	if err := parseCronField(fields[2], 1, 31, cs.dom[:]); err != nil {
 		return CronSchedule{}, fmt.Errorf("day-of-month: %w", err)
 	}
@@ -206,9 +221,18 @@ func ParseCron(expr string) (CronSchedule, error) {
 func (cs CronSchedule) Matches(t time.Time) bool {
 	return cs.min[t.Minute()] &&
 		cs.hour[t.Hour()] &&
-		cs.dom[t.Day()] &&
 		cs.month[int(t.Month())] &&
-		cs.dow[int(t.Weekday())]
+		cs.dayMatches(t)
+}
+
+// dayMatches applies the day-of-month / day-of-week rule: both must hold
+// when either is *, and either suffices when both are restricted.
+func (cs CronSchedule) dayMatches(t time.Time) bool {
+	dom, dow := cs.dom[t.Day()], cs.dow[int(t.Weekday())]
+	if cs.domStar || cs.dowStar {
+		return dom && dow
+	}
+	return dom || dow
 }
 
 // NextAfter returns the earliest minute strictly after after that matches cs,
@@ -221,7 +245,7 @@ func (cs CronSchedule) NextAfter(after time.Time) (time.Time, bool) {
 			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, cur.Location())
 			continue
 		}
-		if !cs.dom[cur.Day()] || !cs.dow[int(cur.Weekday())] {
+		if !cs.dayMatches(cur) {
 			cur = time.Date(cur.Year(), cur.Month(), cur.Day()+1, 0, 0, 0, 0, cur.Location())
 			continue
 		}

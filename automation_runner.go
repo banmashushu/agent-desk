@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 )
@@ -20,16 +21,18 @@ type automationCore interface {
 // automationScheduler periodically evaluates saved cron automations and runs
 // due jobs in isolated worktree sessions without blocking the UI thread.
 type automationScheduler struct {
-	store  *config.Automations
-	core   automationCore
-	logger *slog.Logger
-	now    func() time.Time
+	store    *config.Automations
+	core     automationCore
+	logger   *slog.Logger
+	now      func() time.Time
+	settings *config.Store        // the user's per-agent default permissions
+	envs     *config.Environments // saved projects, which may set their own
 
 	mu        sync.Mutex
 	lastFired map[string]time.Time // automation ID -> minute truncated timestamp
 }
 
-func newAutomationScheduler(store *config.Automations, core automationCore, logger *slog.Logger) *automationScheduler {
+func newAutomationScheduler(store *config.Automations, core automationCore, logger *slog.Logger, settings *config.Store, envs *config.Environments) *automationScheduler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -38,8 +41,21 @@ func newAutomationScheduler(store *config.Automations, core automationCore, logg
 		core:      core,
 		logger:    logger,
 		now:       time.Now,
+		settings:  settings,
+		envs:      envs,
 		lastFired: map[string]time.Time{},
 	}
+}
+
+// permission is how freely job's session works: exactly what a session the
+// user made by hand for that agent and folder would get, so a scheduled
+// run never has more freedom than the user granted new sessions.
+func (s *automationScheduler) permission(job config.Automation) agent.Permission {
+	settings := config.Defaults()
+	if s.settings != nil {
+		settings = s.settings.Get()
+	}
+	return config.NewSessionPermission(settings, s.envs, job.Provider, job.Cwd)
 }
 
 func (s *automationScheduler) run(ctx context.Context) {
@@ -97,9 +113,10 @@ func (s *automationScheduler) RunJob(_ context.Context, job config.Automation) (
 	}
 	now := s.now()
 	sessionID, err := s.core.NewSession(app.NewSessionRequest{
-		Provider: job.Provider,
-		Cwd:      job.Cwd,
-		Worktree: job.Worktree,
+		Provider:   job.Provider,
+		Cwd:        job.Cwd,
+		Worktree:   job.Worktree,
+		Permission: s.permission(job),
 	})
 	if err != nil {
 		if s.store != nil {

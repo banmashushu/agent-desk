@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -101,13 +102,26 @@ func (m *Model) delegated(id string, sent handedDraft, went []agent.Provider, er
 		}
 		m.toast(feedback.ToastProps{Title: locales.Delegated(strings.Join(names, " · ")), Type: feedback.ToastSuccess})
 		m.Refresh()
-	} else {
-		m.giveBack(id, sent)
+		if err != nil {
+			slog.Warn("handing a task on failed", "error", err)
+			m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: delegateProblem(err), Type: feedback.ToastError})
+		}
+		return
 	}
+	restored := m.giveBack(id, sent)
 	if err != nil {
 		slog.Warn("handing a task on failed", "error", err)
-		m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: delegateProblem(err), Type: feedback.ToastError})
 	}
+	if err == nil && restored {
+		return
+	}
+	desc := delegateProblem(err)
+	if !restored {
+		// The composer holds something new: say what did not go, as its
+		// text cannot come back there.
+		desc = strings.TrimSpace(desc + "\n" + sent.text)
+	}
+	m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: desc, Type: feedback.ToastError})
 }
 
 func delegateProblem(err error) string {
@@ -123,16 +137,21 @@ func delegateProblem(err error) string {
 }
 
 // giveBack puts a message no agent took back in the composer as it was:
-// its text, its files and its tags, wherever the user has not since typed,
-// attached or tagged something new.
-func (m *Model) giveBack(id string, sent handedDraft) {
-	if draft := m.draft(id); strings.TrimSpace(*draft) == "" {
-		*draft = sent.text
+// its text, its files and its tags together, and only while the composer
+// is still empty. Once the user has typed, attached or tagged something
+// new, that is a new message: the old files and recipients stay off it,
+// or the next send would take it to the agent the old one was for. It
+// reports whether the message came back.
+func (m *Model) giveBack(id string, sent handedDraft) bool {
+	draft := m.draft(id)
+	_, tagged := m.composerTargets[id]
+	if strings.TrimSpace(*draft) != "" || len(m.attached[id]) > 0 || tagged {
+		return false
 	}
-	if len(m.attached[id]) == 0 && len(sent.files) > 0 {
-		m.attached[id] = sent.files
+	*draft = sent.text
+	if len(sent.files) > 0 {
+		m.attached[id] = slices.Clone(sent.files)
 	}
-	if _, tagged := m.composerTargets[id]; !tagged {
-		m.setTarget(id, sent.tags)
-	}
+	m.setTarget(id, sent.tags)
+	return true
 }

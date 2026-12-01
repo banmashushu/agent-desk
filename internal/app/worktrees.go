@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -46,7 +47,11 @@ func (d *Desk) Worktrees(ctx context.Context) ([]WorktreeInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessions, archived := d.sessions.Sessions(), d.sessions.Archived()
+	// Read in this order: a session being archived leaves the list after
+	// it is held as archiving, and is let go only once it shows archived.
+	sessions := d.sessions.Sessions()
+	pending := d.archiving.list()
+	archived := d.sessions.Archived()
 	out := make([]WorktreeInfo, 0, len(entries))
 	for _, e := range entries {
 		info := WorktreeInfo{Entry: e, Fresh: time.Since(e.Modified) < freshWorktree}
@@ -56,10 +61,97 @@ func (d *Desk) Worktrees(ctx context.Context) ([]WorktreeInfo, error) {
 			// Without its repository it could not be made again: it stays.
 			info.SessionID, info.Session = s.ID, s.Title
 			info.Archived = s.Repo != "" && filepath.Clean(s.Worktree) == filepath.Clean(e.Path)
+		} else if s, ok := workingIn(snapshots(pending), e.Path); ok {
+			// Being archived: in use until it shows archived.
+			info.SessionID, info.Session = s.ID, s.Title
 		}
 		out = append(out, info)
 	}
+	d.archiving.settle(pending, archived)
 	return out, nil
+}
+
+// archivingSet holds the sessions being archived: no longer listed, and
+// maybe not yet archived, as their agents stop and write themselves down.
+type archivingSet struct {
+	mu   sync.Mutex
+	next uint64
+	held map[string]archivingEntry
+}
+
+// archivingEntry is a session being archived, by the archive that holds it.
+type archivingEntry struct {
+	snap  agent.Snapshot
+	token uint64
+}
+
+func newArchivingSet() *archivingSet {
+	return &archivingSet{held: map[string]archivingEntry{}}
+}
+
+// add holds the sessions; the token lets that archive alone go of them.
+func (a *archivingSet) add(tree []agent.Snapshot) uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.next++
+	for _, s := range tree {
+		a.held[s.ID] = archivingEntry{snap: s, token: a.next}
+	}
+	return a.next
+}
+
+// remove lets go of the sessions an archive that failed held.
+func (a *archivingSet) remove(token uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, e := range a.held {
+		if e.token == token {
+			delete(a.held, id)
+		}
+	}
+}
+
+func (a *archivingSet) list() []archivingEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]archivingEntry, 0, len(a.held))
+	for _, e := range a.held {
+		out = append(out, e)
+	}
+	return out
+}
+
+func (a *archivingSet) len() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.held)
+}
+
+// settle lets go of the sessions read as held that show archived now,
+// unless an archive since holds them again.
+func (a *archivingSet) settle(read []archivingEntry, archived []agent.Snapshot) {
+	if len(read) == 0 {
+		return
+	}
+	done := make(map[string]bool, len(archived))
+	for _, s := range archived {
+		done[s.ID] = true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, e := range read {
+		if cur, ok := a.held[e.snap.ID]; ok && cur.token == e.token && done[e.snap.ID] {
+			delete(a.held, e.snap.ID)
+		}
+	}
+}
+
+func snapshots(entries []archivingEntry) []agent.Snapshot {
+	out := make([]agent.Snapshot, len(entries))
+	for i, e := range entries {
+		out[i] = e.snap
+	}
+	return out
 }
 
 // workingIn finds a session working in the worktree at path: its own, or

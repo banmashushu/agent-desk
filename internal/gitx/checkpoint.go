@@ -84,7 +84,9 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 }
 
 // RestoreCheckpoint restores dir's working tree to the snapshot stored at ref
-// without moving HEAD or deleting ignored files (such as node_modules or .env).
+// without moving HEAD, touching the real index (staged content is kept), or
+// deleting ignored files (such as node_modules or .env). It changes exactly
+// the files DiffCheckpoint lists.
 func (g Git) RestoreCheckpoint(ctx context.Context, dir, ref string) error {
 	if !checkpointRefRE.MatchString(ref) {
 		return ErrBadCheckpointRef
@@ -140,11 +142,10 @@ func (g Git) RestoreCheckpoint(ctx context.Context, dir, ref string) error {
 	if _, err := idxGit.run(ctx, root, "checkout-index", "-a", "-f"); err != nil {
 		return err
 	}
-	// Reset the real index to HEAD (if HEAD exists) so staged paths reflect the
-	// restored working tree cleanly against HEAD without moving HEAD.
-	if _, err := s.run(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
-		_, _ = s.run(ctx, root, "reset", "--mixed", "--quiet", "HEAD")
-	}
+	// The real index is left as it is: the checkpoint holds no index, and
+	// DiffCheckpoint previews only the working tree, so resetting it here
+	// would throw away staged content the preview never showed. Whatever is
+	// staged stays staged, and git status shows it against the restored files.
 	return nil
 }
 
@@ -227,7 +228,8 @@ func splitNull(raw string) []string {
 
 // DiffCheckpoint reports which files changed between the hidden checkpoint ref
 // and the current working tree (tracked and untracked non-ignored files),
-// without modifying the repository's real index.
+// without modifying the repository's real index. These are exactly the files
+// RestoreCheckpoint rewrites or removes; it leaves the index alone.
 func (g Git) DiffCheckpoint(ctx context.Context, dir, ref string) ([]FileChange, error) {
 	if !checkpointRefRE.MatchString(ref) {
 		return nil, ErrBadCheckpointRef

@@ -28,3 +28,18 @@ func TestScanClaudeExternalSessions(t *testing.T) {
 		t.Fatalf("scanned = %+v", got)
 	}
 }
+
+// TestHistoryInputIncludesCacheReads: agent.Usage.Input holds the cached
+// tokens, as the live stream reports them, so history must count them too.
+func TestHistoryInputIncludesCacheReads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	line := `{"type":"assistant","message":{"model":"m","content":[],"usage":` +
+		`{"input_tokens":100,"cache_creation_input_tokens":900,"cache_read_input_tokens":4000,"output_tokens":120}}}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := loadClaudeSessionHistory(path).Usage
+	if u.Input != 5000 || u.Cached != 4000 || u.Output != 120 {
+		t.Fatalf("usage = %+v, want input 5000 incl. 4000 cached, output 120", u)
+	}
+}

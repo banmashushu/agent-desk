@@ -111,3 +111,53 @@ func TestADraftTypedDuringAFailedHandOffStays(t *testing.T) {
 		t.Fatalf("draft = %q", *m.draft("s-claude"))
 	}
 }
+
+// A message typed while an @ hand-off was out is not the handed one: when
+// the hand-off fails, the old recipients and files must not come back on
+// it, or the next send takes the new text to the old agent.
+func TestAFailedHandOffDoesNotTagANewDraft(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	var jobs, posted []func()
+	m.background = func(f func()) { jobs = append(jobs, f) }
+	m.post = func(f func()) { posted = append(posted, f) }
+	*m.draft("s-claude") = "the task"
+	m.attached["s-claude"] = []string{"/tmp/spec.md"}
+	s, _ := m.Selected()
+	m.delegateFrom(s, []agent.Provider{agent.Codex}, composerTarget{agents: []agent.Provider{agent.Codex}})
+	*m.draft("s-claude") = "something new"
+	core.delegateErr = app.ErrTooMany
+	jobs[0]()
+	posted[0]()
+	if *m.draft("s-claude") != "something new" {
+		t.Fatalf("draft = %q", *m.draft("s-claude"))
+	}
+	if tg, ok := m.composerTargets["s-claude"]; ok {
+		t.Fatalf("the new draft is tagged for %+v", tg)
+	}
+	if files := m.attached["s-claude"]; len(files) != 0 {
+		t.Fatalf("the new draft carries the old files %q", files)
+	}
+	if len(m.toasts) == 0 {
+		t.Fatal("the failure is not told")
+	}
+}
+
+// With the composer untouched, a failed @ hand-off comes back whole.
+func TestAFailedHandOffComesBackWhole(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	var jobs, posted []func()
+	m.background = func(f func()) { jobs = append(jobs, f) }
+	m.post = func(f func()) { posted = append(posted, f) }
+	*m.draft("s-claude") = "the task"
+	m.attached["s-claude"] = []string{"/tmp/spec.md"}
+	s, _ := m.Selected()
+	m.delegateFrom(s, []agent.Provider{agent.Codex}, composerTarget{agents: []agent.Provider{agent.Codex}})
+	core.delegateErr = app.ErrTooMany
+	jobs[0]()
+	posted[0]()
+	if *m.draft("s-claude") != "the task" || len(m.attached["s-claude"]) != 1 || len(m.composerTargets["s-claude"].agents) != 1 {
+		t.Fatalf("draft %q, files %q, tags %+v", *m.draft("s-claude"), m.attached["s-claude"], m.composerTargets["s-claude"])
+	}
+}

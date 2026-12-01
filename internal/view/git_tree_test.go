@@ -36,7 +36,7 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 			{Path: "/src/app", Branch: "main", Current: true},
 		},
 		Stashes: []gitx.StashEntry{
-			{Ref: "stash@{0}", Message: "WIP on main: quick save", RelDate: "5m ago"},
+			{Ref: "stash@{0}", SHA: "0123456789abcdef0123456789abcdef01234567", Message: "WIP on main: quick save", RelDate: "5m ago"},
 		},
 		Graph: []gitx.GraphRow{
 			{Graph: "* ", Hash: "abc1234", Refs: []string{"HEAD -> main"}, Subject: "latest", Author: "Dev", RelDate: "2m ago"},
@@ -85,7 +85,7 @@ func TestGitTreeModalSwitchCreateMergeAndInspectCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(core.gitOps) < 2 || core.gitOps[0] != "fetch:s-claude" || core.gitOps[1] != "stash-pop:s-claude:stash@{0}" {
+	if len(core.gitOps) < 2 || core.gitOps[0] != "fetch:s-claude" || core.gitOps[1] != "stash-pop:s-claude:0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("gitOps = %v", core.gitOps)
 	}
 

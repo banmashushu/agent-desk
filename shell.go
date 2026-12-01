@@ -55,7 +55,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			mygo.App.SetMenu(s.menu())
 		},
 	})
-	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger)
+	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.model.SetVoiceRecognizer(newNativeVoice())
 	s.model.SetWebPreviewFactory(newNativeWebPreview)

@@ -25,6 +25,10 @@ type voiceState struct {
 	active     bool
 	sessionID  string
 	prefix     string
+	// capture counts the captures started and stopped: a callback from an
+	// earlier capture, which the recognizer may still send after Stop,
+	// finds it moved on and is dropped.
+	capture uint64
 }
 
 // SetVoiceRecognizer wires the platform's speech-to-text recognizer.
@@ -37,6 +41,7 @@ func (m *Model) StopVoice() {
 	if m.voice.recognizer != nil && m.voice.active {
 		m.voice.recognizer.Stop()
 	}
+	m.voice.capture++
 	m.voice.active = false
 	m.voice.sessionID = ""
 	m.voice.prefix = ""
@@ -90,9 +95,17 @@ func (m *Model) startVoice(sessionID string) {
 	if cur != "" {
 		prefix = cur + " "
 	}
+	m.voice.capture++
+	capture := m.voice.capture
 	m.voice.active = true
 	m.voice.sessionID = sessionID
 	m.voice.prefix = prefix
+	current := func() bool {
+		return m.voice.active && m.voice.capture == capture && m.voice.sessionID == sessionID
+	}
+	// The recognizer calls back on its own goroutine: the results go to
+	// the window open when they come.
+	post := m.post
 
 	locale := ""
 	if m.settings.hooks != nil && m.settings.hooks.Locale != nil {
@@ -100,34 +113,25 @@ func (m *Model) startVoice(sessionID string) {
 	}
 
 	onPartial := func(text string) {
-		apply := func() {
-			if !m.voice.active || m.voice.sessionID != sessionID {
+		m.toMain(post, func() {
+			if !current() {
 				return
 			}
 			m.queueDraftReplace(sessionID, m.voice.prefix+text)
 			m.focusComposer = true
-		}
-		if m.post != nil {
-			m.post(apply)
-		} else {
-			apply()
-		}
+		})
 	}
 	onError := func(msg string) {
-		fail := func() {
-			if m.voice.active && m.voice.sessionID == sessionID {
-				m.voice.active = false
-				m.voice.sessionID = ""
-				m.voice.prefix = ""
+		m.toMain(post, func() {
+			if !current() {
+				return
 			}
+			m.voice.active = false
+			m.voice.sessionID = ""
+			m.voice.prefix = ""
 			slog.Warn("voice dictation failed", "error", msg)
 			m.toast(feedback.ToastProps{Title: locales.VoiceFailed(), Description: msg, Type: feedback.ToastError})
-		}
-		if m.post != nil {
-			m.post(fail)
-		} else {
-			fail()
-		}
+		})
 	}
 
 	if err := m.voice.recognizer.Start(locale, onPartial, onError); err != nil {
@@ -136,5 +140,13 @@ func (m *Model) startVoice(sessionID string) {
 		m.voice.prefix = ""
 		slog.Warn("starting voice dictation failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.VoiceFailed(), Description: err.Error(), Type: feedback.ToastError})
+	}
+}
+
+// stopVoiceIfGone stops dictation into a session that is no longer shown,
+// archived or deleted: its words have no composer to go to.
+func (m *Model) stopVoiceIfGone(live map[string]bool) {
+	if m.voice.active && !live[m.voice.sessionID] {
+		m.StopVoice()
 	}
 }

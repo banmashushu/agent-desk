@@ -17,6 +17,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/config"
 	"agent-desk/locales"
 )
 
@@ -318,4 +319,15 @@ func (m *Model) defaultPermission(p agent.Provider) agent.Permission {
 		return h.Store.Get().Permission(p)
 	}
 	return agent.DefaultPermission(p)
+}
+
+// defaultPermissionIn is how a new session of agent p in folder cwd works
+// when the user chose nothing for it: the saved project's permission when
+// cwd is one that sets it, or else defaultPermission. Scheduled
+// automations resolve theirs the same way (config.NewSessionPermission).
+func (m *Model) defaultPermissionIn(p agent.Provider, cwd string) agent.Permission {
+	if h := m.settings.hooks; h != nil && h.Store != nil {
+		return config.NewSessionPermission(h.Store.Get(), h.Environments, p, cwd)
+	}
+	return m.defaultPermission(p)
 }
