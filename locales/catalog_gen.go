@@ -8721,3 +8721,13 @@ func CodePreviewReload() string { return In(i18n.Locale()).CodePreviewReload() }
 func (msgs Messages) CodePreviewReload() string {
 	return Catalog.Format(msgs.locale, "codePreviewReload", nil)
 }
+
+// DelegateBusy says "Still handing on the last task; send this once it is on its way"
+// in the language the app shows.
+func DelegateBusy() string { return In(i18n.Locale()).DelegateBusy() }
+
+// DelegateBusy says "Still handing on the last task; send this once it is on its way"
+// in the language of msgs.
+func (msgs Messages) DelegateBusy() string {
+	return Catalog.Format(msgs.locale, "delegateBusy", nil)
+}

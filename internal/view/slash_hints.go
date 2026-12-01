@@ -33,6 +33,9 @@ type completionItem struct {
 	// exact marks a slash command whose name already matches what was typed,
 	// so Enter runs the command instead of only inserting a space.
 	exact bool
+	// pick makes the item a tag on the message, an agent to hand it to or
+	// a workflow to send it through, in place of inserted text.
+	pick *composerTarget
 }
 
 type activeCompletion struct {
@@ -80,7 +83,8 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 		return activeCompletion{}, false
 	}
 	tok := string(trigger) + query
-	if tok != m.completeToken {
+	fresh := tok != m.completeToken
+	if fresh {
 		m.completeToken = tok
 		m.completeIdx = 0
 		m.completeDismissed = false
@@ -95,7 +99,13 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 	case '$':
 		items = m.skillCompletions(s, start, query)
 	case '@':
-		items = m.fileCompletions(s, query)
+		items = append(m.agentCompletions(query), m.fileCompletions(s, query)...)
+	}
+	if fresh && trigger == '/' && len(items) > 0 && items[0].pick != nil {
+		// Only workflows match: the text may be the agent's own command,
+		// as Codex's /review, so Enter sends it as typed unless the user
+		// moves onto a workflow.
+		m.completeIdx = -1
 	}
 	if len(items) > 0 && m.completeIdx >= len(items) {
 		m.completeIdx = len(items) - 1
@@ -143,7 +153,7 @@ func (m *Model) slashCompletions(s agent.Snapshot, query string) []completionIte
 			exact:  prefix == "/" && typed == strings.ToLower(sk.Name),
 		})
 	}
-	return out
+	return append(out, m.workflowCompletions(query)...)
 }
 
 func (m *Model) skillCompletions(s agent.Snapshot, start int, query string) []completionItem {
@@ -266,7 +276,10 @@ func (m *Model) slashHints(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 }
 
 func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start int, item completionItem, selected bool) ui.Element {
-	row := ui.ButtonBase(c).Label(item.label).Row().Gap(8).Padding(5, 8).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	// Justify Start: a button centres what it holds, which left a row with
+	// no description in the middle of the list.
+	row := ui.ButtonBase(c).Label(item.label).Row().Gap(8).Padding(5, 8).Radius(tk.BorderRadiusSM).
+		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if selected {
 		row.Background(tk.FillSecondary)
 	} else if row.Hovered() {
@@ -276,7 +289,10 @@ func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start 
 		if item.icon != nil {
 			ui.Icon(c, item.icon).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
 		}
-		ui.Text(c, item.label).Font("monospace").FontSize(12).TextColor(tk.Text).Shrink(0)
+		label := ui.Text(c, item.label).FontSize(12).TextColor(tk.Text).Shrink(0)
+		if item.pick == nil {
+			label.Font("monospace")
+		}
 		if item.badge != "" {
 			display.Tag(c, item.badge, display.TagProps{Size: theme.Small, Variant: display.TagBorderless}).Shrink(0)
 		}
@@ -286,7 +302,7 @@ func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start 
 	})
 	if row.Clicked() {
 		draft := m.draft(id)
-		*draft = applyCompletion(*draft, start, item.insert)
+		*draft = m.acceptCompletion(id, *draft, start, item)
 		m.completeIdx = 0
 		m.completeDismissed = false
 		m.focusComposer = true

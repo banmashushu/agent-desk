@@ -859,5 +859,6 @@
   "codePreviewConflictTitle": "你开始编辑后，该文件在磁盘上已被修改。",
   "codePreviewConflictBody": "覆盖会用你的修改替换那些改动。重新加载会显示文件现在的内容，撤销可找回你的修改。",
   "codePreviewOverwrite": "覆盖",
-  "codePreviewReload": "重新加载"
+  "codePreviewReload": "重新加载",
+  "delegateBusy": "上一个任务还在派出，等它派出去再发"
 }

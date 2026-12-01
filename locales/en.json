@@ -900,5 +900,6 @@
   "codePreviewConflictTitle": "This file changed on disk since you started editing.",
   "codePreviewConflictBody": "Overwrite replaces that change with your edits. Reload shows the file as it is now; Undo brings your edits back.",
   "codePreviewOverwrite": "Overwrite",
-  "codePreviewReload": "Reload"
+  "codePreviewReload": "Reload",
+  "delegateBusy": "Still handing on the last task; send this once it is on its way"
 }

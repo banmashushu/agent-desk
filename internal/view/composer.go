@@ -74,6 +74,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				displayPlaceholder = ghostSug
 			}
 			m.attachedChips(c, tk, id)
+			m.targetChips(c, tk, id)
 
 			// Sleek Codex-style single-pill row:
 			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
@@ -482,21 +483,28 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 				m.completeIdx = (m.completeIdx + 1) % len(ac.items)
 				return true
 			case ui.KeyUp:
-				m.completeIdx = (m.completeIdx - 1 + len(ac.items)) % len(ac.items)
+				if m.completeIdx <= 0 {
+					m.completeIdx = len(ac.items) - 1
+				} else {
+					m.completeIdx--
+				}
 				return true
 			case ui.KeyEscape:
 				m.completeDismissed = true
 				return true
 			case ui.KeyTab:
-				item := ac.items[m.completeIdx]
-				next := applyCompletion(cur, ac.start, item.insert)
+				item := ac.items[max(m.completeIdx, 0)]
+				next := m.acceptCompletion(id, cur, ac.start, item)
 				m.queueDraftReplace(id, next)
 				m.completeIdx = 0
 				return true
 			case ui.KeyEnter:
+				if m.completeIdx < 0 {
+					break // nothing picked: the text goes as typed
+				}
 				item := ac.items[m.completeIdx]
 				if ac.trigger != '/' || !item.exact {
-					next := applyCompletion(cur, ac.start, item.insert)
+					next := m.acceptCompletion(id, cur, ac.start, item)
 					m.queueDraftReplace(id, next)
 					m.completeIdx = 0
 					return true
@@ -530,7 +538,7 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 	}
 	delete(m.historyIdx, id)
 	delete(m.historySaved, id)
-	if err := m.sendFrom(id); err != nil {
+	if err := m.sendComposed(id); err != nil {
 		m.sendFailure = sendFailureMessage(err)
 		return true
 	}
@@ -644,7 +652,7 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 	empty := !m.canSend(id)
-	b := ui.ButtonBase(c).Label(locales.ComposerSend()).Size(28, 28).Radius(14).Center().Shrink(0).
+	b := ui.ButtonBase(c).Label(m.sendLabel(id)).Size(28, 28).Radius(14).Center().Shrink(0).
 		Disabled(empty).Cursor(ui.CursorPointer)
 	b.Background(tk.Primary).TextColor(tk.BgLayout)
 	if empty {
@@ -652,7 +660,7 @@ func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 	}
 	b.Children(func() { ui.Icon(c, lucide.ArrowUp()).FontSize(14) })
 	if b.Clicked() && !empty {
-		if err := m.sendFrom(id); err != nil {
+		if err := m.sendComposed(id); err != nil {
 			m.sendFailure = sendFailureMessage(err)
 		}
 	}

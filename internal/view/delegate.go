@@ -60,24 +60,39 @@ func (m *Model) delegateMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 // nothing sends it again meanwhile, and comes back if the task went
 // nowhere and nothing new was typed.
 func (m *Model) delegate(s agent.Snapshot, providers []agent.Provider) {
+	m.delegateFrom(s, providers, composerTarget{})
+}
+
+// handedDraft is the message a hand-off took from the composer: its text,
+// its files and its tags, to give back as they were if no agent took it.
+type handedDraft struct {
+	text  string
+	files []string
+	tags  composerTarget
+}
+
+// delegateFrom hands the draft on, as delegate does, noting the tags that
+// sent it.
+func (m *Model) delegateFrom(s agent.Snapshot, providers []agent.Provider, tags composerTarget) {
 	draft := m.draft(s.ID)
-	task := agent.WithFiles(strings.TrimSpace(*draft), m.attached[s.ID])
+	sent := handedDraft{text: strings.TrimSpace(*draft), files: m.attached[s.ID], tags: tags}
+	task := agent.WithFiles(sent.text, sent.files)
 	*draft = ""
 	delete(m.attached, s.ID)
 	if m.post == nil {
 		went, err := m.core.Delegate(s.ID, providers, task)
-		m.delegated(s.ID, task, went, err)
+		m.delegated(s.ID, sent, went, err)
 		return
 	}
 	m.delegating[s.ID] = true
 	core, post := m.core, m.post
 	m.background(func() {
 		went, err := core.Delegate(s.ID, providers, task)
-		post(func() { m.delegated(s.ID, task, went, err) })
+		post(func() { m.delegated(s.ID, sent, went, err) })
 	})
 }
 
-func (m *Model) delegated(id, task string, went []agent.Provider, err error) {
+func (m *Model) delegated(id string, sent handedDraft, went []agent.Provider, err error) {
 	delete(m.delegating, id)
 	if len(went) > 0 {
 		names := make([]string, len(went))
@@ -86,8 +101,8 @@ func (m *Model) delegated(id, task string, went []agent.Provider, err error) {
 		}
 		m.toast(feedback.ToastProps{Title: locales.Delegated(strings.Join(names, " · ")), Type: feedback.ToastSuccess})
 		m.Refresh()
-	} else if draft := m.draft(id); strings.TrimSpace(*draft) == "" {
-		*draft = task
+	} else {
+		m.giveBack(id, sent)
 	}
 	if err != nil {
 		slog.Warn("handing a task on failed", "error", err)
@@ -105,4 +120,19 @@ func delegateProblem(err error) string {
 		return locales.DelegateOutOfTime()
 	}
 	return ""
+}
+
+// giveBack puts a message no agent took back in the composer as it was:
+// its text, its files and its tags, wherever the user has not since typed,
+// attached or tagged something new.
+func (m *Model) giveBack(id string, sent handedDraft) {
+	if draft := m.draft(id); strings.TrimSpace(*draft) == "" {
+		*draft = sent.text
+	}
+	if len(m.attached[id]) == 0 && len(sent.files) > 0 {
+		m.attached[id] = sent.files
+	}
+	if _, tagged := m.composerTargets[id]; !tagged {
+		m.setTarget(id, sent.tags)
+	}
 }

@@ -214,6 +214,9 @@ type Model struct {
 	foldedChildren map[string]bool
 	// foldedSteps are the sessions whose live task checklist card is collapsed.
 	foldedSteps map[string]bool
+	// composerTargets are the agents or the workflow each session's next
+	// message goes to, picked with @ or /.
+	composerTargets map[string]composerTarget
 	// delegateOpen shows the hand-off menu; delegating are the sessions
 	// whose task is being handed on.
 	delegateOpen    map[string]bool

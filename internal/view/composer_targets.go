@@ -1,0 +1,225 @@
+package view
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/locales"
+)
+
+// composerTarget is where the composer's next message goes instead of the
+// session's own agent: the agents to hand it to, picked with @, or the
+// workflow to send it through, picked with /. They do not mix.
+type composerTarget struct {
+	agents   []agent.Provider
+	workflow string // a workflow's key
+}
+
+// addAgentTargets tags session id's next message for agents ps too. A
+// workflow tag gives way: a task goes to agents or through a workflow.
+func (m *Model) addAgentTargets(id string, ps ...agent.Provider) {
+	next := composerTarget{agents: slices.Clone(m.composerTargets[id].agents)}
+	for _, p := range ps {
+		if !slices.Contains(next.agents, p) {
+			next.agents = append(next.agents, p)
+		}
+	}
+	m.setTarget(id, next)
+}
+
+// setWorkflowTarget sends session id's next message through workflow key,
+// in place of any agent tags.
+func (m *Model) setWorkflowTarget(id, key string) {
+	m.setTarget(id, composerTarget{workflow: key})
+}
+
+func (m *Model) dropAgentTarget(id string, p agent.Provider) {
+	tg := m.composerTargets[id]
+	m.setTarget(id, composerTarget{agents: slices.DeleteFunc(slices.Clone(tg.agents), func(q agent.Provider) bool { return q == p })})
+}
+
+func (m *Model) setTarget(id string, tg composerTarget) {
+	if len(tg.agents) == 0 && tg.workflow == "" {
+		delete(m.composerTargets, id)
+		return
+	}
+	if m.composerTargets == nil {
+		m.composerTargets = map[string]composerTarget{}
+	}
+	m.composerTargets[id] = tg
+}
+
+func (m *Model) workflowByKey(key string) (workflow, bool) {
+	list := m.workflows()
+	i := slices.IndexFunc(list, func(w workflow) bool { return w.key == key })
+	if i < 0 {
+		return workflow{}, false
+	}
+	return list[i], true
+}
+
+// sendComposed sends session id's draft where its tags say: to the agents
+// they name, through the workflow they name, or else to the session's own
+// agent. Agent tags go once the task was handed on; a workflow's once sent.
+func (m *Model) sendComposed(id string) error {
+	tg := m.composerTargets[id]
+	// A command of the composer's own runs as ever; the tags wait for the
+	// next message.
+	if (len(tg.agents) > 0 || tg.workflow != "") && m.runSlash(id) {
+		return nil
+	}
+	if len(tg.agents) > 0 {
+		s, ok := m.session(id)
+		if !ok {
+			return app.ErrUnknownSession
+		}
+		if m.delegating[id] {
+			m.toast(feedback.ToastProps{Title: locales.DelegateBusy(), Type: feedback.ToastWarning})
+			return nil
+		}
+		// The tags go with the message, so the next one is free; they come
+		// back if no agent took it.
+		m.setTarget(id, composerTarget{})
+		m.delegateFrom(s, tg.agents, tg)
+		return nil
+	}
+	w, ok := m.workflowByKey(tg.workflow)
+	if !ok {
+		return m.sendFrom(id)
+	}
+	draft := m.draft(id)
+	task := strings.TrimSpace(*draft)
+	*draft = w.fill(task)
+	if err := m.sendFrom(id); err != nil {
+		*draft = task
+		return err
+	}
+	m.setTarget(id, composerTarget{})
+	return nil
+}
+
+// sendLabel says where the send button sends the draft.
+func (m *Model) sendLabel(id string) string {
+	tg := m.composerTargets[id]
+	if len(tg.agents) > 0 {
+		return locales.DelegateTo(strings.Join(providerNames(tg.agents), " · "))
+	}
+	if w, ok := m.workflowByKey(tg.workflow); ok {
+		return w.name
+	}
+	return locales.ComposerSend()
+}
+
+// targetChips show session id's tags above the composer's text, each with
+// a button that takes it off.
+func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
+	tg := m.composerTargets[id]
+	w, hasWorkflow := m.workflowByKey(tg.workflow)
+	if len(tg.agents) == 0 && !hasWorkflow {
+		return
+	}
+	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
+		for _, p := range tg.agents {
+			if targetChip(c.Key(itemKey("to:"+string(p))), tk, lucide.GitFork(), locales.DelegateTo(providerName(p))) {
+				m.dropAgentTarget(id, p)
+			}
+		}
+		if hasWorkflow && targetChip(c.Key(itemKey("wf:"+w.key)), tk, lucide.Workflow(), w.name) {
+			m.setTarget(id, composerTarget{})
+		}
+	})
+}
+
+// targetChip draws one tag and reports whether its remove button was
+// clicked.
+func targetChip(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string) bool {
+	removed := false
+	ui.Row(c).Gap(4).Padding(2, 2, 2, 8).Radius(tk.BorderRadiusSM).Background(tk.PrimaryBg).
+		AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(tk.Primary).Shrink(0)
+		ui.Text(c, label).FontSize(12).TextColor(tk.PrimaryText).SingleLine()
+		remove := locales.AttachRemove(label)
+		removed = action.ActionIcon(c, lucide.X(), small(remove)).Label(remove).Clicked()
+	})
+	return removed
+}
+
+// agentCompletions are the agents @ can hand the message to, matched by
+// name, then one for all of them.
+func (m *Model) agentCompletions(query string) []completionItem {
+	providers := m.core.Providers()
+	q := strings.ToLower(query)
+	var out []completionItem
+	for _, p := range providers {
+		name := providerName(p)
+		if !agentMatches(q, p, name) {
+			continue
+		}
+		out = append(out, completionItem{
+			key: "agent:" + string(p), label: "@" + name, desc: locales.DelegateTo(name),
+			icon: lucide.GitFork(), pick: &composerTarget{agents: []agent.Provider{p}},
+		})
+	}
+	// One letter is not enough for all: it starts a session for each agent.
+	if len(providers) > 1 && (q == "" || (len(q) > 1 && strings.HasPrefix("all", q))) {
+		desc := locales.DelegateBoth()
+		if len(providers) > 2 {
+			desc = locales.DelegateAll()
+		}
+		out = append(out, completionItem{
+			key: "agent:all", label: "@all", desc: desc,
+			icon: lucide.Users(), pick: &composerTarget{agents: providers},
+		})
+	}
+	return out
+}
+
+// agentMatches reports whether q starts the agent's ID, its name, or for
+// Antigravity its command's name, agy.
+func agentMatches(q string, p agent.Provider, name string) bool {
+	for _, n := range []string{string(p), strings.ToLower(name)} {
+		if strings.HasPrefix(n, q) {
+			return true
+		}
+	}
+	return p == agent.Antigravity && strings.HasPrefix("agy", q)
+}
+
+// workflowCompletions are the workflows / can send the next message
+// through, matched by key or name.
+func (m *Model) workflowCompletions(query string) []completionItem {
+	q := strings.ToLower(query)
+	var out []completionItem
+	for _, w := range m.workflows() {
+		if q != "" && !strings.Contains(w.key, q) && !strings.Contains(strings.ToLower(w.name), q) {
+			continue
+		}
+		out = append(out, completionItem{
+			key: "workflow:" + w.key, label: w.name, badge: locales.WorkflowMenu(),
+			icon: lucide.Workflow(), pick: &composerTarget{workflow: w.key},
+		})
+	}
+	return out
+}
+
+// acceptCompletion puts item into session id's draft text: its text, or for
+// an agent or a workflow a tag in place of what was typed for it.
+func (m *Model) acceptCompletion(id, text string, start int, item completionItem) string {
+	if item.pick == nil {
+		return applyCompletion(text, start, item.insert)
+	}
+	if item.pick.workflow != "" {
+		m.setWorkflowTarget(id, item.pick.workflow)
+	} else {
+		m.addAgentTargets(id, item.pick.agents...)
+	}
+	return applyCompletion(text, start, "")
+}

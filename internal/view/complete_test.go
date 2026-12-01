@@ -48,12 +48,19 @@ func TestFileMentionAutocompleteWithKeyboard(t *testing.T) {
 	if got := *m.draft("s-claude"); got != "check @internal/view/composer.go @" {
 		t.Fatalf("draft after @ button = %q", got)
 	}
-	// Down arrow moves selection, Enter accepts it without sending.
-	tt.Key(0, ui.KeyDown)
+	// Down arrow moves selection, Enter accepts it without sending. The
+	// agents to hand the message to come first (Codex, Claude, all), so the
+	// second file is four steps down.
+	for range 4 {
+		tt.Key(0, ui.KeyDown)
+	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if len(core.sentMessages()) != 0 || *m.draft("s-claude") != "check @internal/view/composer.go @internal/view/chat.go " {
 		t.Fatalf("draft=%q sent=%v", *m.draft("s-claude"), core.sentMessages())
+	}
+	if tg := m.composerTargets["s-claude"]; len(tg.agents) != 0 {
+		t.Fatalf("picking a file tagged agents: %+v", tg)
 	}
 }
 
