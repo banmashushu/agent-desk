@@ -112,6 +112,7 @@ type Model struct {
 	fileTree      fileTreeState
 	mcpMgr        mcpManagerState
 	autoDlg       automationsModalState
+	analyticsDlg  analyticsModalState
 	voice         voiceState
 	quickAsk      quickAskState
 	scriptCache   map[string]scriptCacheEntry

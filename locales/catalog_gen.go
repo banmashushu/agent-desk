@@ -8158,6 +8158,138 @@ func (msgs Messages) VoiceFailed() string {
 	return Catalog.Format(msgs.locale, "voiceFailed", nil)
 }
 
+// AnalyticsTitle says "Usage & Analytics"
+// in the language the app shows.
+func AnalyticsTitle() string { return In(i18n.Locale()).AnalyticsTitle() }
+
+// AnalyticsTitle says "Usage & Analytics"
+// in the language of msgs.
+func (msgs Messages) AnalyticsTitle() string {
+	return Catalog.Format(msgs.locale, "analyticsTitle", nil)
+}
+
+// AnalyticsDesc says "Aggregate token usage, cache hit rate, and agent work time across Claude, Codex, and Antigravity."
+// in the language the app shows.
+func AnalyticsDesc() string { return In(i18n.Locale()).AnalyticsDesc() }
+
+// AnalyticsDesc says "Aggregate token usage, cache hit rate, and agent work time across Claude, Codex, and Antigravity."
+// in the language of msgs.
+func (msgs Messages) AnalyticsDesc() string {
+	return Catalog.Format(msgs.locale, "analyticsDesc", nil)
+}
+
+// AnalyticsRange7d says "7 Days"
+// in the language the app shows.
+func AnalyticsRange7d() string { return In(i18n.Locale()).AnalyticsRange7d() }
+
+// AnalyticsRange7d says "7 Days"
+// in the language of msgs.
+func (msgs Messages) AnalyticsRange7d() string {
+	return Catalog.Format(msgs.locale, "analyticsRange7d", nil)
+}
+
+// AnalyticsRange30d says "30 Days"
+// in the language the app shows.
+func AnalyticsRange30d() string { return In(i18n.Locale()).AnalyticsRange30d() }
+
+// AnalyticsRange30d says "30 Days"
+// in the language of msgs.
+func (msgs Messages) AnalyticsRange30d() string {
+	return Catalog.Format(msgs.locale, "analyticsRange30d", nil)
+}
+
+// AnalyticsRangeAll says "All Time"
+// in the language the app shows.
+func AnalyticsRangeAll() string { return In(i18n.Locale()).AnalyticsRangeAll() }
+
+// AnalyticsRangeAll says "All Time"
+// in the language of msgs.
+func (msgs Messages) AnalyticsRangeAll() string {
+	return Catalog.Format(msgs.locale, "analyticsRangeAll", nil)
+}
+
+// AnalyticsTotalTokens says "Total Tokens"
+// in the language the app shows.
+func AnalyticsTotalTokens() string { return In(i18n.Locale()).AnalyticsTotalTokens() }
+
+// AnalyticsTotalTokens says "Total Tokens"
+// in the language of msgs.
+func (msgs Messages) AnalyticsTotalTokens() string {
+	return Catalog.Format(msgs.locale, "analyticsTotalTokens", nil)
+}
+
+// AnalyticsCacheHit says "Cache Hit Rate"
+// in the language the app shows.
+func AnalyticsCacheHit() string { return In(i18n.Locale()).AnalyticsCacheHit() }
+
+// AnalyticsCacheHit says "Cache Hit Rate"
+// in the language of msgs.
+func (msgs Messages) AnalyticsCacheHit() string {
+	return Catalog.Format(msgs.locale, "analyticsCacheHit", nil)
+}
+
+// AnalyticsWorkTime says "Agent Work Time"
+// in the language the app shows.
+func AnalyticsWorkTime() string { return In(i18n.Locale()).AnalyticsWorkTime() }
+
+// AnalyticsWorkTime says "Agent Work Time"
+// in the language of msgs.
+func (msgs Messages) AnalyticsWorkTime() string {
+	return Catalog.Format(msgs.locale, "analyticsWorkTime", nil)
+}
+
+// AnalyticsSessions says "Sessions"
+// in the language the app shows.
+func AnalyticsSessions() string { return In(i18n.Locale()).AnalyticsSessions() }
+
+// AnalyticsSessions says "Sessions"
+// in the language of msgs.
+func (msgs Messages) AnalyticsSessions() string {
+	return Catalog.Format(msgs.locale, "analyticsSessions", nil)
+}
+
+// AnalyticsSessionsCount says "{count} sessions"
+// in the language the app shows.
+func AnalyticsSessionsCount(count string) string {
+	return In(i18n.Locale()).AnalyticsSessionsCount(count)
+}
+
+// AnalyticsSessionsCount says "{count} sessions"
+// in the language of msgs.
+func (msgs Messages) AnalyticsSessionsCount(count string) string {
+	return Catalog.Format(msgs.locale, "analyticsSessionsCount", map[string]any{"count": count})
+}
+
+// AnalyticsDailyTrend says "7-Day Token Activity"
+// in the language the app shows.
+func AnalyticsDailyTrend() string { return In(i18n.Locale()).AnalyticsDailyTrend() }
+
+// AnalyticsDailyTrend says "7-Day Token Activity"
+// in the language of msgs.
+func (msgs Messages) AnalyticsDailyTrend() string {
+	return Catalog.Format(msgs.locale, "analyticsDailyTrend", nil)
+}
+
+// AnalyticsByEngine says "By Engine"
+// in the language the app shows.
+func AnalyticsByEngine() string { return In(i18n.Locale()).AnalyticsByEngine() }
+
+// AnalyticsByEngine says "By Engine"
+// in the language of msgs.
+func (msgs Messages) AnalyticsByEngine() string {
+	return Catalog.Format(msgs.locale, "analyticsByEngine", nil)
+}
+
+// AnalyticsByProject says "Top Workspaces"
+// in the language the app shows.
+func AnalyticsByProject() string { return In(i18n.Locale()).AnalyticsByProject() }
+
+// AnalyticsByProject says "Top Workspaces"
+// in the language of msgs.
+func (msgs Messages) AnalyticsByProject() string {
+	return Catalog.Format(msgs.locale, "analyticsByProject", nil)
+}
+
 // ConnectorsInstalled says "Installed"
 // in the language the app shows.
 func ConnectorsInstalled() string { return In(i18n.Locale()).ConnectorsInstalled() }

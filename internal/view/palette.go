@@ -73,6 +73,12 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("import", locales.ImportButton(), "import cli terminal resume", lucide.FolderInput(), func(*ui.Context) {
 		m.openImportDialog()
 	})
+	addAction("automations", locales.AutomationsTitle(), "automations cron schedule recurring background task", lucide.Clock(), func(*ui.Context) {
+		m.OpenAutomations()
+	})
+	addAction("analytics", locales.AnalyticsTitle(), "analytics usage tokens stats dashboard efficiency", lucide.BarChart3(), func(*ui.Context) {
+		m.OpenAnalytics()
+	})
 	if m.environments() != nil {
 		addAction("env", locales.EnvAddTitle(), "project environment workspace folder", lucide.FolderPlus(), func(*ui.Context) {
 			m.openNewEnvironment()

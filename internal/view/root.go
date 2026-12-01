@@ -82,6 +82,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.codeSearchModal(c, tk)
 		m.mcpModal(c, tk)
 		m.automationsModal(c, tk)
+		m.analyticsModal(c, tk)
 		m.revertConfirmDialog(c, tk)
 		m.checkpointConfirmDialog(c, tk)
 		m.paletteModal(c, tk)
@@ -163,6 +164,9 @@ func (m *Model) pageButtons(c *ui.Context) {
 	}
 	if action.ActionIcon(c, lucide.Clock(), small(locales.AutomationsTitle())).Label(locales.AutomationsTitle()).Clicked() {
 		m.OpenAutomations()
+	}
+	if action.ActionIcon(c, lucide.BarChart3(), small(locales.AnalyticsTitle())).Label(locales.AnalyticsTitle()).Clicked() {
+		m.OpenAnalytics()
 	}
 	if action.ActionIcon(c, lucide.Network(), small(locales.OverviewTitle())).Clicked() {
 		if m.overviewOpen {
