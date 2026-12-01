@@ -56,6 +56,108 @@ func (w Worktrees) Merge(ctx context.Context, from Worktree, intoDir string) (in
 	return bytes.Count(patch, []byte("\ndiff --git ")) + 1, nil
 }
 
+// CheckMerge dry-runs merging from into intoDir without modifying the working
+// tree. It returns ErrNothingToMerge when the worktree has no changes, nil when
+// every change applies cleanly, or the conflicting file paths when git apply
+// --check reports conflicts.
+func (w Worktrees) CheckMerge(ctx context.Context, from Worktree, intoDir string) ([]string, error) {
+	if !samePath(dirOf(from.Path), w.Root) || !revRE.MatchString(from.Base) {
+		return nil, fmt.Errorf("gitx: %q is not a worktree agent-desk made", from.Path)
+	}
+	patch, err := w.Git.Patch(ctx, from.Path, from.Base)
+	if err != nil {
+		return nil, err
+	}
+	if len(patch) == 0 {
+		return nil, ErrNothingToMerge
+	}
+	root, err := w.Git.Root(ctx, intoDir)
+	if err != nil {
+		return nil, err
+	}
+	return w.Git.checkApply(ctx, root, patch)
+}
+
+func (g Git) checkApply(ctx context.Context, root string, patch []byte) ([]string, error) {
+	f, err := os.CreateTemp("", "agent-desk-check-*.patch")
+	if err != nil {
+		return nil, fmt.Errorf("gitx: check merge: %w", err)
+	}
+	defer os.Remove(f.Name())
+	_, werr := f.Write(patch)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return nil, fmt.Errorf("gitx: check merge: %w", werr)
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	env := s.Env
+	if env == nil {
+		env = proc.CleanEnv(os.Environ())
+	}
+	env = append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	args := append(slices.Clone(safeArgs), "apply", "--check", "--binary", "--whitespace=nowarn", f.Name())
+	_, _, runErr := proc.OutputLimited(ctx, proc.Spec{Path: s.Path, Args: args, Dir: root, Env: env}, maxOutput)
+	if runErr == nil {
+		return nil, nil
+	}
+	var exit *exec.ExitError
+	if !errors.As(runErr, &exit) {
+		return nil, fmt.Errorf("gitx: check merge: %w", runErr)
+	}
+	conflicts := parseApplyCheckConflicts(string(exit.Stderr))
+	if len(conflicts) == 0 {
+		conflicts = []string{"(working tree)"}
+	}
+	return conflicts, nil
+}
+
+// parseApplyCheckConflicts extracts unique file paths reported by `git apply --check`.
+func parseApplyCheckConflicts(stderr string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		p = strings.TrimPrefix(p, "a/")
+		p = strings.TrimPrefix(p, "b/")
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "error:") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, "error:"))
+		if strings.HasPrefix(rest, "patch failed:") {
+			part := strings.TrimSpace(strings.TrimPrefix(rest, "patch failed:"))
+			if path, _, ok := strings.Cut(part, ":"); ok {
+				add(path)
+			}
+			continue
+		}
+		if path, msg, ok := strings.Cut(rest, ":"); ok {
+			msg = strings.TrimSpace(msg)
+			if strings.Contains(msg, "does not apply") ||
+				strings.Contains(msg, "already exists in working directory") ||
+				strings.Contains(msg, "does not exist in working tree") ||
+				strings.Contains(msg, "No such file or directory") ||
+				strings.Contains(msg, "does not match") {
+				add(path)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func dirOf(path string) string {
 	i := strings.LastIndexByte(strings.TrimRight(path, "/"), '/')
 	if i <= 0 {

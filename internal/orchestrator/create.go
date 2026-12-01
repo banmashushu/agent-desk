@@ -31,12 +31,21 @@ type CreateResult struct {
 // worktreeTimeout bounds cutting a child's worktree.
 const worktreeTimeout = time.Minute
 
+// dirtyCarrier is optionally implemented by Worktrees to snapshot uncommitted
+// parent changes into a newly cut child worktree.
+type dirtyCarrier interface {
+	CarryDirty(ctx context.Context, wt gitx.Worktree, fromDir string) (gitx.Worktree, error)
+}
+
 // CreateRequest is what an agent asks for.
 type CreateRequest struct {
 	// Agent is "codex" or "claude".
 	Agent  string
 	Prompt string
 	Title  string
+	// CarryDirty snapshots uncommitted parent changes into the child's worktree
+	// base commit when the parent checkout is dirty.
+	CarryDirty bool
 }
 
 // CreateAgent starts a child of the caller's session on a task: in its own
@@ -63,7 +72,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		return CreateResult{}, err
 	}
 	title := tidyTitle(req.Title, req.Prompt)
-	wt, err := o.worktree(caller.Cwd, title)
+	wt, err := o.worktree(caller.Cwd, title, req.CarryDirty)
 	if err != nil {
 		return CreateResult{}, err
 	}
@@ -152,7 +161,7 @@ func (o *Orchestrator) dropWorktree(wt gitx.Worktree) {
 
 // worktree cuts a child's own worktree when dir is in a repository with a
 // commit to cut it from; otherwise the child shares dir.
-func (o *Orchestrator) worktree(dir, title string) (gitx.Worktree, error) {
+func (o *Orchestrator) worktree(dir, title string, carryDirty bool) (gitx.Worktree, error) {
 	if o.wt == nil {
 		return gitx.Worktree{}, nil
 	}
@@ -164,6 +173,15 @@ func (o *Orchestrator) worktree(dir, title string) (gitx.Worktree, error) {
 	}
 	if err != nil {
 		return gitx.Worktree{}, fmt.Errorf("orchestrator: could not make the agent's git worktree: %w", err)
+	}
+	if carryDirty && wt.SourceDirty {
+		if carrier, ok := o.wt.(dirtyCarrier); ok {
+			if synced, cerr := carrier.CarryDirty(ctx, wt, dir); cerr == nil {
+				wt = synced
+			} else {
+				o.log.Warn("orchestrator: carrying parent uncommitted changes failed; keeping clean base", "worktree", wt.Path, "error", cerr)
+			}
+		}
 	}
 	return wt, nil
 }

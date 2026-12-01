@@ -120,3 +120,74 @@ func TestAMergeIgnoresTheUsersDiffSettings(t *testing.T) {
 		t.Fatal("a change landed on the wrong file")
 	}
 }
+
+func TestCarryDirtySnapshotsUncommittedAndMergesIncrementally(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	// Parent has uncommitted tracked edit + untracked file.
+	write(t, filepath.Join(repo, "a.txt"), "one\ntwo\nparent-uncommitted\n")
+	write(t, filepath.Join(repo, "untracked.txt"), "draft\n")
+
+	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
+	wt, err := w.Create(ctxT(t), repo, "fix review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wt.SourceDirty {
+		t.Fatalf("expected SourceDirty=true: %+v", wt)
+	}
+	wt, err = w.CarryDirty(ctxT(t), wt, repo)
+	if err != nil {
+		t.Fatalf("CarryDirty: %v", err)
+	}
+	if !wt.CarriedDirty || wt.SourceDirty {
+		t.Fatalf("after CarryDirty: %+v", wt)
+	}
+	// Child sees parent's uncommitted edits immediately.
+	if got, _ := os.ReadFile(filepath.Join(wt.Path, "a.txt")); string(got) != "one\ntwo\nparent-uncommitted\n" {
+		t.Fatalf("child a.txt = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(wt.Path, "untracked.txt")); string(got) != "draft\n" {
+		t.Fatalf("child untracked.txt = %q", got)
+	}
+
+	// Child builds on top of the carried file and adds a new file.
+	write(t, filepath.Join(wt.Path, "a.txt"), "one\ntwo\nparent-uncommitted\nchild-fix\n")
+	write(t, filepath.Join(wt.Path, "child_only.txt"), "fixed\n")
+
+	// Pre-merge conflict check should report 0 conflicts!
+	conflicts, err := w.CheckMerge(ctxT(t), wt, repo)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("CheckMerge = (%v, %v), want clean", conflicts, err)
+	}
+	// Merge applies cleanly onto the dirty parent checkout!
+	n, err := w.Merge(ctxT(t), wt, repo)
+	if err != nil || n != 2 {
+		t.Fatalf("Merge = (%d, %v), want (2, nil)", n, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(got) != "one\ntwo\nparent-uncommitted\nchild-fix\n" {
+		t.Fatalf("merged parent a.txt = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "child_only.txt")); string(got) != "fixed\n" {
+		t.Fatalf("merged parent child_only.txt = %q", got)
+	}
+}
+
+func TestCheckMergeDetectsConflictingFiles(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	w := Worktrees{Git: g, Root: filepath.Join(t.TempDir(), "worktrees")}
+	wt := mustCreate(t, w, repo, "conflict-case")
+	write(t, filepath.Join(wt.Path, "a.txt"), "child-line-1\ntwo\n")
+	write(t, filepath.Join(repo, "a.txt"), "parent-line-1\ntwo\n")
+
+	conflicts, err := w.CheckMerge(ctxT(t), wt, repo)
+	if err != nil {
+		t.Fatalf("CheckMerge err = %v", err)
+	}
+	if len(conflicts) != 1 || conflicts[0] != "a.txt" {
+		t.Fatalf("conflicts = %v, want [a.txt]", conflicts)
+	}
+	// Parent checkout must remain untouched.
+	if got, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(got) != "parent-line-1\ntwo\n" {
+		t.Fatalf("parent a.txt modified by dry-run: %q", got)
+	}
+}

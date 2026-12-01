@@ -97,6 +97,20 @@ func (it Item) TokensPerSecond() (float64, bool) {
 	return float64(it.GenTokens) * 1000.0 / float64(it.GenDurationMs), true
 }
 
+// SessionSearchHit is one session matched by a global cross-session search.
+type SessionSearchHit struct {
+	SessionID  string
+	Title      string
+	Provider   Provider
+	Cwd        string
+	Archived   bool
+	UpdatedAt  time.Time
+	ItemID     string
+	ItemKind   ItemKind
+	Snippet    string
+	MatchCount int
+}
+
 // NoteCode names a note agent-desk adds to a transcript.
 type NoteCode string
 

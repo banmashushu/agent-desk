@@ -118,6 +118,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		mygo.Separator(),
 		{Label: locales.MenuPalette(), Accelerator: "CmdOrCtrl+K", Click: run(m.OpenPalette)},
 		{Label: locales.MenuFind(), Accelerator: "CmdOrCtrl+F", Click: run(m.OpenFind)},
+		{Label: locales.GlobalSearchOpen(), Accelerator: "Alt+CmdOrCtrl+F", Click: run(m.OpenGlobalSearch)},
 		{Label: locales.CodeSearchOpen(), Accelerator: "Shift+CmdOrCtrl+F", Click: run(m.OpenCodeSearch)},
 		{Label: locales.MenuShortcuts(), Accelerator: "CmdOrCtrl+/", Click: run(m.OpenShortcuts)},
 	}

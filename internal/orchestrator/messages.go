@@ -34,7 +34,9 @@ func taskMessage(caller agent.Snapshot, prompt, nonce string, wt gitx.Worktree, 
 	if wt.Path != "" {
 		where = fmt.Sprintf("You work in your own git worktree, on branch %s, cut from commit %s: "+
 			"your changes stay there for the other session to look at. ", wt.Branch, shortCommit(wt.Base))
-		if wt.SourceDirty {
+		if wt.CarriedDirty {
+			where += "Your worktree already includes a snapshot of the parent workspace's uncommitted local changes at this base commit, so you can build directly on top of them. "
+		} else if wt.SourceDirty {
 			where += fmt.Sprintf("Note: the parent workspace (%s) also has uncommitted local changes that are not in this worktree. ", caller.Cwd)
 		}
 	}

@@ -33,6 +33,9 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			ui.Row(c).Padding(4, 8, 4, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
 					FontWeight(500).TextColor(tk.TextDescription)
+				if action.ActionIcon(c, lucide.Search(), small(locales.GlobalSearchTitle())).Label(locales.GlobalSearchOpen()).Clicked() {
+					m.OpenGlobalSearch()
+				}
 				if m.environments() != nil {
 					if action.ActionIcon(c, lucide.FolderPlus(), small(locales.EnvAddTitle())).Label(locales.EnvAddTitle()).Clicked() {
 						m.openNewEnvironment()

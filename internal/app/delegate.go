@@ -37,7 +37,7 @@ func (d *Desk) Delegate(sessionID string, agents []agent.Provider, task string) 
 			// Side by side, the children say whose each is.
 			title = firstLine(task) + " · " + providerTitle(p)
 		}
-		if _, err := d.delegator.Delegate(sessionID, orchestrator.CreateRequest{Agent: string(p), Prompt: task, Title: title}); err != nil {
+		if _, err := d.delegator.Delegate(sessionID, orchestrator.CreateRequest{Agent: string(p), Prompt: task, Title: title, CarryDirty: true}); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p, err))
 			continue
 		}

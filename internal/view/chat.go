@@ -270,14 +270,54 @@ func (m *Model) forkSession(s agent.Snapshot) {
 	m.toast(feedback.ToastProps{Title: locales.Forked(), Type: feedback.ToastSuccess})
 }
 
+const (
+	// transcriptWindowTrigger enables automatic collapsing of older rows once
+	// a session grows beyond this many transcript entries.
+	transcriptWindowTrigger = 80
+	// transcriptWindowStep is both the initial visible tail size and the
+	// increment loaded on each "Show earlier" click.
+	transcriptWindowStep = 60
+)
+
 // transcriptView lists the finished items, then the one being streamed. A
 // row is keyed by its item's ID, so the streamed item keeps its row when it
 // finishes and its text keeps fading in where it is.
 func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	list := m.transcript(s.ID)
 	entries := buildTranscriptEntries(s)
-	list.Key = func(i int) any { return itemKey(entries[i].key) }
-	ui.List(c.Key(sessionKey(s.ID)), list, len(entries), func(i int) {
+	hidden := 0
+	if !m.findOpen && len(entries) > transcriptWindowTrigger {
+		limit := m.transcriptLimit[s.ID]
+		if limit == 0 {
+			limit = transcriptWindowStep
+		}
+		if limit > 0 && len(entries) > limit {
+			hidden = len(entries) - limit
+			entries = entries[hidden:]
+		}
+	}
+	hasHeader := hidden > 0
+	totalRows := len(entries)
+	if hasHeader {
+		totalRows++
+	}
+	list.Key = func(i int) any {
+		if hasHeader && i == 0 {
+			return itemKey("load-earlier:" + s.ID)
+		}
+		if hasHeader {
+			i--
+		}
+		return itemKey(entries[i].key)
+	}
+	ui.List(c.Key(sessionKey(s.ID)), list, totalRows, func(i int) {
+		if hasHeader && i == 0 {
+			m.transcriptLoadEarlierRow(c, tk, s.ID, hidden)
+			return
+		}
+		if hasHeader {
+			i--
+		}
 		e := entries[i]
 		if len(e.tools) > 0 {
 			m.toolGroupCard(c, tk, s, e)
@@ -285,10 +325,39 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		}
 		m.item(c, tk, s, e.item, rowKey(s.ID, e.item.ID), e.streaming)
 	}).Grow(1).Basis(0).Padding(16, 24).Gap(16).Justify(ui.End).Children(func() {
-		if len(entries) == 0 {
+		if totalRows == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
 		}
 	})
+}
+
+func (m *Model) transcriptLoadEarlierRow(c *ui.Context, tk *theme.Tokens, sessionID string, hidden int) {
+	step := min(hidden, transcriptWindowStep)
+	ui.Row(c).FillWidth().Justify(ui.Center).Gap(8).Padding(4, 8).AlignItems(ui.Center).Children(func() {
+		if action.Button(c.Key(itemKey("more:"+sessionID)), locales.TranscriptShowEarlier(strconv.Itoa(step), strconv.Itoa(hidden)), action.ButtonProps{
+			Size: theme.Small,
+		}).Clicked() {
+			if m.transcriptLimit == nil {
+				m.transcriptLimit = map[string]int{}
+			}
+			cur := m.transcriptLimit[sessionID]
+			if cur == 0 {
+				cur = transcriptWindowStep
+			}
+			m.transcriptLimit[sessionID] = cur + transcriptWindowStep
+		}
+		if hidden > transcriptWindowStep {
+			if action.Button(c.Key(itemKey("all:"+sessionID)), locales.TranscriptShowAll(), action.ButtonProps{
+				Size: theme.Small, Variant: action.Text,
+			}).Clicked() {
+				if m.transcriptLimit == nil {
+					m.transcriptLimit = map[string]int{}
+				}
+				m.transcriptLimit[sessionID] = -1
+			}
+		}
+	})
+	_ = tk
 }
 
 // item builds one transcript row. streaming marks the item still being

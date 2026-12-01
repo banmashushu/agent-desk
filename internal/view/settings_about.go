@@ -1,17 +1,30 @@
 package view
 
 import (
+	"context"
+	"os"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/buildinfo"
 	"agent-desk/locales"
 )
 
+type updateCheckState struct {
+	checking   bool
+	done       bool
+	hasUpdate  bool
+	latest     string
+	releaseURL string
+	err        string
+}
+
 // aboutSettings shows Agent Desk's version, embedded git commit/build time,
-// runtime info, and a one-click diagnostics copy action.
+// runtime info, release notes, update check, and one-click diagnostics copy.
 func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 	info := buildinfo.Current()
 	settingsSection(c, tk, locales.SettingsAbout(), func() {
@@ -25,7 +38,7 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 		}
 		aboutRow(c, tk, locales.AboutBuildTime(), info.ShortBuildTime())
 		aboutRow(c, tk, locales.AboutGoVersion(), info.GoVersion+" · "+info.OS+"/"+info.Arch)
-		ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if action.Button(c, locales.AboutCopyDiag(), action.ButtonProps{Size: theme.Small}).Clicked() {
 				var claude, codex, agy, git string
 				if m.settings.hooks != nil {
@@ -35,8 +48,78 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 				c.WriteClipboard(info.Diagnostics(claude, codex, agy, git))
 				feedback.ShowToast(c, feedback.ToastProps{Title: locales.AboutCopiedDiag(), Type: feedback.ToastSuccess})
 			}
+			if buildinfo.Changelog() != "" {
+				if action.Button(c, locales.AboutChangelog(), action.ButtonProps{Size: theme.Small}).Clicked() {
+					m.changelogOpen = true
+				}
+			}
+			checkLabel := locales.AboutCheckUpdates()
+			if m.updateCheck.checking {
+				checkLabel = locales.AboutCheckingUpdates()
+			}
+			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).Disabled(m.updateCheck.checking).Clicked() {
+				m.startUpdateCheck(info.Version)
+			}
+		})
+		if m.updateCheck.done {
+			switch {
+			case m.updateCheck.err != "":
+				ui.Text(c, locales.AboutUpdateFailed(m.updateCheck.err)).FontSize(12).TextColor(tk.ErrorText)
+			case m.updateCheck.hasUpdate:
+				ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).TextColor(tk.Primary)
+			default:
+				ui.Text(c, locales.AboutUpToDate(m.updateCheck.latest)).FontSize(12).TextColor(tk.SuccessText)
+			}
+		}
+	})
+}
+
+func (m *Model) startUpdateCheck(currentVersion string) {
+	m.updateCheck = updateCheckState{checking: true}
+	repoDir, _ := os.Getwd()
+	if m.post == nil {
+		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
+		m.finishUpdateCheck(res, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
+		post(func() { m.finishUpdateCheck(res, err) })
+	})
+}
+
+func (m *Model) finishUpdateCheck(res buildinfo.UpdateResult, err error) {
+	m.updateCheck.checking = false
+	m.updateCheck.done = true
+	if err != nil {
+		m.updateCheck.err = err.Error()
+		return
+	}
+	m.updateCheck.hasUpdate = res.HasUpdate
+	m.updateCheck.latest = res.Latest
+	m.updateCheck.releaseURL = res.ReleaseURL
+}
+
+func (m *Model) changelogModal(c *ui.Context, tk *theme.Tokens) {
+	if !m.changelogOpen {
+		closedDialog(c, &m.changelogOpen)
+		return
+	}
+	notes := buildinfo.Changelog()
+	if notes == "" {
+		notes = "Agent Desk " + buildinfo.Current().Label()
+	}
+	feedback.Modal(c, &m.changelogOpen, feedback.ModalProps{
+		Title: locales.AboutChangelogTitle(), Width: 680, NoFooter: true,
+	}, func() {
+		ui.Scroll(c).MaxHeight(520).Padding(4, 2).Children(func() {
+			markdown.Markdown(c, notes, markdown.MarkdownProps{
+				Variant: markdown.Chat, FontSize: 13, LineHeight: 1.55,
+			})
 		})
 	})
+	_ = tk
 }
 
 func aboutRow(c *ui.Context, tk *theme.Tokens, label, val string) {

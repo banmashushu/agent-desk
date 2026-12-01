@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -204,6 +205,63 @@ func (f *fakeCore) MergeChild(id string) (int, error) {
 	defer f.mu.Unlock()
 	f.mergedIDs = append(f.mergedIDs, id)
 	return 2, f.mergeErr
+}
+
+func (f *fakeCore) CheckMergeChild(_ string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.mergeConflicts...), nil
+}
+
+func (f *fakeCore) SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	f.mu.Lock()
+	active := append([]agent.Snapshot(nil), f.sessions...)
+	arch := append([]agent.Snapshot(nil), f.archived...)
+	f.mu.Unlock()
+	var hits []agent.SessionSearchHit
+	scan := func(list []agent.Snapshot, archived bool) {
+		for _, s := range list {
+			count := 0
+			snippet := s.Title
+			var itemID string
+			var kind agent.ItemKind
+			if strings.Contains(strings.ToLower(s.Title), q) || strings.Contains(strings.ToLower(s.Cwd), q) {
+				count++
+			}
+			for i := len(s.Items) - 1; i >= 0; i-- {
+				if strings.Contains(strings.ToLower(s.Items[i].Text), q) {
+					count++
+					if itemID == "" {
+						itemID = s.Items[i].ID
+						kind = s.Items[i].Kind
+						snippet = s.Items[i].Text
+					}
+				}
+			}
+			if count > 0 {
+				hits = append(hits, agent.SessionSearchHit{
+					SessionID: s.ID, Title: s.Title, Provider: s.Provider, Cwd: s.Cwd,
+					Archived: archived, UpdatedAt: s.UpdatedAt, ItemID: itemID, ItemKind: kind,
+					Snippet: snippet, MatchCount: count,
+				})
+			}
+		}
+	}
+	scan(active, false)
+	if includeArchived {
+		scan(arch, true)
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits
 }
 
 func (f *fakeCore) RevertFile(sessionID, relPath string) error {

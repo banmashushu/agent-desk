@@ -12,7 +12,11 @@ import (
 	"agent-desk/internal/agent"
 )
 
-const agentDeskFileScheme = "agentdesk-file://"
+const (
+	agentDeskFileScheme    = "agentdesk-file://"
+	maxReplyCacheEntries   = 400
+	maxToolURLCacheEntries = 600
+)
 
 type replyLinkCache struct {
 	cwd         string
@@ -47,6 +51,9 @@ func (m *Model) cachedToolURLs(key, text string) []string {
 		return c.urls
 	}
 	urls := extractToolURLs(text)
+	if len(m.toolURLCache) >= maxToolURLCacheEntries {
+		clear(m.toolURLCache)
+	}
 	m.toolURLCache[key] = toolURLCacheEntry{textLen: len(text), urls: urls}
 	return urls
 }
@@ -67,6 +74,9 @@ func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (rendered
 	}
 	rendered := linkifyFileRefs(cwd, text)
 	html := extractHTMLSnippet(text)
+	if len(m.replyCache) >= maxReplyCacheEntries {
+		clear(m.replyCache)
+	}
 	m.replyCache[key] = replyLinkCache{
 		cwd:         cwd,
 		textLen:     len(text),

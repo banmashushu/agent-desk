@@ -157,6 +157,9 @@ func (m *Model) paletteItems() []paletteItem {
 				m.runQuickScript(sel, cmd)
 			})
 		}
+		addAction("global-search", locales.GlobalSearchTitle(), "search all sessions global history archive find fulltext", lucide.Search(), func(*ui.Context) {
+			m.OpenGlobalSearch()
+		})
 		addAction("code-search", locales.CodeSearchTitle(), "search find grep ripgrep code project files regex", lucide.Search(), func(*ui.Context) {
 			m.OpenCodeSearch()
 		})

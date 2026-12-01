@@ -45,6 +45,7 @@ type SessionSource interface {
 	Archive(sessionID string) error
 	Unarchive(sessionID string) ([]agent.Snapshot, error)
 	Archived() []agent.Snapshot
+	SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit
 	DeleteArchived(sessionID string) error
 	ListExternal(ctx context.Context) ([]agent.ExternalSession, error)
 	Import(ext agent.ExternalSession) (string, error)

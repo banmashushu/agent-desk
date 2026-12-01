@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,45 @@ import (
 	"agent-desk/locales"
 )
 
+type mergeCheckState struct {
+	childID   string
+	loading   bool
+	checked   bool
+	conflicts []string
+	empty     bool
+}
+
+func (m *Model) startMergeCheck(childID string) {
+	m.mergeCheck = mergeCheckState{childID: childID, loading: true}
+	if m.post == nil {
+		conflicts, err := m.core.CheckMergeChild(childID)
+		m.finishMergeCheck(childID, conflicts, err)
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		conflicts, err := core.CheckMergeChild(childID)
+		post(func() { m.finishMergeCheck(childID, conflicts, err) })
+	})
+}
+
+func (m *Model) finishMergeCheck(childID string, conflicts []string, err error) {
+	if m.mergeCheck.childID != childID {
+		return
+	}
+	m.mergeCheck.loading = false
+	m.mergeCheck.checked = true
+	if errors.Is(err, app.ErrNothingToMerge) {
+		m.mergeCheck.empty = true
+		m.mergeCheck.conflicts = nil
+		return
+	}
+	if err != nil {
+		return
+	}
+	m.mergeCheck.conflicts = conflicts
+}
+
 // mergeButton offers to bring an agent's changes, from its own worktree,
 // into this session's folder, once the agent is done.
 func (m *Model) mergeButton(c *ui.Context, k agent.Snapshot) {
@@ -29,6 +69,7 @@ func (m *Model) mergeButton(c *ui.Context, k agent.Snapshot) {
 	if b.Clicked() {
 		m.core.RefreshChanges(k)
 		m.confirmMerge = k.ID
+		m.startMergeCheck(k.ID)
 	}
 }
 
@@ -88,9 +129,27 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 			if totalDel > 0 {
 				ui.Text(c, "-"+strconv.Itoa(totalDel)).Font("monospace").FontSize(11).TextColor(tk.ErrorText)
 			}
+			ui.Spacer(c)
+			if m.mergeCheck.childID == k.ID {
+				switch {
+				case m.mergeCheck.loading:
+					ui.Text(c, locales.MergeCheckLoading()).FontSize(11).TextColor(tk.TextDescription)
+				case m.mergeCheck.checked && len(m.mergeCheck.conflicts) > 0:
+					display.Tag(c, locales.MergeCheckConflictCount(strconv.Itoa(len(m.mergeCheck.conflicts))), display.TagProps{Size: theme.Small, Color: display.TagError})
+				case m.mergeCheck.checked && !m.mergeCheck.empty:
+					display.Tag(c, locales.MergeCheckClean(), display.TagProps{Size: theme.Small, Color: display.TagSuccess})
+				}
+			}
 		})
+		if m.mergeCheck.childID == k.ID && m.mergeCheck.checked && len(m.mergeCheck.conflicts) > 0 {
+			ui.Box(c).FillWidth().Padding(6, 8).Radius(tk.BorderRadiusSM).
+				Border(1, tk.WarningBorder).Background(tk.WarningBg).Children(func() {
+				ui.Text(c, locales.MergeCheckConflictHint()).FontSize(11).TextColor(tk.WarningText)
+			})
+		}
 		ui.Scroll(c).MaxHeight(200).Gap(2).Children(func() {
 			for _, f := range files {
+				isConflict := m.mergeCheck.childID == k.ID && slices.Contains(m.mergeCheck.conflicts, f.Path)
 				row := ui.ButtonBase(c.Key(itemKey("mp:"+f.Path))).Label(f.Path).Row().FillWidth().
 					Padding(3, 6).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 				if row.Hovered() {
@@ -106,6 +165,9 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 					}
 					display.Tag(c, tag, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
 					ui.Text(c, f.Path).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+					if isConflict {
+						display.Tag(c, locales.MergeCheckConflictBadge(), display.TagProps{Size: theme.Small, Color: display.TagError}).Shrink(0)
+					}
 					if f.Added > 0 {
 						ui.Text(c, "+"+strconv.Itoa(f.Added)).Font("monospace").FontSize(11).TextColor(tk.SuccessText).Shrink(0)
 					}

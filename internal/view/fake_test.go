@@ -51,8 +51,9 @@ type fakeCore struct {
 	handed      []handOff
 	delegateErr error
 	// mergedIDs are the agents merged; mergeErr what MergeChild says.
-	mergedIDs []string
-	mergeErr  error
+	mergedIDs      []string
+	mergeErr       error
+	mergeConflicts []string
 	reverted    []string
 	checkpoints []string
 	commits     []string

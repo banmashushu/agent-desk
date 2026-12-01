@@ -1,0 +1,138 @@
+package buildinfo
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// UpdateResult summarizes an update check against GitHub Releases or local git tags.
+type UpdateResult struct {
+	Current    string
+	Latest     string
+	ReleaseURL string
+	HasUpdate  bool
+}
+
+// CompareVersions compares two semantic versions ("v0.3.0" vs "0.2.1"),
+// returning -1 if a < b, 0 if equal, and +1 if a > b.
+func CompareVersions(a, b string) int {
+	pa, pb := parseSemver(a), parseSemver(b)
+	for i := range 3 {
+		if pa[i] < pb[i] {
+			return -1
+		}
+		if pa[i] > pb[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseSemver(raw string) [3]int {
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "v"))
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	var out [3]int
+	for i := 0; i < len(parts) && i < 3; i++ {
+		n, _ := strconv.Atoi(parts[i])
+		out[i] = n
+	}
+	return out
+}
+
+// ParseGitHubRepo extracts "owner/repo" from a GitHub HTTPS or SSH remote URL.
+func ParseGitHubRepo(rawURL string) (string, bool) {
+	u := strings.TrimSpace(rawURL)
+	u = strings.TrimSuffix(u, ".git")
+	switch {
+	case strings.HasPrefix(u, "https://github.com/"):
+		slug := strings.TrimPrefix(u, "https://github.com/")
+		if strings.Count(slug, "/") == 1 {
+			return slug, true
+		}
+	case strings.HasPrefix(u, "git@github.com:"):
+		slug := strings.TrimPrefix(u, "git@github.com:")
+		if strings.Count(slug, "/") == 1 {
+			return slug, true
+		}
+	}
+	return "", false
+}
+
+// CheckForUpdates checks for a newer release via GitHub Releases (when
+// AGENT_DESK_RELEASE_REPO or a GitHub origin remote is configured) or falls
+// back to comparing local git v* tags when running in a local repository.
+func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (UpdateResult, error) {
+	cur := "v" + strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
+	slug := strings.TrimSpace(os.Getenv("AGENT_DESK_RELEASE_REPO"))
+	if slug == "" && repoDir != "" {
+		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "remote", "get-url", "origin").Output(); err == nil {
+			if parsed, ok := ParseGitHubRepo(string(out)); ok {
+				slug = parsed
+			}
+		}
+	}
+	if slug != "" {
+		return checkGitHubRelease(ctx, cur, slug)
+	}
+	if repoDir != "" {
+		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "tag", "--list", "v*", "--sort=-v:refname").Output(); err == nil {
+			for _, line := range strings.Split(string(out), "\n") {
+				tag := strings.TrimSpace(line)
+				if tag != "" {
+					return UpdateResult{
+						Current:   cur,
+						Latest:    tag,
+						HasUpdate: CompareVersions(cur, tag) < 0,
+					}, nil
+				}
+			}
+		}
+	}
+	return UpdateResult{Current: cur, Latest: cur, HasUpdate: false}, nil
+}
+
+func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, error) {
+	c, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(c, http.MethodGet, "https://api.github.com/repos/"+slug+"/releases/latest", nil)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return UpdateResult{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		TagName string `json:"tag_name"`
+		HTMLURL string `json:"html_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return UpdateResult{}, err
+	}
+	latest := strings.TrimSpace(payload.TagName)
+	if latest == "" {
+		latest = cur
+	}
+	return UpdateResult{
+		Current:    cur,
+		Latest:     latest,
+		ReleaseURL: payload.HTMLURL,
+		HasUpdate:  CompareVersions(cur, latest) < 0,
+	}, nil
+}

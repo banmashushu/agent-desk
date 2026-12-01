@@ -11,7 +11,7 @@ import (
 )
 
 // DefaultVersion matches mygo.json and is updated by scripts/release.sh.
-const DefaultVersion = "0.2.0"
+const DefaultVersion = "0.3.0"
 
 // Info describes the running Agent Desk build.
 type Info struct {
@@ -28,7 +28,22 @@ type Info struct {
 var (
 	mu         sync.RWMutex
 	appVersion = DefaultVersion
+	changelog  string
 )
+
+// SetChangelog stores embedded release notes (CHANGELOG.md) for the About UI.
+func SetChangelog(md string) {
+	mu.Lock()
+	changelog = strings.TrimSpace(md)
+	mu.Unlock()
+}
+
+// Changelog returns the embedded release notes markdown, if available.
+func Changelog() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return changelog
+}
 
 // SetAppVersion overrides the semantic version (e.g. from embedded mygo.json).
 func SetAppVersion(v string) {

@@ -10,6 +10,9 @@ import (
 //go:embed mygo.json
 var embeddedManifest []byte
 
+//go:embed CHANGELOG.md
+var embeddedChangelog string
+
 func init() {
 	var m struct {
 		Version string `json:"version"`
@@ -17,4 +20,5 @@ func init() {
 	if json.Unmarshal(embeddedManifest, &m) == nil && m.Version != "" {
 		buildinfo.SetAppVersion(m.Version)
 	}
+	buildinfo.SetChangelog(embeddedChangelog)
 }

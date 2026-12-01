@@ -134,6 +134,12 @@ type Core interface {
 	// ErrMergeConflict when they clash. It runs git, so callers on the main
 	// thread run it in the background. It returns how many files changed.
 	MergeChild(childID string) (int, error)
+	// CheckMergeChild dry-runs merging childID's worktree into its parent's
+	// working tree without modifying files, returning conflicting paths if any.
+	CheckMergeChild(childID string) ([]string, error)
+	// SearchSessions searches across active and optionally archived sessions'
+	// titles and transcripts for query (case-insensitive).
+	SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit
 	// RevertFile discards changes to relPath in sessionID's repository.
 	RevertFile(sessionID, relPath string) error
 	// RevertPatch reverse-applies a single unified diff hunk patch in sessionID's repository.

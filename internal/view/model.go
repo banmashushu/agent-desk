@@ -199,6 +199,11 @@ type Model struct {
 	findOpen              bool
 	findQuery, foundQuery string
 	findMatch             int
+	globalSearch          globalSearchState
+	mergeCheck            mergeCheckState
+	transcriptLimit       map[string]int
+	changelogOpen         bool
+	updateCheck           updateCheckState
 
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile

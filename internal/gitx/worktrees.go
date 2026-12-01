@@ -31,6 +31,10 @@ type Worktree struct {
 	// SourceDirty is set when the checkout it was cut from had changes of
 	// its own, which the worktree does not have.
 	SourceDirty bool
+	// CarriedDirty is set when the source checkout's uncommitted changes were
+	// snapshotted into Base so the child starts with them while diffs and
+	// merges stay strictly incremental.
+	CarriedDirty bool
 }
 
 // Create cuts a worktree, on a new branch named after title, from the
@@ -65,6 +69,45 @@ func (w Worktrees) Create(ctx context.Context, dir, title string) (Worktree, err
 	return Worktree{Repo: root, Path: path, Cwd: filepath.Join(path, within(root, dir)), Branch: branch, Base: head, SourceDirty: dirty}, nil
 }
 
+// CarryDirty snapshots uncommitted tracked and untracked changes from fromDir
+// into wt as a base commit, advancing wt.Base so the child sees the parent's
+// working state immediately while its own diff and subsequent Merge stay
+// strictly incremental against that snapshot.
+func (w Worktrees) CarryDirty(ctx context.Context, wt Worktree, fromDir string) (Worktree, error) {
+	if wt.Path == "" || wt.Base == "" || fromDir == "" {
+		return wt, nil
+	}
+	patch, err := w.Git.Patch(ctx, fromDir, wt.Base)
+	if err != nil || len(patch) == 0 {
+		return wt, err
+	}
+	if err := w.Git.apply(ctx, wt.Path, patch); err != nil {
+		return wt, err
+	}
+	s, err := w.Git.sealed(ctx, wt.Path)
+	if err != nil {
+		return wt, err
+	}
+	if _, err := s.run(ctx, wt.Path, "add", "-A"); err != nil {
+		return wt, err
+	}
+	if _, err := s.run(ctx, wt.Path,
+		"-c", "user.name=agent-desk",
+		"-c", "user.email=agent-desk@local",
+		"commit", "--no-verify", "-m", "agent-desk: snapshot uncommitted parent changes",
+	); err != nil {
+		return wt, err
+	}
+	head, err := w.Git.Head(ctx, wt.Path)
+	if err != nil {
+		return wt, err
+	}
+	wt.Base = head
+	wt.CarriedDirty = true
+	wt.SourceDirty = false
+	return wt, nil
+}
+
 // Remove takes back a worktree nothing was done in, as when the session it
 // was cut for could not start: git refuses to remove one with changes, or
 // to delete a branch with commits of its own, and nothing here forces it.
@@ -74,6 +117,9 @@ func (w Worktrees) Remove(ctx context.Context, wt Worktree) error {
 	}
 	if err := w.Git.RemoveWorktree(ctx, wt.Repo, wt.Path); err != nil {
 		return err
+	}
+	if wt.CarriedDirty {
+		return w.Git.ForceDeleteBranch(ctx, wt.Repo, wt.Branch)
 	}
 	return w.Git.DeleteBranch(ctx, wt.Repo, wt.Branch)
 }

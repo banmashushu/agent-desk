@@ -54,3 +54,42 @@ func (d *Desk) MergeChild(childID string) (int, error) {
 	}
 	return n, nil
 }
+
+type mergeChecker interface {
+	CheckMerge(ctx context.Context, from gitx.Worktree, intoDir string) ([]string, error)
+}
+
+func (d *Desk) CheckMergeChild(childID string) ([]string, error) {
+	if d.worktrees == nil {
+		return nil, errors.New("app: git is not available for worktrees")
+	}
+	checker, ok := d.worktrees.(mergeChecker)
+	if !ok {
+		return nil, nil
+	}
+	sessions := d.sessions.Sessions()
+	var child, parent agent.Snapshot
+	for _, s := range sessions {
+		if s.ID == childID {
+			child = s
+		}
+	}
+	for _, s := range sessions {
+		if child.ParentID != "" && s.ID == child.ParentID {
+			parent = s
+		}
+	}
+	switch {
+	case child.ID == "":
+		return nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, childID)
+	case child.Worktree == "" || child.Base == "" || parent.ID == "":
+		return nil, ErrNoWorktree
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return checker.CheckMerge(ctx, gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base}, parent.Cwd)
+}
+
+func (d *Desk) SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit {
+	return d.sessions.SearchSessions(query, includeArchived, limit)
+}

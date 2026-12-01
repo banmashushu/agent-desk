@@ -65,6 +65,58 @@ func (d *Demo) Sessions() []agent.Snapshot {
 	return out
 }
 
+func (d *Demo) SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	d.mu.Lock()
+	active := slices.Clone(d.sessions)
+	arch := slices.Clone(d.archived)
+	d.mu.Unlock()
+	var hits []agent.SessionSearchHit
+	scan := func(list []agent.Snapshot, archived bool) {
+		for _, s := range list {
+			matched := strings.Contains(strings.ToLower(s.Title), q)
+			snippet := s.Title
+			var itemID string
+			var kind agent.ItemKind
+			count := 0
+			if matched {
+				count++
+			}
+			for i := len(s.Items) - 1; i >= 0; i-- {
+				if strings.Contains(strings.ToLower(s.Items[i].Text), q) {
+					count++
+					if itemID == "" {
+						itemID = s.Items[i].ID
+						kind = s.Items[i].Kind
+						snippet = s.Items[i].Text
+					}
+				}
+			}
+			if count > 0 {
+				hits = append(hits, agent.SessionSearchHit{
+					SessionID: s.ID, Title: s.Title, Provider: s.Provider, Cwd: s.Cwd,
+					Archived: archived, UpdatedAt: s.UpdatedAt, ItemID: itemID, ItemKind: kind,
+					Snippet: snippet, MatchCount: count,
+				})
+			}
+		}
+	}
+	scan(active, false)
+	if includeArchived {
+		scan(arch, true)
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits
+}
+
 // Send records the user's text and a canned reply, then notifies.
 func (d *Demo) Send(sessionID, text string) error {
 	return d.SendFiles(sessionID, text, nil)

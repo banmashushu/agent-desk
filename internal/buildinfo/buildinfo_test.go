@@ -32,3 +32,25 @@ func TestLabelAndDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareVersionsParseRepoAndChangelog(t *testing.T) {
+	if CompareVersions("v0.2.0", "v0.3.0") != -1 {
+		t.Fatal("0.2.0 should be < 0.3.0")
+	}
+	if CompareVersions("0.3.0", "v0.3.0") != 0 {
+		t.Fatal("0.3.0 should equal v0.3.0")
+	}
+	if CompareVersions("v1.0.0", "0.9.9") != 1 {
+		t.Fatal("1.0.0 should be > 0.9.9")
+	}
+	if slug, ok := ParseGitHubRepo("https://github.com/acme/agent-desk.git"); !ok || slug != "acme/agent-desk" {
+		t.Fatalf("HTTPS parse = (%q, %v)", slug, ok)
+	}
+	if slug, ok := ParseGitHubRepo("git@github.com:acme/agent-desk.git"); !ok || slug != "acme/agent-desk" {
+		t.Fatalf("SSH parse = (%q, %v)", slug, ok)
+	}
+	SetChangelog("# Changelog\n\n## v0.3.0")
+	if got := Changelog(); !strings.Contains(got, "v0.3.0") {
+		t.Fatalf("Changelog() = %q", got)
+	}
+}

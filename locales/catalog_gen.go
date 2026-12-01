@@ -10317,3 +10317,259 @@ func AppNewBuildReady() string { return In(i18n.Locale()).AppNewBuildReady() }
 func (msgs Messages) AppNewBuildReady() string {
 	return Catalog.Format(msgs.locale, "appNewBuildReady", nil)
 }
+
+// MergeCheckLoading says "Checking conflicts…"
+// in the language the app shows.
+func MergeCheckLoading() string { return In(i18n.Locale()).MergeCheckLoading() }
+
+// MergeCheckLoading says "Checking conflicts…"
+// in the language of msgs.
+func (msgs Messages) MergeCheckLoading() string {
+	return Catalog.Format(msgs.locale, "mergeCheckLoading", nil)
+}
+
+// MergeCheckClean says "Clean merge"
+// in the language the app shows.
+func MergeCheckClean() string { return In(i18n.Locale()).MergeCheckClean() }
+
+// MergeCheckClean says "Clean merge"
+// in the language of msgs.
+func (msgs Messages) MergeCheckClean() string {
+	return Catalog.Format(msgs.locale, "mergeCheckClean", nil)
+}
+
+// MergeCheckConflictCount says "{count} conflicting files"
+// in the language the app shows.
+func MergeCheckConflictCount(count string) string {
+	return In(i18n.Locale()).MergeCheckConflictCount(count)
+}
+
+// MergeCheckConflictCount says "{count} conflicting files"
+// in the language of msgs.
+func (msgs Messages) MergeCheckConflictCount(count string) string {
+	return Catalog.Format(msgs.locale, "mergeCheckConflictCount", map[string]any{"count": count})
+}
+
+// MergeCheckConflictBadge says "Conflict"
+// in the language the app shows.
+func MergeCheckConflictBadge() string { return In(i18n.Locale()).MergeCheckConflictBadge() }
+
+// MergeCheckConflictBadge says "Conflict"
+// in the language of msgs.
+func (msgs Messages) MergeCheckConflictBadge() string {
+	return Catalog.Format(msgs.locale, "mergeCheckConflictBadge", nil)
+}
+
+// MergeCheckConflictHint says "Local changes in the parent workspace conflict with this worktree. Click any file below to review, or commit/stash lo…"
+// in the language the app shows.
+func MergeCheckConflictHint() string { return In(i18n.Locale()).MergeCheckConflictHint() }
+
+// MergeCheckConflictHint says "Local changes in the parent workspace conflict with this worktree. Click any file below to review, or commit/stash lo…"
+// in the language of msgs.
+func (msgs Messages) MergeCheckConflictHint() string {
+	return Catalog.Format(msgs.locale, "mergeCheckConflictHint", nil)
+}
+
+// GlobalSearchTitle says "Search All Sessions (⌥⌘F)"
+// in the language the app shows.
+func GlobalSearchTitle() string { return In(i18n.Locale()).GlobalSearchTitle() }
+
+// GlobalSearchTitle says "Search All Sessions (⌥⌘F)"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchTitle() string {
+	return Catalog.Format(msgs.locale, "globalSearchTitle", nil)
+}
+
+// GlobalSearchOpen says "Search all sessions"
+// in the language the app shows.
+func GlobalSearchOpen() string { return In(i18n.Locale()).GlobalSearchOpen() }
+
+// GlobalSearchOpen says "Search all sessions"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchOpen() string {
+	return Catalog.Format(msgs.locale, "globalSearchOpen", nil)
+}
+
+// GlobalSearchPlaceholder says "Search titles, replies, prompts, or tool outputs across all sessions…"
+// in the language the app shows.
+func GlobalSearchPlaceholder() string { return In(i18n.Locale()).GlobalSearchPlaceholder() }
+
+// GlobalSearchPlaceholder says "Search titles, replies, prompts, or tool outputs across all sessions…"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "globalSearchPlaceholder", nil)
+}
+
+// GlobalSearchIncludeArchived says "Include archived"
+// in the language the app shows.
+func GlobalSearchIncludeArchived() string { return In(i18n.Locale()).GlobalSearchIncludeArchived() }
+
+// GlobalSearchIncludeArchived says "Include archived"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchIncludeArchived() string {
+	return Catalog.Format(msgs.locale, "globalSearchIncludeArchived", nil)
+}
+
+// GlobalSearchAllEngines says "All"
+// in the language the app shows.
+func GlobalSearchAllEngines() string { return In(i18n.Locale()).GlobalSearchAllEngines() }
+
+// GlobalSearchAllEngines says "All"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchAllEngines() string {
+	return Catalog.Format(msgs.locale, "globalSearchAllEngines", nil)
+}
+
+// GlobalSearchEmpty says "Type a keyword to search across active and archived sessions."
+// in the language the app shows.
+func GlobalSearchEmpty() string { return In(i18n.Locale()).GlobalSearchEmpty() }
+
+// GlobalSearchEmpty says "Type a keyword to search across active and archived sessions."
+// in the language of msgs.
+func (msgs Messages) GlobalSearchEmpty() string {
+	return Catalog.Format(msgs.locale, "globalSearchEmpty", nil)
+}
+
+// GlobalSearchNoMatch says "No matching sessions found."
+// in the language the app shows.
+func GlobalSearchNoMatch() string { return In(i18n.Locale()).GlobalSearchNoMatch() }
+
+// GlobalSearchNoMatch says "No matching sessions found."
+// in the language of msgs.
+func (msgs Messages) GlobalSearchNoMatch() string {
+	return Catalog.Format(msgs.locale, "globalSearchNoMatch", nil)
+}
+
+// GlobalSearchCount says "{count} sessions matched"
+// in the language the app shows.
+func GlobalSearchCount(count string) string { return In(i18n.Locale()).GlobalSearchCount(count) }
+
+// GlobalSearchCount says "{count} sessions matched"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchCount(count string) string {
+	return Catalog.Format(msgs.locale, "globalSearchCount", map[string]any{"count": count})
+}
+
+// GlobalSearchArchivedTag says "Archived"
+// in the language the app shows.
+func GlobalSearchArchivedTag() string { return In(i18n.Locale()).GlobalSearchArchivedTag() }
+
+// GlobalSearchArchivedTag says "Archived"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchArchivedTag() string {
+	return Catalog.Format(msgs.locale, "globalSearchArchivedTag", nil)
+}
+
+// GlobalSearchUnarchiving says "Restoring archived session…"
+// in the language the app shows.
+func GlobalSearchUnarchiving() string { return In(i18n.Locale()).GlobalSearchUnarchiving() }
+
+// GlobalSearchUnarchiving says "Restoring archived session…"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchUnarchiving() string {
+	return Catalog.Format(msgs.locale, "globalSearchUnarchiving", nil)
+}
+
+// GlobalSearchMatches says "{count} hits"
+// in the language the app shows.
+func GlobalSearchMatches(count string) string { return In(i18n.Locale()).GlobalSearchMatches(count) }
+
+// GlobalSearchMatches says "{count} hits"
+// in the language of msgs.
+func (msgs Messages) GlobalSearchMatches(count string) string {
+	return Catalog.Format(msgs.locale, "globalSearchMatches", map[string]any{"count": count})
+}
+
+// TranscriptShowEarlier says "Show earlier {count} items ({remaining} hidden)"
+// in the language the app shows.
+func TranscriptShowEarlier(count string, remaining string) string {
+	return In(i18n.Locale()).TranscriptShowEarlier(count, remaining)
+}
+
+// TranscriptShowEarlier says "Show earlier {count} items ({remaining} hidden)"
+// in the language of msgs.
+func (msgs Messages) TranscriptShowEarlier(count string, remaining string) string {
+	return Catalog.Format(msgs.locale, "transcriptShowEarlier", map[string]any{"count": count, "remaining": remaining})
+}
+
+// TranscriptShowAll says "Show all"
+// in the language the app shows.
+func TranscriptShowAll() string { return In(i18n.Locale()).TranscriptShowAll() }
+
+// TranscriptShowAll says "Show all"
+// in the language of msgs.
+func (msgs Messages) TranscriptShowAll() string {
+	return Catalog.Format(msgs.locale, "transcriptShowAll", nil)
+}
+
+// AboutChangelog says "Changelog"
+// in the language the app shows.
+func AboutChangelog() string { return In(i18n.Locale()).AboutChangelog() }
+
+// AboutChangelog says "Changelog"
+// in the language of msgs.
+func (msgs Messages) AboutChangelog() string {
+	return Catalog.Format(msgs.locale, "aboutChangelog", nil)
+}
+
+// AboutChangelogTitle says "Release Notes"
+// in the language the app shows.
+func AboutChangelogTitle() string { return In(i18n.Locale()).AboutChangelogTitle() }
+
+// AboutChangelogTitle says "Release Notes"
+// in the language of msgs.
+func (msgs Messages) AboutChangelogTitle() string {
+	return Catalog.Format(msgs.locale, "aboutChangelogTitle", nil)
+}
+
+// AboutCheckUpdates says "Check for updates"
+// in the language the app shows.
+func AboutCheckUpdates() string { return In(i18n.Locale()).AboutCheckUpdates() }
+
+// AboutCheckUpdates says "Check for updates"
+// in the language of msgs.
+func (msgs Messages) AboutCheckUpdates() string {
+	return Catalog.Format(msgs.locale, "aboutCheckUpdates", nil)
+}
+
+// AboutCheckingUpdates says "Checking…"
+// in the language the app shows.
+func AboutCheckingUpdates() string { return In(i18n.Locale()).AboutCheckingUpdates() }
+
+// AboutCheckingUpdates says "Checking…"
+// in the language of msgs.
+func (msgs Messages) AboutCheckingUpdates() string {
+	return Catalog.Format(msgs.locale, "aboutCheckingUpdates", nil)
+}
+
+// AboutUpToDate says "Up to date ({version})"
+// in the language the app shows.
+func AboutUpToDate(version string) string { return In(i18n.Locale()).AboutUpToDate(version) }
+
+// AboutUpToDate says "Up to date ({version})"
+// in the language of msgs.
+func (msgs Messages) AboutUpToDate(version string) string {
+	return Catalog.Format(msgs.locale, "aboutUpToDate", map[string]any{"version": version})
+}
+
+// AboutUpdateAvailable says "Update {latest} available (current {current})"
+// in the language the app shows.
+func AboutUpdateAvailable(latest string, current string) string {
+	return In(i18n.Locale()).AboutUpdateAvailable(latest, current)
+}
+
+// AboutUpdateAvailable says "Update {latest} available (current {current})"
+// in the language of msgs.
+func (msgs Messages) AboutUpdateAvailable(latest string, current string) string {
+	return Catalog.Format(msgs.locale, "aboutUpdateAvailable", map[string]any{"latest": latest, "current": current})
+}
+
+// AboutUpdateFailed says "Update check failed: {err}"
+// in the language the app shows.
+func AboutUpdateFailed(err string) string { return In(i18n.Locale()).AboutUpdateFailed(err) }
+
+// AboutUpdateFailed says "Update check failed: {err}"
+// in the language of msgs.
+func (msgs Messages) AboutUpdateFailed(err string) string {
+	return Catalog.Format(msgs.locale, "aboutUpdateFailed", map[string]any{"err": err})
+}

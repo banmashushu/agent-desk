@@ -80,6 +80,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.diffModal(c, tk)
 		m.codePreviewModal(c, tk)
 		m.codeSearchModal(c, tk)
+		m.globalSearchModal(c, tk)
+		m.changelogModal(c, tk)
 		m.mcpModal(c, tk)
 		m.skillsModal(c, tk)
 		m.automationsModal(c, tk)

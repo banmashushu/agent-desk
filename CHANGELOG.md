@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0 (2026-12-01)
+
+### Highlights
+- **Context-Aware & Dirty-Worktree Delegation**:
+  - User-delegated child tasks automatically receive recent parent conversation context (wrapped safely in nonce-tagged `<context>` blocks, omitting noisy tool/thinking dumps) so short instructions like "fix these issues" work immediately.
+  - Child worktrees created via user delegation automatically snapshot the parent's uncommitted local edits into their base commit (`CarryDirty`), so child agents see your live edits immediately while their diff and subsequent Merge stay strictly incremental with zero duplicate conflicts.
+  - Merge Preview now runs a non-destructive pre-merge conflict check (`git apply --check`), showing either **Clean merge** or highlighting exact conflicting files before you click Merge.
+- **Global Cross-Session Full-Text Search (`⌥⌘F`)**:
+  - Search across all active and archived sessions' titles, prompts, replies, and tool outputs from the sidebar, menu bar (`⌥⌘F`), or Command Palette (`⌘K`).
+  - Filter by engine (`Claude` / `Codex` / `Antigravity`), toggle archived sessions, and click any hit to jump directly (auto-restoring archived sessions if needed) and highlight matches in the transcript.
+- **Long-Session Performance & Release Notes / Update Checker**:
+  - Transcripts exceeding 80 rows automatically window to the latest 60 rows with a one-click **Show earlier / Show all** banner (and auto-expand during `⌘F` find), alongside bounded caps on reply Markdown and tool URL caches.
+  - Settings → **About Agent Desk** now includes an embedded **Changelog** viewer and **Check for updates** (supporting GitHub Releases and local semver tags).
+
 ## v0.2.0 (2026-12-01)
 
 ### Highlights
