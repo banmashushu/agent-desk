@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -16,12 +17,21 @@ import (
 // neither AGENT_DESK_RELEASE_REPO nor a local GitHub remote overrides it.
 const DefaultReleaseRepo = "banmashushu/agent-desk"
 
+// ReleaseAsset describes one downloadable file attached to a GitHub Release.
+type ReleaseAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+}
+
 // UpdateResult summarizes an update check against GitHub Releases or local git tags.
 type UpdateResult struct {
 	Current      string
 	Latest       string
 	ReleaseURL   string
 	ReleaseNotes string
+	AssetName    string
+	AssetURL     string
+	ChecksumURL  string
 	HasUpdate    bool
 }
 
@@ -142,9 +152,10 @@ func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, er
 		return UpdateResult{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
-		Body    string `json:"body"`
+		TagName string         `json:"tag_name"`
+		HTMLURL string         `json:"html_url"`
+		Body    string         `json:"body"`
+		Assets  []ReleaseAsset `json:"assets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return UpdateResult{}, err
@@ -153,11 +164,54 @@ func checkGitHubRelease(ctx context.Context, cur, slug string) (UpdateResult, er
 	if latest == "" {
 		latest = cur
 	}
+	asset, checksumURL := selectPlatformAsset(payload.Assets, runtime.GOOS, runtime.GOARCH)
 	return UpdateResult{
 		Current:      cur,
 		Latest:       latest,
 		ReleaseURL:   payload.HTMLURL,
 		ReleaseNotes: strings.TrimSpace(payload.Body),
+		AssetName:    asset.Name,
+		AssetURL:     asset.URL,
+		ChecksumURL:  checksumURL,
 		HasUpdate:    CompareVersions(cur, latest) < 0,
 	}, nil
+}
+
+// selectPlatformAsset picks the best self-update archive/installer for goos/goarch
+// along with SHA256SUMS.txt if attached to the release.
+func selectPlatformAsset(assets []ReleaseAsset, goos, goarch string) (best ReleaseAsset, checksumURL string) {
+	for _, a := range assets {
+		if strings.EqualFold(a.Name, "SHA256SUMS.txt") {
+			checksumURL = a.URL
+		}
+	}
+	pick := func(match func(lower string) bool) (ReleaseAsset, bool) {
+		for _, a := range assets {
+			if match(strings.ToLower(a.Name)) {
+				return a, true
+			}
+		}
+		return ReleaseAsset{}, false
+	}
+	switch goos {
+	case "darwin":
+		if a, ok := pick(func(n string) bool { return strings.Contains(n, "darwin-"+goarch) && strings.HasSuffix(n, ".zip") }); ok {
+			return a, checksumURL
+		}
+		if a, ok := pick(func(n string) bool { return strings.Contains(n, "darwin") && strings.HasSuffix(n, ".zip") }); ok {
+			return a, checksumURL
+		}
+	case "windows":
+		if a, ok := pick(func(n string) bool { return strings.Contains(n, "setup") && strings.HasSuffix(n, ".exe") }); ok {
+			return a, checksumURL
+		}
+		if a, ok := pick(func(n string) bool { return strings.Contains(n, "windows-"+goarch) && strings.HasSuffix(n, ".zip") }); ok {
+			return a, checksumURL
+		}
+	case "linux":
+		if a, ok := pick(func(n string) bool { return strings.Contains(n, "linux-"+goarch) && strings.HasSuffix(n, ".tar.gz") }); ok {
+			return a, checksumURL
+		}
+	}
+	return ReleaseAsset{}, checksumURL
 }

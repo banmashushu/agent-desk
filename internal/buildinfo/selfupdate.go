@@ -1,0 +1,311 @@
+package buildinfo
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const updateDownloadTimeout = 10 * time.Minute
+
+// DownloadAndApplyUpdate downloads res.AssetURL from GitHub Releases, verifies
+// its SHA256 digest against res.ChecksumURL when available, and installs the
+// update for the current platform:
+//   - macOS: unpacks the .zip and atomically replaces the running .app bundle
+//   - Windows: launches the downloaded NSIS setup .exe installer
+//   - Linux: unpacks the .tar.gz and atomically replaces the running executable
+//
+// It reports needsRelaunch=true when the caller should offer or invoke a
+// restart to run the newly installed binary.
+func DownloadAndApplyUpdate(ctx context.Context, res UpdateResult, onProgress func(done, total int64)) (needsRelaunch bool, err error) {
+	if strings.TrimSpace(res.AssetURL) == "" {
+		return false, fmt.Errorf("no downloadable release asset for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	dlCtx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
+	defer cancel()
+
+	tmpDir, err := os.MkdirTemp("", "agent-desk-update-*")
+	if err != nil {
+		return false, err
+	}
+	keepTmp := false
+	defer func() {
+		if !keepTmp {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+
+	name := filepath.Base(res.AssetName)
+	if name == "" || name == "." || name == "/" {
+		name = "update.bin"
+	}
+	assetPath := filepath.Join(tmpDir, name)
+	gotHash, err := downloadFileWithSHA256(dlCtx, res.AssetURL, assetPath, onProgress)
+	if err != nil {
+		return false, err
+	}
+	if res.ChecksumURL != "" {
+		if err := verifyChecksum(dlCtx, res.ChecksumURL, res.AssetName, gotHash); err != nil {
+			return false, err
+		}
+	}
+
+	switch runtime.GOOS {
+	case "darwin":
+		if !strings.HasSuffix(strings.ToLower(name), ".zip") {
+			return false, fmt.Errorf("unsupported macOS update asset %q", name)
+		}
+		if err := applyMacAppZip(dlCtx, assetPath, tmpDir); err != nil {
+			return false, err
+		}
+		return true, nil
+	case "windows":
+		if strings.HasSuffix(strings.ToLower(name), ".exe") {
+			keepTmp = true // installer stays on disk while running
+			cmd := exec.Command(assetPath)
+			if err := cmd.Start(); err != nil {
+				keepTmp = false
+				return false, fmt.Errorf("launch installer: %w", err)
+			}
+			return false, nil
+		}
+		return false, fmt.Errorf("open release page to install %q", name)
+	case "linux":
+		if !strings.HasSuffix(strings.ToLower(name), ".tar.gz") {
+			return false, fmt.Errorf("unsupported Linux update asset %q", name)
+		}
+		if err := applyLinuxTarGz(assetPath); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("in-app updates are not supported on %s", runtime.GOOS)
+	}
+}
+
+func downloadFileWithSHA256(ctx context.Context, rawURL, dst string, onProgress func(done, total int64)) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "agent-desk/"+Current().Version)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	total := resp.ContentLength
+	buf := make([]byte, 64<<10)
+	var written int64
+	lastReport := time.Now()
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := f.Write(buf[:n]); werr != nil {
+				_ = f.Close()
+				return "", werr
+			}
+			_, _ = h.Write(buf[:n])
+			written += int64(n)
+			if onProgress != nil && (time.Since(lastReport) >= 120*time.Millisecond || rerr == io.EOF) {
+				onProgress(written, total)
+				lastReport = time.Now()
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			_ = f.Close()
+			return "", rerr
+		}
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if onProgress != nil {
+		onProgress(written, total)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifyChecksum(ctx context.Context, checksumURL, assetName, gotHex string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksumURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "agent-desk/"+Current().Version)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch SHA256SUMS: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch SHA256SUMS: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return err
+	}
+	want, ok := parseChecksumFor(string(body), assetName)
+	if !ok {
+		return nil // checksum file did not list this asset
+	}
+	if !strings.EqualFold(want, gotHex) {
+		return fmt.Errorf("SHA256 mismatch for %s (got %s, want %s)", assetName, gotHex[:12], want[:12])
+	}
+	return nil
+}
+
+func parseChecksumFor(sumsText, assetName string) (string, bool) {
+	target := filepath.Base(assetName)
+	for _, line := range strings.Split(sumsText, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if filepath.Base(name) == target && len(fields[0]) == 64 {
+			return fields[0], true
+		}
+	}
+	return "", false
+}
+
+func findMacAppBundle(exePath string) (string, bool) {
+	cur := filepath.Clean(exePath)
+	for {
+		if strings.HasSuffix(cur, ".app") {
+			return cur, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+}
+
+func applyMacAppZip(ctx context.Context, zipPath, tmpDir string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	targetApp, ok := findMacAppBundle(exe)
+	if !ok {
+		return fmt.Errorf("cannot locate running .app bundle from %s", exe)
+	}
+	extractDir := filepath.Join(tmpDir, "unpacked")
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		return err
+	}
+	if out, err := exec.CommandContext(ctx, "ditto", "-x", "-k", zipPath, extractDir).CombinedOutput(); err != nil {
+		return fmt.Errorf("extract update: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	newApp := filepath.Join(extractDir, filepath.Base(targetApp))
+	if _, err := os.Stat(newApp); err != nil {
+		matches, _ := filepath.Glob(filepath.Join(extractDir, "*.app"))
+		if len(matches) == 0 {
+			return fmt.Errorf("update archive does not contain an .app bundle")
+		}
+		newApp = matches[0]
+	}
+	// Clear quarantine attributes so Gatekeeper does not block relaunch.
+	_ = exec.CommandContext(ctx, "xattr", "-cr", newApp).Run()
+
+	// Stage beside targetApp so os.Rename stays on the same filesystem.
+	parentDir := filepath.Dir(targetApp)
+	stagedApp := filepath.Join(parentDir, "."+filepath.Base(targetApp)+".new")
+	backupApp := filepath.Join(parentDir, "."+filepath.Base(targetApp)+".bak")
+	_ = os.RemoveAll(stagedApp)
+	_ = os.RemoveAll(backupApp)
+	if out, err := exec.CommandContext(ctx, "ditto", newApp, stagedApp).CombinedOutput(); err != nil {
+		return fmt.Errorf("stage update: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if err := os.Rename(targetApp, backupApp); err != nil {
+		_ = os.RemoveAll(stagedApp)
+		return fmt.Errorf("backup current app: %w", err)
+	}
+	if err := os.Rename(stagedApp, targetApp); err != nil {
+		_ = os.Rename(backupApp, targetApp)
+		_ = os.RemoveAll(stagedApp)
+		return fmt.Errorf("replace app bundle: %w", err)
+	}
+	_ = os.RemoveAll(backupApp)
+	return nil
+}
+
+func applyLinuxTarGz(tarGzPath string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	f, err := os.Open(tarGzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	targetName := filepath.Base(exe)
+	staged := exe + ".new"
+	defer os.Remove(staged)
+	found := false
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if hdr.Typeflag == tar.TypeReg && (filepath.Base(hdr.Name) == targetName || filepath.Base(hdr.Name) == "agent-desk") {
+			out, err := os.OpenFile(staged, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				_ = out.Close()
+				return err
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("agent-desk binary not found inside %s", filepath.Base(tarGzPath))
+	}
+	return os.Rename(staged, exe)
+}

@@ -79,6 +79,10 @@ func TestClaudePredictorRunsWithoutToolsOrSessions(t *testing.T) {
 	if _, ok := predictorSpec(agent.Codex, config.Tools{Codex: "/bin/codex"}); ok {
 		t.Fatal("Codex has a predictor spec")
 	}
+	agySpec, ok := predictorSpec(agent.Antigravity, config.Tools{Antigravity: " /bin/agy "})
+	if !ok || agySpec.Path != "/bin/agy" || len(agySpec.Args) == 0 || agySpec.Args[len(agySpec.Args)-1] != "-p" {
+		t.Fatalf("agy predictor must place -p last before prompt: %+v", agySpec)
+	}
 }
 
 // TestPromptPredictorRunsWithTheSessionsProjectEnv sends a prediction the

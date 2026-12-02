@@ -154,11 +154,13 @@ func TestAboutChangelogModalAndUpdateCheck(t *testing.T) {
 		Latest:       "v0.4.0",
 		ReleaseURL:   "https://github.com/banmashushu/agent-desk/releases/tag/v0.4.0",
 		ReleaseNotes: "### Highlights\n- Auto release CI",
+		AssetName:    "agent-desk-0.4.0-darwin-arm64.zip",
+		AssetURL:     "https://github.com/banmashushu/agent-desk/releases/download/v0.4.0/agent-desk-0.4.0-darwin-arm64.zip",
 		HasUpdate:    true,
 	}, nil)
 	tt.Frame()
-	if !tt.HasText("↑ v0.4.0") || !tt.HasText(locales.AboutOpenRelease()) {
-		t.Fatalf("missing sidebar update badge or Open release button: %q", tt.Texts())
+	if !tt.HasText("↑ v0.4.0") || !tt.HasText(locales.AboutOpenRelease()) || !tt.HasText(locales.AboutDownloadUpdate()) {
+		t.Fatalf("missing sidebar update badge, Download & update, or Open release button: %q", tt.Texts())
 	}
 }
 

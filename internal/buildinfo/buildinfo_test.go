@@ -60,3 +60,30 @@ func TestCompareVersionsParseRepoAndChangelog(t *testing.T) {
 		t.Fatalf("Changelog() = %q", got)
 	}
 }
+
+func TestSelectPlatformAssetAndChecksums(t *testing.T) {
+	assets := []ReleaseAsset{
+		{Name: "agent-desk-0.4.0-darwin-arm64.dmg", URL: "https://ex/mac.dmg"},
+		{Name: "agent-desk-0.4.0-darwin-arm64.zip", URL: "https://ex/mac.zip"},
+		{Name: "agent-desk-setup-0.4.0-windows-amd64.exe", URL: "https://ex/win.exe"},
+		{Name: "agent-desk-0.4.0-linux-amd64.tar.gz", URL: "https://ex/linux.tar.gz"},
+		{Name: "SHA256SUMS.txt", URL: "https://ex/SHA256SUMS.txt"},
+	}
+	if a, sum := selectPlatformAsset(assets, "darwin", "arm64"); a.Name != "agent-desk-0.4.0-darwin-arm64.zip" || sum != "https://ex/SHA256SUMS.txt" {
+		t.Fatalf("darwin pick = %+v sum=%q", a, sum)
+	}
+	if a, _ := selectPlatformAsset(assets, "windows", "amd64"); a.Name != "agent-desk-setup-0.4.0-windows-amd64.exe" {
+		t.Fatalf("windows pick = %+v", a)
+	}
+	if a, _ := selectPlatformAsset(assets, "linux", "amd64"); a.Name != "agent-desk-0.4.0-linux-amd64.tar.gz" {
+		t.Fatalf("linux pick = %+v", a)
+	}
+	hash := strings.Repeat("a", 64)
+	got, ok := parseChecksumFor(hash+"  agent-desk-0.4.0-darwin-arm64.zip\n", "agent-desk-0.4.0-darwin-arm64.zip")
+	if !ok || got != hash {
+		t.Fatalf("parseChecksumFor = (%q, %v)", got, ok)
+	}
+	if bundle, ok := findMacAppBundle("/Applications/agent-desk.app/Contents/MacOS/agent-desk"); !ok || bundle != "/Applications/agent-desk.app" {
+		t.Fatalf("findMacAppBundle = (%q, %v)", bundle, ok)
+	}
+}

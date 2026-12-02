@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 
@@ -16,19 +17,28 @@ import (
 )
 
 type updateCheckState struct {
-	checking     bool
-	done         bool
-	quiet        bool
-	autoStarted  bool
-	hasUpdate    bool
-	latest       string
-	releaseURL   string
-	releaseNotes string
-	err          string
+	checking      bool
+	done          bool
+	quiet         bool
+	autoStarted   bool
+	hasUpdate     bool
+	latest        string
+	releaseURL    string
+	releaseNotes  string
+	assetName     string
+	assetURL      string
+	checksumURL   string
+	downloading   bool
+	installing    bool
+	dlDone        int64
+	dlTotal       int64
+	installed     bool
+	needsRelaunch bool
+	err           string
 }
 
 // aboutSettings shows Agent Desk's version, embedded git commit/build time,
-// runtime info, release notes, update check, and one-click diagnostics copy.
+// runtime info, release notes, update check / in-app download, and diagnostics.
 func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 	info := buildinfo.Current()
 	settingsSection(c, tk, locales.SettingsAbout(), func() {
@@ -61,7 +71,8 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			if m.updateCheck.checking {
 				checkLabel = locales.AboutCheckingUpdates()
 			}
-			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).Disabled(m.updateCheck.checking).Clicked() {
+			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).
+				Disabled(m.updateCheck.checking || m.updateCheck.downloading || m.updateCheck.installing).Clicked() {
 				m.startUpdateCheck(info.Version)
 			}
 		})
@@ -69,12 +80,41 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			switch {
 			case m.updateCheck.err != "" && !m.updateCheck.quiet:
 				ui.Text(c, locales.AboutUpdateFailed(m.updateCheck.err)).FontSize(12).TextColor(tk.ErrorText)
+			case m.updateCheck.installed:
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					msg := locales.AboutUpdateInstallerStarted(m.updateCheck.latest)
+					if m.updateCheck.needsRelaunch {
+						msg = locales.AboutUpdateInstalled(m.updateCheck.latest)
+					}
+					ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(tk.SuccessText)
+					if m.updateCheck.needsRelaunch && m.settings.hooks != nil && m.settings.hooks.Relaunch != nil {
+						if action.Button(c, locales.AppRelaunch(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+							m.settings.hooks.Relaunch()
+						}
+					}
+				})
 			case m.updateCheck.hasUpdate:
 				ui.Column(c).Gap(6).FillWidth().Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).FontWeight(500).TextColor(tk.Primary)
+						if m.updateCheck.assetURL != "" {
+							btnLabel := locales.AboutDownloadUpdate()
+							busy := m.updateCheck.downloading || m.updateCheck.installing
+							if m.updateCheck.installing {
+								btnLabel = locales.AboutInstallingUpdate()
+							} else if m.updateCheck.downloading {
+								btnLabel = locales.AboutDownloadingUpdate(formatBytesProgress(m.updateCheck.dlDone, m.updateCheck.dlTotal))
+							}
+							if action.Button(c, btnLabel, action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Disabled(busy).Clicked() {
+								m.startDownloadUpdate()
+							}
+						}
 						if m.updateCheck.releaseURL != "" {
-							if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+							variant := action.Link
+							if m.updateCheck.assetURL == "" {
+								variant = action.Primary
+							}
+							if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: variant}).Clicked() {
 								m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
 							}
 						}
@@ -93,6 +133,14 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			}
 		}
 	})
+}
+
+func formatBytesProgress(done, total int64) string {
+	mb := func(b int64) string { return fmt.Sprintf("%.1f MB", float64(b)/(1024*1024)) }
+	if total > 0 {
+		return fmt.Sprintf("%s / %s", mb(done), mb(total))
+	}
+	return mb(done)
 }
 
 // ScheduleAutoUpdateCheck runs a single quiet background release check shortly
@@ -149,6 +197,64 @@ func (m *Model) finishUpdateCheck(res buildinfo.UpdateResult, err error) {
 	m.updateCheck.latest = res.Latest
 	m.updateCheck.releaseURL = res.ReleaseURL
 	m.updateCheck.releaseNotes = res.ReleaseNotes
+	m.updateCheck.assetName = res.AssetName
+	m.updateCheck.assetURL = res.AssetURL
+	m.updateCheck.checksumURL = res.ChecksumURL
+}
+
+func (m *Model) startDownloadUpdate() {
+	if m.updateCheck.downloading || m.updateCheck.installing || m.updateCheck.assetURL == "" {
+		return
+	}
+	res := buildinfo.UpdateResult{
+		Latest:      m.updateCheck.latest,
+		AssetName:   m.updateCheck.assetName,
+		AssetURL:    m.updateCheck.assetURL,
+		ChecksumURL: m.updateCheck.checksumURL,
+	}
+	m.updateCheck.downloading = true
+	m.updateCheck.installing = false
+	m.updateCheck.dlDone = 0
+	m.updateCheck.dlTotal = 0
+	m.updateCheck.err = ""
+	m.updateCheck.quiet = false
+
+	post := m.post
+	if post == nil {
+		relaunch, err := buildinfo.DownloadAndApplyUpdate(context.Background(), res, nil)
+		m.finishDownloadUpdate(relaunch, err)
+		return
+	}
+	m.background(func() {
+		relaunch, err := buildinfo.DownloadAndApplyUpdate(context.Background(), res, func(done, total int64) {
+			post(func() {
+				m.updateCheck.dlDone = done
+				m.updateCheck.dlTotal = total
+				if total > 0 && done >= total {
+					m.updateCheck.downloading = false
+					m.updateCheck.installing = true
+				}
+			})
+		})
+		post(func() { m.finishDownloadUpdate(relaunch, err) })
+	})
+}
+
+func (m *Model) finishDownloadUpdate(needsRelaunch bool, err error) {
+	m.updateCheck.downloading = false
+	m.updateCheck.installing = false
+	if err != nil {
+		m.updateCheck.err = err.Error()
+		m.toast(feedback.ToastProps{Title: locales.AboutUpdateFailed(err.Error()), Type: feedback.ToastError})
+		return
+	}
+	m.updateCheck.installed = true
+	m.updateCheck.needsRelaunch = needsRelaunch
+	msg := locales.AboutUpdateInstallerStarted(m.updateCheck.latest)
+	if needsRelaunch {
+		msg = locales.AboutUpdateInstalled(m.updateCheck.latest)
+	}
+	m.toast(feedback.ToastProps{Title: msg, Type: feedback.ToastSuccess})
 }
 
 func (m *Model) changelogModal(c *ui.Context, tk *theme.Tokens) {

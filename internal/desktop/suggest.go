@@ -13,7 +13,7 @@ import (
 	"agent-desk/internal/view"
 )
 
-const suggestTimeout = 12 * time.Second
+const suggestTimeout = 25 * time.Second
 
 // newPromptPredictors returns the composer's ghost-text predictors, keyed by
 // provider. A session's conversation may only reach the agent it already
@@ -47,11 +47,12 @@ func predictorSpec(p agent.Provider, tools config.Tools) (proc.Spec, bool) {
 		}}, path != ""
 	case agent.Antigravity:
 		path := strings.TrimSpace(tools.Antigravity)
+		// agy requires -p to immediately precede the prompt argument.
 		return proc.Spec{Path: path, Args: []string{
-			"-p",
 			"--effort", "low",
 			"--disable-slash-commands",
 			"--output-format", "text",
+			"-p",
 		}}, path != ""
 	default:
 		// Codex has no one-shot predictor wired up yet, so its sessions

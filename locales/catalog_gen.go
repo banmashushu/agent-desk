@@ -10574,6 +10574,62 @@ func (msgs Messages) AboutOpenRelease() string {
 	return Catalog.Format(msgs.locale, "aboutOpenRelease", nil)
 }
 
+// AboutDownloadUpdate says "Download & update"
+// in the language the app shows.
+func AboutDownloadUpdate() string { return In(i18n.Locale()).AboutDownloadUpdate() }
+
+// AboutDownloadUpdate says "Download & update"
+// in the language of msgs.
+func (msgs Messages) AboutDownloadUpdate() string {
+	return Catalog.Format(msgs.locale, "aboutDownloadUpdate", nil)
+}
+
+// AboutDownloadingUpdate says "Downloading {progress}…"
+// in the language the app shows.
+func AboutDownloadingUpdate(progress string) string {
+	return In(i18n.Locale()).AboutDownloadingUpdate(progress)
+}
+
+// AboutDownloadingUpdate says "Downloading {progress}…"
+// in the language of msgs.
+func (msgs Messages) AboutDownloadingUpdate(progress string) string {
+	return Catalog.Format(msgs.locale, "aboutDownloadingUpdate", map[string]any{"progress": progress})
+}
+
+// AboutInstallingUpdate says "Verifying & installing…"
+// in the language the app shows.
+func AboutInstallingUpdate() string { return In(i18n.Locale()).AboutInstallingUpdate() }
+
+// AboutInstallingUpdate says "Verifying & installing…"
+// in the language of msgs.
+func (msgs Messages) AboutInstallingUpdate() string {
+	return Catalog.Format(msgs.locale, "aboutInstallingUpdate", nil)
+}
+
+// AboutUpdateInstalled says "Installed {version} — click Restart to switch"
+// in the language the app shows.
+func AboutUpdateInstalled(version string) string {
+	return In(i18n.Locale()).AboutUpdateInstalled(version)
+}
+
+// AboutUpdateInstalled says "Installed {version} — click Restart to switch"
+// in the language of msgs.
+func (msgs Messages) AboutUpdateInstalled(version string) string {
+	return Catalog.Format(msgs.locale, "aboutUpdateInstalled", map[string]any{"version": version})
+}
+
+// AboutUpdateInstallerStarted says "Started {version} installer"
+// in the language the app shows.
+func AboutUpdateInstallerStarted(version string) string {
+	return In(i18n.Locale()).AboutUpdateInstallerStarted(version)
+}
+
+// AboutUpdateInstallerStarted says "Started {version} installer"
+// in the language of msgs.
+func (msgs Messages) AboutUpdateInstallerStarted(version string) string {
+	return Catalog.Format(msgs.locale, "aboutUpdateInstallerStarted", map[string]any{"version": version})
+}
+
 // AboutUpdateFailed says "Update check failed: {err}"
 // in the language the app shows.
 func AboutUpdateFailed(err string) string { return In(i18n.Locale()).AboutUpdateFailed(err) }
