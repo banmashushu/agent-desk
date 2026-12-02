@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -127,6 +128,9 @@ func TestProgramPathsAreCheckedThenKept(t *testing.T) {
 		t.Fatalf("a relative path was kept: %+v", r.store.Get().Tools)
 	}
 	prog := filepath.Join(t.TempDir(), "codex")
+	if runtime.GOOS == "windows" {
+		prog += ".cmd"
+	}
 	os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755)
 	r.m.settings.tools.Codex = prog
 	if err := tt.Click(locales.SettingsToolSave()); err != nil {

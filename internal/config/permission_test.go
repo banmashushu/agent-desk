@@ -12,10 +12,14 @@ func TestNewSessionPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envs.Save(Environment{Path: "/proj/plan", Permission: agent.PermissionPlan}); err != nil {
+	root := t.TempDir()
+	planDir := filepath.Join(root, "proj", "plan")
+	plainDir := filepath.Join(root, "proj", "plain")
+	elsewhereDir := filepath.Join(root, "elsewhere")
+	if _, err := envs.Save(Environment{Path: planDir, Permission: agent.PermissionPlan}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envs.Save(Environment{Path: "/proj/plain"}); err != nil {
+	if _, err := envs.Save(Environment{Path: plainDir}); err != nil {
 		t.Fatal(err)
 	}
 	s := Defaults()
@@ -29,13 +33,13 @@ func TestNewSessionPermission(t *testing.T) {
 		cwd  string
 		want agent.Permission
 	}{
-		{"settings for codex", envs, agent.Codex, "/elsewhere", agent.PermissionAsk},
-		{"settings for claude", envs, agent.Claude, "/elsewhere", agent.PermissionEdit},
-		{"project without permission", envs, agent.Claude, "/proj/plain", agent.PermissionEdit},
-		{"project plan", envs, agent.Claude, "/proj/plan", agent.PermissionPlan},
-		{"project plan, unclean path", envs, agent.Claude, "/proj/plan/", agent.PermissionPlan},
-		{"project plan for codex", envs, agent.Codex, "/proj/plan", agent.PermissionPlan},
-		{"no environments", nil, agent.Codex, "/proj/plan", agent.PermissionAsk},
+		{"settings for codex", envs, agent.Codex, elsewhereDir, agent.PermissionAsk},
+		{"settings for claude", envs, agent.Claude, elsewhereDir, agent.PermissionEdit},
+		{"project without permission", envs, agent.Claude, plainDir, agent.PermissionEdit},
+		{"project plan", envs, agent.Claude, planDir, agent.PermissionPlan},
+		{"project plan, unclean path", envs, agent.Claude, planDir + string(filepath.Separator), agent.PermissionPlan},
+		{"project plan for codex", envs, agent.Codex, planDir, agent.PermissionPlan},
+		{"no environments", nil, agent.Codex, planDir, agent.PermissionAsk},
 	}
 	for _, tc := range cases {
 		if got := NewSessionPermission(s, tc.envs, tc.p, tc.cwd); got != tc.want {

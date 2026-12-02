@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -76,9 +77,10 @@ func pendingModel(core *fakeCore) (*Model, *[]func()) {
 // message goes, so the next one is not held, and puts the message back as
 // it was if no agent took it: its text, its files and its tags.
 func TestAFailedHandOffGivesBackTheTagsTextAndFiles(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.md")
 	core := newFakeCore()
 	m, pending := pendingModel(core)
-	m.attach("s-claude", []string{"/tmp/spec.md"})
+	m.attach("s-claude", []string{spec})
 	m.addAgentTargets("s-claude", agent.Codex)
 	*m.draft("s-claude") = "write the parser"
 	if err := m.sendComposed("s-claude"); err != nil {
@@ -94,7 +96,7 @@ func TestAFailedHandOffGivesBackTheTagsTextAndFiles(t *testing.T) {
 	if !slices.Equal(m.composerTargets["s-claude"].agents, []agent.Provider{agent.Codex}) {
 		t.Fatalf("tags not given back: %+v", m.composerTargets["s-claude"])
 	}
-	if *m.draft("s-claude") != "write the parser" || !slices.Equal(m.attached["s-claude"], []string{"/tmp/spec.md"}) {
+	if *m.draft("s-claude") != "write the parser" || !slices.Equal(m.attached["s-claude"], []string{spec}) {
 		t.Fatalf("draft=%q files=%v", *m.draft("s-claude"), m.attached["s-claude"])
 	}
 }

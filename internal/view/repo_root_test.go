@@ -1,6 +1,7 @@
 package view
 
 import (
+	"path/filepath"
 	"testing"
 
 	"agent-desk/internal/changes"
@@ -36,7 +37,7 @@ func TestFilesOfASessionInASubfolderOpenFromTheRepositoryTop(t *testing.T) {
 	if err := tt.Click(locales.OpenInEditor(ed.Name) + " pkg/main.go"); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened) != 1 || opened[0] != "/repo/pkg/main.go" {
+	if len(opened) != 1 || filepath.ToSlash(opened[0]) != "/repo/pkg/main.go" {
 		t.Fatalf("opened = %v", opened)
 	}
 }

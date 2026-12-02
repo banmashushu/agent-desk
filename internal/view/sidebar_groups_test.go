@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestTheSidebarGroupsSessionsByProject(t *testing.T) {
 	var got []string
 	for _, it := range m.sidebarItems() {
 		if it.row.ID == "" {
-			got = append(got, "#"+it.project)
+			got = append(got, "#"+filepath.ToSlash(it.project))
 		} else {
 			got = append(got, it.row.ID)
 		}

@@ -18,9 +18,10 @@ func TestEnvironmentsStoreRoundTrip(t *testing.T) {
 		t.Fatalf("expected empty list, got %+v", store.List())
 	}
 
+	apiDir := filepath.Join(t.TempDir(), "src", "api")
 	saved, err := store.Save(Environment{
 		Name:        "Backend API",
-		Path:        "/src/api/",
+		Path:        apiDir + string(filepath.Separator),
 		Provider:    agent.Antigravity,
 		Model:       "gemini-4-neon",
 		Permission:  agent.PermissionEdit,
@@ -31,7 +32,7 @@ func TestEnvironmentsStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.ID == "" || saved.Path != "/src/api" || saved.DisplayName() != "Backend API" {
+	if saved.ID == "" || saved.Path != apiDir || saved.DisplayName() != "Backend API" {
 		t.Fatalf("saved = %+v", saved)
 	}
 	if !slices.Equal(saved.EnvList(), []string{"API_PORT=8080", "FOO=bar"}) {
@@ -43,13 +44,13 @@ func TestEnvironmentsStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := reopened.ByPath("/src/api")
+	got, ok := reopened.ByPath(apiDir)
 	if !ok || got.ID != saved.ID || got.Provider != agent.Antigravity || got.SetupScript != "cp ../.env ." {
 		t.Fatalf("reopened ByPath = %+v, %v", got, ok)
 	}
 
 	// Updating by same path updates in place rather than duplicating.
-	updated, err := reopened.Save(Environment{Path: "/src/api", Name: "Core API"})
+	updated, err := reopened.Save(Environment{Path: apiDir, Name: "Core API"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestPromptHistoryAndChangesMentionAndSidebarGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !m.newSession.open || m.newSession.cwd != "/src/blog" {
+	if !m.newSession.open || filepath.ToSlash(m.newSession.cwd) != "/src/blog" {
 		t.Fatalf("newSession = %+v", m.newSession)
 	}
 }

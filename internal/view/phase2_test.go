@@ -1,6 +1,7 @@
 package view
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -12,10 +13,11 @@ import (
 
 func TestQueuedStripEditAndCancel(t *testing.T) {
 	core := newFakeCore()
+	aPNG := filepath.Join(t.TempDir(), "a.png")
 	sessions := core.Sessions()
 	sessions[0].Status = agent.StatusWorking
 	sessions[0].Queued = []agent.QueuedMessage{
-		{ID: "q1", Text: "first follow-up", Files: []string{"/tmp/a.png"}},
+		{ID: "q1", Text: "first follow-up", Files: []string{aPNG}},
 		{ID: "q2", Text: "second follow-up"},
 	}
 	core.replace(sessions)
@@ -31,7 +33,7 @@ func TestQueuedStripEditAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if *m.draft("s-claude") != "first follow-up" || !slices.Equal(m.attached["s-claude"], []string{"/tmp/a.png"}) {
+	if *m.draft("s-claude") != "first follow-up" || !slices.Equal(m.attached["s-claude"], []string{aPNG}) {
 		t.Fatalf("draft=%q attached=%v", *m.draft("s-claude"), m.attached["s-claude"])
 	}
 	if !slices.Equal(core.control().canceledQ, []string{"q1"}) {

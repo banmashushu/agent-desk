@@ -240,11 +240,7 @@ func headerPath(line string) string {
 }
 
 func dirOf(path string) string {
-	i := strings.LastIndexByte(strings.TrimRight(path, "/"), '/')
-	if i <= 0 {
-		return "/"
-	}
-	return path[:i]
+	return filepath.Dir(filepath.Clean(path))
 }
 
 // Patch is everything the checkout at dir changed since base: its commits,

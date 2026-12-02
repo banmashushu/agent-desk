@@ -18,6 +18,9 @@ import (
 )
 
 func TestFilesDroppedOnTheSessionGoWithTheNextMessage(t *testing.T) {
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "shot.png")
+	spec := filepath.Join(dir, "spec.md")
 	core := newFakeCore()
 	m := NewModel(core)
 	tt := newTester(t, m)
@@ -25,11 +28,11 @@ func TestFilesDroppedOnTheSessionGoWithTheNextMessage(t *testing.T) {
 	if !ok {
 		t.Fatal("no transcript to drop on")
 	}
-	if !tt.DropFiles(r.X+r.W/2, r.Y+r.H/2, "/tmp/shot.png", "/tmp/spec.md", "/tmp/shot.png", "relative.txt") {
+	if !tt.DropFiles(r.X+r.W/2, r.Y+r.H/2, shot, spec, shot, "relative.txt") {
 		t.Fatal("the session did not take the files")
 	}
 	tt.Advance(time.Second)
-	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/shot.png", "/tmp/spec.md"}) || !tt.HasText("shot.png") || !tt.HasText("spec.md") {
+	if !slices.Equal(m.attached["s-claude"], []string{shot, spec}) || !tt.HasText("shot.png") || !tt.HasText("spec.md") {
 		t.Fatalf("attached %v, texts %q", m.attached["s-claude"], tt.Texts())
 	}
 	if err := tt.Click(locales.AttachRemove("spec.md")); err != nil {
@@ -41,7 +44,7 @@ func TestFilesDroppedOnTheSessionGoWithTheNextMessage(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	sent := core.sentMessages()
-	if len(sent) != 1 || sent[0].text != "" || !slices.Equal(sent[0].files, []string{"/tmp/shot.png"}) {
+	if len(sent) != 1 || sent[0].text != "" || !slices.Equal(sent[0].files, []string{shot}) {
 		t.Fatalf("sent = %+v", sent)
 	}
 	if len(m.attached["s-claude"]) != 0 {
@@ -50,13 +53,14 @@ func TestFilesDroppedOnTheSessionGoWithTheNextMessage(t *testing.T) {
 }
 
 func TestASentMessageShowsItsFiles(t *testing.T) {
+	diag := filepath.Join(t.TempDir(), "a", "diagram.png")
 	core := newFakeCore()
 	m := NewModel(core)
 	var revealed []string
 	m.reveal = func(p string) { revealed = append(revealed, p) }
 	tt := newTester(t, m)
 	typeInComposer(t, tt, "what is")
-	m.attach("s-claude", []string{"/tmp/a/diagram.png"})
+	m.attach("s-claude", []string{diag})
 	tt.Advance(time.Second)
 	tt.Type(" this?") // the composer kept the focus as the file showed
 	if err := tt.Click(locales.ComposerSend()); err != nil {
@@ -69,16 +73,17 @@ func TestASentMessageShowsItsFiles(t *testing.T) {
 	if err := tt.Click(locales.AttachReveal("diagram.png")); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(revealed, []string{"/tmp/a/diagram.png"}) {
+	if !slices.Equal(revealed, []string{diag}) {
 		t.Fatalf("revealed = %v", revealed)
 	}
 }
 
 func TestAttachingStopsAtTheCap(t *testing.T) {
+	dir := t.TempDir()
 	m := NewModel(newFakeCore())
 	var many []string
 	for i := range app.MaxAttachments + 2 {
-		many = append(many, fmt.Sprintf("/tmp/f%d", i))
+		many = append(many, filepath.Join(dir, fmt.Sprintf("f%d", i)))
 	}
 	m.attach("s-claude", many)
 	if len(m.attached["s-claude"]) != app.MaxAttachments || len(m.toasts) != 1 || m.toasts[0].Title != locales.AttachTooMany(fmt.Sprint(app.MaxAttachments)) {
@@ -90,9 +95,10 @@ func TestAttachingStopsAtTheCap(t *testing.T) {
 }
 
 func TestThePaperclipPicksFiles(t *testing.T) {
+	notes := filepath.Join(t.TempDir(), "notes.txt")
 	m := NewModel(newFakeCore())
 	tt := newTester(t, m)
-	m.pickFiles = func() ([]string, error) { return []string{"/tmp/notes.txt"}, nil }
+	m.pickFiles = func() ([]string, error) { return []string{notes}, nil }
 	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +106,7 @@ func TestThePaperclipPicksFiles(t *testing.T) {
 	if err := tt.Click(locales.AttachFiles()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/notes.txt"}) {
+	if !slices.Equal(m.attached["s-claude"], []string{notes}) {
 		t.Fatalf("attached = %v", m.attached)
 	}
 	m.pickFiles = func() ([]string, error) { return nil, errors.New("no window") }
@@ -119,11 +125,12 @@ func TestThePaperclipPicksFiles(t *testing.T) {
 }
 
 func TestPickingRunsOffTheMainThread(t *testing.T) {
+	xgo := filepath.Join(t.TempDir(), "x.go")
 	m := NewModel(newFakeCore())
 	var jobs, posted []func()
 	m.background = func(f func()) { jobs = append(jobs, f) }
 	m.post = func(f func()) { posted = append(posted, f) }
-	m.pickFiles = func() ([]string, error) { return []string{"/tmp/x.go"}, nil }
+	m.pickFiles = func() ([]string, error) { return []string{xgo}, nil }
 	tt := newTester(t, m)
 	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
@@ -137,7 +144,7 @@ func TestPickingRunsOffTheMainThread(t *testing.T) {
 	}
 	jobs[0]()
 	posted[0]()
-	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/x.go"}) {
+	if !slices.Equal(m.attached["s-claude"], []string{xgo}) {
 		t.Fatalf("attached = %v", m.attached)
 	}
 }
@@ -196,11 +203,12 @@ func TestPastingImageAndFilesAttachesThem(t *testing.T) {
 }
 
 func TestPastingImageRunsOffTheMainThread(t *testing.T) {
+	pasted := filepath.Join(t.TempDir(), "pasted.png")
 	m := NewModel(newFakeCore())
 	var jobs, posted []func()
 	m.background = func(f func()) { jobs = append(jobs, f) }
 	m.post = func(f func()) { posted = append(posted, f) }
-	m.savePaste = func([]byte) (string, error) { return "/tmp/pasted.png", nil }
+	m.savePaste = func([]byte) (string, error) { return pasted, nil }
 	tt := newTester(t, m)
 
 	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
@@ -213,7 +221,7 @@ func TestPastingImageRunsOffTheMainThread(t *testing.T) {
 	}
 	jobs[0]()
 	posted[0]()
-	if !slices.Equal(m.attached["s-claude"], []string{"/tmp/pasted.png"}) {
+	if !slices.Equal(m.attached["s-claude"], []string{pasted}) {
 		t.Fatalf("attached = %v", m.attached["s-claude"])
 	}
 }

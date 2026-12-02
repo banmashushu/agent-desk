@@ -208,7 +208,7 @@ func TestFailedHandOffGivesBackItsPasteWhenTheComposerIsEmpty(t *testing.T) {
 func TestArchivingKeepsAFileAndPasteDraft(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)
-	m.attach("s-claude", []string{"/tmp/example.txt"})
+	m.attach("s-claude", []string{filepath.Join(t.TempDir(), "example.txt")})
 	tt := newTester(t, m)
 	typeInComposer(t, tt, "")
 	pasteIntoComposer(t, tt, strings.Repeat("start\n", 12))

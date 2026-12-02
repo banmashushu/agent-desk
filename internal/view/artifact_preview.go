@@ -59,6 +59,12 @@ func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
 			return "", false
 		}
 		candidate = u.Path
+		if len(u.Host) == 2 && u.Host[1] == ':' {
+			candidate = u.Host + candidate
+		} else if len(candidate) >= 3 && candidate[0] == '/' && candidate[2] == ':' {
+			candidate = candidate[1:]
+		}
+		candidate = filepath.FromSlash(candidate)
 	}
 	if idx := strings.IndexByte(candidate, '#'); idx >= 0 {
 		candidate = candidate[:idx]

@@ -202,11 +202,12 @@ func TestABatchWaitsForTheListToLoad(t *testing.T) {
 // the file system's root too.
 func TestARootEnvironmentHoldsEverySession(t *testing.T) {
 	dir := t.TempDir()
+	fsRoot := filepath.VolumeName(dir) + string(filepath.Separator)
 	envs, err := config.OpenEnvironments(filepath.Join(dir, "environments.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envs.Save(config.Environment{Name: "Everything", Path: "/"}); err != nil {
+	if _, err := envs.Save(config.Environment{Name: "Everything", Path: fsRoot}); err != nil {
 		t.Fatal(err)
 	}
 	store, err := config.Open(filepath.Join(dir, "settings.json"))
@@ -215,8 +216,8 @@ func TestARootEnvironmentHoldsEverySession(t *testing.T) {
 	}
 	m := NewModel(newFakeCore())
 	m.UseSettings(Settings{Store: store, Environments: envs, Locale: func() string { return "en" }})
-	if path, name := m.importProject("/src/x"); path != "/" || name != "Everything" {
-		t.Fatalf("project = %q %q", path, name)
+	if path, name := m.importProject(filepath.Join(fsRoot, "src", "x")); path != fsRoot || name != "Everything" {
+		t.Fatalf("project = %q %q (want %q)", path, name, fsRoot)
 	}
 }
 

@@ -3,6 +3,7 @@ package view
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,12 @@ func TestArtifactPreviewLinkAndInlinePlanCard(t *testing.T) {
 	}
 
 	// Clicking file:// link opens the Markdown artifact preview modal.
-	m.HandleMarkdownLink(core.sessions[0], "file://"+planPath, false)
+	slashed := filepath.ToSlash(planPath)
+	fileURL := "file://" + slashed
+	if !strings.HasPrefix(slashed, "/") {
+		fileURL = "file:///" + slashed
+	}
+	m.HandleMarkdownLink(core.sessions[0], fileURL, false)
 	tt.Advance(time.Second)
 	if !m.artifactPreview.open || !m.artifactPreview.isPlan || m.artifactPreview.problem != "" {
 		t.Fatalf("artifactPreview = %+v", m.artifactPreview)

@@ -114,5 +114,14 @@ func samePath(a, b string) bool {
 	if rb, err := filepath.EvalSymlinks(b); err == nil {
 		b = rb
 	}
-	return filepath.Clean(a) == filepath.Clean(b)
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb {
+		return true
+	}
+	if ia, err1 := os.Stat(ca); err1 == nil {
+		if ib, err2 := os.Stat(cb); err2 == nil && os.SameFile(ia, ib) {
+			return true
+		}
+	}
+	return false
 }

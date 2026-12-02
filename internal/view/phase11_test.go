@@ -82,7 +82,7 @@ func TestPhase11CheckpointRevertInlineDiffCommentsAndOpenInIDE(t *testing.T) {
 		t.Fatalf("click open file in IDE: %v", err)
 	}
 	tt.Frame()
-	if len(opened) != 2 || opened[0] != "cursor:/src/app" || opened[1] != "cursor:/src/app/cache.go" {
+	if len(opened) != 2 || filepath.ToSlash(opened[0]) != "cursor:/src/app" || filepath.ToSlash(opened[1]) != "cursor:/src/app/cache.go" {
 		t.Fatalf("opened in IDE = %v", opened)
 	}
 

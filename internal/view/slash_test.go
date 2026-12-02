@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,15 +22,16 @@ func sendSlash(t *testing.T, m *Model, id, text string) {
 }
 
 func TestSlashCommandsHandTasksOn(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.md")
 	core := newFakeCore()
 	m := NewModel(core)
 	sendSlash(t, m, "s-claude", "/codex  write the tests ")
-	m.attach("s-claude", []string{"/tmp/spec.md"})
+	m.attach("s-claude", []string{spec})
 	sendSlash(t, m, "s-claude", "/BOTH\ncompare parsers")
 	if len(core.handed) != 2 || core.handed[0].task != "write the tests" || len(core.handed[0].providers) != 1 || core.handed[0].providers[0] != agent.Codex {
 		t.Fatalf("handed = %+v", core.handed)
 	}
-	if len(core.handed[1].providers) != 2 || core.handed[1].task != agent.WithFiles("compare parsers", []string{"/tmp/spec.md"}) || len(m.attached["s-claude"]) != 0 {
+	if len(core.handed[1].providers) != 2 || core.handed[1].task != agent.WithFiles("compare parsers", []string{spec}) || len(m.attached["s-claude"]) != 0 {
 		t.Fatalf("handed = %+v", core.handed)
 	}
 	if len(core.sent) != 0 || *m.draft("s-claude") != "" {
@@ -93,10 +95,11 @@ func TestSlashCommandsSwitchPermissionEffortAndTitle(t *testing.T) {
 }
 
 func TestSlashPlanWorksForCodexForwardsTaskAndPreservesAuto(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.md")
 	core := newFakeCore()
 	m := NewModel(core)
 	sendSlash(t, m, "s-codex", "/auto")
-	m.attach("s-codex", []string{"/tmp/spec.md"})
+	m.attach("s-codex", []string{spec})
 	sendSlash(t, m, "s-codex", "/plan Refactor checkout flow")
 	s, _ := m.session("s-codex")
 	if !s.PlanMode || s.Permission != agent.PermissionAuto {

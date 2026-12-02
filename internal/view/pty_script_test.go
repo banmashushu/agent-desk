@@ -3,6 +3,7 @@ package view
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,8 +29,11 @@ func TestAQuickScriptRunsInATabOfItsOwn(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if b, err := os.ReadFile(filepath.Join(dir, "made-by-script")); err == nil && string(b) == "done\n" {
-			return
+		if b, err := os.ReadFile(filepath.Join(dir, "made-by-script")); err == nil {
+			clean := strings.TrimSpace(strings.ReplaceAll(strings.TrimPrefix(string(b), "\xff\xfe"), "\x00", ""))
+			if clean == "done" {
+				return
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the script never ran")

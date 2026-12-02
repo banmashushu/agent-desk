@@ -93,8 +93,8 @@ func TestCodePreviewFailedWriteLeavesTheFileIntact(t *testing.T) {
 }
 
 func TestCodePreviewSaveInAReadOnlyFolderLeavesTheFileIntact(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can write into a read-only folder")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX read-only directory mode is not enforced here")
 	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "pkg")
