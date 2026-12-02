@@ -292,8 +292,12 @@ func highestVersion(tags []string, includePre bool) string {
 	return bestTag
 }
 
-// maxTagPages bounds how many pages of tags the fallback reads.
-const maxTagPages = 10
+// maxTagPages bounds how many pages of tags the fallback reads; a tag list
+// longer than that is reported, not taken as read.
+const maxTagPages = 20
+
+// tagsPerPage is the page size the fallback asks for, GitHub's largest.
+const tagsPerPage = 100
 
 func githubGet(ctx context.Context, cur, path string, into any) error {
 	_, err := githubGetPage(ctx, cur, "https://api.github.com"+path, into)
@@ -365,17 +369,21 @@ func latestGitHubRelease(ctx context.Context, cur, slug string) (tag, page, note
 
 // latestGitHubTag is the highest version tag of slug on GitHub, reading the
 // tag list page by page: the API lists tags by name, not by version, so a
-// stable version may follow a page of newer release candidates. Only pages
-// of the same repository's tag list are followed.
+// stable version may follow pages of newer release candidates.
+//
+// Next pages are not fetched from the Link header as given. GitHub names
+// them by repository ID (/repositories/<id>/tags) or by name
+// (/repos/<owner>/<repo>/tags); a link of either form on api.github.com
+// gives only its page number, and the page is asked of slug's own tag list.
+// A next page that cannot be followed this way, or a list longer than
+// maxTagPages, is an error: a scan left unfinished never says "up to date".
 func latestGitHubTag(ctx context.Context, cur, slug string, includePre bool) (string, error) {
-	listPath := "/repos/" + slug + "/tags"
-	next := "https://api.github.com" + listPath + "?per_page=100"
 	var tags []string
-	for page := 0; next != "" && page < maxTagPages; page++ {
+	for page := 1; ; {
 		var payload []struct {
 			Name string `json:"name"`
 		}
-		link, err := githubGetPage(ctx, cur, next, &payload)
+		link, err := githubGetPage(ctx, cur, tagsPageURL(slug, page), &payload)
 		if err != nil {
 			if errors.Is(err, errNoRelease) {
 				return "", fmt.Errorf("%s: %w", slug, err)
@@ -385,10 +393,58 @@ func latestGitHubTag(ctx context.Context, cur, slug string, includePre bool) (st
 		for _, t := range payload {
 			tags = append(tags, t.Name)
 		}
-		next = ""
-		if u, err := url.Parse(link); err == nil && link != "" && u.Scheme == "https" && u.Host == "api.github.com" && u.Path == listPath {
-			next = u.String()
+		if link == "" {
+			break
 		}
+		next, err := nextTagsPage(link, slug, page)
+		if err != nil {
+			return "", fmt.Errorf("%s tags: %w", slug, err)
+		}
+		if next > maxTagPages {
+			return "", fmt.Errorf("%s tags: more than %d pages; not all tags were read", slug, maxTagPages)
+		}
+		page = next
 	}
 	return highestVersion(tags, includePre), nil
+}
+
+// tagsPageURL is page n of slug's tag list.
+func tagsPageURL(slug string, n int) string {
+	u := "https://api.github.com/repos/" + slug + "/tags?per_page=" + strconv.Itoa(tagsPerPage)
+	if n > 1 {
+		u += "&page=" + strconv.Itoa(n)
+	}
+	return u
+}
+
+var repoIDTagsRE = regexp.MustCompile(`^/repositories/[1-9][0-9]*/tags$`)
+
+// nextTagsPage is the page number a rel="next" link of slug's tag list
+// points to, after page cur. The link must be on api.github.com and name a
+// tag list, slug's by name or one by repository ID (the page is then asked
+// of slug's list by name, so the ID itself is never followed), and move
+// forward.
+func nextTagsPage(link, slug string, cur int) (int, error) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return 0, fmt.Errorf("unreadable next page link")
+	}
+	if u.Scheme != "https" || !strings.EqualFold(u.Host, "api.github.com") {
+		return 0, fmt.Errorf("next page link leaves api.github.com: %s", u.Host)
+	}
+	if !strings.EqualFold(u.Path, "/repos/"+slug+"/tags") && !repoIDTagsRE.MatchString(u.Path) {
+		return 0, fmt.Errorf("next page link is not this repository's tag list: %s", u.Path)
+	}
+	q := u.Query()
+	if pp := q.Get("per_page"); pp != "" && pp != strconv.Itoa(tagsPerPage) {
+		return 0, fmt.Errorf("next page link changes the page size to %s", pp)
+	}
+	n, err := strconv.Atoi(q.Get("page"))
+	if err != nil || n <= cur {
+		return 0, fmt.Errorf("next page link does not move past page %d", cur)
+	}
+	if n != cur+1 {
+		return 0, fmt.Errorf("next page link skips from page %d to %d", cur, n)
+	}
+	return n, nil
 }
