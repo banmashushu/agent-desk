@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.4.0 (2026-12-02)
+
+### Highlights
+- **macOS + Linux + Windows Cross-Platform Support & 3-OS Release CI**:
+  - Full platform abstractions across process groups, single-instance locking, safe file reads, external terminals/IDEs, pure-Go WebP sprite decoding, and interactive PTY terminals (`libghostty-vt`).
+  - Automated GitHub Actions Release pipeline builds and publishes macOS (`.dmg`/`.zip`), Windows (`setup.exe`/`.zip`), and Linux (`.deb`/`.rpm`/`.tar.gz`) installers with unified `SHA256SUMS.txt`.
+- **In-App GitHub Release Self-Update**:
+  - Check for updates automatically on startup or in **Settings → About Agent Desk**, view release notes, and click **Download & update** to stream the platform archive, verify its SHA256 digest, atomically replace the app bundle/binary (or launch the Windows installer), and restart cleanly.
+- **Collapsible Sidebar Workspace Rail & 1-Click CLI Upgrades**:
+  - Collapse the sidebar Workspace tool rail into a compact 1-line icon bar (persisted across restarts) to reclaim vertical space for sessions.
+  - **Settings → Tools** now probes installed versions of **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)** and provides per-CLI and **Upgrade all CLIs** buttons (supporting `claude update`, `codex update` / Homebrew Cask, and `agy update`).
+- **Antigravity Composer Suggestions & Minimal Project Layout**:
+  - Fixed `agy -p` flag ordering and timeout so Antigravity sessions reliably show AI-predicted follow-up prompts in the empty composer.
+  - Consolidated root desktop wiring into `internal/desktop/`, keeping a single clean `main.go` entry point at the repository root.
+
+
 ## v0.3.0 (2026-12-01)
 
 ### Highlights

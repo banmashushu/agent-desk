@@ -11,7 +11,7 @@ import (
 )
 
 // DefaultVersion matches mygo.json and is updated by scripts/release.sh.
-const DefaultVersion = "0.3.0"
+const DefaultVersion = "0.4.0"
 
 // Info describes the running Agent Desk build.
 type Info struct {
