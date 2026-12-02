@@ -155,36 +155,14 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	if err != nil || !validBranchName(branch) {
 		return ErrBadBranchName
 	}
-	t, ok, err := s.pushDestination(ctx, root, branch)
-	if !ok && err == nil {
-		if _, uerr := s.run(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); uerr != nil {
-			// A first publication: to origin, under its own name, tracked.
-			t = pushTarget{remote: "origin", ref: "refs/heads/" + branch}
-			return s.pushPublishable(ctx, root, branch, t, true, "push", "-u", "origin", branch)
-		}
+	remote := s.pushRemote(ctx, root, branch)
+	if remote == "" {
+		// A first publication: to origin, under its own name, tracked.
+		t := pushTarget{remote: "origin", ref: "refs/heads/" + branch}
+		return s.pushPublishable(ctx, root, branch, t, true, "push", "-u", "origin", branch)
 	}
-	if err != nil || !ok {
-		// git's own push decides: a history without snapshots goes as git
-		// would send it; one with snapshots goes nowhere this cannot name.
-		if head, herr := s.Head(ctx, root); herr == nil {
-			remote := t.remote
-			if remote == "" {
-				out, _ := s.run(ctx, root, "config", "--get", "branch."+branch+".remote")
-				remote = strings.TrimSpace(out)
-			}
-			if validRemoteName(remote) {
-				if _, rewritten, perr := s.publishable(ctx, root, head, remote); perr == nil && !rewritten {
-					_, err = s.run(ctx, root, "push")
-					return err
-				}
-			}
-		}
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%w: git would not push %s to one branch this can name", ErrUnsupportedPush, branch)
-	}
-	return s.pushPublishable(ctx, root, branch, t, false, "push")
+	// Otherwise exactly the refs git's own push would send, each checked.
+	return s.pushPlanned(ctx, root, branch, remote)
 }
 
 // Pull brings the upstream's new commits into the checked-out branch as a

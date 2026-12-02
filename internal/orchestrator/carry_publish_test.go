@@ -694,3 +694,114 @@ func TestPushFollowsASingleConfiguredRefspec(t *testing.T) {
 		t.Fatal("an unsupported push sent something")
 	}
 }
+
+// remoteRefs lists every ref the remote holds, with its object.
+func (h *carryHarness) remoteRefs(t *testing.T, remote string) string {
+	t.Helper()
+	return h.git(t, remote, "for-each-ref", "--format=%(refname) %(objectname)")
+}
+
+func TestPushOfSeveralRefsSendsOnlyCheckedOnes(t *testing.T) {
+	setups := map[string]func(h *carryHarness, dir, branch string){
+		"matching": func(h *carryHarness, dir, _ string) {
+			h.git(t, dir, "config", "push.default", "matching")
+		},
+		"two mappings": func(h *carryHarness, dir, branch string) {
+			h.git(t, dir, "config", "remote.origin.push", "refs/heads/main:refs/heads/main")
+			h.git(t, dir, "config", "--add", "remote.origin.push", "refs/heads/"+branch+":refs/heads/"+branch)
+		},
+	}
+	for name, setup := range setups {
+		t.Run(name, func(t *testing.T) {
+			// Ordinary branches only: git's selection goes, ref for ref.
+			h := newCarryHarness(t)
+			origin := h.withRemote(t)
+			h.git(t, h.repo, "branch", "handbook")
+			h.git(t, h.repo, "push", "-q", "-u", "origin", "handbook")
+			h.git(t, h.repo, "switch", "-q", "handbook")
+			carryWrite(t, h.repo, "doc.txt", "handbook\n")
+			h.git(t, h.repo, "add", "doc.txt")
+			h.git(t, h.repo, "commit", "-qm", "doc")
+			h.git(t, h.repo, "switch", "-q", "main")
+			carryWrite(t, h.repo, "main.txt", "main\n")
+			h.git(t, h.repo, "add", "main.txt")
+			h.git(t, h.repo, "commit", "-qm", "main")
+			setup(h, h.repo, "handbook")
+			if err := h.wt.Push(context.Background(), h.repo); err != nil {
+				t.Fatal(err)
+			}
+			for _, ref := range []string{"main", "handbook"} {
+				if h.git(t, origin, "rev-parse", ref) != h.git(t, h.repo, "rev-parse", ref) {
+					t.Fatalf("%s was not pushed as git selects it", ref)
+				}
+			}
+
+			// A carried child's branch among the selected refs: refused
+			// before anything is sent.
+			carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+			_, w := h.delegate(t, "root")
+			carryWrite(t, w.Path, "child.txt", "child\n")
+			h.git(t, w.Path, "add", "child.txt")
+			h.git(t, w.Path, "commit", "-qm", "child")
+			h.git(t, w.Path, "push", "-q", "origin", "main:refs/heads/"+w.Branch) // an upstream to match
+			h.git(t, w.Path, "branch", "-q", "--set-upstream-to=origin/"+w.Branch)
+			carryWrite(t, h.repo, "main.txt", "main two\n")
+			h.git(t, h.repo, "commit", "-qam", "main two")
+			_, _ = h.try(w.Path, "config", "--unset-all", "remote.origin.push")
+			_, _ = h.try(w.Path, "config", "--unset-all", "push.default")
+			setup(h, w.Path, w.Branch)
+			before := h.remoteRefs(t, origin)
+			if err := h.wt.Push(context.Background(), w.Path); !errors.Is(err, gitx.ErrUnsupportedPush) {
+				t.Fatalf("Push = %v, want ErrUnsupportedPush", err)
+			}
+			if h.remoteRefs(t, origin) != before || h.remoteHasBlob(t, origin, "parent's private note\n") {
+				t.Fatal("something was sent")
+			}
+		})
+	}
+}
+
+func TestPushRefusesADeletingRefspecBeforeSending(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	h.git(t, h.repo, "push", "-q", "origin", "main:refs/heads/keep")
+	h.git(t, h.repo, "config", "remote.origin.push", ":refs/heads/keep")
+	h.git(t, h.repo, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/main")
+	carryWrite(t, h.repo, "main.txt", "main\n")
+	h.git(t, h.repo, "add", "main.txt")
+	h.git(t, h.repo, "commit", "-qm", "main")
+	before := h.remoteRefs(t, origin)
+	if err := h.wt.Push(context.Background(), h.repo); !errors.Is(err, gitx.ErrUnsupportedPush) {
+		t.Fatalf("Push = %v, want ErrUnsupportedPush", err)
+	}
+	if h.remoteRefs(t, origin) != before {
+		t.Fatal("something was sent")
+	}
+}
+
+func TestPushFromAnOrdinaryCheckoutChecksEverySelectedRef(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "child.txt", "child\n")
+	h.git(t, w.Path, "add", "child.txt")
+	h.git(t, w.Path, "commit", "-qm", "child")
+	// The child's branch exists on the remote, so a matching push from the
+	// parent's own, ordinary checkout selects it too.
+	h.git(t, h.repo, "push", "-q", "origin", "main:refs/heads/"+w.Branch)
+	h.git(t, h.repo, "config", "push.default", "matching")
+	if err := os.Remove(filepath.Join(h.repo, "local-note.txt")); err != nil {
+		t.Fatal(err)
+	}
+	carryWrite(t, h.repo, "main.txt", "main\n")
+	h.git(t, h.repo, "add", "main.txt")
+	h.git(t, h.repo, "commit", "-qm", "main")
+	before := h.remoteRefs(t, origin)
+	if err := h.wt.Push(context.Background(), h.repo); !errors.Is(err, gitx.ErrUnsupportedPush) {
+		t.Fatalf("Push = %v, want ErrUnsupportedPush", err)
+	}
+	if h.remoteRefs(t, origin) != before || h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("something was sent")
+	}
+}

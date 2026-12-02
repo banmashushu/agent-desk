@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
+
+	"agent-desk/internal/proc"
 )
 
 // ErrSnapshotDependency is returned when a branch's own commits cannot be
@@ -186,77 +190,16 @@ type pushTarget struct {
 	tracked bool
 }
 
-// pushDestination is where git itself would push branch with a plain
-// `git push`: branch.<b>.pushRemote, else remote.pushDefault, else
-// branch.<b>.remote, else origin; and there the ref a single
-// remote.<r>.push mapping of the branch names, or else the one push.default
-// names. ok is false when git would not push the branch at all without
-// being told where, as a branch with no upstream and no push remote of its
-// own. An error says git would push somewhere this cannot follow exactly.
-func (g Git) pushDestination(ctx context.Context, root, branch string) (pushTarget, bool, error) {
-	get := func(key string) string {
-		out, _ := g.run(ctx, root, "config", "--get", key)
-		return strings.TrimSpace(out)
-	}
-	upRemote, upRef := get("branch."+branch+".remote"), get("branch."+branch+".merge")
-	remote := get("branch." + branch + ".pushRemote")
-	if remote == "" {
-		remote = get("remote.pushDefault")
-	}
-	if remote == "" {
-		if upRemote == "" {
-			return pushTarget{}, false, nil // nowhere yet: a first publication
-		}
-		remote = upRemote
-	}
-	if !validRemoteName(remote) {
-		return pushTarget{}, false, fmt.Errorf("gitx: unsupported push remote %q", remote)
-	}
-	central := remote == upRemote && upRef != ""
-	same := "refs/heads/" + branch
-	specs, _ := g.run(ctx, root, "config", "--get-all", "remote."+remote+".push")
-	if specs = strings.TrimSpace(specs); specs != "" {
-		ref, err := mappedRef(specs, branch)
-		if err != nil {
-			return pushTarget{remote: remote}, false, err
-		}
-		return pushTarget{remote: remote, ref: ref, tracked: central && upRef == ref}, true, nil
-	}
-	switch mode := get("push.default"); mode {
-	case "nothing":
-		return pushTarget{}, false, fmt.Errorf("gitx: push.default=nothing")
-	case "current", "matching":
-		return pushTarget{remote: remote, ref: same, tracked: central && upRef == same}, true, nil
-	case "upstream", "tracking":
-		if !central {
-			return pushTarget{}, false, nil
-		}
-		return pushTarget{remote: remote, ref: upRef, tracked: true}, true, nil
-	default: // simple
-		if remote != upRemote {
-			return pushTarget{remote: remote, ref: same}, true, nil
-		}
-		if !central || upRef != same {
-			return pushTarget{}, false, nil
-		}
-		return pushTarget{remote: remote, ref: same, tracked: true}, true, nil
-	}
-}
-
-// mappedRef is the remote ref the configured push refspecs send branch to:
-// only a single, plain refs/heads/<branch>:refs/heads/<name> mapping of it
-// is followed. Anything else, forced, wildcard, several mappings or none
-// for branch, is an error rather than a guess.
-func mappedRef(specs, branch string) (string, error) {
-	lines := strings.Split(specs, "\n")
-	if len(lines) == 1 {
-		src, dst, ok := strings.Cut(strings.TrimSpace(lines[0]), ":")
-		if ok && src == "refs/heads/"+branch && strings.HasPrefix(dst, "refs/heads/") &&
-			validBranchName(strings.TrimPrefix(dst, "refs/heads/")) && !strings.Contains(dst, "*") {
-			return dst, nil
+// pushRemote is the remote a plain `git push` of branch goes to:
+// branch.<b>.pushRemote, else remote.pushDefault, else branch.<b>.remote;
+// "" when there is none, for a first publication.
+func (g Git) pushRemote(ctx context.Context, root, branch string) string {
+	for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
+		if out, _ := g.run(ctx, root, "config", "--get", key); strings.TrimSpace(out) != "" {
+			return strings.TrimSpace(out)
 		}
 	}
-	return "", fmt.Errorf("%w: the remote's push refspecs (%s) do not map %s to a single branch", ErrUnsupportedPush, strings.Join(lines, ", "), branch)
+	return ""
 }
 
 // ErrUnsupportedPush is returned when a branch holding a private snapshot
@@ -282,6 +225,9 @@ func (g Git) pushPublishable(ctx context.Context, root, branch string, t pushTar
 		return err
 	}
 	if !rewritten {
+		if len(plain) == 0 {
+			plain = []string{"push", t.remote, head + ":" + t.ref}
+		}
 		_, err = g.run(ctx, root, plain...)
 		return err
 	}
@@ -370,4 +316,115 @@ func (g Git) pullPublished(ctx context.Context, root, branch string) (ok bool, e
 	}
 	_, err = s.run(ctx, root, "merge", "--ff-only", "-q", onto)
 	return true, err
+}
+
+// plannedRef is one ref a push would update: from the local ref src, whose
+// object is object, to dst on the remote, forced or not.
+type plannedRef struct {
+	src, dst, object string
+	force            bool
+}
+
+// planPush is exactly what a plain `git push` to remote would send from
+// root, as git's own dry run plans it: every ref push.default, a matching
+// push or remote.<r>.push selects, each pinned to the object its source
+// names now. Refs already up to date are left out. A deletion, or a source
+// that is no branch or tag, is an error: nothing is pushed then.
+func (g Git) planPush(ctx context.Context, root, remote string) ([]plannedRef, error) {
+	if !validRemoteName(remote) {
+		return nil, fmt.Errorf("gitx: unsupported push remote %q", remote)
+	}
+	out, err := g.dryRunPush(ctx, root, remote)
+	if err != nil {
+		return nil, err
+	}
+	var plan []plannedRef
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 2 || len(f[0]) != 1 {
+			continue // "To <url>", "Done"
+		}
+		flag := f[0]
+		if flag == "=" {
+			continue
+		}
+		src, dst, ok := strings.Cut(f[1], ":")
+		switch {
+		case !ok || flag == "-" || src == "":
+			return nil, fmt.Errorf("%w: the push would delete %s", ErrUnsupportedPush, dst)
+		case !strings.HasPrefix(src, "refs/heads/") && !strings.HasPrefix(src, "refs/tags/"),
+			!strings.HasPrefix(dst, "refs/heads/") && !strings.HasPrefix(dst, "refs/tags/"):
+			return nil, fmt.Errorf("%w: the push would send %s to %s", ErrUnsupportedPush, src, dst)
+		}
+		obj, err := g.run(ctx, root, "rev-parse", "--verify", "-q", src)
+		if err != nil {
+			return nil, err
+		}
+		plan = append(plan, plannedRef{src: src, dst: dst, object: strings.TrimSpace(obj), force: flag == "+"})
+	}
+	return plan, nil
+}
+
+// pushPlanned pushes the planned refs of branch's checkout to remote, each
+// from the object checked, none holding a private snapshot the remote
+// lacks. The one exception is a plan of branch alone, which goes as
+// pushPublishable sends it, without the snapshot. Any other plan that would
+// carry a snapshot is refused before anything is sent.
+func (g Git) pushPlanned(ctx context.Context, root, branch, remote string) error {
+	plan, err := g.planPush(ctx, root, remote)
+	if err != nil || len(plan) == 0 {
+		return err
+	}
+	args := []string{"push", "--porcelain", remote}
+	for _, p := range plan {
+		commit, err := g.run(ctx, root, "rev-parse", "--verify", "-q", p.object+"^{commit}")
+		if err != nil {
+			return fmt.Errorf("%w: %s is not a commit", ErrUnsupportedPush, p.src)
+		}
+		if _, rewritten, err := g.publishable(ctx, root, strings.TrimSpace(commit), remote); err != nil {
+			return err
+		} else if rewritten {
+			if len(plan) != 1 || p.src != "refs/heads/"+branch || !strings.HasPrefix(p.dst, "refs/heads/") {
+				return fmt.Errorf("%w: %s holds a private snapshot and the push would send other refs too", ErrUnsupportedPush, p.src)
+			}
+			get := func(key string) string {
+				out, _ := g.run(ctx, root, "config", "--get", key)
+				return strings.TrimSpace(out)
+			}
+			tracked := get("branch."+branch+".remote") == remote && get("branch."+branch+".merge") == p.dst
+			return g.pushPublishable(ctx, root, branch, pushTarget{remote: remote, ref: p.dst, tracked: tracked}, false)
+		}
+		spec := p.object + ":" + p.dst
+		if p.force {
+			spec = "+" + spec
+		}
+		args = append(args, spec)
+	}
+	_, err = g.run(ctx, root, args...)
+	return err
+}
+
+// dryRunPush is git's porcelain plan for a plain push to remote. A plan
+// with refs git would refuse, as a local history holding a snapshot the
+// remote's branch lacks, exits 1 and is still a plan; any other failure is
+// an error.
+func (g Git) dryRunPush(ctx context.Context, root, remote string) (string, error) {
+	env := g.Env
+	if env == nil {
+		env = proc.CleanEnv(os.Environ())
+	}
+	env = append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	args := append(slices.Clone(safeArgs), "push", "--dry-run", "--porcelain", remote)
+	out, truncated, err := proc.OutputLimited(ctx, proc.Spec{Path: g.Path, Args: args, Dir: root, Env: env}, maxOutput)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && strings.Contains(string(out), "\nDone") {
+		err = nil
+	}
+	if err != nil {
+		return "", gitError("push", err)
+	}
+	if truncated {
+		return "", fmt.Errorf("gitx: git push wrote more than %d bytes", maxOutput)
+	}
+	return string(out), nil
 }
