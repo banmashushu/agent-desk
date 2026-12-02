@@ -138,21 +138,10 @@ func (g Git) Fetch(ctx context.Context, dir string) error {
 	return err
 }
 
-// Pull runs `git pull --ff-only` on the checked-out branch.
-func (g Git) Pull(ctx context.Context, dir string) error {
-	root, err := g.Root(ctx, dir)
-	if err != nil {
-		return err
-	}
-	s, err := g.sealed(ctx, root)
-	if err != nil {
-		return err
-	}
-	_, err = s.run(ctx, root, "pull", "--ff-only")
-	return err
-}
-
-// Push pushes the current branch, setting upstream if needed.
+// Push pushes the current branch where a plain `git push` would, setting
+// its upstream on origin when it has neither upstream nor a push
+// destination of its own. A private snapshot the branch was started on
+// never goes; see pushPublishable.
 func (g Git) Push(ctx context.Context, dir string) error {
 	root, err := g.Root(ctx, dir)
 	if err != nil {
@@ -162,15 +151,46 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.run(ctx, root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil {
-		_, err = s.run(ctx, root, "push")
-		return err
-	}
-	branch, _, _, err := s.CurrentBranch(ctx, root)
+	// The branch and its commit are read once, here: what is checked and
+	// sent is this commit, whatever is committed while the push runs.
+	out, err := s.run(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch := strings.TrimSpace(out)
 	if err != nil || !validBranchName(branch) {
 		return ErrBadBranchName
 	}
-	_, err = s.run(ctx, root, "push", "-u", "origin", branch)
+	head, err := s.Head(ctx, root)
+	if err != nil {
+		return err
+	}
+	remote := s.pushRemote(ctx, root, branch)
+	if remote == "" {
+		// A first publication: to origin, under its own name, tracked.
+		t := pushTarget{remote: "origin", ref: "refs/heads/" + branch}
+		return s.pushPublishable(ctx, root, branch, head, t, true)
+	}
+	// Otherwise exactly the refs git's own push would send, each checked.
+	return s.pushPlanned(ctx, root, branch, head, remote)
+}
+
+// Pull brings the upstream's new commits into the checked-out branch as a
+// fast-forward. A branch started on a private snapshot is compared with
+// its upstream as it was published, so pulling right after publishing it
+// finds nothing new rather than two histories.
+func (g Git) Pull(ctx context.Context, dir string) error {
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	if branch, _, _, err := s.CurrentBranch(ctx, root); err == nil && validBranchName(branch) {
+		if done, err := s.pullPublished(ctx, root, branch); done || err != nil {
+			return err
+		}
+	}
+	_, err = s.run(ctx, root, "pull", "--ff-only")
 	return err
 }
 

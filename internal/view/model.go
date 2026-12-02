@@ -205,8 +205,14 @@ type Model struct {
 	globalSearch          globalSearchState
 	mergeCheck            mergeCheckState
 	transcriptLimit       map[string]int
-	changelogOpen         bool
-	updateCheck           updateCheckState
+	// transcriptHold widens a session's transcript window to keep the
+	// entries the reader is at, while they are away from its end.
+	transcriptHold map[string]int
+	// transcriptFound are the sessions whose transcript the find bar
+	// last showed whole.
+	transcriptFound map[string]bool
+	changelogOpen   bool
+	updateCheck     updateCheckState
 
 	// openFiles are the changed files whose patch shows, by session and
 	// path; patches are the sessions' parsed patches; diffOpen/diffFile
@@ -251,8 +257,10 @@ type Model struct {
 	copied         string
 	// Per-item caches avoid repeating regex scans and os.Stat checks on every
 	// frame while scrolling long transcripts.
-	replyCache   map[string]replyLinkCache
-	toolURLCache map[string]toolURLCacheEntry
+	replyCache   genCache[replyLinkCache]
+	toolURLCache genCache[toolURLCacheEntry]
+	// toolGroupURLs are the links a folded tool burst shows, by its row.
+	toolGroupURLs genCache[toolGroupURLsEntry]
 	// questions holds in-progress answers for waiting ApprovalQuestion cards,
 	// keyed by approval ID.
 	questions map[string]*questionDraft
@@ -277,6 +285,9 @@ type Model struct {
 	// merge; merging the one being merged; mergeConflict the one whose merge
 	// hit conflicts and can be handed to the parent agent.
 	confirmMerge, merging, mergeConflict string
+	// conflictPatch holds the very changes that clashed in mergeConflict's
+	// merge, when the core kept them.
+	conflictPatch *app.ConflictPatch
 
 	// seen is when the user last looked at each session; seeded is set once
 	// the sessions there at start counted as seen.
@@ -297,6 +308,10 @@ type Model struct {
 	suggestions map[string]*sugState
 	// predictors are the next-prompt predictors, one per provider.
 	predictors map[agent.Provider]Predictor
+	// sessionEnvs remembers the project environment captured when a session
+	// without an explicit Snapshot.Env was first observed for its project, so
+	// later edits to the project's environment profile do not reroute it.
+	sessionEnvs map[sessionEnvKey][]string
 	// composerBound/composerLast/pendingDraft keep programmatic composer
 	// insertions (Tab ghost text, @ mentions, snippets, completions) routed
 	// through ReplaceText so Cmd+Z / Shift+Cmd+Z undo & redo always work.
@@ -314,6 +329,7 @@ func NewModel(core app.Core) *Model {
 		attached:       map[string][]string{},
 		pastedBlocks:   map[string][]pastedBlock{},
 		imageCache:     map[string]cachedImgEntry{},
+		sessionEnvs:    map[sessionEnvKey][]string{},
 		sidebarWidth:   defaultSidebarWidth,
 		sidebarOpen:    true,
 		panelWidth:     defaultPanelWidth,
@@ -324,8 +340,9 @@ func NewModel(core app.Core) *Model {
 		openToolGroups: map[string]bool{},
 		openThinking:   map[string]bool{},
 		openUserMsgs:   map[string]bool{},
-		replyCache:     map[string]replyLinkCache{},
-		toolURLCache:   map[string]toolURLCacheEntry{},
+		replyCache:     newGenCache[replyLinkCache](maxReplyCacheEntries),
+		toolURLCache:   newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
+		toolGroupURLs:  newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
 		questions:      map[string]*questionDraft{},
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
@@ -434,12 +451,19 @@ func (m *Model) Refresh() {
 			delete(m.transcripts, id)
 		}
 	}
+	for k := range m.sessionEnvs {
+		if !live[k.id] {
+			delete(m.sessionEnvs, k)
+		}
+	}
+	m.latchSessionEnvs()
 	pruneBySessionPrefix(m.openTools, live)
 	pruneBySessionPrefix(m.openToolGroups, live)
 	pruneBySessionPrefix(m.openThinking, live)
 	pruneBySessionPrefix(m.openUserMsgs, live)
-	pruneBySessionPrefix(m.replyCache, live)
-	pruneBySessionPrefix(m.toolURLCache, live)
+	m.replyCache.prune(live)
+	m.toolURLCache.prune(live)
+	m.toolGroupURLs.prune(live)
 	m.stopVoiceIfGone(live)
 	for id, d := range m.drafts {
 		// A draft of an archived session waits for it to come back: its

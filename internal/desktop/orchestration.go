@@ -138,6 +138,13 @@ func (o *orchestration) archived(sessionIDs []string) {
 	}
 }
 
+// unarchived tells the orchestrator sessions came back from the archive.
+func (o *orchestration) unarchived(snaps []agent.Snapshot) {
+	if orch := o.orch.Load(); orch != nil {
+		orch.Adopted(snaps)
+	}
+}
+
 func (o *orchestration) close(logger *slog.Logger) {
 	if o.srv == nil {
 		return

@@ -7,53 +7,122 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish (e.g. v0.3.0; defaults to latest git tag)"
+        description: "Release tag to build & publish (e.g. v0.3.0; defaults to the latest stable version tag)"
         required: false
         type: string
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
+  # Picks the tag and its commit, read-only. The manual input reaches the
+  # step as data (env), which accepts only an existing refs/tags/vX.Y.Z[-pre]
+  # on origin whose commit carries that app version. Every step's script is
+  # inline: they come from this workflow, never from the tag released, and
+  # all three builds and the publish check out the one commit resolved.
   resolve:
     name: Resolve Release Tag
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
-      - name: Resolve tag & version
+      - name: Resolve release tag
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.tag }}" ]]; then
-            TAG="${{ inputs.tag }}"
-          else
-            TAG="$(git describe --tags --abbrev=0)"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          # The release logic lives in this workflow file, the version that
+          # runs: an older tag being released need not carry any of it.
+          set -euo pipefail
+          TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          case "${EVENT_NAME:-}" in
+            push)
+              [[ "${REF_TYPE:-}" == "tag" ]] || die "a push release runs for tags only, not ${REF_TYPE:-?} ${REF_NAME:-?}"
+              TAG="${REF_NAME:-}"; SOURCE="pushed tag" ;;
+            workflow_dispatch)
+              if [[ -n "${INPUT_TAG:-}" ]]; then
+                TAG="$INPUT_TAG"; SOURCE="manual input"
+              else
+                TAG=""
+                while IFS= read -r t; do
+                  if [[ "$t" =~ $STABLE_RE ]]; then TAG="$t"; break; fi
+                done < <(git tag --list 'v*' --sort=-v:refname)
+                [[ -n "$TAG" ]] || die "no stable version tag to release"
+                SOURCE="latest stable tag"
+              fi ;;
+            *) die "unexpected event ${EVENT_NAME:-<none>}" ;;
+          esac
+          [[ ${#TAG} -le 64 && "$TAG" =~ $TAG_RE ]] || die "not a release tag (want vMAJOR.MINOR.PATCH[-PRERELEASE]): $(printf '%q' "$TAG")"
+          # Only refs/tags/<tag> counts: a branch of the same name is no release.
+          COMMIT="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" || true)"
+          [[ -n "$COMMIT" ]] || die "refs/tags/$TAG does not exist (a branch named $TAG is not a release)"
+          REFS="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")" || die "cannot list tags of origin"
+          REMOTE="$(awk -v r="refs/tags/$TAG^{}" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || REMOTE="$(awk -v r="refs/tags/$TAG" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || die "$TAG is not on origin"
+          [[ "$REMOTE" == "$COMMIT" ]] || die "$TAG names $COMMIT locally but $REMOTE on origin"
+          # The tag's own files must carry its version.
+          VERSION="${TAG#v}"
+          MANIFEST="$(git show "$COMMIT:mygo.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+          DEFAULT="$(git show "$COMMIT:internal/buildinfo/buildinfo.go" | sed -n 's/^const DefaultVersion = "\([^"]*\)"$/\1/p')"
+          [[ "$MANIFEST" == "$VERSION" ]] || die "$TAG builds app version $MANIFEST (mygo.json), not $VERSION"
+          [[ "$DEFAULT" == "$VERSION" ]] || die "$TAG builds DefaultVersion $DEFAULT (internal/buildinfo), not $VERSION"
+          echo "release: $SOURCE $TAG -> $COMMIT, app version $VERSION"
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "commit=$COMMIT"
+          } >> "$GITHUB_OUTPUT"
 
   build-macos:
     name: Build macOS (arm64)
     needs: resolve
     runs-on: macos-15
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-macos
+      cancel-in-progress: false
     env:
       GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
       - uses: actions/setup-go@v5
         with:
@@ -62,8 +131,20 @@ jobs:
 
       - name: Vet & pre-release tests
         run: |
+          set -euo pipefail
           go tool mygo vet .
-          go test -race -count=1 ./internal/buildinfo/... ./internal/desktop/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
+          # The core packages, and the app's own package where the checkout
+          # keeps it: internal/desktop since c39de55, the root package in
+          # older tags such as v0.3.0.
+          PKGS=(./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...)
+          if [[ -d internal/desktop ]]; then
+            PKGS+=(./internal/desktop/...)
+          else
+            PKGS+=(.)
+          fi
+          echo "release: pre-release tests of ${PKGS[*]}"
+          go list "${PKGS[@]}" > /dev/null
+          go test -race -count=1 "${PKGS[@]}"
 
       - name: Build macOS app & DMG
         run: go tool mygo build -platform darwin/arm64
@@ -71,7 +152,7 @@ jobs:
       - name: Package macOS artifacts
         run: |
           mkdir -p dist
-          VERSION="${{ needs.resolve.outputs.version }}"
+          VERSION="$RELEASE_VERSION"
           shopt -s nullglob
           for dmg in build/darwin-arm64/*.dmg; do
             cp "$dmg" "dist/agent-desk-${VERSION}-darwin-arm64.dmg"
@@ -91,13 +172,38 @@ jobs:
     name: Build Linux (amd64)
     needs: resolve
     runs-on: ubuntu-latest
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-linux
+      cancel-in-progress: false
     env:
       GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
       - uses: actions/setup-go@v5
         with:
@@ -125,13 +231,38 @@ jobs:
     name: Build Windows (amd64)
     needs: resolve
     runs-on: windows-latest
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-windows
+      cancel-in-progress: false
     env:
       GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
       - uses: actions/setup-go@v5
         with:
@@ -146,7 +277,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $ver = "${{ needs.resolve.outputs.version }}"
+          $ver = $env:RELEASE_VERSION
           Get-ChildItem -Path build/windows-amd64 -Filter "*setup*.exe" | ForEach-Object {
             Copy-Item $_.FullName -Destination "dist/agent-desk-setup-$ver-windows-amd64.exe"
           }
@@ -171,11 +302,39 @@ jobs:
     name: Publish GitHub Release
     needs: [resolve, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
       - uses: actions/download-artifact@v4
         with:
@@ -189,8 +348,7 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         run: |
-          TAG="${{ needs.resolve.outputs.tag }}"
-          python3 - "$TAG" <<'PY' > release-notes.md
+          python3 - "$RELEASE_TAG" <<'PY' > release-notes.md
           import pathlib, re, sys
           tag = sys.argv[1]
           ver = tag.lstrip("v")
@@ -215,16 +373,43 @@ jobs:
           PY
           cat release-notes.md
 
+      - name: Check tag on GitHub
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "the build is of $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          REFS="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")" || die "cannot list tags of origin"
+          REMOTE="$(awk -v r="refs/tags/$RELEASE_TAG^{}" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || REMOTE="$(awk -v r="refs/tags/$RELEASE_TAG" '$2 == r { print $1 }' <<<"$REFS")"
+          [[ -n "$REMOTE" ]] || die "$RELEASE_TAG is not on origin; refusing to let the release create it"
+          [[ "$REMOTE" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG on origin names $REMOTE, not the built $RELEASE_COMMIT"
+          echo "release: origin has $RELEASE_TAG at the built commit $RELEASE_COMMIT"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ needs.resolve.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
-            gh release upload "$TAG" artifacts/* --clobber
+          set -euo pipefail
+          # A version with a prerelease part (v0.4.0-rc.1) is published as a
+          # prerelease and never as latest. A stable one is not a prerelease,
+          # and GitHub picks latest by version, so releasing an older stable
+          # version again does not make it latest. Editing sets the marks
+          # again, so a release marked wrongly before is corrected.
+          STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_TAG" =~ $STABLE_RE ]]; then
+            MARKS=(--prerelease=true --latest=false)
           else
-            gh release create "$TAG" artifacts/* \
-              --title "Agent Desk ${TAG}" \
+            MARKS=(--prerelease=false)
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --verify-tag "${MARKS[@]}" --notes-file release-notes.md
+            gh release upload "$RELEASE_TAG" artifacts/* --clobber
+          else
+            # --verify-tag: never let gh create a missing tag from the
+            # default branch.
+            gh release create "$RELEASE_TAG" artifacts/* \
+              --verify-tag \
+              "${MARKS[@]}" \
+              --title "Agent Desk ${RELEASE_TAG}" \
               --notes-file release-notes.md
           fi

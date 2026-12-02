@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"maps"
+	"slices"
 
 	"agent-desk/internal/agent"
 )
@@ -28,12 +29,55 @@ func (m *Model) predictorFor(s agent.Snapshot) Predictor {
 	return m.predictors[s.Provider]
 }
 
-// predictorEnv is the project environment s's agent runs with. A project
-// may point its agent at another account or endpoint, and a prediction
-// carries the conversation, so it goes the same way.
+type sessionEnvKey struct {
+	id, project string
+}
+
+// latchSessionEnvs captures the initial project environment for sessions whose
+// snapshots did not carry an explicit Env slice (such as synthetic view tests),
+// so subsequent edits to the project environment profile do not reroute them.
+func (m *Model) latchSessionEnvs() {
+	if m.settings.hooks == nil || m.settings.hooks.Environments == nil {
+		return
+	}
+	if m.sessionEnvs == nil {
+		m.sessionEnvs = map[sessionEnvKey][]string{}
+	}
+	for _, s := range m.sessions {
+		if s.Env != nil {
+			continue
+		}
+		proj := projectOf(s)
+		if proj == "" {
+			continue
+		}
+		key := sessionEnvKey{id: s.ID, project: proj}
+		if _, ok := m.sessionEnvs[key]; ok {
+			continue
+		}
+		if env, ok := m.environmentFor(proj); ok {
+			m.sessionEnvs[key] = env.EnvList()
+		} else {
+			m.sessionEnvs[key] = []string{}
+		}
+	}
+}
+
+// predictorEnv is the environment s's agent actually runs with. A project
+// may later be edited to point at another account or endpoint, so predictions
+// always reuse the session's own saved environment instead of re-reading the
+// mutable project profile.
 func (m *Model) predictorEnv(s agent.Snapshot) []string {
-	if env, ok := m.environmentFor(projectOf(s)); ok {
-		return env.EnvList()
+	if s.Env != nil {
+		return slices.Clone(s.Env)
+	}
+	if proj := projectOf(s); proj != "" {
+		if env, ok := m.sessionEnvs[sessionEnvKey{id: s.ID, project: proj}]; ok {
+			return slices.Clone(env)
+		}
+		if env, ok := m.environmentFor(proj); ok {
+			return env.EnvList()
+		}
 	}
 	return nil
 }

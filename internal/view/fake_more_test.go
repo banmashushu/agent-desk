@@ -75,6 +75,31 @@ func (f *fakeCore) Delegate(id string, providers []agent.Provider, task string) 
 	return providers, nil
 }
 
+// DelegateReview hands on a review of the session's changes, its task
+// naming the files the fake's changes list.
+func (f *fakeCore) DelegateReview(id string, reviewer agent.Provider) error {
+	f.mu.Lock()
+	var names []string
+	for _, fc := range f.changes[id].Changes.Files {
+		names = append(names, fc.Path)
+	}
+	f.mu.Unlock()
+	_, err := f.Delegate(id, []agent.Provider{reviewer}, "review: "+strings.Join(names, ", "))
+	return err
+}
+
+// ChildPatchFile says where the child's changes were written: a fixed fake
+// path, and the files the fake's changes for it list.
+func (f *fakeCore) ChildPatchFile(id string) (string, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var names []string
+	for _, fc := range f.changes[id].Changes.Files {
+		names = append(names, fc.Path)
+	}
+	return "/fake/" + id + "/changes.patch", names, nil
+}
+
 type handOff struct {
 	parent    string
 	providers []agent.Provider
@@ -218,7 +243,7 @@ func (f *fakeCore) SearchSessions(query string, includeArchived bool, limit int)
 	if q == "" {
 		return nil
 	}
-	if limit <= 0 {
+	if limit == 0 {
 		limit = 50
 	}
 	f.mu.Lock()
@@ -258,7 +283,7 @@ func (f *fakeCore) SearchSessions(query string, includeArchived bool, limit int)
 	if includeArchived {
 		scan(arch, true)
 	}
-	if len(hits) > limit {
+	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
 	}
 	return hits

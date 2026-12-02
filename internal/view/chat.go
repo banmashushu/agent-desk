@@ -286,11 +286,13 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	list := m.transcript(s.ID)
 	entries := buildTranscriptEntries(s)
 	hidden := 0
-	if !m.findOpen && len(entries) > transcriptWindowTrigger {
-		limit := m.transcriptLimit[s.ID]
-		if limit == 0 {
-			limit = transcriptWindowStep
+	if m.findOpen {
+		if m.transcriptFound == nil {
+			m.transcriptFound = map[string]bool{}
 		}
+		m.transcriptFound[s.ID] = true
+	} else if len(entries) > transcriptWindowTrigger {
+		limit := m.transcriptWindow(s.ID, list, entries)
 		if limit > 0 && len(entries) > limit {
 			hidden = len(entries) - limit
 			entries = entries[hidden:]
@@ -302,6 +304,10 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		totalRows++
 	}
 	list.Key = func(i int) any {
+		// A later pass of the frame may read rows of the layout before.
+		if i < 0 || i >= totalRows {
+			return nil
+		}
 		if hasHeader && i == 0 {
 			return itemKey("load-earlier:" + s.ID)
 		}
@@ -329,6 +335,61 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
 		}
 	})
+}
+
+// transcriptWindow is how many of the newest entries the transcript
+// shows: the user's choice (transcriptLimit), widened to keep the row the
+// reader is at in it. Without this, entries arriving while the reader is
+// up in the history, or the find bar closing, would cut away the rows they
+// read. The widening holds while they are away from the end.
+func (m *Model) transcriptWindow(sessionID string, list *ui.ListState, entries []transcriptEntry) int {
+	limit := m.transcriptLimit[sessionID]
+	if limit == 0 {
+		limit = transcriptWindowStep
+	}
+	if limit < 0 {
+		return limit
+	}
+	if m.transcriptFound == nil {
+		m.transcriptFound = map[string]bool{}
+	}
+	// Closing the find bar brings back the window it opened up: what the
+	// reader found there is no longer kept in view.
+	closedFind := m.transcriptFound[sessionID]
+	m.transcriptFound[sessionID] = false
+	if closedFind || list.AtEnd() || list.Key == nil {
+		delete(m.transcriptHold, sessionID)
+		return limit
+	}
+	if at := readingEntry(list, entries); at >= 0 {
+		if m.transcriptHold == nil {
+			m.transcriptHold = map[string]int{}
+		}
+		// Where the reader is now: rows above it may come and go. It only
+		// grows while they read: a later pass of the frame reads the last
+		// layout's rows against this pass's, which only ever sit lower.
+		m.transcriptHold[sessionID] = max(m.transcriptHold[sessionID], len(entries)-at)
+	}
+	return max(limit, m.transcriptHold[sessionID])
+}
+
+// readingEntry is the entry at the top of the transcript as the last
+// frame showed it, the row the list keeps its place by, or -1.
+func readingEntry(list *ui.ListState, entries []transcriptEntry) int {
+	first, last := list.Visible()
+	for row := first; row <= last; row++ {
+		key, ok := list.Key(row).(itemKey)
+		if !ok || strings.HasPrefix(string(key), "load-earlier:") {
+			continue
+		}
+		for i := range entries {
+			if itemKey(entries[i].key) == key {
+				return i
+			}
+		}
+		return -1
+	}
+	return -1
 }
 
 func (m *Model) transcriptLoadEarlierRow(c *ui.Context, tk *theme.Tokens, sessionID string, hidden int) {
@@ -395,14 +456,14 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 			if it.Text != "" || it.Checkpoint != "" {
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 					if it.Text != "" {
-						if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt()+" "+it.ID).Clicked() {
+						if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt() + " " + it.ID).Clicked() {
 							m.queueDraftReplace(s.ID, it.Text)
 							if len(it.Files) > 0 {
 								m.attach(s.ID, it.Files)
 							}
 							m.focusComposer = true
 						}
-						if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt()+" "+it.ID).Disabled(s.Status.Busy()).Clicked() {
+						if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt() + " " + it.ID).Disabled(s.Status.Busy()).Clicked() {
 							if err := m.core.SendFiles(s.ID, it.Text, it.Files); err != nil {
 								slog.Warn("resending message failed", "error", err)
 								m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
@@ -412,7 +473,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 						}
 					}
 					if it.Checkpoint != "" {
-						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert()+" "+it.ID).Disabled(s.AtWork()).Clicked() {
+						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert() + " " + it.ID).Disabled(s.AtWork()).Clicked() {
 							m.requestCheckpointRevert(s.ID, it.Checkpoint, it.Text)
 						}
 					}

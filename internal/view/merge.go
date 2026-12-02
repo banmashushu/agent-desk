@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -16,6 +17,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
 
@@ -25,6 +27,9 @@ type mergeCheckState struct {
 	checked   bool
 	conflicts []string
 	empty     bool
+	// failed is set when the dry run itself failed, so whether the merge
+	// is clean is not known.
+	failed bool
 }
 
 func (m *Model) startMergeCheck(childID string) {
@@ -53,6 +58,9 @@ func (m *Model) finishMergeCheck(childID string, conflicts []string, err error) 
 		return
 	}
 	if err != nil {
+		slog.Warn("checking a merge failed", "error", err)
+		m.mergeCheck.failed = true
+		m.mergeCheck.conflicts = nil
 		return
 	}
 	m.mergeCheck.conflicts = conflicts
@@ -86,21 +94,34 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	if open && k.ID != "" {
 		res = m.core.Changes(k)
 	}
-	yes := feedback.Modal(c, &open, feedback.ModalProps{
-		Title: locales.MergeTitle(sessionTitle(k)), Width: 560, OkText: locales.MergeConfirm(), CancelText: locales.QuitCancel(),
+	canConfirm := open && k.ID != "" && res.State == changes.Ready && len(res.Changes.Files) > 0
+	yes := false
+	feedback.Modal(c, &open, feedback.ModalProps{
+		Title:    locales.MergeTitle(sessionTitle(k)),
+		Width:    560,
+		NoFooter: true,
 	}, func() {
 		ui.Column(c).Gap(10).Children(func() {
 			ui.Text(c, locales.MergeBody()).TextColor(tk.TextSecondary)
 			if k.ID != "" {
 				m.mergePreviewList(c, tk, k, res)
 			}
+			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+				if action.Button(c, locales.QuitCancel(), action.ButtonProps{}).Clicked() {
+					open = false
+				}
+				if action.Button(c, locales.MergeConfirm(), action.ButtonProps{Variant: action.Primary}).Disabled(!canConfirm).Clicked() {
+					yes = true
+				}
+			})
 		})
 	})
 	if !open || yes {
 		m.confirmMerge = ""
 	}
-	if yes && k.ID != "" {
-		m.merge(k)
+	if yes && canConfirm {
+		preview := res.Changes
+		m.mergeWithPreview(k, &preview)
 	}
 }
 
@@ -108,8 +129,12 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 	files := res.Changes.Files
 	ui.Column(c).FillWidth().Padding(8, 10).Gap(6).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		if (res.State == changes.Loading || res.State == changes.Unknown) && len(files) == 0 {
+		switch res.State {
+		case changes.Loading, changes.Unknown:
 			ui.Text(c, locales.MergePreviewLoading()).FontSize(12).TextColor(tk.TextDescription)
+			return
+		case changes.Failed, changes.NotRepo:
+			ui.Text(c, locales.ChangesFailed()).FontSize(12).TextColor(tk.ErrorText)
 			return
 		}
 		if len(files) == 0 {
@@ -134,6 +159,8 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 				switch {
 				case m.mergeCheck.loading:
 					ui.Text(c, locales.MergeCheckLoading()).FontSize(11).TextColor(tk.TextDescription)
+				case m.mergeCheck.checked && m.mergeCheck.failed:
+					display.Tag(c, locales.MergeCheckFailed(), display.TagProps{Size: theme.Small, Color: display.TagError})
 				case m.mergeCheck.checked && len(m.mergeCheck.conflicts) > 0:
 					display.Tag(c, locales.MergeCheckConflictCount(strconv.Itoa(len(m.mergeCheck.conflicts))), display.TagProps{Size: theme.Small, Color: display.TagError})
 				case m.mergeCheck.checked && !m.mergeCheck.empty:
@@ -146,6 +173,9 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 				Border(1, tk.WarningBorder).Background(tk.WarningBg).Children(func() {
 				ui.Text(c, locales.MergeCheckConflictHint()).FontSize(11).TextColor(tk.WarningText)
 			})
+		}
+		if res.Changes.Truncated {
+			ui.Text(c, locales.ChangesTruncated()).FontSize(11).TextColor(tk.WarningText)
 		}
 		ui.Scroll(c).MaxHeight(200).Gap(2).Children(func() {
 			for _, f := range files {
@@ -188,15 +218,29 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 
 // merge runs git off the main thread, then says how it went.
 func (m *Model) merge(k agent.Snapshot) {
+	m.mergeWithPreview(k, nil)
+}
+
+func (m *Model) mergeWithPreview(k agent.Snapshot, preview *gitx.Changes) {
+	run := func(core app.Core) (int, error) {
+		if preview != nil {
+			if pm, ok := core.(interface {
+				MergeChildPreview(childID string, preview gitx.Changes) (int, error)
+			}); ok {
+				return pm.MergeChildPreview(k.ID, *preview)
+			}
+		}
+		return core.MergeChild(k.ID)
+	}
 	if m.post == nil {
-		n, err := m.core.MergeChild(k.ID)
+		n, err := run(m.core)
 		m.merged(k, n, err)
 		return
 	}
 	m.merging = k.ID
 	core, post := m.core, m.post
 	m.background(func() {
-		n, err := core.MergeChild(k.ID)
+		n, err := run(core)
 		post(func() { m.merged(k, n, err) })
 	})
 }
@@ -207,10 +251,24 @@ func (m *Model) merged(k agent.Snapshot, n int, err error) {
 	case err == nil:
 		m.toast(feedback.ToastProps{Title: locales.Merged(strconv.Itoa(n)), Type: feedback.ToastSuccess})
 		m.Refresh()
+	case errors.Is(err, app.ErrMergePreviewStale):
+		m.core.RefreshChanges(k)
+		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: err.Error(), Type: feedback.ToastWarning})
 	case errors.Is(err, app.ErrMergeConflict):
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: locales.MergeConflict(), Type: feedback.ToastWarning})
+		m.conflictPatch.Discard()
+		m.conflictPatch = nil
 		if k.ParentID != "" && k.Branch != "" {
 			m.mergeConflict = k.ID
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) && clash.ChildID == k.ID {
+				m.conflictPatch = clash
+			}
+		} else {
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) {
+				clash.Discard()
+			}
 		}
 	case errors.Is(err, app.ErrNothingToMerge):
 		m.toast(feedback.ToastProps{Title: locales.MergeNothing(), Type: feedback.ToastInfo})
@@ -239,9 +297,33 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.mergeConflict = ""
 	}
-	if yes && k.ParentID != "" {
-		prompt := locales.MergeResolvePrompt(k.Branch, k.Worktree)
-		if err := m.core.Send(k.ParentID, prompt); err != nil {
+	switch {
+	case yes && k.ParentID != "":
+		m.resolveWithAgent(k)
+	case !open && m.conflictPatch != nil:
+		m.conflictPatch.Discard() // no agent will read it
+		m.conflictPatch = nil
+	}
+}
+
+// resolveWithAgent hands the parent's agent exactly the child's changes the
+// merge preview listed, as a fixed patch file, never the child's branch:
+// that also holds the parent's uncommitted changes the child started on,
+// which the user may have discarded since.
+func (m *Model) resolveWithAgent(k agent.Snapshot) {
+	core := m.core
+	clash := m.conflictPatch
+	m.conflictPatch = nil
+	send := func(path string, files []string, err error) {
+		if err == nil {
+			list := make([]string, len(files))
+			for i, f := range files {
+				list[i] = "- " + f
+			}
+			err = core.Send(k.ParentID, locales.MergeResolvePrompt(k.Worktree, path, strings.Join(list, "\n")))
+		}
+		if err != nil {
+			clash.Discard()
 			slog.Warn("sending conflict resolution prompt failed", "error", err)
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
 			return
@@ -249,6 +331,21 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 		m.Select(k.ParentID)
 		m.Refresh()
 	}
+	if clash != nil && clash.ChildID == k.ID {
+		// The changes the user saw clash, not what the worktree holds now.
+		send(clash.Path, clash.Files, nil)
+		return
+	}
+	clash = nil
+	if m.post == nil {
+		send(core.ChildPatchFile(k.ID))
+		return
+	}
+	post := m.post
+	m.background(func() {
+		path, files, err := core.ChildPatchFile(k.ID)
+		post(func() { send(path, files, err) })
+	})
 }
 
 // session finds a session by its ID.

@@ -740,16 +740,23 @@ func choosePermissionOption(opts []permissionOption, d agent.Decision) string {
 			return id
 		}
 	case agent.Allow:
-		if id := findKind("allow_once", "allow_always"); id != "" {
+		if id := findKind("allow_once"); id != "" {
 			return id
 		}
+		// Never silently escalate a single-request Allow to allow_always or a rejection.
+		for _, o := range opts {
+			switch o.Kind {
+			case "allow_always", "reject_once", "reject_always":
+				continue
+			default:
+				return o.OptionID
+			}
+		}
+		return ""
 	case agent.Deny, agent.DenyAndStop:
 		if id := findKind("reject_once", "reject_always"); id != "" {
 			return id
 		}
-	}
-	if len(opts) > 0 && d != agent.Deny && d != agent.DenyAndStop {
-		return opts[0].OptionID
 	}
 	return ""
 }

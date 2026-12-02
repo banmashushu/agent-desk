@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -339,7 +341,7 @@ func (m *Model) skillsDetailColumn(c *ui.Context, tk *theme.Tokens) {
 			if action.Button(c, locales.EnvSave(), action.ButtonProps{
 				Variant: action.Primary, Size: theme.Small,
 			}).Disabled(!dirty).Clicked() {
-				if err := os.WriteFile(sel.Path, []byte(m.skillsDlg.content), 0o644); err != nil {
+				if err := saveSkillFile(sel.Path, m.skillsDlg.origContent, m.skillsDlg.content); err != nil {
 					slog.Warn("saving SKILL.md failed", "path", sel.Path, "error", err)
 					m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
 				} else {
@@ -408,7 +410,122 @@ func sanitizeSkillSlug(raw string) string {
 	return strings.Trim(b.String(), "-_")
 }
 
+var (
+	errSkillModifiedExternally = errors.New("skill file changed on disk since it was opened; reload before saving")
+
+	skillSaveMu    sync.Mutex
+	skillSaveLocks = map[string]*sync.Mutex{}
+)
+
+func lockSkillPath(target string) func() {
+	clean := filepath.Clean(target)
+	skillSaveMu.Lock()
+	mu := skillSaveLocks[clean]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		skillSaveLocks[clean] = mu
+	}
+	skillSaveMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// saveSkillFile writes next to path atomically only if the exact file replaced
+// on disk still matches expectedOrig, protecting both concurrent Hub saves and
+// external editors performing atomic rename replacements.
+func saveSkillFile(path, expectedOrig, next string) error {
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	unlock := lockSkillPath(target)
+	defer unlock()
+
+	origInfo, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	current, err := os.ReadFile(target)
+	if err != nil {
+		return err
+	}
+	if string(current) != expectedOrig {
+		return errSkillModifiedExternally
+	}
+	mode := origInfo.Mode().Perm()
+	if mode == 0 {
+		mode = 0o644
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".skill-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
+	if _, err := tmp.WriteString(next); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	newInfo, err := os.Stat(tmpPath)
+	if err != nil {
+		return err
+	}
+
+	if supportsAtomicFileSwap {
+		if err := swapSkillFiles(tmpPath, target); err != nil {
+			return err
+		}
+		// tmpPath now holds the exact file that was at target at the instant
+		// of replacement. Verify both inode identity and exact bytes; if an
+		// external editor replaced or modified target concurrently, restore it.
+		replacedInfo, statErr := os.Stat(tmpPath)
+		replacedBytes, readErr := os.ReadFile(tmpPath)
+		if statErr == nil && readErr == nil && os.SameFile(replacedInfo, origInfo) && string(replacedBytes) == expectedOrig {
+			return nil
+		}
+		// Restore the displaced external version back to target.
+		if swapErr := swapSkillFiles(tmpPath, target); swapErr == nil {
+			// If an even newer external edit landed on target between the two
+			// swaps, put that newer edit back onto target so it is not lost.
+			if afterInfo, err := os.Stat(tmpPath); err == nil && !os.SameFile(afterInfo, newInfo) {
+				_ = swapSkillFiles(tmpPath, target)
+			}
+		}
+		return errSkillModifiedExternally
+	}
+
+	// Fallback on platforms without atomic exchange: re-verify right before rename.
+	recheckInfo, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	recheckBytes, err := os.ReadFile(target)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(recheckInfo, origInfo) || string(recheckBytes) != expectedOrig {
+		return errSkillModifiedExternally
+	}
+	return os.Rename(tmpPath, target)
+}
+
 func (m *Model) createSkillFile(slug, desc string, userScope bool) {
+	if slug == "" || slug == "." || slug == ".." || strings.ContainsAny(slug, `/\`) {
+		return
+	}
 	base := m.skillsDlg.cwd
 	if userScope || base == "" {
 		base = m.home
@@ -426,7 +543,23 @@ func (m *Model) createSkillFile(slug, desc string, userScope bool) {
 	}
 	body := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n# %s\n\nDescribe step-by-step instructions here.\n", slug, desc, slug)
 	skillPath := filepath.Join(dir, "SKILL.md")
-	if err := os.WriteFile(skillPath, []byte(body), 0o644); err != nil {
+	f, err := os.OpenFile(skillPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			m.toast(feedback.ToastProps{Title: fmt.Sprintf("Skill %q already exists", slug), Type: feedback.ToastError})
+		} else {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		}
+		return
+	}
+	if _, err := f.WriteString(body); err != nil {
+		_ = f.Close()
+		_ = os.Remove(skillPath)
+		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(skillPath)
 		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
 		return
 	}

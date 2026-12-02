@@ -24,24 +24,32 @@ func (a *actor) send(ctx context.Context, out outgoing) {
 
 // deliverNotes hands on a message delivered to the session, as a task or
 // a child's result, with the notes the transcript shows for it.
-func (a *actor) deliverNotes(ctx context.Context, notes []agent.Item, out outgoing) {
-	a.postOrHold(ctx, notes, out)
+func (a *actor) deliverNotes(ctx context.Context, notes []agent.Item, out outgoing, onPersisted func()) {
+	a.postOrHoldWithAck(ctx, notes, out, onPersisted)
 }
 
 // postOrHold posts the message, unless the agent must first start again
 // with new settings and cannot yet: then it waits its turn in the queue.
 func (a *actor) postOrHold(ctx context.Context, items []agent.Item, out outgoing) {
+	a.postOrHoldWithAck(ctx, items, out, nil)
+}
+
+func (a *actor) postOrHoldWithAck(ctx context.Context, items []agent.Item, out outgoing, onPersisted func()) {
 	if !out.empty() && (a.restartBlocked() || len(a.pendingQueue) > 0 && !a.meta.Status.Busy()) {
-		a.hold(items, out)
+		a.holdWithAck(items, out, onPersisted)
 		a.releaseHeld(ctx)
 		return
 	}
-	a.post(ctx, items, out)
+	a.postWithAck(ctx, items, out, onPersisted)
 }
 
 // hold queues a message; items are what to record of it once it goes.
 func (a *actor) hold(items []agent.Item, out outgoing) {
-	a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out, items: items})
+	a.holdWithAck(items, out, nil)
+}
+
+func (a *actor) holdWithAck(items []agent.Item, out outgoing, onPersisted func()) {
+	a.pendingQueue = append(a.pendingQueue, queuedEntry{id: "q-" + newID(), out: out, items: items, onPersisted: onPersisted})
 }
 
 // restartBlocked reports whether the running agent kept settings it takes
@@ -61,6 +69,6 @@ func (a *actor) releaseHeld(ctx context.Context) bool {
 	}
 	next := a.pendingQueue[0]
 	a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
-	a.post(ctx, next.items, next.out)
+	a.postWithAck(ctx, next.items, next.out, next.onPersisted)
 	return true
 }

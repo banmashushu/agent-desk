@@ -101,6 +101,10 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 		}
 		parsed := m.parsedPatch(s.ID, res.Changes.Patch)
 		lines, more := linesOfLimit(parsed, m.diffFile, maxModalPatchLines)
+		var rawHunks []string
+		if !files[curIdx].PatchTruncated {
+			rawHunks = extractRawHunkPatches(res.Changes.Patch, m.diffFile, res.Changes.Truncated)
+		}
 		numbered := numberDiffLines(lines)
 		comments := m.diffComments[s.ID]
 
@@ -149,11 +153,19 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 						ui.Scroll(c).Grow(1).Basis(0).Padding(8, 10).Gap(1).Radius(tk.BorderRadius).
 							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 							if m.diffUnified {
+								hunkPos := 0
 								for i, dl := range numbered {
-									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl, lines)
+									hunkPatch := ""
+									if dl.isHunk && strings.HasPrefix(dl.text, "@@") {
+										if hunkPos < len(rawHunks) {
+											hunkPatch = rawHunks[hunkPos]
+										}
+										hunkPos++
+									}
+									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl, hunkPatch)
 								}
 							} else {
-								m.splitDiffView(c, tk, s.ID, m.diffFile, lines)
+								m.splitDiffView(c, tk, s.ID, m.diffFile, lines, rawHunks)
 							}
 							if more > 0 {
 								ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
@@ -167,7 +179,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, dl numberedDiffLine, allLines []string) {
+func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, dl numberedDiffLine, hunkPatch string) {
 	color := tk.TextSecondary
 	switch {
 	case strings.HasPrefix(dl.text, "+"):
@@ -186,12 +198,10 @@ func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file s
 		}
 		m.diffGutter(c, tk, number, number, lineKey, canComment)
 		ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(color).Selectable()
-		if dl.isHunk && strings.HasPrefix(dl.text, "@@") {
-			if patch := buildSingleHunkPatch(file, allLines, idx); patch != "" {
-				if action.ActionIcon(c.Key(diffLineKey{file + ":hunk", idx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
-					Label(locales.DiffRevertHunk()).Clicked() {
-					m.revertHunk(sessionID, patch)
-				}
+		if dl.isHunk && hunkPatch != "" {
+			if action.ActionIcon(c.Key(diffLineKey{file + ":hunk", idx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
+				Label(locales.DiffRevertHunk()).Clicked() {
+				m.revertHunk(sessionID, hunkPatch)
 			}
 		}
 	})
@@ -200,26 +210,161 @@ func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file s
 	}
 }
 
-// buildSingleHunkPatch constructs a standalone unified patch for the single
-// hunk whose "@@ ..." header sits at lines[hunkIdx].
-func buildSingleHunkPatch(file string, lines []string, hunkIdx int) string {
-	if hunkIdx < 0 || hunkIdx >= len(lines) || !strings.HasPrefix(lines[hunkIdx], "@@") {
+// extractRawHunkPatches extracts standalone, lossless single-hunk unified
+// patches for file directly from the complete rawPatch without display-layer
+// whitespace trimming or line truncation. Each entry corresponds to the
+// matching hunk in display order ("" if that hunk was truncated mid-patch).
+func extractRawHunkPatches(rawPatch, file string, patchTruncated bool) []string {
+	if rawPatch == "" || file == "" {
+		return nil
+	}
+	rawLines := strings.Split(rawPatch, "\n")
+	if len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
+		rawLines = rawLines[:len(rawLines)-1]
+	}
+	var out []string
+	i := 0
+	for i < len(rawLines) {
+		if !strings.HasPrefix(rawLines[i], "diff --git ") {
+			i++
+			continue
+		}
+		secStart := i
+		i++
+		for i < len(rawLines) && !strings.HasPrefix(rawLines[i], "diff --git ") {
+			i++
+		}
+		section := rawLines[secStart:i]
+		isFinalSection := i == len(rawLines)
+		var headers []string
+		var oldName, newName string
+		firstHunk := -1
+		for idx, ln := range section {
+			if strings.HasPrefix(ln, "@@") {
+				firstHunk = idx
+				break
+			}
+			switch {
+			case strings.HasPrefix(ln, "--- "):
+				oldName = cleanPatchHeaderPath(strings.TrimPrefix(ln, "--- "), "a/")
+				headers = append(headers, ln)
+			case strings.HasPrefix(ln, "+++ "):
+				newName = cleanPatchHeaderPath(strings.TrimPrefix(ln, "+++ "), "b/")
+				headers = append(headers, ln)
+			case strings.HasPrefix(ln, "index "):
+				// Omit index blob hashes so single-hunk reverse apply does not depend on full-file blob state.
+			default:
+				headers = append(headers, ln)
+			}
+		}
+		if firstHunk < 0 || (oldName != file && newName != file) {
+			continue
+		}
+		h := firstHunk
+		for h < len(section) {
+			if !strings.HasPrefix(section[h], "@@") {
+				h++
+				continue
+			}
+			end := h + 1
+			for end < len(section) && !strings.HasPrefix(section[end], "@@") {
+				end++
+			}
+			hunkLines := section[h:end]
+			// If the raw patch hit its byte cap, the final hunk at EOF may have
+			// been cut mid-line or before EOF metadata; withhold it rather than
+			// exposing an enabled button with a corrupt patch.
+			cutAtEOF := patchTruncated && isFinalSection && end == len(section)
+			if !cutAtEOF && hunkComplete(hunkLines) {
+				var b strings.Builder
+				for _, hdr := range headers {
+					b.WriteString(hdr)
+					b.WriteByte('\n')
+				}
+				for _, hl := range hunkLines {
+					b.WriteString(hl)
+					b.WriteByte('\n')
+				}
+				out = append(out, b.String())
+			} else {
+				out = append(out, "")
+			}
+			h = end
+		}
+	}
+	return out
+}
+
+func cleanPatchHeaderPath(raw, prefix string) string {
+	// Strip optional timestamp after tab.
+	if tab := strings.IndexByte(raw, '\t'); tab >= 0 {
+		raw = raw[:tab]
+	}
+	if raw == "/dev/null" {
 		return ""
 	}
-	end := hunkIdx + 1
-	for end < len(lines) && !strings.HasPrefix(lines[end], "@@") {
-		end++
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		if unq, err := strconv.Unquote(raw); err == nil {
+			raw = unq
+		}
 	}
-	if end <= hunkIdx+1 {
-		return ""
+	return strings.TrimPrefix(raw, prefix)
+}
+
+func hunkComplete(hunkLines []string) bool {
+	if len(hunkLines) < 2 || !strings.HasPrefix(hunkLines[0], "@@") {
+		return false
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "--- a/%s\n+++ b/%s\n", file, file)
-	for _, ln := range lines[hunkIdx:end] {
-		b.WriteString(ln)
-		b.WriteByte('\n')
+	oldCount, newCount, ok := parseHunkCounts(hunkLines[0])
+	if !ok {
+		return false
 	}
-	return b.String()
+	var oldSeen, newSeen int
+	for _, ln := range hunkLines[1:] {
+		if ln == "" {
+			return false
+		}
+		switch ln[0] {
+		case ' ':
+			oldSeen++
+			newSeen++
+		case '-':
+			oldSeen++
+		case '+':
+			newSeen++
+		case '\\':
+			// "\ No newline at end of file" does not add to either count.
+		default:
+			return false
+		}
+	}
+	return oldSeen == oldCount && newSeen == newCount
+}
+
+func parseHunkCounts(hunk string) (oldCount, newCount int, ok bool) {
+	rest := strings.TrimPrefix(hunk, "@@ ")
+	before, _, found := strings.Cut(rest, " @@")
+	if !found {
+		return 0, 0, false
+	}
+	fields := strings.Fields(before)
+	if len(fields) < 2 {
+		return 0, 0, false
+	}
+	parseCount := func(s string, prefix byte) (int, bool) {
+		if len(s) < 2 || s[0] != prefix {
+			return 0, false
+		}
+		_, cntStr, hasComma := strings.Cut(s[1:], ",")
+		if !hasComma {
+			return 1, true
+		}
+		n, err := strconv.Atoi(cntStr)
+		return n, err == nil && n >= 0
+	}
+	oc, ok1 := parseCount(fields[0], '-')
+	nc, ok2 := parseCount(fields[1], '+')
+	return oc, nc, ok1 && ok2
 }
 
 func (m *Model) revertHunk(sessionID, patch string) {

@@ -205,6 +205,14 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 		a.pendingQueue = append([]queuedEntry{*a.sendAfterInterrupt}, a.pendingQueue...)
 		a.sendAfterInterrupt = nil
 	} else if status != agent.StatusDone {
+		// Persist any held child-result deliveries as notes before discarding
+		// user follow-ups on a failed/interrupted parent turn so child reports
+		// are neither lost nor left orphaned with permanent debt.
+		for _, q := range a.pendingQueue {
+			if q.onPersisted != nil {
+				a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
+			}
+		}
 		a.pendingQueue = nil
 	}
 	if a.releaseHeld(ctx) {
@@ -256,7 +264,15 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	// Work that ended waits on a report no turn will now give.
 	reportDue := a.reportDue
 	a.reportDue = false
+	for _, q := range a.pendingQueue {
+		if q.onPersisted != nil {
+			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
+		}
+	}
 	a.pendingQueue = nil
+	if a.sendAfterInterrupt != nil && a.sendAfterInterrupt.onPersisted != nil {
+		a.postWithAck(a.m.ctx, a.sendAfterInterrupt.items, outgoing{}, a.sendAfterInterrupt.onPersisted)
+	}
 	a.sendAfterInterrupt = nil
 	a.resetStreamTiming()
 	a.stopStart()
@@ -294,9 +310,9 @@ func (a *actor) finishInflight() {
 
 // appendItem adds a finished item and writes it to the transcript. An item
 // seen before is ignored, as item IDs key the interface's rows.
-func (a *actor) appendItem(it agent.Item) {
+func (a *actor) appendItem(it agent.Item) error {
 	if a.ids[it.ID] {
-		return
+		return nil
 	}
 	a.ids[it.ID] = true
 	a.items = append(a.items, it)
@@ -304,22 +320,26 @@ func (a *actor) appendItem(it agent.Item) {
 		log, err := a.m.opts.Store.OpenLog(a.id)
 		if err != nil {
 			a.m.opts.Logger.Warn("session: opening the transcript failed", "session", a.id, "error", err)
-			return
+			return err
 		}
 		a.log = log
 	}
 	if err := a.log.Append(it); err != nil {
 		a.m.opts.Logger.Warn("session: writing the transcript failed", "session", a.id, "error", err)
+		return err
 	}
+	return nil
 }
 
-func (a *actor) syncLog() {
+func (a *actor) syncLog() error {
 	if a.log == nil {
-		return
+		return nil
 	}
 	if err := a.log.Sync(); err != nil {
 		a.m.opts.Logger.Warn("session: syncing the transcript failed", "session", a.id, "error", err)
+		return err
 	}
+	return nil
 }
 
 func (a *actor) setStatus(st agent.Status) {

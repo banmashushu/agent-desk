@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,7 +64,13 @@ func taskMessage(caller agent.Snapshot, prompt, nonce string, wt gitx.Worktree, 
 // parent session so a user-delegated child understands references like
 // "fix these issues". Tool dumps and thinking blocks are omitted.
 func parentContext(caller agent.Snapshot) string {
-	if len(caller.Items) == 0 {
+	items := caller.Items
+	// A reply still streaming is on the user's screen already: a task such
+	// as "fix what you just found" means it.
+	if live := caller.Live; live != nil && live.Kind == agent.ItemAgent && strings.TrimSpace(live.Text) != "" {
+		items = append(slices.Clip(items), *live)
+	}
+	if len(items) == 0 {
 		return ""
 	}
 	type entry struct {
@@ -72,8 +79,8 @@ func parentContext(caller agent.Snapshot) string {
 	}
 	var picked []entry
 	budget := maxParentContext
-	for i := len(caller.Items) - 1; i >= 0 && len(picked) < maxParentContextEvents && budget > 0; i-- {
-		it := caller.Items[i]
+	for i := len(items) - 1; i >= 0 && len(picked) < maxParentContextEvents && budget > 0; i-- {
+		it := items[i]
 		text := strings.TrimSpace(it.Text)
 		if text == "" {
 			continue
@@ -198,9 +205,54 @@ func unseenText(reps []report) string {
 func resultNotes(reps []report) []agent.Item {
 	out := make([]agent.Item, 0, len(reps))
 	for _, r := range reps {
-		out = append(out, agent.Item{Kind: agent.ItemNote, Code: agent.NoteChildResult, Title: r.title, Text: shorten(r.result), Ref: r.id})
+		id := ""
+		if r.reportID != "" {
+			id = "cr-" + r.reportID
+		}
+		out = append(out, agent.Item{ID: id, Kind: agent.ItemNote, Code: agent.NoteChildResult, Title: r.title, Text: shorten(r.result), Ref: r.id})
 	}
 	return out
+}
+
+func lastTaskID(s agent.Snapshot) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Code == agent.NoteTask && s.Items[i].ID != "" {
+			return s.Items[i].ID
+		}
+	}
+	return ""
+}
+
+func reportIDFor(s agent.Snapshot) string {
+	if tid := lastTaskID(s); tid != "" {
+		return s.ID + "-" + tid
+	}
+	return s.ID + "-" + newNonce()
+}
+
+func hasItemID(s agent.Snapshot, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, it := range s.Items {
+		if it.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func lastTurnWasAgentCancelled(s agent.Snapshot) bool {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		if it.Code == agent.NoteCancelled {
+			return true
+		}
+		if it.Kind == agent.ItemUser || it.Code == agent.NoteTask {
+			return false
+		}
+	}
+	return false
 }
 
 // turnResult is the agent's last reply in a session: what it says it did.
