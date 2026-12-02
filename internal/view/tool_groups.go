@@ -11,6 +11,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/textfold"
 	"agent-desk/locales"
 )
 
@@ -113,26 +114,48 @@ func buildTranscriptEntries(s agent.Snapshot) []transcriptEntry {
 }
 
 func findEntryMatches(entries []transcriptEntry, query string) []int {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	q := textfold.NewQuery(strings.TrimSpace(query))
+	if q.Empty() {
 		return nil
 	}
 	var out []int
 	for i, e := range entries {
 		if len(e.tools) == 0 {
-			if strings.Contains(strings.ToLower(e.item.Text), q) || strings.Contains(strings.ToLower(e.item.Title), q) {
+			if q.Contains(e.item.Text) || q.Contains(e.item.Title) {
 				out = append(out, i)
 			}
 			continue
 		}
 		for _, t := range e.tools {
-			if strings.Contains(strings.ToLower(t.Text), q) || strings.Contains(strings.ToLower(t.Title), q) {
+			if q.Contains(t.Text) || q.Contains(t.Title) {
 				out = append(out, i)
 				break
 			}
 		}
 	}
 	return out
+}
+
+// entryOfItem is the entry showing the item with the given ID, alone or in
+// a burst, or -1 when no entry shows it.
+func entryOfItem(entries []transcriptEntry, id string) int {
+	if id == "" {
+		return -1
+	}
+	for i, e := range entries {
+		if len(e.tools) == 0 {
+			if e.item.ID == id {
+				return i
+			}
+			continue
+		}
+		for _, t := range e.tools {
+			if t.ID == id {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func activityPreview(it agent.Item) string {
@@ -151,8 +174,6 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 	thinkCount := 0
 	toolCount := 0
 	failed := 0
-	var urls []string
-	seenURL := map[string]bool{}
 	for _, it := range e.tools {
 		switch it.Kind {
 		case agent.ItemThinking:
@@ -162,18 +183,11 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 			if it.Failed {
 				failed++
 			}
-			if len(urls) < 2 {
-				for _, u := range m.cachedToolURLs(rowKey(s.ID, it.ID), it.Text) {
-					if !seenURL[u] {
-						seenURL[u] = true
-						urls = append(urls, u)
-						if len(urls) >= 2 {
-							break
-						}
-					}
-				}
-			}
 		}
+	}
+	var urls []string
+	if !open {
+		urls = m.groupToolURLs(s.ID, groupKey, e.tools)
 	}
 
 	var summary string

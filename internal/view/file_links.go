@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,16 +21,29 @@ const (
 
 type replyLinkCache struct {
 	cwd         string
-	textLen     int
-	textHead    string
+	text        string
 	renderedMD  string
 	htmlSnippet string
 }
 
+// The caches keep the text they were made from and compare it whole: an
+// output rewritten at the same length (a port 5173 becoming 4173) is new.
+// The comparison is cheap for the unchanged outputs of later frames, which
+// share their bytes with the cached copy.
 type toolURLCacheEntry struct {
-	textLen int
-	urls    []string
+	text string
+	urls []string
 }
+
+// toolGroupURLsEntry is what a folded tool burst links to, for the burst
+// as it was: how many calls it had and how long their outputs were.
+type toolGroupURLsEntry struct {
+	ids, texts []string
+	urls       []string
+}
+
+// scanToolURLs finds the links in a tool's output; tests count its calls.
+var scanToolURLs = extractToolURLs
 
 func pruneBySessionPrefix[V any](m map[string]V, live map[string]bool) {
 	for k := range m {
@@ -44,17 +58,45 @@ func (m *Model) cachedToolURLs(key, text string) []string {
 	if text == "" {
 		return nil
 	}
-	if m.toolURLCache == nil {
-		m.toolURLCache = map[string]toolURLCacheEntry{}
-	}
-	if c, ok := m.toolURLCache[key]; ok && c.textLen == len(text) {
+	if c, ok := m.toolURLCache.get(key); ok && c.text == text {
 		return c.urls
 	}
-	urls := extractToolURLs(text)
-	if len(m.toolURLCache) >= maxToolURLCacheEntries {
-		clear(m.toolURLCache)
+	urls := scanToolURLs(text)
+	m.toolURLCache.put(key, toolURLCacheEntry{text: text, urls: urls})
+	return urls
+}
+
+// groupToolURLs are the first two distinct links of a tool burst's calls.
+// A burst found with no links is not scanned again, call by call, each
+// frame: only when one of its calls is another call or has other output.
+func (m *Model) groupToolURLs(sessionID, groupKey string, tools []agent.Item) []string {
+	var ids, texts []string
+	for _, it := range tools {
+		if it.Kind == agent.ItemTool {
+			ids = append(ids, it.ID)
+			texts = append(texts, it.Text)
+		}
 	}
-	m.toolURLCache[key] = toolURLCacheEntry{textLen: len(text), urls: urls}
+	if c, ok := m.toolGroupURLs.get(groupKey); ok && slices.Equal(c.ids, ids) && slices.Equal(c.texts, texts) {
+		return c.urls
+	}
+	var urls []string
+	seen := map[string]bool{}
+	for i, id := range ids {
+		if len(urls) >= 2 {
+			break
+		}
+		for _, u := range m.cachedToolURLs(rowKey(sessionID, id), texts[i]) {
+			if !seen[u] {
+				seen[u] = true
+				urls = append(urls, u)
+				if len(urls) >= 2 {
+					break
+				}
+			}
+		}
+	}
+	m.toolGroupURLs.put(groupKey, toolGroupURLsEntry{ids: ids, texts: texts, urls: urls})
 	return urls
 }
 
@@ -62,28 +104,17 @@ func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (rendered
 	if streaming || text == "" {
 		return text, ""
 	}
-	if m.replyCache == nil {
-		m.replyCache = map[string]replyLinkCache{}
-	}
-	head := text
-	if len(head) > 64 {
-		head = head[:64]
-	}
-	if c, ok := m.replyCache[key]; ok && c.cwd == cwd && c.textLen == len(text) && c.textHead == head {
+	if c, ok := m.replyCache.get(key); ok && c.cwd == cwd && c.text == text {
 		return c.renderedMD, c.htmlSnippet
 	}
 	rendered := linkifyFileRefs(cwd, text)
 	html := extractHTMLSnippet(text)
-	if len(m.replyCache) >= maxReplyCacheEntries {
-		clear(m.replyCache)
-	}
-	m.replyCache[key] = replyLinkCache{
+	m.replyCache.put(key, replyLinkCache{
 		cwd:         cwd,
-		textLen:     len(text),
-		textHead:    head,
+		text:        text,
 		renderedMD:  rendered,
 		htmlSnippet: html,
-	}
+	})
 	return rendered, html
 }
 

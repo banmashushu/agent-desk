@@ -218,7 +218,7 @@ func (f *fakeCore) SearchSessions(query string, includeArchived bool, limit int)
 	if q == "" {
 		return nil
 	}
-	if limit <= 0 {
+	if limit == 0 {
 		limit = 50
 	}
 	f.mu.Lock()
@@ -258,7 +258,7 @@ func (f *fakeCore) SearchSessions(query string, includeArchived bool, limit int)
 	if includeArchived {
 		scan(arch, true)
 	}
-	if len(hits) > limit {
+	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
 	}
 	return hits

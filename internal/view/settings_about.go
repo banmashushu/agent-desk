@@ -35,6 +35,8 @@ type updateCheckState struct {
 	installed     bool
 	needsRelaunch bool
 	err           string
+	// seq numbers the checks started: only the latest one's result shows.
+	seq int
 }
 
 // aboutSettings shows Agent Desk's version, embedded git commit/build time,
@@ -71,8 +73,11 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			if m.updateCheck.checking {
 				checkLabel = locales.AboutCheckingUpdates()
 			}
-			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).
-				Disabled(m.updateCheck.checking || m.updateCheck.downloading || m.updateCheck.installing).Clicked() {
+			// The quiet check at launch may be running: the user's click shows
+			// its answer rather than asking GitHub a second time. A download
+			// or install in progress keeps the result it acts on.
+			busy := (m.updateCheck.checking && !m.updateCheck.quiet) || m.updateCheck.downloading || m.updateCheck.installing
+			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).Disabled(busy).Clicked() {
 				m.startUpdateCheck(info.Version)
 			}
 		})
@@ -163,15 +168,33 @@ func (m *Model) ScheduleAutoUpdateCheck() {
 	})
 }
 
+// startUpdateCheck is the user's check from Settings. One asked while the
+// quiet check at launch runs takes that check over: its result, error or
+// "up to date" included, shows; no second request is made, also for a
+// click seen again in another build pass.
 func (m *Model) startUpdateCheck(currentVersion string) {
+	if m.updateCheck.downloading || m.updateCheck.installing {
+		return // the update being fetched is the one checked
+	}
+	if m.updateCheck.checking {
+		// Already asking: shown from now on, never asked twice.
+		m.updateCheck.quiet = false
+		return
+	}
 	m.startUpdateCheckMode(currentVersion, false)
 }
 
+// startUpdateCheckMode checks for updates: quietly at launch, where only an
+// update shows (the sidebar's version pill), or for the user. Both go
+// through buildinfo.CheckForUpdates, with its release repository and
+// channel.
 func (m *Model) startUpdateCheckMode(currentVersion string, quiet bool) {
+	seq := m.updateCheck.seq + 1
 	m.updateCheck = updateCheckState{
 		checking:    true,
 		quiet:       quiet,
 		autoStarted: m.updateCheck.autoStarted,
+		seq:         seq,
 	}
 	repoDir, _ := os.Getwd()
 	if m.post == nil {
@@ -182,7 +205,12 @@ func (m *Model) startUpdateCheckMode(currentVersion string, quiet bool) {
 	post := m.post
 	m.background(func() {
 		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
-		post(func() { m.finishUpdateCheck(res, err) })
+		post(func() {
+			if m.updateCheck.seq != seq {
+				return // a later check replaced this one
+			}
+			m.finishUpdateCheck(res, err)
+		})
 	})
 }
 
