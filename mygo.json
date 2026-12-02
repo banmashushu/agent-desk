@@ -1,7 +1,7 @@
 {
   "name": "agent-desk",
   "identifier": "io.agentdesk.desktop",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "out": "build",
   "i18n": {
     "dir": "locales",

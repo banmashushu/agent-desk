@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.2 (2026-12-02)
+
+### Highlights
+- **Orthogonal Plan Mode (`规划模式`) + `替我审批` (`auto`) Across All 3 Engines**:
+  - Separated read-only **Plan Mode** (`PlanMode`) from approval permissions (`每步询问` / `自动编辑` / `替我审批`) so you can plan without losing `替我审批`.
+  - **Codex (`app-server` v2)**: Native `collaborationMode: "plan"` + `sandboxPolicy: "readOnly"` now runs simultaneously alongside `approvalsReviewer: "auto_review"`, cleanly switching back to `collaborationMode: "default"` on exit.
+  - **Claude Code & Antigravity**: Wire mode stays strictly read-only (`plan`) while Plan Mode is active, preserving your underlying `替我审批` (`auto`) selection and restoring it automatically on exit (including when approving Claude's `ExitPlanMode`).
+- **Upgraded `/plan` Slash Command & Composer Indicators**:
+  - Enabled `/plan` for **Codex** as well as Claude and Antigravity.
+  - `/plan` now gives immediate toast feedback and displays a visible dismissible **`规划模式 ×`** pill above the composer; `/plan <task>` (and `/auto <task>`, `/edit <task>`, `/ask <task>`) switches mode and immediately forwards `<task>` (with attachments/pastes intact) instead of discarding it; `/plan off` exits cleanly.
+  - The composer settings button now displays your active approval permission right beside Model & Effort (e.g. `Opus 5.5 high · 替我审批`).
+- **Built-In Artifact / Plan Document Preview & Inline Cards**:
+  - Allowlisted read-only Markdown preview for agent artifact directories (`~/.gemini/antigravity-cli/brain/` and `~/.claude/plans/`).
+  - Clicking `file://` links to plan/walkthrough artifacts opens a built-in rendered Markdown modal with external open and one-click **Approve & proceed** (`批准并继续`), and tool calls writing plan artifacts render directly as inline document cards in the transcript.
+- **Git Delegation, Update Checker & Cross-Platform Reliability**:
+  - Integrated verified fixes for isolated child Git delegation/push/review hand-offs, global search jump/restore races, semver update checks & GitHub tag paging, and cross-platform CI tests.
+
+
 ## v0.4.1 (2026-12-02)
 
 ### Highlights
@@ -8,7 +26,6 @@
   - Fixed Codex notification routing to accept `conversationId` and `thread_id` alongside `threadId` so legacy `codex/event/plan_update` events are never dropped, and added live checklist extraction for completed `plan` items.
 - **Windows Atomic Storage & CI Compatibility**:
   - Skipped directory `fsync` (`FlushFileBuffers` on directory handles) in `internal/store` on Windows where it failed with `Access is denied`, and updated executable program detection in `internal/config` to match Windows extensions (`.exe`, `.cmd`, `.bat`, `.com`).
-
 
 ## v0.4.0 (2026-12-02)
 
