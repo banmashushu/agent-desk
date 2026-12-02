@@ -1,0 +1,106 @@
+package desktop
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+)
+
+// fakeCLI writes an executable that prints name, standing in for an agent's
+// CLI so a test can see which one a predictor ran.
+func fakeCLI(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestPromptPredictorsStayWithTheirOwnProvider(t *testing.T) {
+	tools := config.Tools{
+		Claude:      fakeCLI(t, "claude", "echo claude"),
+		Codex:       fakeCLI(t, "codex", "echo codex"),
+		Antigravity: fakeCLI(t, "agy", "echo agy"),
+	}
+	preds := newPromptPredictors(tools, nil)
+	if _, ok := preds[agent.Codex]; ok {
+		t.Fatal("Codex sessions got a predictor, but Codex has no one-shot predictor")
+	}
+	for p, want := range map[agent.Provider]string{agent.Claude: "claude", agent.Antigravity: "agy"} {
+		predict, ok := preds[p]
+		if !ok {
+			t.Fatalf("no predictor for %s", p)
+		}
+		out, err := predict(context.Background(), "predict", nil)
+		if err != nil {
+			t.Fatalf("%s predictor: %v", p, err)
+		}
+		if got := strings.TrimSpace(out); got != want {
+			t.Fatalf("%s predictor ran %q's CLI", p, got)
+		}
+	}
+}
+
+func TestPromptPredictorsNeverFallBackToAnotherProvider(t *testing.T) {
+	onlyAgy := config.Tools{Antigravity: fakeCLI(t, "agy", "echo agy")}
+	preds := newPromptPredictors(onlyAgy, nil)
+	if len(preds) != 1 || preds[agent.Antigravity] == nil {
+		t.Fatalf("predictors = %v, want only antigravity", preds)
+	}
+	if got := newPromptPredictors(config.Tools{Codex: "/bin/codex"}, nil); len(got) != 0 {
+		t.Fatalf("predictors with only Codex = %v, want none", got)
+	}
+}
+
+func TestPromptPredictorReportsAFailingCLI(t *testing.T) {
+	preds := newPromptPredictors(config.Tools{Claude: fakeCLI(t, "claude", "exit 3")}, nil)
+	if _, err := preds[agent.Claude](context.Background(), "predict", nil); err == nil {
+		t.Fatal("want an error from a CLI that exits 3")
+	}
+}
+
+func TestClaudePredictorRunsWithoutToolsOrSessions(t *testing.T) {
+	spec, ok := predictorSpec(agent.Claude, config.Tools{Claude: " /bin/claude "})
+	if !ok || spec.Path != "/bin/claude" {
+		t.Fatalf("spec = %+v, %v", spec, ok)
+	}
+	args := strings.Join(spec.Args, " ")
+	for _, want := range []string{"--no-session-persistence", "--tools ", "--model haiku"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("claude predictor args %q lack %q", args, want)
+		}
+	}
+	if _, ok := predictorSpec(agent.Codex, config.Tools{Codex: "/bin/codex"}); ok {
+		t.Fatal("Codex has a predictor spec")
+	}
+}
+
+// TestPromptPredictorRunsWithTheSessionsProjectEnv sends a prediction the
+// way the session's agent goes: a project may set its own account or
+// endpoint, and the prediction carries the conversation.
+func TestPromptPredictorRunsWithTheSessionsProjectEnv(t *testing.T) {
+	cli := fakeCLI(t, "claude", `echo "$BASE_MARK $PROJECT_MARK"`)
+	base := []string{"PATH=" + os.Getenv("PATH"), "BASE_MARK=app"}
+	preds := newPromptPredictors(config.Tools{Claude: cli}, base)
+	out, err := preds[agent.Claude](context.Background(), "predict", []string{"PROJECT_MARK=billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out); got != "app billing" {
+		t.Fatalf("predictor env gave %q, want the app's and the project's", got)
+	}
+	// Without a project environment the app's own stays as it was.
+	out, err = preds[agent.Claude](context.Background(), "predict", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out); got != "app" {
+		t.Fatalf("predictor env gave %q, want the app's alone", got)
+	}
+}

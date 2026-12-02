@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -179,11 +180,20 @@ func (st *termState) stop() {
 }
 
 func execShellCommand(ctx context.Context, dir, command string, extraEnv []string, onLine func(string)) int {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		if ps, err := exec.LookPath("powershell.exe"); err == nil {
+			cmd = exec.CommandContext(ctx, ps, "-NoProfile", "-Command", command)
+		} else {
+			cmd = exec.CommandContext(ctx, "cmd.exe", "/C", command)
+		}
+	} else {
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		cmd = exec.CommandContext(ctx, shell, "-c", command)
 	}
-	cmd := exec.CommandContext(ctx, shell, "-c", command)
 	cmd.Dir = dir
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)

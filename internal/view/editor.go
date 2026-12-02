@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -140,7 +141,8 @@ func (m *Model) launchEditorAt(target string, line int) {
 	})
 }
 
-// openInIDE opens a folder or file in the selected macOS IDE without a shell.
+// openInIDE opens a folder or file in the selected IDE across macOS, Linux,
+// and Windows without invoking a shell.
 func openInIDE(editorID, target string) error {
 	if target == "" || strings.HasPrefix(target, "-") {
 		return exec.ErrNotFound
@@ -149,11 +151,39 @@ func openInIDE(editorID, target string) error {
 	if !ok {
 		ed = knownEditors[0]
 	}
-	return exec.Command("/usr/bin/open", "-a", ed.AppName, "--", target).Run()
+	if runtime.GOOS == "darwin" {
+		return exec.Command("/usr/bin/open", "-a", ed.AppName, "--", target).Run()
+	}
+	for _, cli := range editorCLIs(ed.ID) {
+		if path, err := exec.LookPath(cli); err == nil {
+			return exec.Command(path, target).Start()
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if xdg, err := exec.LookPath("xdg-open"); err == nil {
+			return exec.Command(xdg, target).Start()
+		}
+	}
+	return exec.ErrNotFound
+}
+
+func editorCLIs(id string) []string {
+	switch id {
+	case "goland":
+		return []string{"goland", "goland64", "goland.sh"}
+	case "cursor":
+		return []string{"cursor"}
+	case "vscode":
+		return []string{"code"}
+	case "zed":
+		return []string{"zed", "zeditor"}
+	default:
+		return []string{id}
+	}
 }
 
 // openInIDEAtLine opens target at a 1-based line number using the selected
-// IDE's CLI when available, falling back cleanly to `open -a <AppName>`.
+// IDE's CLI when available, falling back cleanly to openInIDE.
 func openInIDEAtLine(editorID, target string, line int) error {
 	if target == "" || strings.HasPrefix(target, "-") {
 		return exec.ErrNotFound
@@ -165,8 +195,29 @@ func openInIDEAtLine(editorID, target string, line int) error {
 	if !ok {
 		ed = knownEditors[0]
 	}
-	home, _ := os.UserHomeDir()
 	loc := fmt.Sprintf("%s:%d", target, line)
+	if runtime.GOOS != "darwin" {
+		for _, cli := range editorCLIs(ed.ID) {
+			if path, err := exec.LookPath(cli); err == nil {
+				switch ed.ID {
+				case "goland":
+					if err := exec.Command(path, "--line", strconv.Itoa(line), target).Start(); err == nil {
+						return nil
+					}
+				case "cursor", "vscode":
+					if err := exec.Command(path, "--goto", loc).Start(); err == nil {
+						return nil
+					}
+				default:
+					if err := exec.Command(path, loc).Start(); err == nil {
+						return nil
+					}
+				}
+			}
+		}
+		return openInIDE(editorID, target)
+	}
+	home, _ := os.UserHomeDir()
 	switch ed.ID {
 	case "goland":
 		for _, bin := range []string{

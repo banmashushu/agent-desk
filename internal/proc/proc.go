@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -51,7 +50,7 @@ func Start(spec Spec) (*Process, error) {
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
 	cmd.Env = envOrClean(spec.Env)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ConfigureGroup(cmd)
 	cmd.WaitDelay = waitDelay
 	// Pipes of our own, not StdinPipe/StdoutPipe: Wait closes those as the
 	// process exits, which can lose the last lines it wrote before exiting.
@@ -118,23 +117,16 @@ func (p *Process) Err() error {
 func (p *Process) Stop(grace time.Duration) {
 	p.stopOnce.Do(func() {
 		_ = p.stdio.Close()
-		p.signalGroup(syscall.SIGTERM)
+		terminateGroup(p.cmd.Process)
 		select {
 		case <-p.done:
 		case <-time.After(grace):
-			p.signalGroup(syscall.SIGKILL)
+			killProcessGroup(p.cmd.Process)
 		}
 	})
 	select {
 	case <-p.done:
 	case <-time.After(500 * time.Millisecond):
-	}
-}
-
-func (p *Process) signalGroup(sig syscall.Signal) {
-	err := syscall.Kill(-p.PID(), sig)
-	if err != nil && !errors.Is(err, syscall.ESRCH) {
-		_ = p.cmd.Process.Signal(sig)
 	}
 }
 

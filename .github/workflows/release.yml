@@ -19,35 +19,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-macos:
-    name: Build & Publish macOS Release
-    runs-on: macos-15
-    env:
-      GOTOOLCHAIN: auto
+  resolve:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Resolve release tag
+      - name: Resolve tag & version
         id: meta
         run: |
           if [[ "${{ github.event_name }}" == "push" ]]; then
             TAG="${GITHUB_REF_NAME}"
           elif [[ -n "${{ inputs.tag }}" ]]; then
             TAG="${{ inputs.tag }}"
-            git checkout "${TAG}"
           else
             TAG="$(git describe --tags --abbrev=0)"
-            git checkout "${TAG}"
           fi
-          VERSION="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+  build-macos:
+    name: Build macOS (arm64)
+    needs: resolve
+    runs-on: macos-15
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
@@ -55,16 +63,15 @@ jobs:
       - name: Vet & pre-release tests
         run: |
           go tool mygo vet .
-          go test -race -count=1 ./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
+          go test -race -count=1 ./internal/buildinfo/... ./internal/desktop/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
 
       - name: Build macOS app & DMG
-        run: |
-          go tool mygo build -platform darwin/arm64
+        run: go tool mygo build -platform darwin/arm64
 
-      - name: Package release artifacts
+      - name: Package macOS artifacts
         run: |
           mkdir -p dist
-          VERSION="${{ steps.meta.outputs.version }}"
+          VERSION="${{ needs.resolve.outputs.version }}"
           shopt -s nullglob
           for dmg in build/darwin-arm64/*.dmg; do
             cp "$dmg" "dist/agent-desk-${VERSION}-darwin-arm64.dmg"
@@ -73,15 +80,120 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent \
             build/darwin-arm64/agent-desk.app \
             "dist/agent-desk-${VERSION}-darwin-arm64.zip"
-          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
           ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  build-linux:
+    name: Build Linux (amd64)
+    needs: resolve
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux packages
+        run: go tool mygo build -platform linux/amd64
+
+      - name: Package Linux artifacts
+        run: |
+          mkdir -p dist
+          shopt -s nullglob
+          for f in build/linux-amd64/*.tar.gz build/linux-amd64/*.deb build/linux-amd64/*.rpm; do
+            cp "$f" dist/
+          done
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  build-windows:
+    name: Build Windows (amd64)
+    needs: resolve
+    runs-on: windows-latest
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows binary & installer
+        shell: pwsh
+        run: go tool mygo build -platform windows/amd64
+
+      - name: Package Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $ver = "${{ needs.resolve.outputs.version }}"
+          Get-ChildItem -Path build/windows-amd64 -Filter "*setup*.exe" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "dist/agent-desk-setup-$ver-windows-amd64.exe"
+          }
+          $portable = New-Item -ItemType Directory -Force -Path "dist/portable/agent-desk"
+          Copy-Item "build/windows-amd64/agent-desk.exe" -Destination $portable
+          if (Test-Path "build/windows-amd64/ghostty-vt.dll") {
+            Copy-Item "build/windows-amd64/ghostty-vt.dll" -Destination $portable
+          }
+          if (Test-Path "build/windows-amd64/icon.png") {
+            Copy-Item "build/windows-amd64/icon.png" -Destination $portable
+          }
+          Compress-Archive -Path "dist/portable/agent-desk" -DestinationPath "dist/agent-desk-$ver-windows-amd64.zip" -Force
+          Remove-Item -Recurse -Force "dist/portable"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [resolve, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+          ls -lh artifacts/
 
       - name: Extract release notes from CHANGELOG.md
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
+          TAG="${{ needs.resolve.outputs.tag }}"
           python3 - "$TAG" <<'PY' > release-notes.md
           import pathlib, re, sys
           tag = sys.argv[1]
+          ver = tag.lstrip("v")
           cl = pathlib.Path("CHANGELOG.md")
           notes = ""
           if cl.exists():
@@ -92,12 +204,14 @@ jobs:
           if notes:
               print(notes)
               print()
-          print("### Installation (macOS Apple Silicon)")
-          print("- Download `agent-desk-" + tag.lstrip("v") + "-darwin-arm64.dmg` (or `.zip`) and move `agent-desk.app` to `/Applications`.")
-          print("- Because this build is ad-hoc signed, if macOS Gatekeeper blocks first launch, run:")
-          print("  ```bash")
-          print("  xattr -cr /Applications/agent-desk.app")
-          print("  ```")
+          print("### Downloads & Installation")
+          print(f"- **macOS (Apple Silicon)**: Download `agent-desk-{ver}-darwin-arm64.dmg` (or `.zip`) and drag `agent-desk.app` to `/Applications`.")
+          print("  - If macOS Gatekeeper blocks first launch on this ad-hoc signed build, run:")
+          print("    ```bash")
+          print("    xattr -cr /Applications/agent-desk.app")
+          print("    ```")
+          print(f"- **Windows (x64)**: Run `agent-desk-setup-{ver}-windows-amd64.exe` installer, or unzip `agent-desk-{ver}-windows-amd64.zip`.")
+          print(f"- **Linux (x64)**: Install `agent-desk_{ver}_amd64.deb` / `agent-desk-{ver}-1.x86_64.rpm`, or unpack `agent-desk-{ver}-linux-amd64.tar.gz`.")
           PY
           cat release-notes.md
 
@@ -105,12 +219,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
+          TAG="${{ needs.resolve.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file release-notes.md
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" artifacts/* --clobber
           else
-            gh release create "$TAG" dist/* \
+            gh release create "$TAG" artifacts/* \
               --title "Agent Desk ${TAG}" \
               --notes-file release-notes.md
           fi
