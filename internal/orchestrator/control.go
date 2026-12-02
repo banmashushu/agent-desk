@@ -60,14 +60,17 @@ func (o *Orchestrator) SendPrompt(callerID, id, prompt string) error {
 // whether it owed one already.
 func (o *Orchestrator) assign(tree map[string]agent.Snapshot, callerID, id string) (bool, error) {
 	rootID := root(tree, callerID)
+	var earlyRep *report
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	switch {
 	case o.muted[callerID]:
+		o.mu.Unlock()
 		return false, ErrCallerStopped
-	case o.held[id]:
+	case o.held[id] || (tree[id].Status == agent.StatusInterrupted && !o.unheld[id] && !lastTurnWasAgentCancelled(tree[id])):
+		o.mu.Unlock()
 		return false, ErrHeld
 	case o.budgets[rootID].expired:
+		o.mu.Unlock()
 		return false, ErrOutOfTime
 	}
 	owed := o.awaiting[id]
@@ -75,14 +78,20 @@ func (o *Orchestrator) assign(tree map[string]agent.Snapshot, callerID, id strin
 	// new task's turn. The report it was about to make waits until the
 	// session shows the new task.
 	if s := tree[id]; owed && o.settling[id] && !s.AtWork() && !o.outstandingLocked(id) {
-		o.reportLocked(s)
+		r := o.reportLocked(s)
+		earlyRep = &r
 		owed = false
 	}
 	o.tasks[id] = max(o.tasks[id], countTasks(tree[id])) + 1
 	delete(o.waits, id)
+	delete(o.lastReady, id)
 	o.awaiting[id], o.parentOf[id] = true, callerID
 	delete(o.muted, id) // results reach it again
 	o.startClockLocked(rootID)
+	o.mu.Unlock()
+	if earlyRep != nil {
+		o.persistPendingReport(*earlyRep)
+	}
 	return owed, nil
 }
 
@@ -91,6 +100,7 @@ func (o *Orchestrator) unassign(id string) {
 	defer o.mu.Unlock()
 	delete(o.awaiting, id)
 	delete(o.parentOf, id)
+	delete(o.lastReady, id)
 	o.tasks[id] = max(o.tasks[id]-1, 0)
 }
 
@@ -103,19 +113,67 @@ func (o *Orchestrator) CancelAgent(callerID, id string) (int, error) {
 		return 0, ErrNotYours
 	}
 	subtree := append([]string{id}, descendants(tree, id)...)
+	cancelled := make(map[string]bool, len(subtree))
+	for _, sub := range subtree {
+		cancelled[sub] = true
+	}
 	o.mu.Lock()
-	owed := o.awaiting[id]
-	delete(o.awaiting, id)
-	delete(o.parentOf, id)
+	var toMark []report
+	marked := map[string]bool{}
+	addMark := func(sid string) {
+		if !marked[sid] {
+			marked[sid] = true
+			toMark = append(toMark, report{id: sid})
+		}
+	}
+	for _, sub := range subtree {
+		if o.awaiting[sub] || tree[sub].Reporting || len(o.inFlight[sub]) > 0 {
+			addMark(sub)
+		}
+		delete(o.awaiting, sub)
+		delete(o.parentOf, sub)
+		delete(o.settling, sub)
+		delete(o.unseen, sub)
+		delete(o.pending, sub)
+		delete(o.handed, sub)
+		delete(o.lastReady, sub)
+		delete(o.inFlight, sub)
+		if !o.held[sub] {
+			o.unheld[sub] = true
+		}
+	}
+	// Remove any already-buffered reports for cancelled sessions from their
+	// parents' pending batches so flush does not wake the parent.
+	for p, reps := range o.pending {
+		kept := reps[:0]
+		for _, r := range reps {
+			if cancelled[r.id] {
+				addMark(r.id)
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if len(kept) == 0 {
+			delete(o.pending, p)
+		} else {
+			o.pending[p] = kept
+		}
+	}
 	o.muteLocked(subtree)
 	stop := o.claimBusyLocked(tree, subtree)
 	// A parent that waited only on this one reports what it has.
-	if parent := tree[id].ParentID; parent != callerID {
-		o.settleLaterLocked(parent, tree[parent].ParentID)
+	parentID := tree[id].ParentID
+	if parentID != callerID {
+		o.settleLaterLocked(parentID, tree[parentID].ParentID)
 	}
 	o.mu.Unlock()
-	if owed {
-		o.markReported([]report{{id: id}})
+	if ds, ok := o.s.(durableSessions); ok && parentID != "" {
+		if err := ds.CancelPendingDelivery(parentID, subtree); err != nil {
+			o.log.Debug("orchestrator: cancelling held delivery failed", "parent", parentID, "error", err)
+		}
+	}
+	if len(toMark) > 0 {
+		o.markReported(toMark)
 	}
 	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteCancelled}
 	if err := o.s.Record(id, []agent.Item{note}); err != nil {
@@ -136,6 +194,9 @@ func (o *Orchestrator) Interrupted(sessionID string) {
 	o.muteLocked(append([]string{sessionID}, subtree...))
 	if !o.stopping[sessionID] {
 		o.held[sessionID] = true
+		delete(o.unheld, sessionID)
+	} else {
+		o.unheld[sessionID] = true
 	}
 	stop := o.claimBusyLocked(tree, subtree)
 	o.mu.Unlock()
@@ -149,14 +210,35 @@ func (o *Orchestrator) muteLocked(ids []string) {
 }
 
 // UserSent notes that the user wrote to a session: results wake its agent
-// again, and its tree gets its whole budget back.
+// again, and its tree gets its whole budget back. If the session is a child
+// whose delegated task already finished (either waiting to settle or in its
+// post-background report grace period), lock in its completed delegated answer
+// now so the direct user follow-up does not replace what the parent receives.
 func (o *Orchestrator) UserSent(sessionID string) {
 	tree := index(o.s.Sessions())
+	var earlyRep *report
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	if o.awaiting[sessionID] && !o.outstandingLocked(sessionID) {
+		snap := tree[sessionID]
+		inGrace := snap.ID != "" && snap.ReportDue && snap.BackgroundRunning() == 0 && !snap.Status.Busy()
+		if o.settling[sessionID] || inGrace {
+			if snap.ID == "" || (snap.AtWork() && !inGrace) {
+				snap = o.lastReady[sessionID]
+			}
+			if snap.ID != "" {
+				r := o.reportLocked(snap)
+				earlyRep = &r
+			}
+		}
+	}
 	delete(o.muted, sessionID)
 	delete(o.held, sessionID)
+	o.unheld[sessionID] = true
 	o.renewLocked(root(tree, sessionID), tree)
+	o.mu.Unlock()
+	if earlyRep != nil {
+		o.persistPendingReport(*earlyRep)
+	}
 }
 
 // claimBusyLocked picks the sessions among ids that work and are not
@@ -166,6 +248,7 @@ func (o *Orchestrator) claimBusyLocked(tree map[string]agent.Snapshot, ids []str
 	for _, id := range ids {
 		if tree[id].AtWork() && !o.stopping[id] {
 			o.stopping[id] = true
+			o.unheld[id] = true
 			out = append(out, id)
 		}
 	}
@@ -214,9 +297,25 @@ func (o *Orchestrator) Forget(ids []string) {
 		delete(o.stopping, id)
 		delete(o.muted, id)
 		delete(o.handed, id)
+		delete(o.lastReady, id)
+		delete(o.unheld, id)
+		delete(o.inFlight, id)
 		if b, ok := o.budgets[id]; ok {
 			// A new generation leaves the old clock's timer nothing to do.
 			o.budgets[id] = budget{gen: b.gen + 1}
+		}
+	}
+	for p, reps := range o.pending {
+		kept := reps[:0]
+		for _, r := range reps {
+			if !dropped[r.id] {
+				kept = append(kept, r)
+			}
+		}
+		if len(kept) == 0 {
+			delete(o.pending, p)
+		} else {
+			o.pending[p] = kept
 		}
 	}
 	// A mid-level child that waited only on an archived child can settle now.

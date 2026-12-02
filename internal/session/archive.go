@@ -52,7 +52,8 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	}
 	tree := m.treeLocked(id)
 	for _, a := range tree {
-		if a.published.Load().AtWork() || a.inbox.holds(startsWork) {
+		snap := a.published.Load()
+		if snap.AtWork() || a.pendingWork.Load() > 0 || a.inbox.holds(startsWork) || (snap.Reporting && snap.Status != agent.StatusIdle) {
 			return nil, ErrBusy
 		}
 	}
@@ -69,10 +70,11 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	return ids, nil
 }
 
-// startsWork reports whether a queued message would start a turn.
+// startsWork reports whether a queued message would start a turn or mark a
+// session as owing a report.
 func startsWork(msg any) bool {
 	switch m := msg.(type) {
-	case cmdSend, cmdSendQueuedNow:
+	case cmdSend, cmdSendQueuedNow, cmdAssigned:
 		return true
 	case cmdDeliver:
 		return m.text != ""
@@ -143,20 +145,86 @@ func (m *Manager) Unarchive(id string) ([]agent.Snapshot, error) {
 	for i := range metas {
 		metas[i].Archived = false
 	}
+	m.mu.Lock()
+	m.clampRestoredPermissionsLocked(metas)
+	m.mu.Unlock()
 	// The whole tree is written at once: it never comes back in part.
 	if err := m.opts.Store.PutAll(metas); err != nil {
 		return nil, fmt.Errorf("session: bring back %s: %w", id, err)
 	}
-	out := make([]agent.Snapshot, 0, len(metas))
-	for _, meta := range metas {
-		a := m.load(meta)
+	// Read transcripts outside m.mu, then add the restored tree atomically
+	// under m.mu while re-clamping permissions against any concurrent
+	// parent SetPermission that arrived after PutAll.
+	type loadedEntry struct {
+		meta, saved store.SessionMeta
+		items       []agent.Item
+	}
+	entries := make([]loadedEntry, len(metas))
+	for i, saved := range metas {
+		items, skipped, err := m.opts.Store.Items(saved.ID)
+		if err != nil {
+			m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+		}
+		if skipped > 0 {
+			m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
+		}
+		meta := saved
+		if meta.Status.Busy() {
+			meta.Status = agent.StatusInterrupted
+		}
+		meta.Permission = agent.FitPermission(meta.Provider, meta.Permission)
+		entries[i] = loadedEntry{meta: meta, saved: saved, items: items}
+	}
+	m.mu.Lock()
+	reclamped := make([]store.SessionMeta, len(entries))
+	for i, e := range entries {
+		reclamped[i] = e.meta
+	}
+	m.clampRestoredPermissionsLocked(reclamped)
+	out := make([]agent.Snapshot, 0, len(entries))
+	for i, e := range entries {
+		e.meta.Permission = reclamped[i].Permission
+		a := m.addLocked(e.meta, e.saved, e.items)
 		if a == nil {
+			m.mu.Unlock()
 			return out, agent.ErrClosed
 		}
 		out = append(out, *a.published.Load())
 	}
+	m.mu.Unlock()
+	if m.opts.OnUnarchive != nil {
+		m.opts.OnUnarchive(out)
+	}
 	m.changes.Notify()
 	return out, nil
+}
+
+// clampRestoredPermissionsLocked caps each restored session's permission
+// (parents first) so no restored session works more freely than its current
+// active parent or any restored ancestor above it. m.mu is held.
+func (m *Manager) clampRestoredPermissionsLocked(metas []store.SessionMeta) {
+	if len(metas) == 0 {
+		return
+	}
+	limit := map[string]int{}
+	if pid := metas[0].ParentID; pid != "" {
+		if parent, ok := m.actors[pid]; ok {
+			limit[pid] = m.freedomLocked(parent)
+		}
+	}
+	for i := range metas {
+		perm := agent.FitPermission(metas[i].Provider, metas[i].Permission)
+		free := agent.Freedom(metas[i].Provider, perm)
+		if parentLimit, ok := limit[metas[i].ParentID]; ok {
+			if free > parentLimit {
+				perm = agent.Within(metas[i].Provider, parentLimit)
+				free = agent.Freedom(metas[i].Provider, perm)
+			}
+			free = min(free, parentLimit)
+		}
+		metas[i].Permission = perm
+		limit[metas[i].ID] = free
+	}
 }
 
 // heldElsewhere refuses to bring back sessions when an active session
@@ -280,6 +348,6 @@ func metaSnapshot(meta store.SessionMeta) agent.Snapshot {
 		ID: meta.ID, Title: meta.Title, Provider: meta.Provider, Model: meta.Model, Status: meta.Status,
 		Cwd: meta.Cwd, ParentID: meta.ParentID, UpdatedAt: meta.UpdatedAt,
 		ModelChoice: meta.ModelChoice, Effort: meta.Effort, Permission: agent.FitPermission(meta.Provider, meta.Permission),
-		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo, Usage: meta.Usage,
+		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo, Env: splitEnvText(meta.EnvText), Usage: meta.Usage,
 	}
 }

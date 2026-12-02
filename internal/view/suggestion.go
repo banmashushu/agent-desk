@@ -25,13 +25,33 @@ type sugState struct {
 }
 
 func suggestionTurnKey(s agent.Snapshot) string {
+	lastUserIdx := -1
+	lastUserID := ""
 	for i := len(s.Items) - 1; i >= 0; i-- {
-		if s.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(s.Items[i].Text) != "" {
-			if s.Items[i].ID != "" {
-				return s.Items[i].ID
-			}
-			return fmt.Sprintf("idx-%d-%d", i, len(s.Items[i].Text))
+		if s.Items[i].Kind == agent.ItemUser {
+			lastUserIdx = i
+			lastUserID = s.Items[i].ID
+			break
 		}
+	}
+	for i := len(s.Items) - 1; i > lastUserIdx; i-- {
+		it := s.Items[i]
+		switch it.Kind {
+		case agent.ItemAgent:
+			if strings.TrimSpace(it.Text) == "" {
+				continue
+			}
+			return fmt.Sprintf("%d:%d:%s:%d:agent:%s:%d", s.Status, lastUserIdx, lastUserID, i, it.ID, len(it.Text))
+		case agent.ItemTool:
+			return fmt.Sprintf("%d:%d:%s:%d:tool:%s:%s:%t", s.Status, lastUserIdx, lastUserID, i, it.ID, it.Title, it.Failed)
+		case agent.ItemNote:
+			if it.Code == agent.NoteAgentError || it.Code == agent.NoteSendFailed {
+				return fmt.Sprintf("%d:%d:%s:%d:note:%s:%s", s.Status, lastUserIdx, lastUserID, i, it.ID, it.Code)
+			}
+		}
+	}
+	if cleanSuggestion(s.Suggestion) != "" {
+		return fmt.Sprintf("%d:%d:%s:native", s.Status, lastUserIdx, lastUserID)
 	}
 	return ""
 }
@@ -53,7 +73,7 @@ func (m *Model) sugOf(sessionID string) *sugState {
 // native Suggestion yet, it kicks off one background AI prediction for the
 // completed turn.
 func (m *Model) activeSuggestion(s agent.Snapshot) string {
-	if s.Status.Busy() {
+	if s.AtWork() {
 		return ""
 	}
 	tk := suggestionTurnKey(s)
@@ -84,6 +104,11 @@ func (m *Model) activeSuggestion(s agent.Snapshot) string {
 	}
 	if !st.loading && !st.tried {
 		m.startSuggestion(s, st, tk)
+	}
+	if st.text == "" && !st.loading && st.tried {
+		if fb := localFallbackSuggestion(s, m.core.Changes(s)); fb != "" {
+			st.text = fb
+		}
 	}
 	return st.text
 }
@@ -120,7 +145,6 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 	st.cancel = cancel
 	st.loading = true
 	st.tried = true
-	fallback := localFallbackSuggestion(s, ch)
 	env := m.predictorEnv(s)
 
 	finish := func(raw string, err error) {
@@ -132,14 +156,14 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 		if err != nil {
 			slog.Debug("prompt suggestion failed", "session", s.ID, "error", err)
 			if st.text == "" {
-				st.text = fallback
+				st.text = localFallbackSuggestion(s, m.core.Changes(s))
 			}
 			return
 		}
 		if cleaned := cleanSuggestion(raw); cleaned != "" {
 			st.text = cleaned
 		} else if st.text == "" {
-			st.text = fallback
+			st.text = localFallbackSuggestion(s, m.core.Changes(s))
 		}
 	}
 
@@ -157,6 +181,7 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 
 func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 	var turns []string
+	succeededTools := map[string]bool{}
 	for i := len(s.Items) - 1; i >= 0 && len(turns) < 4; i-- {
 		it := s.Items[i]
 		switch it.Kind {
@@ -169,8 +194,18 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 				turns = append(turns, "Assistant: "+truncateRunes(t, 800))
 			}
 		case agent.ItemTool:
-			if it.Failed && it.Title != "" {
-				turns = append(turns, "Failed tool: "+truncateRunes(it.Title, 160))
+			title := strings.TrimSpace(it.Title)
+			if title == "" {
+				continue
+			}
+			if !it.Failed {
+				succeededTools[title] = true
+				continue
+			}
+			// Completed turns recovered from transient tool errors; do not
+			// highlight those resolved probes to the predictor.
+			if s.Status != agent.StatusDone && !succeededTools[title] {
+				turns = append(turns, "Failed tool: "+truncateRunes(title, 160))
 			}
 		}
 	}
@@ -215,23 +250,31 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 func localFallbackSuggestion(s agent.Snapshot, ch changes.Result) string {
 	zh := prefersChinese(s)
 	// 1. Unresolved failed tool call -> only offer to diagnose & fix when the
-	// turn itself ended in failure and its last tool call failed. Transient tool
-	// errors during a turn that subsequently succeeded (e.g. a probe read_file,
-	// grep returning no matches, or a test run before a fix) are not failures.
+	// turn itself ended in failure. Independent passing tools in the same
+	// failed turn do not resolve an earlier failure of a different tool, while
+	// transient tool errors in a completed turn are ignored.
 	if s.Status == agent.StatusFailed {
+		succeeded := map[string]bool{}
 		for i := len(s.Items) - 1; i >= 0; i-- {
 			it := s.Items[i]
 			if it.Kind == agent.ItemUser {
 				break
 			}
 			if it.Kind == agent.ItemTool {
-				if it.Failed && strings.TrimSpace(it.Title) != "" {
-					if zh {
-						return fmt.Sprintf("排查并修复刚才失败的操作：%s", truncateRunes(it.Title, 40))
-					}
-					return fmt.Sprintf("Investigate and fix the failed step: %s", truncateRunes(it.Title, 48))
+				title := strings.TrimSpace(it.Title)
+				if title == "" {
+					continue
 				}
-				break
+				if !it.Failed {
+					succeeded[title] = true
+					continue
+				}
+				if !succeeded[title] {
+					if zh {
+						return fmt.Sprintf("排查并修复刚才失败的操作：%s", truncateRunes(title, 40))
+					}
+					return fmt.Sprintf("Investigate and fix the failed step: %s", truncateRunes(title, 48))
+				}
 			}
 		}
 	}

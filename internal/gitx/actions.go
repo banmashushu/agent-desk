@@ -147,11 +147,28 @@ func (g Git) RevertPatch(ctx context.Context, dir, patch string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.run(ctx, root, "apply", "--reverse", "--check", "--whitespace=nowarn", f.Name()); err != nil {
-		return fmt.Errorf("gitx: revert hunk: %w", err)
+	// Check the index (--cached) and working tree independently: when the same
+	// file has both a staged hunk and a separate unstaged hunk, `git apply --index`
+	// refuses because the whole working file does not match the index, whereas
+	// checking and applying --cached and working-tree separately reverts the
+	// target hunk from whichever layer(s) contain it while preserving all other
+	// staged and unstaged hunks.
+	_, idxErr := s.run(ctx, root, "apply", "--reverse", "--cached", "--check", "--whitespace=nowarn", f.Name())
+	_, wtErr := s.run(ctx, root, "apply", "--reverse", "--check", "--whitespace=nowarn", f.Name())
+	if idxErr != nil && wtErr != nil {
+		return fmt.Errorf("gitx: revert hunk: %w", wtErr)
 	}
-	_, err = s.run(ctx, root, "apply", "--reverse", "--whitespace=nowarn", f.Name())
-	return err
+	if idxErr == nil {
+		if _, err := s.run(ctx, root, "apply", "--reverse", "--cached", "--whitespace=nowarn", f.Name()); err != nil {
+			return fmt.Errorf("gitx: revert hunk (index): %w", err)
+		}
+	}
+	if wtErr == nil {
+		if _, err := s.run(ctx, root, "apply", "--reverse", "--whitespace=nowarn", f.Name()); err != nil {
+			return fmt.Errorf("gitx: revert hunk: %w", err)
+		}
+	}
+	return nil
 }
 
 // RevertPatch reverse-applies a unified diff patch inside dir's repository.

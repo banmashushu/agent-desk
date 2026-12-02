@@ -237,18 +237,43 @@ def macos_tests(checkout):
     return r, tested
 
 # Real history: the workflow at this commit releases this repository's own
-# v0.3.0, which predates it. Resolve runs on a clone at the workflow commit;
+# tags. With no input it takes the highest stable tag there is, whichever
+# that is when the probe runs; v0.3.0, asked for by name, predates the
+# internal/desktop layout. Resolve runs on a clone at the workflow commit;
 # the release job on a separate fresh clone at the tag's commit.
 real_bare = root / 'real.git'
 git(root, 'clone', '-q', '--bare', '--no-hardlinks', str(src), str(real_bare))
 head = git(src, 'rev-parse', 'HEAD')
 git(real_bare, 'update-ref', 'refs/heads/workflow-under-test', head)
+STABLE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+def semver(t):
+    return tuple(int(x) for x in STABLE.match(t).groups())
+stable_tags = sorted((t for t in git(src, 'tag', '--list', 'v*').splitlines() if STABLE.match(t)), key=semver)
+latest_stable = stable_tags[-1] if stable_tags else ''
+record('real history has a stable tag to release by default', bool(latest_stable), ' '.join(stable_tags))
+
+def tag_expect(tag):
+    """What the tag's own commit holds: its commit, its app version from
+    mygo.json and buildinfo, and where it keeps the app's package."""
+    c = git(src, 'rev-parse', f'refs/tags/{tag}^{{commit}}')
+    manifest = json.loads(git(src, 'show', f'{c}:mygo.json'))['version']
+    bi = git(src, 'show', f'{c}:internal/buildinfo/buildinfo.go')
+    m = re.search(r'(?m)^const DefaultVersion = "([^"]*)"$', bi)
+    desktop = subprocess.run(['git', 'cat-file', '-e', f'{c}:internal/desktop'], cwd=src, env=base_env,
+                             capture_output=True).returncode == 0
+    return c, manifest, (m.group(1) if m else ''), desktop
+
 for inp in ['v0.3.0', '']:
+    want = inp or latest_stable
+    if not want:
+        continue
+    want_commit, want_manifest, want_default, want_desktop = tag_expect(want)
     wfc = root / ('real-resolve-' + (inp or 'default'))
     git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(wfc))
     git(wfc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head)
     r, o = resolve(wfc, EVENT_NAME='workflow_dispatch', REF_TYPE='branch', REF_NAME='main', INPUT_TAG=inp)
-    ok = r.returncode == 0 and o.get('tag') == 'v0.3.0'
+    ok = (r.returncode == 0 and o.get('tag') == want and o.get('commit') == want_commit
+          and o.get('version') == want[1:] == want_manifest == want_default)
     rr = None
     macos_line = ''
     if ok:
@@ -274,8 +299,12 @@ for inp in ['v0.3.0', '']:
         rr = cr
         ok = not old_has_logic and all(code == 0 for _, code, _ in outs) and all(h == o['commit'] for _, _, h in outs if h)
         rr.stdout = ' ; '.join(f'{j}={code}' for j, code, _ in outs) + ' ; macOS step ran: ' + macos_line
-        ok = ok and './internal/desktop/' not in macos_line and macos_line.endswith(' .')
-    record(f"real history: {inp or '(default)'} -> v0.3.0 resolved; Check release tag passes in 3 builds + publish on fresh clones; remote tag verified; macOS pre-release packages exist (go list, root package); not compiled or packaged", ok,
+        if want_desktop:
+            ok = ok and './internal/desktop/...' in macos_line and not macos_line.endswith(' .')
+        else:
+            ok = ok and './internal/desktop/' not in macos_line and macos_line.endswith(' .')
+    layout = 'internal/desktop' if want_desktop else 'root package'
+    record(f"real history: {inp or '(default)'} -> {want} resolved (commit {want_commit[:7]}, mygo.json and DefaultVersion {want_manifest}); Check release tag passes in 3 builds + publish on fresh clones; remote tag verified; macOS pre-release packages exist (go list, {layout}); not compiled or packaged", ok,
            (r.stdout + r.stderr).strip() + ' | ' + ((rr.stdout + rr.stderr).strip() if rr else ''))
 
 # The new layout: the workflow's own commit keeps the app in internal/desktop.

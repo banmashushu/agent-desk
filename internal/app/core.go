@@ -41,10 +41,11 @@ var (
 	ErrTooDeep   = orchestrator.ErrTooDeep
 	ErrTooMany   = orchestrator.ErrTooMany
 	ErrOutOfTime = orchestrator.ErrOutOfTime
-	// ErrMergeConflict and ErrNothingToMerge say why an agent's changes
-	// were not merged.
-	ErrMergeConflict  = gitx.ErrMergeConflict
-	ErrNothingToMerge = gitx.ErrNothingToMerge
+	// ErrMergeConflict, ErrNothingToMerge and ErrMergePreviewStale say why
+	// an agent's changes were not merged.
+	ErrMergeConflict     = gitx.ErrMergeConflict
+	ErrNothingToMerge    = gitx.ErrNothingToMerge
+	ErrMergePreviewStale = gitx.ErrMergePreviewStale
 	// ErrWorktreeNotRestored is returned when archived sessions came back
 	// but one's cleaned worktree could not be made again.
 	ErrWorktreeNotRestored = errors.New("app: a worktree could not be made again")

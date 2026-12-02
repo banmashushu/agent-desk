@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,12 @@ type (
 	cmdSetModel       struct{ model, effort string }
 	cmdSetServiceTier struct{ tier string }
 	cmdReported       struct{}
+	cmdQueueReport    struct{ rep agent.PendingReport }
+	cmdAckReport      struct {
+		reportID       string
+		clearReporting bool
+	}
+	cmdCancelDelivery struct{ childIDs []string }
 	cmdRename         struct{ title string }
 	cmdSetPinned      struct{ pinned bool }
 	cmdSetBranch      struct{ branch string }
@@ -39,8 +47,9 @@ type (
 	}
 	cmdAssigned struct{}
 	cmdDeliver  struct {
-		notes []agent.Item
-		text  string
+		notes       []agent.Item
+		text        string
+		onPersisted func()
 	}
 	cmdInterrupt     struct{}
 	cmdCompact       struct{}
@@ -136,6 +145,13 @@ type actor struct {
 	// archiving is set once the session is being archived: however the
 	// actor stops, it writes the session down as archived.
 	archiving atomic.Bool
+	// pendingWork counts accepted work/assignment messages from queue until
+	// the actor publishes the resulting state, eliminating the gap between
+	// draining inbox and publishing Working/Reporting.
+	pendingWork atomic.Int64
+	// pendingReports holds completed delegated results persisted on a child
+	// until its parent durably records each one.
+	pendingReports []agent.PendingReport
 	// staleStart is set when the running agent kept old settings, as a
 	// permission or effort it cannot take while it runs: it starts again,
 	// with the new ones, before its next turn.
@@ -161,16 +177,18 @@ type actor struct {
 // queuedEntry is a message that waits to go out: items are what the
 // transcript records of it then, none when it holds it already.
 type queuedEntry struct {
-	id    string
-	out   outgoing
-	items []agent.Item
+	id          string
+	out         outgoing
+	items       []agent.Item
+	onPersisted func()
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
 	a := &actor{
 		m: m, id: meta.ID, inbox: newInbox(), done: make(chan struct{}),
 		meta: meta, saved: saved, items: items, ids: map[string]bool{},
-		steps: decodeStepsJSON(meta.StepsJSON),
+		steps:          decodeStepsJSON(meta.StepsJSON),
+		pendingReports: decodePendingReportsJSON(meta.PendingReportsJSON),
 	}
 	for _, it := range items {
 		a.ids[it.ID] = true
@@ -191,19 +209,33 @@ func (a *actor) run(ctx context.Context) {
 			a.closing(ctx)
 			return
 		}
-		for round := 0; round < maxRounds; round++ {
+		var handledWork int64
+		done := false
+		for round := 0; round < maxRounds && !done; round++ {
 			batch := a.inbox.drain()
 			if len(batch) == 0 {
 				break
 			}
 			for _, msg := range batch {
+				if startsWork(msg) {
+					handledWork++
+				}
 				if a.handle(ctx, msg) {
-					return
+					done = true
+					break
 				}
 			}
 		}
-		a.resetIdleTimer()
-		a.publish()
+		if !done {
+			a.resetIdleTimer()
+			a.publish()
+		}
+		if handledWork > 0 {
+			a.pendingWork.Add(-handledWork)
+		}
+		if done {
+			return
+		}
 	}
 }
 
@@ -232,7 +264,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSend:
 		a.send(ctx, outgoing(m))
 	case cmdDeliver:
-		a.deliverNotes(ctx, m.notes, outgoing{text: m.text})
+		a.deliverNotes(ctx, m.notes, outgoing{text: m.text}, m.onPersisted)
 	case cmdSetModel:
 		a.setModel(ctx, m.model, m.effort)
 	case cmdSetServiceTier:
@@ -241,7 +273,39 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 			_ = sw.SetServiceTier(ctx, m.tier)
 		}
 	case cmdReported:
+		a.pendingReports = nil
+		a.meta.PendingReportsJSON = ""
 		a.meta.Reporting = false
+	case cmdQueueReport:
+		found := false
+		for i := range a.pendingReports {
+			if a.pendingReports[i].ID == m.rep.ID {
+				a.pendingReports[i] = m.rep
+				found = true
+				break
+			}
+		}
+		if !found {
+			a.pendingReports = append(a.pendingReports, m.rep)
+		}
+		a.meta.PendingReportsJSON = encodePendingReportsJSON(a.pendingReports)
+		if a.meta.ParentID != "" {
+			a.meta.Reporting = true
+		}
+	case cmdAckReport:
+		kept := a.pendingReports[:0]
+		for _, r := range a.pendingReports {
+			if r.ID != m.reportID {
+				kept = append(kept, r)
+			}
+		}
+		a.pendingReports = kept
+		a.meta.PendingReportsJSON = encodePendingReportsJSON(a.pendingReports)
+		if m.clearReporting && len(a.pendingReports) == 0 {
+			a.meta.Reporting = false
+		}
+	case cmdCancelDelivery:
+		a.cancelPendingDeliveries(m.childIDs)
 	case cmdRename:
 		a.meta.Title = m.title
 	case cmdSetPinned:
@@ -291,7 +355,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.sendQueuedNow(ctx, m.queueID)
 	case cmdBackgroundSettled:
 		a.backgroundSettled(m)
-		a.releaseHeld(ctx) // an agent its tasks held up may start again now
+		if !a.releaseHeld(ctx) && a.staleStart && a.sess != nil && !a.meta.Status.Busy() && a.backgroundRunning() == 0 && !a.reportDue {
+			a.dropSession()
+			a.staleStart = false
+		}
 	case cmdEvict:
 		if m.gen == a.gen && a.canEvictIdle() {
 			a.m.opts.Logger.Debug("session: stopping idle Claude process; will resume on next message", "session", a.id)
@@ -357,7 +424,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 		a.stopBetweenTurns()
 	}
 	if a.sess == nil {
-		a.post(ctx, chosen.items, chosen.out)
+		a.postWithAck(ctx, chosen.items, chosen.out, chosen.onPersisted)
 		return
 	}
 	if a.sendAfterInterrupt != nil {
@@ -371,7 +438,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 		if errors.Is(err, agent.ErrClosed) {
 			a.sendAfterInterrupt = nil
 			a.dropSession()
-			a.post(ctx, chosen.items, chosen.out)
+			a.postWithAck(ctx, chosen.items, chosen.out, chosen.onPersisted)
 		}
 	}
 }
@@ -379,6 +446,10 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 // post records items in the transcript, then hands the message to the
 // agent, unless it is empty.
 func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
+	a.postWithAck(ctx, items, out, nil)
+}
+
+func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoing, onPersisted func()) {
 	if a.staleStart && a.sess != nil && !a.meta.Status.Busy() && !out.empty() && a.backgroundRunning() == 0 {
 		a.dropSession() // resumed with the permission the user chose
 		a.staleStart = false
@@ -388,8 +459,11 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
 	carrier := carrierNote(items, out)
+	var writeErr error
 	for i, it := range items {
-		it.ID = itemPrefix(it.Kind) + newID()
+		if it.ID == "" {
+			it.ID = itemPrefix(it.Kind) + newID()
+		}
 		it.Local = it.Kind == agent.ItemNote && i != carrier
 		if it.Kind == agent.ItemUser && !out.empty() && it.Checkpoint == "" && a.meta.Cwd != "" && a.m.opts.SaveCheckpoint != nil {
 			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -398,10 +472,16 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 			}
 			cancel()
 		}
-		a.appendItem(it)
+		if err := a.appendItem(it); err != nil && writeErr == nil {
+			writeErr = err
+		}
 	}
 	if out.empty() {
-		a.syncLog()
+		syncErr := a.syncLog()
+		persisted := writeErr == nil && syncErr == nil && (len(items) == 0 || a.log != nil)
+		if onPersisted != nil && persisted {
+			onPersisted()
+		}
 		return
 	}
 	if len(a.approvals) > 0 {
@@ -409,6 +489,16 @@ func (a *actor) post(ctx context.Context, items []agent.Item, out outgoing) {
 		a.setStatus(agent.StatusWaiting)
 	} else {
 		a.setStatus(agent.StatusWorking)
+	}
+	// Persist transcript items and publish the Working/Waiting status BEFORE
+	// acknowledging child delivery or blocking in a.sess.Send so observers
+	// (such as Dot and Archive) never see the child's debt cleared while the
+	// parent still appears Done, nor miss an in-flight Send.
+	syncErr := a.syncLog()
+	a.publish()
+	persisted := writeErr == nil && syncErr == nil && (len(items) == 0 || a.log != nil)
+	if onPersisted != nil && persisted {
+		onPersisted()
 	}
 	if a.sess == nil {
 		a.background = nil // the user's turn: what ended was shown until now
@@ -451,7 +541,17 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 }
 
 func (a *actor) interrupt(ctx context.Context) {
+	// Persist any child-result notes waiting in the in-memory queue so
+	// stopping the parent keeps those results as notes instead of losing them.
+	for _, q := range a.pendingQueue {
+		if q.onPersisted != nil {
+			a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
+		}
+	}
 	a.pendingQueue = nil
+	if a.sendAfterInterrupt != nil && a.sendAfterInterrupt.onPersisted != nil {
+		a.postWithAck(ctx, a.sendAfterInterrupt.items, outgoing{}, a.sendAfterInterrupt.onPersisted)
+	}
 	a.sendAfterInterrupt = nil
 	a.dropAfterTurn()
 	if a.cancelStart != nil {
@@ -586,6 +686,8 @@ func (a *actor) shutdown() {
 	}
 	if a.archiving.Load() {
 		// Put away, it owes no one a result.
+		a.pendingReports = nil
+		a.meta.PendingReportsJSON = ""
 		a.meta.Archived, a.meta.Reporting = true, false
 	}
 	a.publish()
@@ -695,6 +797,9 @@ func (a *actor) snapshot() agent.Snapshot {
 	if len(a.steps) > 0 {
 		s.Steps = append([]agent.Step(nil), a.steps...)
 	}
+	if len(a.pendingReports) > 0 {
+		s.PendingReports = append([]agent.PendingReport(nil), a.pendingReports...)
+	}
 	if n := len(a.inflight); n > 0 {
 		live := a.inflight[n-1]
 		s.Live = &live
@@ -702,9 +807,84 @@ func (a *actor) snapshot() agent.Snapshot {
 	return s
 }
 
-// splitEnvText is a session's stored newline-separated KEY=VALUE overrides,
-// as the agent starts with them; non-nil, so an empty set is told apart
-// from an unknown one.
+func encodePendingReportsJSON(reps []agent.PendingReport) string {
+	if len(reps) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(reps)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodePendingReportsJSON(raw string) []agent.PendingReport {
+	if raw == "" {
+		return nil
+	}
+	var out []agent.PendingReport
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func (a *actor) cancelPendingDeliveries(childIDs []string) {
+	if len(childIDs) == 0 {
+		return
+	}
+	cancelled := make(map[string]bool, len(childIDs))
+	for _, id := range childIDs {
+		cancelled[id] = true
+	}
+	filterEntry := func(q queuedEntry) (queuedEntry, bool) {
+		hasResult := false
+		var kept []agent.Item
+		for _, it := range q.items {
+			if it.Code == agent.NoteChildResult {
+				hasResult = true
+				if cancelled[it.Ref] {
+					continue
+				}
+			}
+			kept = append(kept, it)
+		}
+		if !hasResult {
+			return q, true
+		}
+		if len(kept) == 0 {
+			return queuedEntry{}, false
+		}
+		q.items = kept
+		for id := range cancelled {
+			q.out.text = stripChildResultBlock(q.out.text, id)
+		}
+		return q, true
+	}
+	var nextQueue []queuedEntry
+	for _, q := range a.pendingQueue {
+		if updated, keep := filterEntry(q); keep {
+			nextQueue = append(nextQueue, updated)
+		}
+	}
+	a.pendingQueue = nextQueue
+	if a.sendAfterInterrupt != nil {
+		if updated, keep := filterEntry(*a.sendAfterInterrupt); keep {
+			a.sendAfterInterrupt = &updated
+		} else {
+			a.sendAfterInterrupt = nil
+		}
+	}
+}
+
+func stripChildResultBlock(text, childID string) string {
+	re := regexp.MustCompile(`(?s)<agent-result-[^>]*\bid="` + regexp.QuoteMeta(childID) + `"[^>]*>.*?</agent-result-[^>]*>\s*`)
+	return re.ReplaceAllString(text, "")
+}
+
+// splitEnvText decodes a session's stored newline-separated KEY=VALUE
+// overrides into a non-nil slice so callers can distinguish an authoritative
+// empty session environment from an unset test snapshot.
 func splitEnvText(text string) []string {
 	if text == "" {
 		return []string{}

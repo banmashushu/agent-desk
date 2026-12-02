@@ -52,6 +52,8 @@ type Options struct {
 	OnInterrupt func(sessionID string)
 	// OnArchive sees the sessions put away together. It must not block.
 	OnArchive func(sessionIDs []string)
+	// OnUnarchive sees sessions brought back from the archive. It must not block.
+	OnUnarchive func(snaps []agent.Snapshot)
 	// BackgroundGrace is how long a session whose background work ended
 	// waits for its agent's own turn reporting it; zero means
 	// defaultBackgroundGrace.
@@ -133,13 +135,81 @@ func NewManager(opts Options) *Manager {
 		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
+	var active []store.SessionMeta
 	for _, saved := range opts.Store.List() {
-		if saved.Archived {
-			continue
+		if !saved.Archived {
+			active = append(active, saved)
 		}
-		m.load(saved)
 	}
+	m.loadActiveClamped(active)
 	return m
+}
+
+// loadActiveClamped starts actors for all active stored sessions in
+// parent-first order, clamping any child whose stored permission exceeds its
+// active ancestor's permission (e.g. after a crash or shutdown during
+// downgrade/unarchive).
+func (m *Manager) loadActiveClamped(active []store.SessionMeta) {
+	if len(active) == 0 {
+		return
+	}
+	byID := make(map[string]store.SessionMeta, len(active))
+	kids := make(map[string][]store.SessionMeta, len(active))
+	for _, sm := range active {
+		byID[sm.ID] = sm
+	}
+	var ordered []store.SessionMeta
+	seen := make(map[string]bool, len(active))
+	for _, sm := range active {
+		if sm.ParentID == "" {
+			ordered = append(ordered, sm)
+			seen[sm.ID] = true
+		} else if _, ok := byID[sm.ParentID]; !ok {
+			ordered = append(ordered, sm)
+			seen[sm.ID] = true
+		} else {
+			kids[sm.ParentID] = append(kids[sm.ParentID], sm)
+		}
+	}
+	for i := 0; i < len(ordered); i++ {
+		for _, k := range kids[ordered[i].ID] {
+			if !seen[k.ID] {
+				seen[k.ID] = true
+				ordered = append(ordered, k)
+			}
+		}
+	}
+	for _, sm := range active {
+		if !seen[sm.ID] {
+			ordered = append(ordered, sm)
+		}
+	}
+	limit := make(map[string]int, len(ordered))
+	for _, saved := range ordered {
+		items, skipped, err := m.opts.Store.Items(saved.ID)
+		if err != nil {
+			m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+		}
+		if skipped > 0 {
+			m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
+		}
+		meta := saved
+		if meta.Status.Busy() {
+			meta.Status = agent.StatusInterrupted
+		}
+		perm := agent.FitPermission(meta.Provider, meta.Permission)
+		free := agent.Freedom(meta.Provider, perm)
+		if parentLimit, ok := limit[meta.ParentID]; ok {
+			if free > parentLimit {
+				perm = agent.Within(meta.Provider, parentLimit)
+				free = agent.Freedom(meta.Provider, perm)
+			}
+			free = min(free, parentLimit)
+		}
+		meta.Permission = perm
+		limit[meta.ID] = free
+		m.add(meta, saved, items)
+	}
 }
 
 // load starts the actor of a stored session, with its transcript. Turns
@@ -271,23 +341,29 @@ func (m *Manager) SendFiles(sessionID, text string, files []string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.queue(sessionID, cmdSend(out)); err != nil {
+	if _, err := m.actor(sessionID); err != nil {
 		return err
 	}
 	if m.opts.OnSend != nil {
 		m.opts.OnSend(sessionID)
 	}
-	return nil
+	return m.queue(sessionID, cmdSend(out))
 }
 
 // Deliver hands text to a session's agent as a message agent-desk sends,
 // such as a task or a child's result. notes show it in the transcript, in
 // place of a message from the user.
 func (m *Manager) Deliver(sessionID string, notes []agent.Item, text string) error {
+	return m.DeliverWithAck(sessionID, notes, text, nil)
+}
+
+// DeliverWithAck behaves like Deliver and invokes onPersisted only after
+// notes have been durably appended to sessionID's transcript.
+func (m *Manager) DeliverWithAck(sessionID string, notes []agent.Item, text string, onPersisted func()) error {
 	if strings.TrimSpace(text) == "" {
 		return agent.ErrEmptyMessage
 	}
-	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes), text: text})
+	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes), text: text, onPersisted: onPersisted})
 }
 
 // Interrupt stops a session's running turn. Those who watch hear of the
@@ -334,9 +410,37 @@ func (m *Manager) Reported(sessionID string) error {
 	return m.queue(sessionID, cmdReported{})
 }
 
+// QueuePendingReport persists a completed delegated report on a child session
+// until its parent durably records it.
+func (m *Manager) QueuePendingReport(sessionID string, rep agent.PendingReport) error {
+	return m.queue(sessionID, cmdQueueReport{rep: rep})
+}
+
+// AckPendingReport removes one durably persisted report from a child session,
+// clearing Reporting only when clearReporting is true and no other persisted
+// reports remain.
+func (m *Manager) AckPendingReport(sessionID, reportID string, clearReporting bool) error {
+	return m.queue(sessionID, cmdAckReport{reportID: reportID, clearReporting: clearReporting})
+}
+
+// CancelPendingDelivery removes queued child-result deliveries for childIDs
+// from parentID's in-memory pending queue before they wake parentID.
+func (m *Manager) CancelPendingDelivery(parentID string, childIDs []string) error {
+	if len(childIDs) == 0 {
+		return nil
+	}
+	return m.queue(parentID, cmdCancelDelivery{childIDs: slices.Clone(childIDs)})
+}
+
 // Record adds notes to a session's transcript without waking its agent.
 func (m *Manager) Record(sessionID string, notes []agent.Item) error {
-	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes)})
+	return m.RecordWithAck(sessionID, notes, nil)
+}
+
+// RecordWithAck adds notes to a session's transcript and invokes onPersisted
+// once the notes have been durably written.
+func (m *Manager) RecordWithAck(sessionID string, notes []agent.Item, onPersisted func()) error {
+	return m.queue(sessionID, cmdDeliver{notes: slices.Clone(notes), onPersisted: onPersisted})
 }
 
 // Respond answers one of a session's waiting approvals.
@@ -434,7 +538,14 @@ func (m *Manager) queue(sessionID string, msg any) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
 	}
+	counted := startsWork(msg)
+	if counted {
+		a.pendingWork.Add(1)
+	}
 	if !a.inbox.push(msg) {
+		if counted {
+			a.pendingWork.Add(-1)
+		}
 		return agent.ErrClosed
 	}
 	return nil

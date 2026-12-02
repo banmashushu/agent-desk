@@ -17,6 +17,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
 
@@ -93,21 +94,34 @@ func (m *Model) mergeDialog(c *ui.Context, tk *theme.Tokens) {
 	if open && k.ID != "" {
 		res = m.core.Changes(k)
 	}
-	yes := feedback.Modal(c, &open, feedback.ModalProps{
-		Title: locales.MergeTitle(sessionTitle(k)), Width: 560, OkText: locales.MergeConfirm(), CancelText: locales.QuitCancel(),
+	canConfirm := open && k.ID != "" && res.State == changes.Ready && len(res.Changes.Files) > 0
+	yes := false
+	feedback.Modal(c, &open, feedback.ModalProps{
+		Title:    locales.MergeTitle(sessionTitle(k)),
+		Width:    560,
+		NoFooter: true,
 	}, func() {
 		ui.Column(c).Gap(10).Children(func() {
 			ui.Text(c, locales.MergeBody()).TextColor(tk.TextSecondary)
 			if k.ID != "" {
 				m.mergePreviewList(c, tk, k, res)
 			}
+			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+				if action.Button(c, locales.QuitCancel(), action.ButtonProps{}).Clicked() {
+					open = false
+				}
+				if action.Button(c, locales.MergeConfirm(), action.ButtonProps{Variant: action.Primary}).Disabled(!canConfirm).Clicked() {
+					yes = true
+				}
+			})
 		})
 	})
 	if !open || yes {
 		m.confirmMerge = ""
 	}
-	if yes && k.ID != "" {
-		m.merge(k)
+	if yes && canConfirm {
+		preview := res.Changes
+		m.mergeWithPreview(k, &preview)
 	}
 }
 
@@ -115,8 +129,12 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 	files := res.Changes.Files
 	ui.Column(c).FillWidth().Padding(8, 10).Gap(6).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		if (res.State == changes.Loading || res.State == changes.Unknown) && len(files) == 0 {
+		switch res.State {
+		case changes.Loading, changes.Unknown:
 			ui.Text(c, locales.MergePreviewLoading()).FontSize(12).TextColor(tk.TextDescription)
+			return
+		case changes.Failed, changes.NotRepo:
+			ui.Text(c, locales.ChangesFailed()).FontSize(12).TextColor(tk.ErrorText)
 			return
 		}
 		if len(files) == 0 {
@@ -155,6 +173,9 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 				Border(1, tk.WarningBorder).Background(tk.WarningBg).Children(func() {
 				ui.Text(c, locales.MergeCheckConflictHint()).FontSize(11).TextColor(tk.WarningText)
 			})
+		}
+		if res.Changes.Truncated {
+			ui.Text(c, locales.ChangesTruncated()).FontSize(11).TextColor(tk.WarningText)
 		}
 		ui.Scroll(c).MaxHeight(200).Gap(2).Children(func() {
 			for _, f := range files {
@@ -197,15 +218,29 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 
 // merge runs git off the main thread, then says how it went.
 func (m *Model) merge(k agent.Snapshot) {
+	m.mergeWithPreview(k, nil)
+}
+
+func (m *Model) mergeWithPreview(k agent.Snapshot, preview *gitx.Changes) {
+	run := func(core app.Core) (int, error) {
+		if preview != nil {
+			if pm, ok := core.(interface {
+				MergeChildPreview(childID string, preview gitx.Changes) (int, error)
+			}); ok {
+				return pm.MergeChildPreview(k.ID, *preview)
+			}
+		}
+		return core.MergeChild(k.ID)
+	}
 	if m.post == nil {
-		n, err := m.core.MergeChild(k.ID)
+		n, err := run(m.core)
 		m.merged(k, n, err)
 		return
 	}
 	m.merging = k.ID
 	core, post := m.core, m.post
 	m.background(func() {
-		n, err := core.MergeChild(k.ID)
+		n, err := run(core)
 		post(func() { m.merged(k, n, err) })
 	})
 }
@@ -216,6 +251,9 @@ func (m *Model) merged(k agent.Snapshot, n int, err error) {
 	case err == nil:
 		m.toast(feedback.ToastProps{Title: locales.Merged(strconv.Itoa(n)), Type: feedback.ToastSuccess})
 		m.Refresh()
+	case errors.Is(err, app.ErrMergePreviewStale):
+		m.core.RefreshChanges(k)
+		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: err.Error(), Type: feedback.ToastWarning})
 	case errors.Is(err, app.ErrMergeConflict):
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: locales.MergeConflict(), Type: feedback.ToastWarning})
 		m.conflictPatch.Discard()

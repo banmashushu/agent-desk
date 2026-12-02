@@ -7,6 +7,8 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/changes"
+	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
 
@@ -15,6 +17,17 @@ func mergeCore() *fakeCore {
 	core := newFakeCore()
 	core.replace(append(core.Sessions(), agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Parser", Provider: agent.Codex,
 		Status: agent.StatusDone, Worktree: "/wt/kid", Branch: "agent-desk/parser", Base: "abc1234"}))
+	core.changes = map[string]changes.Result{
+		"kid": {
+			State: changes.Ready,
+			Changes: gitx.Changes{
+				Files: []gitx.FileChange{
+					{Path: "parser.go", Status: "modified", Added: 4, Deleted: 1},
+					{Path: "parser_test.go", Status: "added", Added: 12},
+				},
+			},
+		},
+	}
 	return core
 }
 
