@@ -92,3 +92,25 @@ func TestUnmarkedReleaseCandidateLatest(t *testing.T) {
 		t.Fatalf("rc to stable: %+v %v", res, err)
 	}
 }
+
+func TestReleaseNotesOnlyForTheReleaseOffered(t *testing.T) {
+	t.Setenv(ReleaseRepoEnv, "")
+	body := `{"tag_name":"v0.4.0","html_url":"u","body":"  notes for 0.4.0  "}`
+	fakeGitHub(t, func(r *http.Request) (int, string, http.Header) {
+		if strings.HasSuffix(r.URL.Path, "/releases/latest") {
+			return 200, body, nil
+		}
+		return 200, `[{"name":"v0.5.0"}]`, nil
+	})
+	if res, _ := CheckForUpdates(context.Background(), "0.3.0", ""); res.ReleaseNotes != "notes for 0.4.0" {
+		t.Fatalf("update: %+v", res)
+	}
+	if res, _ := CheckForUpdates(context.Background(), "0.4.0", ""); res.ReleaseNotes != "" || res.HasUpdate {
+		t.Fatalf("up to date: %+v", res)
+	}
+	// An unmarked RC skipped by a stable build lends its notes to nothing.
+	body = `{"tag_name":"v0.5.0-rc.1","html_url":"u","body":"rc notes"}`
+	if res, _ := CheckForUpdates(context.Background(), "0.3.0", ""); res.Latest != "v0.5.0" || res.ReleaseNotes != "" {
+		t.Fatalf("tag fallback: %+v", res)
+	}
+}
