@@ -2,10 +2,11 @@
 set -euo pipefail
 
 # Usage:
-#   ./scripts/release.sh patch      # 0.2.0 -> 0.2.1
-#   ./scripts/release.sh minor      # 0.2.0 -> 0.3.0
-#   ./scripts/release.sh major      # 0.2.0 -> 1.0.0
-#   ./scripts/release.sh 0.3.0      # explicit version
+#   ./scripts/release.sh patch      # 0.3.0 -> 0.3.1
+#   ./scripts/release.sh minor      # 0.3.0 -> 0.4.0
+#   ./scripts/release.sh major      # 0.3.0 -> 1.0.0
+#   ./scripts/release.sh 0.4.0      # explicit version
+#   PUSH=1 ./scripts/release.sh patch       # bump, tag, and push to trigger GitHub Release CI
 #   SKIP_BUILD=1 ./scripts/release.sh patch
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -86,4 +87,10 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
   go tool mygo build -skip-dmg
 fi
 
-echo "Done! Tagged ${TAG} and updated CHANGELOG.md."
+if [[ "${PUSH:-0}" == "1" ]]; then
+  git push origin main --tags
+  echo "Done! Tagged and pushed ${TAG} — GitHub Actions Release CI is now building DMG & publishing Release."
+else
+  echo "Done! Tagged ${TAG} and updated CHANGELOG.md."
+  echo "Next: run 'git push origin main --tags' to trigger automatic macOS DMG & GitHub Release CI."
+fi

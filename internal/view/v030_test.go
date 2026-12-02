@@ -146,4 +146,16 @@ func TestAboutChangelogModalAndUpdateCheck(t *testing.T) {
 	if !r.m.changelogOpen || !tt.HasText(locales.AboutChangelogTitle()) {
 		t.Fatalf("changelog modal did not open")
 	}
+	r.m.changelogOpen = false
+	r.m.finishUpdateCheck(buildinfo.UpdateResult{
+		Current:      "v0.3.0",
+		Latest:       "v0.4.0",
+		ReleaseURL:   "https://github.com/banmashushu/agent-desk/releases/tag/v0.4.0",
+		ReleaseNotes: "### Highlights\n- Auto release CI",
+		HasUpdate:    true,
+	}, nil)
+	tt.Frame()
+	if !tt.HasText("↑ v0.4.0") || !tt.HasText(locales.AboutOpenRelease()) {
+		t.Fatalf("missing sidebar update badge or Open release button: %q", tt.Texts())
+	}
 }

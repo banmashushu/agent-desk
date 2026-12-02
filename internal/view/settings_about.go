@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -15,12 +16,17 @@ import (
 )
 
 type updateCheckState struct {
-	checking   bool
-	done       bool
-	hasUpdate  bool
-	latest     string
-	releaseURL string
-	err        string
+	checking     bool
+	done         bool
+	quiet        bool
+	autoStarted  bool
+	hasUpdate    bool
+	latest       string
+	releaseURL   string
+	releaseNotes string
+	err          string
+	// seq numbers the checks started: only the latest one's result shows.
+	seq int
 }
 
 // aboutSettings shows Agent Desk's version, embedded git commit/build time,
@@ -57,32 +63,88 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 			if m.updateCheck.checking {
 				checkLabel = locales.AboutCheckingUpdates()
 			}
-			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).Disabled(m.updateCheck.checking).Clicked() {
+			// The quiet check at launch may be running: the user's click shows
+			// its answer rather than asking GitHub a second time.
+			busy := m.updateCheck.checking && !m.updateCheck.quiet
+			if action.Button(c, checkLabel, action.ButtonProps{Size: theme.Small}).Disabled(busy).Clicked() {
 				m.startUpdateCheck(info.Version)
 			}
 		})
 		if m.updateCheck.done {
 			switch {
-			case m.updateCheck.err != "":
+			case m.updateCheck.err != "" && !m.updateCheck.quiet:
 				ui.Text(c, locales.AboutUpdateFailed(m.updateCheck.err)).FontSize(12).TextColor(tk.ErrorText)
 			case m.updateCheck.hasUpdate:
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).TextColor(tk.Primary)
-					if m.updateCheck.releaseURL != "" {
-						if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Link}).Clicked() {
-							m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
+				ui.Column(c).Gap(6).FillWidth().Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, locales.AboutUpdateAvailable(m.updateCheck.latest, "v"+info.Version)).FontSize(12).FontWeight(500).TextColor(tk.Primary)
+						if m.updateCheck.releaseURL != "" {
+							if action.Button(c, locales.AboutOpenRelease(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+								m.HandleWebTargetClick(m.updateCheck.releaseURL, true)
+							}
 						}
+					})
+					if m.updateCheck.releaseNotes != "" {
+						ui.Scroll(c).MaxHeight(160).FillWidth().Padding(8, 10).Radius(tk.BorderRadius).
+							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+							markdown.Markdown(c, m.updateCheck.releaseNotes, markdown.MarkdownProps{
+								Variant: markdown.Chat, FontSize: 12, LineHeight: 1.5,
+							})
+						})
 					}
 				})
-			default:
+			case !m.updateCheck.quiet:
 				ui.Text(c, locales.AboutUpToDate(m.updateCheck.latest)).FontSize(12).TextColor(tk.SuccessText)
 			}
 		}
 	})
 }
 
+// ScheduleAutoUpdateCheck runs a single quiet background release check shortly
+// after the window opens, lighting up the sidebar update pill if a newer
+// GitHub Release exists.
+func (m *Model) ScheduleAutoUpdateCheck() {
+	if m.updateCheck.autoStarted || m.post == nil {
+		return
+	}
+	m.updateCheck.autoStarted = true
+	post := m.post
+	ver := buildinfo.Current().Version
+	m.after(3*time.Second, func() {
+		post(func() {
+			if m.updateCheck.checking || m.updateCheck.done {
+				return
+			}
+			m.startUpdateCheckMode(ver, true)
+		})
+	})
+}
+
+// startUpdateCheck is the user's check from Settings. One asked while the
+// quiet check at launch runs takes that check over: its result, error or
+// "up to date" included, shows; no second request is made, also for a
+// click seen again in another build pass.
 func (m *Model) startUpdateCheck(currentVersion string) {
-	m.updateCheck = updateCheckState{checking: true}
+	if m.updateCheck.checking {
+		// Already asking: shown from now on, never asked twice.
+		m.updateCheck.quiet = false
+		return
+	}
+	m.startUpdateCheckMode(currentVersion, false)
+}
+
+// startUpdateCheckMode checks for updates: quietly at launch, where only an
+// update shows (the sidebar's version pill), or for the user. Both go
+// through buildinfo.CheckForUpdates, with its release repository and
+// channel.
+func (m *Model) startUpdateCheckMode(currentVersion string, quiet bool) {
+	seq := m.updateCheck.seq + 1
+	m.updateCheck = updateCheckState{
+		checking:    true,
+		quiet:       quiet,
+		autoStarted: m.updateCheck.autoStarted,
+		seq:         seq,
+	}
 	repoDir, _ := os.Getwd()
 	if m.post == nil {
 		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
@@ -92,7 +154,12 @@ func (m *Model) startUpdateCheck(currentVersion string) {
 	post := m.post
 	m.background(func() {
 		res, err := buildinfo.CheckForUpdates(context.Background(), currentVersion, repoDir)
-		post(func() { m.finishUpdateCheck(res, err) })
+		post(func() {
+			if m.updateCheck.seq != seq {
+				return // a later check replaced this one
+			}
+			m.finishUpdateCheck(res, err)
+		})
 	})
 }
 
@@ -106,6 +173,7 @@ func (m *Model) finishUpdateCheck(res buildinfo.UpdateResult, err error) {
 	m.updateCheck.hasUpdate = res.HasUpdate
 	m.updateCheck.latest = res.Latest
 	m.updateCheck.releaseURL = res.ReleaseURL
+	m.updateCheck.releaseNotes = res.ReleaseNotes
 }
 
 func (m *Model) changelogModal(c *ui.Context, tk *theme.Tokens) {

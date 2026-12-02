@@ -158,6 +158,7 @@ func (s *shell) openWindow() {
 	s.unfollow = s.model.Follow(win.Update)
 	// What changed while no window followed shows at once.
 	s.model.Refresh()
+	s.model.ScheduleAutoUpdateCheck()
 	win.OnFileDrop(func(e *mygo.FileDropEvent) {
 		if e == nil || len(e.Paths) == 0 {
 			return

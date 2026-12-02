@@ -32,7 +32,10 @@ type UpdateResult struct {
 	Current    string
 	Latest     string
 	ReleaseURL string
-	HasUpdate  bool
+	// ReleaseNotes are the body of the GitHub Release offered, for an
+	// update found as a release; empty for a version found only as a tag.
+	ReleaseNotes string
+	HasUpdate    bool
 }
 
 // semver is a parsed MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD] version.
@@ -210,7 +213,7 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 		return UpdateResult{}, err
 	}
 	includePre := curOK && curSemver.prerelease()
-	latest, releaseURL, err := latestGitHubRelease(ctx, cur, slug)
+	latest, releaseURL, notes, err := latestGitHubRelease(ctx, cur, slug)
 	if err == nil && !includePre {
 		// GitHub's "latest" is the newest release not marked as a
 		// prerelease. A release candidate published unmarked, by mistake
@@ -226,7 +229,7 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 		} else {
 			latest, err = latestGitHubTag(ctx, cur, slug, includePre)
 		}
-		releaseURL = ""
+		releaseURL, notes = "", ""
 		if err == nil && latest != "" {
 			releaseURL = "https://github.com/" + slug + "/releases/tag/" + url.PathEscape(latest)
 		}
@@ -234,7 +237,11 @@ func CheckForUpdates(ctx context.Context, currentVersion, repoDir string) (Updat
 	if err != nil {
 		return UpdateResult{}, err
 	}
-	return newResult(cur, latest, releaseURL), nil
+	res := newResult(cur, latest, releaseURL)
+	if res.HasUpdate {
+		res.ReleaseNotes = strings.TrimSpace(notes)
+	}
+	return res, nil
 }
 
 // newResult reports latest as an update only when it is newer than cur; it
@@ -338,21 +345,22 @@ func nextLink(header string) string {
 	return ""
 }
 
-// latestGitHubRelease is the tag and page of slug's latest published
+// latestGitHubRelease is the tag, page and notes of slug's latest published
 // release; errNoRelease when it has none.
-func latestGitHubRelease(ctx context.Context, cur, slug string) (string, string, error) {
+func latestGitHubRelease(ctx context.Context, cur, slug string) (tag, page, notes string, err error) {
 	var payload struct {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
+		Body    string `json:"body"`
 	}
 	if err := githubGet(ctx, cur, "/repos/"+slug+"/releases/latest", &payload); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	tag := strings.TrimSpace(payload.TagName)
+	tag = strings.TrimSpace(payload.TagName)
 	if _, ok := parseSemver(tag); !ok {
-		return "", "", fmt.Errorf("latest release tag %q is not a version", tag)
+		return "", "", "", fmt.Errorf("latest release tag %q is not a version", tag)
 	}
-	return tag, payload.HTMLURL, nil
+	return tag, payload.HTMLURL, payload.Body, nil
 }
 
 // latestGitHubTag is the highest version tag of slug on GitHub, reading the
