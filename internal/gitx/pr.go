@@ -59,7 +59,11 @@ func (g Git) CreatePR(ctx context.Context, dir string, req CreatePRRequest) (str
 	// Only the branch's own commits go out: a snapshot of a parent's
 	// uncommitted changes that the branch was started on stays local.
 	target := pushTarget{remote: "origin", ref: "refs/heads/" + branch}
-	if err := g.pushPublishable(ctx, root, branch, target, true, "push", "-u", "origin", "HEAD"); err != nil {
+	head, err := g.Head(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	if err := g.pushPublishable(ctx, root, branch, head, target, true); err != nil {
 		return "", err
 	}
 	args := []string{"pr", "create", "--title", title, "--body", req.Body}

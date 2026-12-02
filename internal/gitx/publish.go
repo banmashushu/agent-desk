@@ -202,48 +202,47 @@ func (g Git) pushRemote(ctx context.Context, root, branch string) string {
 	return ""
 }
 
+// ErrSourceMoved is returned when a branch being pushed got a commit after
+// the push read it: nothing is sent, and pushing again sends the new one.
+var ErrSourceMoved = errors.New("gitx: the branch moved during the push")
+
 // ErrUnsupportedPush is returned when a branch holding a private snapshot
 // would go where git's configuration sends it, but that cannot be followed
 // exactly: nothing is pushed.
 var ErrUnsupportedPush = errors.New("gitx: this push configuration cannot be followed without the private snapshot; push from a terminal")
 
-// pushPublishable pushes HEAD's branch to t as publishable gives it. A
-// history without snapshots goes as git would push it, with plain; one with
-// snapshots goes as its replayed commit. setUpstream makes the branch track
-// t afterwards, as a first publication does, so a plain `git push` of the
-// local history, which still holds the snapshot, is refused as not a
-// fast-forward. A published commit the local history contains as it is
-// would let such a push through, so then the branch tracks nothing; and
-// when the remote has it already there is nothing to publish.
-func (g Git) pushPublishable(ctx context.Context, root, branch string, t pushTarget, setUpstream bool, plain ...string) error {
-	head, err := g.Head(ctx, root)
+// pushPublishable pushes branch, as of tip, a commit the caller has read
+// once and checked, to t as publishable gives it: tip itself when its
+// history holds no snapshot the remote lacks, or else its replayed commit.
+// Nothing is read from the live branch or HEAD again, so a commit made
+// meanwhile does not go, and only that one ref goes: no tags follow it.
+// setUpstream makes the branch track t afterwards, as a first publication
+// does, so a plain `git push` of the local history, which may still hold
+// the snapshot, is refused as not a fast-forward. A published commit the
+// local history contains as it is would let such a push through, so then
+// the branch tracks nothing; and when the remote has it already there is
+// nothing to publish.
+func (g Git) pushPublishable(ctx context.Context, root, branch, tip string, t pushTarget, setUpstream bool) error {
+	if !revRE.MatchString(tip) || tip == "HEAD" || !strings.HasPrefix(t.ref, "refs/heads/") {
+		return fmt.Errorf("gitx: bad publication of %q to %q", tip, t.ref)
+	}
+	commit, rewritten, err := g.publishable(ctx, root, tip, t.remote)
 	if err != nil {
 		return err
 	}
-	commit, rewritten, err := g.publishable(ctx, root, head, t.remote)
-	if err != nil {
-		return err
-	}
-	if !rewritten {
-		if len(plain) == 0 {
-			plain = []string{"push", t.remote, head + ":" + t.ref}
-		}
-		_, err = g.run(ctx, root, plain...)
-		return err
-	}
-	inside := g.isAncestor(ctx, root, commit, head)
+	inside := rewritten && g.isAncestor(ctx, root, commit, tip)
 	if inside {
 		if out, err := g.run(ctx, root, "rev-list", "-n1", commit, "--not", "--remotes="+t.remote); err == nil && strings.TrimSpace(out) == "" {
 			return ErrNothingToPublish
 		}
 	}
-	if _, err := g.run(ctx, root, "push", t.remote, commit+":"+t.ref); err != nil {
+	if _, err := g.run(ctx, root, "push", "--no-follow-tags", t.remote, commit+":"+t.ref); err != nil {
 		return err
 	}
 	switch {
 	case inside && t.tracked:
 		_, _ = g.run(ctx, root, "branch", "--unset-upstream", branch)
-	case !inside && setUpstream && strings.HasPrefix(t.ref, "refs/heads/"):
+	case !inside && setUpstream:
 		_, _ = g.run(ctx, root, "branch", "--set-upstream-to="+t.remote+"/"+strings.TrimPrefix(t.ref, "refs/heads/"), "--", branch)
 	}
 	return nil
@@ -365,17 +364,25 @@ func (g Git) planPush(ctx context.Context, root, remote string) ([]plannedRef, e
 	return plan, nil
 }
 
-// pushPlanned pushes the planned refs of branch's checkout to remote, each
+// pushPlanned pushes the planned refs of branch's checkout, read as head
+// when the push began, to remote, each
 // from the object checked, none holding a private snapshot the remote
 // lacks. The one exception is a plan of branch alone, which goes as
 // pushPublishable sends it, without the snapshot. Any other plan that would
 // carry a snapshot is refused before anything is sent.
-func (g Git) pushPlanned(ctx context.Context, root, branch, remote string) error {
+func (g Git) pushPlanned(ctx context.Context, root, branch, head, remote string) error {
 	plan, err := g.planPush(ctx, root, remote)
 	if err != nil || len(plan) == 0 {
 		return err
 	}
-	args := []string{"push", "--porcelain", remote}
+	for _, p := range plan {
+		if p.src == "refs/heads/"+branch && p.object != head {
+			return fmt.Errorf("%w: %s moved while the push was being planned; push again", ErrSourceMoved, branch)
+		}
+	}
+	// Only the refs planned go, each from the object checked: no tag
+	// made since follows them.
+	args := []string{"push", "--porcelain", "--no-follow-tags", remote}
 	for _, p := range plan {
 		commit, err := g.run(ctx, root, "rev-parse", "--verify", "-q", p.object+"^{commit}")
 		if err != nil {
@@ -392,7 +399,7 @@ func (g Git) pushPlanned(ctx context.Context, root, branch, remote string) error
 				return strings.TrimSpace(out)
 			}
 			tracked := get("branch."+branch+".remote") == remote && get("branch."+branch+".merge") == p.dst
-			return g.pushPublishable(ctx, root, branch, pushTarget{remote: remote, ref: p.dst, tracked: tracked}, false)
+			return g.pushPublishable(ctx, root, branch, strings.TrimSpace(commit), pushTarget{remote: remote, ref: p.dst, tracked: tracked}, false)
 		}
 		spec := p.object + ":" + p.dst
 		if p.force {

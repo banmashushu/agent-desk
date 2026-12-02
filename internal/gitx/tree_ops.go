@@ -151,18 +151,25 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	branch, _, _, err := s.CurrentBranch(ctx, root)
+	// The branch and its commit are read once, here: what is checked and
+	// sent is this commit, whatever is committed while the push runs.
+	out, err := s.run(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch := strings.TrimSpace(out)
 	if err != nil || !validBranchName(branch) {
 		return ErrBadBranchName
+	}
+	head, err := s.Head(ctx, root)
+	if err != nil {
+		return err
 	}
 	remote := s.pushRemote(ctx, root, branch)
 	if remote == "" {
 		// A first publication: to origin, under its own name, tracked.
 		t := pushTarget{remote: "origin", ref: "refs/heads/" + branch}
-		return s.pushPublishable(ctx, root, branch, t, true, "push", "-u", "origin", branch)
+		return s.pushPublishable(ctx, root, branch, head, t, true)
 	}
 	// Otherwise exactly the refs git's own push would send, each checked.
-	return s.pushPlanned(ctx, root, branch, remote)
+	return s.pushPlanned(ctx, root, branch, head, remote)
 }
 
 // Pull brings the upstream's new commits into the checked-out branch as a

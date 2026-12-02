@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/gitx"
@@ -802,6 +803,148 @@ func TestPushFromAnOrdinaryCheckoutChecksEverySelectedRef(t *testing.T) {
 		t.Fatalf("Push = %v, want ErrUnsupportedPush", err)
 	}
 	if h.remoteRefs(t, origin) != before || h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("something was sent")
+	}
+}
+
+// pauseGit makes the harness's git, the app's only, stop at the first
+// command phase names, "send" (a push that is no dry run), "plan" (a dry
+// run) or "replay" (commit-tree), and run between while it waits; then
+// it lets it go on and returns what run returned.
+func pauseGit(t *testing.T, h *carryHarness, phase string, run func() error, between func()) error {
+	t.Helper()
+	dir := t.TempDir()
+	ready, resume, gate := filepath.Join(dir, "ready"), filepath.Join(dir, "resume"), filepath.Join(dir, "git")
+	script := `#!/bin/sh
+p=0; d=0; c=0
+for a in "$@"; do case "$a" in push) p=1;; --dry-run) d=1;; commit-tree) c=1;; esac; done
+if { [ "$PAUSE" = send ] && [ $p = 1 ] && [ $d = 0 ]; } || { [ "$PAUSE" = plan ] && [ $p = 1 ] && [ $d = 1 ]; } || { [ "$PAUSE" = replay ] && [ $c = 1 ]; }; then
+  if [ ! -e "$READY" ]; then touch "$READY"; while [ ! -e "$RESUME" ]; do sleep 0.01; done; fi
+fi
+exec "$REAL_GIT" "$@"
+`
+	if err := os.WriteFile(gate, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := h.wt.Git.Path
+	h.wt.Git.Path = gate
+	h.wt.Git.Env = append(slices.Clone(h.wt.Git.Env), "PAUSE="+phase, "REAL_GIT="+real, "READY="+ready, "RESUME="+resume)
+	defer func() { _ = os.WriteFile(resume, nil, 0o600) }()
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("finished before %s: %v", phase, err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never reached %s", phase)
+		}
+	}
+	between()
+	if err := os.WriteFile(resume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return <-done
+}
+
+func docCommit(t *testing.T, h *carryHarness, dir, text string) string {
+	t.Helper()
+	carryWrite(t, dir, "guide.txt", text+"\n")
+	h.git(t, dir, "add", "guide.txt")
+	h.git(t, dir, "commit", "-qm", text)
+	return h.git(t, dir, "rev-parse", "HEAD")
+}
+
+func TestPublishingSendsTheCommitItChecked(t *testing.T) {
+	for _, mode := range []string{"first push", "create pr", "tracked push"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newCarryHarness(t)
+			origin := h.withRemote(t)
+			h.git(t, h.repo, "switch", "-qc", "handbook")
+			if mode == "tracked push" {
+				h.git(t, h.repo, "push", "-qu", "origin", "handbook")
+			}
+			checked := docCommit(t, h, h.repo, "checked")
+			err := pauseGit(t, h, "send", func() error {
+				if mode == "create pr" {
+					_, err := h.wt.CreatePR(context.Background(), h.repo, gitx.CreatePRRequest{Title: "Guide"})
+					return err
+				}
+				return h.wt.Push(context.Background(), h.repo)
+			}, func() { docCommit(t, h, h.repo, "later") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.git(t, origin, "rev-parse", "handbook"); got != checked {
+				t.Fatalf("remote has %s, want the checked %s", got, checked)
+			}
+			if mode != "tracked push" && h.git(t, h.repo, "rev-parse", "--abbrev-ref", "handbook@{u}") != "origin/handbook" {
+				t.Fatal("first publication does not track")
+			}
+		})
+	}
+}
+
+func TestPushSendsNoTagMadeAfterPlanning(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	h.git(t, h.repo, "config", "push.followTags", "true")
+	commit := docCommit(t, h, h.repo, "guide")
+	err := pauseGit(t, h, "send", func() error { return h.wt.Push(context.Background(), h.repo) }, func() {
+		h.git(t, h.repo, "tag", "-a", "later", "-m", "made after planning", commit)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.try(origin, "rev-parse", "--verify", "-q", "refs/tags/later"); err == nil {
+		t.Fatal("a tag made after planning was sent")
+	}
+	if h.git(t, origin, "rev-parse", "main") != commit {
+		t.Fatal("the planned branch was not sent")
+	}
+}
+
+func TestReplayedPushSendsTheSelectedRevision(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	docCommit(t, h, w.Path, "first")
+	if _, err := h.wt.CreatePR(context.Background(), w.Path, gitx.CreatePRRequest{Title: "Guide"}); err != nil {
+		t.Fatal(err)
+	}
+	docCommit(t, h, w.Path, "second")
+	err := pauseGit(t, h, "replay", func() error { return h.wt.Push(context.Background(), w.Path) }, func() {
+		docCommit(t, h, w.Path, "third")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, origin, "show", w.Branch+":guide.txt"); got != "second" {
+		t.Fatalf("remote guide = %q, want the selected second revision", got)
+	}
+	if h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("the parent's note reached the remote")
+	}
+}
+
+func TestPushRefusesABranchThatMovesWhilePlanned(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	docCommit(t, h, h.repo, "checked")
+	before := h.remoteRefs(t, origin)
+	err := pauseGit(t, h, "plan", func() error { return h.wt.Push(context.Background(), h.repo) }, func() {
+		docCommit(t, h, h.repo, "later")
+	})
+	if !errors.Is(err, gitx.ErrSourceMoved) {
+		t.Fatalf("Push = %v, want ErrSourceMoved", err)
+	}
+	if h.remoteRefs(t, origin) != before {
 		t.Fatal("something was sent")
 	}
 }
