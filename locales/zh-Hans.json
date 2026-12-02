@@ -1042,5 +1042,14 @@
   "aboutUpToDate": "当前已是最新版本 ({version})",
   "aboutUpdateAvailable": "发现新版本 {latest}（当前 {current}）",
   "aboutOpenRelease": "打开发布页",
-  "aboutUpdateFailed": "检查更新失败：{err}"
+  "aboutUpdateFailed": "检查更新失败：{err}",
+  "sidebarWorkspace": "工作台",
+  "sidebarNavCollapse": "收起工具栏",
+  "sidebarNavExpand": "展开工具栏",
+  "toolUpgrade": "升级",
+  "toolUpgrading": "升级中…",
+  "toolUpgradeAll": "一键升级全部 CLI",
+  "toolUpgradeDone": "{name} 已升级（{version}）",
+  "toolUpgradeUpToDate": "{name} 已是最新（{version}）",
+  "toolUpgradeFailed": "{name} 升级失败：{err}"
 }

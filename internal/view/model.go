@@ -185,6 +185,9 @@ type Model struct {
 	historySaved map[string]string
 	// foldedProjects are sidebar project groups collapsed by the user.
 	foldedProjects map[string]bool
+	navCollapsed   bool
+	probeCLI       func(ctx context.Context, bin string) string
+	upgradeCLI     func(ctx context.Context, key, bin string) (string, error)
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
 	// in one, and waits for that to start; openEditor opens a folder or file
 	// in the user's preferred IDE.

@@ -55,8 +55,11 @@ type settingsState struct {
 	launched config.Tools
 	language string
 	// tools are the paths being edited, toolErr why one was refused.
-	tools   config.Tools
-	toolErr map[string]string
+	tools         config.Tools
+	toolErr       map[string]string
+	toolVersions  map[string]string
+	toolUpgrading map[string]bool
+	toolStatus    map[string]toolUpgradeStatus
 	// failure is a save that failed, shown as a toast on the next frame.
 	failure string
 
@@ -87,6 +90,7 @@ func (m *Model) OpenSettings() {
 	m.settings.toolErr = nil
 	m.settingsOpen, m.overviewOpen, m.inboxOpen = true, false, false
 	m.loadWorktrees()
+	m.probeToolVersions()
 }
 
 // CloseSettings goes back to the session.

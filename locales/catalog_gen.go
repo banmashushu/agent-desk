@@ -10583,3 +10583,99 @@ func AboutUpdateFailed(err string) string { return In(i18n.Locale()).AboutUpdate
 func (msgs Messages) AboutUpdateFailed(err string) string {
 	return Catalog.Format(msgs.locale, "aboutUpdateFailed", map[string]any{"err": err})
 }
+
+// SidebarWorkspace says "Workspace"
+// in the language the app shows.
+func SidebarWorkspace() string { return In(i18n.Locale()).SidebarWorkspace() }
+
+// SidebarWorkspace says "Workspace"
+// in the language of msgs.
+func (msgs Messages) SidebarWorkspace() string {
+	return Catalog.Format(msgs.locale, "sidebarWorkspace", nil)
+}
+
+// SidebarNavCollapse says "Collapse tools"
+// in the language the app shows.
+func SidebarNavCollapse() string { return In(i18n.Locale()).SidebarNavCollapse() }
+
+// SidebarNavCollapse says "Collapse tools"
+// in the language of msgs.
+func (msgs Messages) SidebarNavCollapse() string {
+	return Catalog.Format(msgs.locale, "sidebarNavCollapse", nil)
+}
+
+// SidebarNavExpand says "Expand tools"
+// in the language the app shows.
+func SidebarNavExpand() string { return In(i18n.Locale()).SidebarNavExpand() }
+
+// SidebarNavExpand says "Expand tools"
+// in the language of msgs.
+func (msgs Messages) SidebarNavExpand() string {
+	return Catalog.Format(msgs.locale, "sidebarNavExpand", nil)
+}
+
+// ToolUpgrade says "Upgrade"
+// in the language the app shows.
+func ToolUpgrade() string { return In(i18n.Locale()).ToolUpgrade() }
+
+// ToolUpgrade says "Upgrade"
+// in the language of msgs.
+func (msgs Messages) ToolUpgrade() string {
+	return Catalog.Format(msgs.locale, "toolUpgrade", nil)
+}
+
+// ToolUpgrading says "Upgrading…"
+// in the language the app shows.
+func ToolUpgrading() string { return In(i18n.Locale()).ToolUpgrading() }
+
+// ToolUpgrading says "Upgrading…"
+// in the language of msgs.
+func (msgs Messages) ToolUpgrading() string {
+	return Catalog.Format(msgs.locale, "toolUpgrading", nil)
+}
+
+// ToolUpgradeAll says "Upgrade all CLIs"
+// in the language the app shows.
+func ToolUpgradeAll() string { return In(i18n.Locale()).ToolUpgradeAll() }
+
+// ToolUpgradeAll says "Upgrade all CLIs"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeAll() string {
+	return Catalog.Format(msgs.locale, "toolUpgradeAll", nil)
+}
+
+// ToolUpgradeDone says "{name} updated ({version})"
+// in the language the app shows.
+func ToolUpgradeDone(name string, version string) string {
+	return In(i18n.Locale()).ToolUpgradeDone(name, version)
+}
+
+// ToolUpgradeDone says "{name} updated ({version})"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeDone(name string, version string) string {
+	return Catalog.Format(msgs.locale, "toolUpgradeDone", map[string]any{"name": name, "version": version})
+}
+
+// ToolUpgradeUpToDate says "{name} is up to date ({version})"
+// in the language the app shows.
+func ToolUpgradeUpToDate(name string, version string) string {
+	return In(i18n.Locale()).ToolUpgradeUpToDate(name, version)
+}
+
+// ToolUpgradeUpToDate says "{name} is up to date ({version})"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeUpToDate(name string, version string) string {
+	return Catalog.Format(msgs.locale, "toolUpgradeUpToDate", map[string]any{"name": name, "version": version})
+}
+
+// ToolUpgradeFailed says "{name} upgrade failed: {err}"
+// in the language the app shows.
+func ToolUpgradeFailed(name string, err string) string {
+	return In(i18n.Locale()).ToolUpgradeFailed(name, err)
+}
+
+// ToolUpgradeFailed says "{name} upgrade failed: {err}"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeFailed(name string, err string) string {
+	return Catalog.Format(msgs.locale, "toolUpgradeFailed", map[string]any{"name": name, "err": err})
+}

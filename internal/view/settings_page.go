@@ -118,6 +118,16 @@ func (m *Model) toolSettings(c *ui.Context, tk *theme.Tokens) {
 			if action.Button(c, locales.SettingsToolSave(), action.ButtonProps{}).Clicked() {
 				m.saveTools()
 			}
+			if m.hasUpgradeableCLI() {
+				anyBusy := m.anyCLIUpgrading()
+				lbl := locales.ToolUpgradeAll()
+				if anyBusy {
+					lbl = locales.ToolUpgrading()
+				}
+				if action.Button(c, lbl, action.ButtonProps{Size: theme.Small}).Disabled(anyBusy).Clicked() {
+					m.upgradeAllCLIs()
+				}
+			}
 			if m.needsRestart() {
 				ui.Text(c, locales.SettingsRestartHint()).Grow(1).FontSize(tk.FontSizeSM).TextColor(tk.WarningText)
 				if action.Button(c, locales.SettingsRestart(), action.ButtonProps{Variant: action.Primary}).Clicked() && h.Relaunch != nil {
@@ -130,8 +140,29 @@ func (m *Model) toolSettings(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) toolRow(c *ui.Context, tk *theme.Tokens, key, name string, path *string, inUse string) {
 	problem := m.settings.toolErr[key]
+	upgradeable := key == "claude" || key == "codex" || key == "antigravity"
+	ver := m.settings.toolVersions[key]
+	upgrading := m.settings.toolUpgrading[key]
+	st := m.settings.toolStatus[key]
+	bin := effectiveToolBin(*path, inUse)
 	ui.Column(c).Gap(4).Children(func() {
-		formLabel(c, tk, name)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			formLabel(c, tk, name)
+			if ver != "" {
+				ui.Text(c, ver).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+			}
+			ui.Spacer(c)
+			if upgradeable && bin != "" {
+				lbl := locales.ToolUpgrade()
+				if upgrading {
+					lbl = locales.ToolUpgrading()
+				}
+				if action.Button(c.Key(itemKey("upgrade:"+key)), lbl, action.ButtonProps{Size: theme.Small}).
+					Label(locales.ToolUpgrade() + " " + name).Disabled(upgrading).Clicked() {
+					m.startCLIUpgrade(key, name, bin)
+				}
+			}
+		})
 		placeholder := inUse
 		if placeholder == "" {
 			placeholder = locales.SettingsToolNotFound()
@@ -140,6 +171,10 @@ func (m *Model) toolRow(c *ui.Context, tk *theme.Tokens, key, name string, path 
 		switch {
 		case problem != "":
 			ui.Text(c, problem).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+		case st.err != "":
+			ui.Text(c, st.err).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+		case st.ok != "":
+			ui.Text(c, st.ok).FontSize(tk.FontSizeSM).TextColor(tk.SuccessText)
 		case inUse != "":
 			ui.Text(c, locales.SettingsToolInUse(inUse)).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		}

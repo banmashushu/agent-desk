@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/buildinfo"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
 	"agent-desk/locales"
 )
@@ -157,5 +159,84 @@ func TestAboutChangelogModalAndUpdateCheck(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("↑ v0.4.0") || !tt.HasText(locales.AboutOpenRelease()) {
 		t.Fatalf("missing sidebar update badge or Open release button: %q", tt.Texts())
+	}
+}
+
+func TestSidebarNavCollapseTogglePersists(t *testing.T) {
+	r := newSettingsRig(t)
+	tt := newTester(t, r.m)
+
+	// Expanded by default: full labeled rows are visible.
+	if !tt.HasText(locales.WfCanvasOpen()) {
+		t.Fatalf("expected expanded nav item %q", locales.WfCanvasOpen())
+	}
+	if err := tt.Click(locales.SidebarNavCollapse()); err != nil {
+		t.Fatalf("click nav collapse: %v", err)
+	}
+	tt.Frame()
+	if !r.store.Get().NavCollapsed || !r.m.isNavCollapsed() {
+		t.Fatal("NavCollapsed should persist as true in settings store")
+	}
+	if !tt.HasText(locales.SidebarNavExpand()) {
+		t.Fatalf("expected collapsed toggle label %q", locales.SidebarNavExpand())
+	}
+	// Clicking compact icon while collapsed still opens Skills Hub.
+	if err := tt.Click(locales.SkillsNavTitle()); err != nil {
+		t.Fatalf("click compact skills icon: %v", err)
+	}
+	tt.Frame()
+	if !r.m.skillsDlg.open {
+		t.Fatal("compact skills icon did not open Skills Hub")
+	}
+	// Expand again.
+	r.m.skillsDlg.open = false
+	tt.Frame()
+	if err := tt.Click(locales.SidebarNavExpand()); err != nil {
+		t.Fatalf("click nav expand: %v", err)
+	}
+	tt.Frame()
+	if r.store.Get().NavCollapsed || !tt.HasText(locales.WfCanvasOpen()) {
+		t.Fatalf("nav should be expanded again (persisted=%v)", r.store.Get().NavCollapsed)
+	}
+}
+
+func TestSettingsCLIVersionProbeAndUpgrade(t *testing.T) {
+	r := newSettingsRig(t)
+	r.m.settings.hooks.InUse = config.Tools{
+		Claude:      "/usr/local/bin/claude",
+		Codex:       "/opt/homebrew/bin/codex",
+		Antigravity: "/usr/local/bin/agy",
+		Git:         "/usr/bin/git",
+	}
+	versions := map[string]string{
+		"/usr/local/bin/claude":    "2.1.332 (Claude Code)",
+		"/opt/homebrew/bin/codex":  "codex-cli 0.172.0",
+		"/usr/local/bin/agy":       "1.5.20",
+	}
+	var upgraded []string
+	r.m.probeCLI = func(_ context.Context, bin string) string { return versions[bin] }
+	r.m.upgradeCLI = func(_ context.Context, key, bin string) (string, error) {
+		upgraded = append(upgraded, key)
+		if key == "claude" {
+			versions[bin] = "2.1.340 (Claude Code)"
+		}
+		return "updated", nil
+	}
+
+	r.m.OpenSettings()
+	tt := ui.NewTester(r.m.Root, 1280, 2600)
+
+	if !tt.HasText("2.1.332 (Claude Code)") || !tt.HasText("codex-cli 0.172.0") || !tt.HasText("1.5.20") {
+		t.Fatalf("missing probed CLI versions in Settings: %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ToolUpgrade() + " Claude"); err != nil {
+		t.Fatalf("click Upgrade Claude: %v", err)
+	}
+	tt.Frame()
+	if len(upgraded) != 1 || upgraded[0] != "claude" {
+		t.Fatalf("upgraded = %v, want [claude]", upgraded)
+	}
+	if !tt.HasText("2.1.340 (Claude Code)") {
+		t.Fatalf("upgraded Claude version missing: %q", tt.Texts())
 	}
 }

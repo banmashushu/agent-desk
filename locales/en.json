@@ -1083,5 +1083,14 @@
   "aboutUpToDate": "Up to date ({version})",
   "aboutUpdateAvailable": "Update {latest} available (current {current})",
   "aboutOpenRelease": "Open release",
-  "aboutUpdateFailed": "Update check failed: {err}"
+  "aboutUpdateFailed": "Update check failed: {err}",
+  "sidebarWorkspace": "Workspace",
+  "sidebarNavCollapse": "Collapse tools",
+  "sidebarNavExpand": "Expand tools",
+  "toolUpgrade": "Upgrade",
+  "toolUpgrading": "Upgrading…",
+  "toolUpgradeAll": "Upgrade all CLIs",
+  "toolUpgradeDone": "{name} updated ({version})",
+  "toolUpgradeUpToDate": "{name} is up to date ({version})",
+  "toolUpgradeFailed": "{name} upgrade failed: {err}"
 }

@@ -70,32 +70,94 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+func (m *Model) isNavCollapsed() bool {
+	if m.settings.hooks != nil && m.settings.hooks.Store != nil {
+		return m.settings.hooks.Store.Get().NavCollapsed
+	}
+	return m.navCollapsed
+}
+
+func (m *Model) toggleNavCollapsed() {
+	next := !m.isNavCollapsed()
+	m.navCollapsed = next
+	if m.settings.hooks != nil && m.settings.hooks.Store != nil {
+		cur := m.settings.hooks.Store.Get()
+		cur.NavCollapsed = next
+		m.saveChoices(cur)
+	}
+}
+
 func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
-	ui.Column(c).Padding(4, 6, 2, 6).Gap(2).Shrink(0).Children(func() {
-		if sidebarNavItem(c, tk, lucide.Workflow(), locales.WfCanvasOpen(), m.wfCanvas.open) {
-			if m.wfCanvas.open {
-				m.wfCanvas.open = false
-			} else {
-				m.OpenWorkflowCanvas()
+	collapsed := m.isNavCollapsed()
+	type navEntry struct {
+		icon   *ui.SVG
+		label  string
+		active bool
+		click  func()
+	}
+	entries := []navEntry{
+		{
+			icon: lucide.Workflow(), label: locales.WfCanvasOpen(), active: m.wfCanvas.open,
+			click: func() {
+				if m.wfCanvas.open {
+					m.wfCanvas.open = false
+				} else {
+					m.OpenWorkflowCanvas()
+				}
+			},
+		},
+		{icon: lucide.Clock(), label: locales.AutomationsTitle(), active: m.autoDlg.open, click: m.OpenAutomations},
+		{icon: lucide.Plug(), label: locales.McpManagerOpen(), active: m.mcpMgr.open, click: m.OpenMCPManager},
+		{icon: lucide.Sparkles(), label: locales.SkillsNavTitle(), active: m.skillsDlg.open, click: m.OpenSkillsHub},
+		{icon: lucide.Brain(), label: locales.MemoryTitle(), active: m.memDlg.open, click: m.OpenMemoryHub},
+		{
+			icon: lucide.Network(), label: locales.OverviewTitle(), active: m.overviewOpen,
+			click: func() {
+				if m.overviewOpen {
+					m.overviewOpen = false
+				} else {
+					m.OpenOverview()
+				}
+			},
+		},
+	}
+
+	ui.Column(c).Padding(2, 6, 2, 6).Gap(2).Shrink(0).Children(func() {
+		ui.Row(c).Padding(2, 4, 2, 6).Gap(2).AlignItems(ui.Center).Children(func() {
+			toggleTip := locales.SidebarNavCollapse()
+			chevron := lucide.ChevronDown()
+			if collapsed {
+				toggleTip = locales.SidebarNavExpand()
+				chevron = lucide.ChevronRight()
 			}
+			toggle := ui.ButtonBase(c.Key(activeStripKey("nav-toggle"))).Label(toggleTip).
+				Row().Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if toggle.Hovered() {
+				toggle.Background(tk.FillQuaternary)
+			}
+			toggle.Children(func() {
+				ui.Icon(c, chevron).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, locales.SidebarWorkspace()).FontSize(11).FontWeight(500).TextColor(tk.TextDescription).SingleLine()
+			})
+			if toggle.Clicked() {
+				m.toggleNavCollapsed()
+			}
+			ui.Spacer(c)
+			if collapsed {
+				for idx, e := range entries {
+					btn := action.ActionIcon(c.Key(activeStripKey("nav-mini:"+strconv.Itoa(idx))), e.icon, small(e.label)).Label(e.label)
+					if btn.Clicked() {
+						e.click()
+					}
+				}
+			}
+		})
+		if collapsed {
+			return
 		}
-		if sidebarNavItem(c, tk, lucide.Clock(), locales.AutomationsTitle(), m.autoDlg.open) {
-			m.OpenAutomations()
-		}
-		if sidebarNavItem(c, tk, lucide.Plug(), locales.McpManagerOpen(), m.mcpMgr.open) {
-			m.OpenMCPManager()
-		}
-		if sidebarNavItem(c, tk, lucide.Sparkles(), locales.SkillsNavTitle(), m.skillsDlg.open) {
-			m.OpenSkillsHub()
-		}
-		if sidebarNavItem(c, tk, lucide.Brain(), locales.MemoryTitle(), m.memDlg.open) {
-			m.OpenMemoryHub()
-		}
-		if sidebarNavItem(c, tk, lucide.Network(), locales.OverviewTitle(), m.overviewOpen) {
-			if m.overviewOpen {
-				m.overviewOpen = false
-			} else {
-				m.OpenOverview()
+		for _, e := range entries {
+			if sidebarNavItem(c, tk, e.icon, e.label, e.active) {
+				e.click()
 			}
 		}
 	})

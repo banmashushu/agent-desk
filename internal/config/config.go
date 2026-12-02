@@ -46,6 +46,8 @@ type Settings struct {
 	Appearance Appearance `json:"appearance"`
 	// Companion is the pinned personal assistant ("Dot") at the top of the sidebar.
 	Companion Companion `json:"companion"`
+	// NavCollapsed collapses the sidebar hub navigation rail into a compact icon bar.
+	NavCollapsed bool `json:"navCollapsed,omitempty"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.
