@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -134,7 +135,18 @@ func CheckProgram(path string) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	if !info.Mode().IsRegular() {
+		return ErrNotProgram
+	}
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".exe", ".cmd", ".bat", ".com":
+			return nil
+		default:
+			return ErrNotProgram
+		}
+	}
+	if info.Mode().Perm()&0o111 == 0 {
 		return ErrNotProgram
 	}
 	return nil

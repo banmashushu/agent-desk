@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -95,6 +96,9 @@ func TestBeginAfterDoneStartsANewKey(t *testing.T) {
 }
 
 func TestLedgerFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits do not apply on Windows")
+	}
 	l, path := newLedger(t)
 	if _, err := l.Begin("credit-1", func() string { return "key-1" }); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 const (
@@ -56,6 +57,11 @@ func WriteFileAtomic(path string, data []byte) error {
 // syncDir makes a rename in dir durable: without it a crash can undo the
 // rename even though the file's own content was synced.
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		// Windows rejects FlushFileBuffers on directory handles with
+		// ERROR_ACCESS_DENIED; NTFS metadata updates are journaled.
+		return nil
+	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("store: open %s: %w", dir, err)

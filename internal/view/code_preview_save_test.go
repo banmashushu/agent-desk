@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -168,7 +169,7 @@ func TestCodePreviewSaveKeepsTheFileMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o750 || readTestFile(t, file) != "#!/bin/sh\necho hi\n" {
+	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0o750) || readTestFile(t, file) != "#!/bin/sh\necho hi\n" {
 		t.Fatalf("mode %v, text %q", info.Mode().Perm(), readTestFile(t, file))
 	}
 	assertNoTempFiles(t, root, "run.sh")

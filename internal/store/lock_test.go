@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -22,9 +23,11 @@ func TestOneAgentDeskAtATimeUsesAFolder(t *testing.T) {
 		t.Fatalf("after release = %v", err)
 	}
 	again()
-	info, _ := os.Stat(filepath.Join(dir, "lock"))
-	if info.Mode().Perm() != filePerm {
-		t.Fatalf("lock mode = %o", info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		info, _ := os.Stat(filepath.Join(dir, "lock"))
+		if info.Mode().Perm() != filePerm {
+			t.Fatalf("lock mode = %o", info.Mode().Perm())
+		}
 	}
 }
 
