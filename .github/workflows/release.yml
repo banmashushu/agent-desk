@@ -131,8 +131,20 @@ jobs:
 
       - name: Vet & pre-release tests
         run: |
+          set -euo pipefail
           go tool mygo vet .
-          go test -race -count=1 ./internal/buildinfo/... ./internal/desktop/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
+          # The core packages, and the app's own package where the checkout
+          # keeps it: internal/desktop since c39de55, the root package in
+          # older tags such as v0.3.0.
+          PKGS=(./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...)
+          if [[ -d internal/desktop ]]; then
+            PKGS+=(./internal/desktop/...)
+          else
+            PKGS+=(.)
+          fi
+          echo "release: pre-release tests of ${PKGS[*]}"
+          go list "${PKGS[@]}" > /dev/null
+          go test -race -count=1 "${PKGS[@]}"
 
       - name: Build macOS app & DMG
         run: go tool mygo build -platform darwin/arm64

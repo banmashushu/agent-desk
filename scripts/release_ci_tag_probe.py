@@ -206,6 +206,36 @@ for tag, view_exit, label in [('v0.3.0', '1', 'new stable'), ('v0.3.0', '0', 'ex
     marks = ('--prerelease=true' in action and '--latest=false' in action) if rc else ('--prerelease=false' in action and '--latest' not in action)
     record(f'publish ({label} {tag}): --verify-tag and prerelease marks', p.returncode == 0 and '--verify-tag' in action and marks, ' | '.join(calls) + p.stderr)
 
+# A stand-in for go in the macOS pre-release step: `go list` is the real
+# one; `go test` lists the same packages with the real `go list` (the
+# patterns must exist in the checkout; no test runs); `go tool` (MyGo vet)
+# is skipped and logged. Offline: the module cache only.
+realgo = shutil.which('go')
+gobin = root / 'gobin'; gobin.mkdir()
+(gobin / 'go').write_text(f"""#!/bin/bash
+echo "go $*" >> "$GO_LOG"
+case "$1" in
+  tool) exit 0 ;;
+  list) exec "{realgo}" "$@" ;;
+  test) shift; pk=(); for a in "$@"; do [[ "$a" == -* ]] || pk+=("$a"); done
+        exec "{realgo}" list "${{pk[@]}}" ;;
+  *) echo "unexpected go $*" >&2; exit 2 ;;
+esac
+""")
+(gobin / 'go').chmod(0o755)
+vet_step = step('build-macos', 'Vet & pre-release tests')
+
+def macos_tests(checkout):
+    """Run the macOS pre-release step as written, with the stand-in go."""
+    log = checkout.parent / (checkout.name + '-go.log')
+    log.write_text('')
+    r, _ = run_step(checkout, vet_step, dict(PATH=f"{gobin}:{os.environ['PATH']}", GO_LOG=str(log),
+                                             GOFLAGS='-mod=readonly', GOPROXY='off',
+                                             HOME=os.environ.get('HOME', ''), GOPATH=os.environ.get('GOPATH', ''),
+                                             GOMODCACHE=subprocess.check_output([realgo, 'env', 'GOMODCACHE'], text=True).strip()))
+    tested = next((l for l in log.read_text().splitlines() if l.startswith('go test')), '')
+    return r, tested
+
 # Real history: the workflow at this commit releases this repository's own
 # v0.3.0, which predates it. Resolve runs on a clone at the workflow commit;
 # the release job on a separate fresh clone at the tag's commit.
@@ -220,6 +250,7 @@ for inp in ['v0.3.0', '']:
     r, o = resolve(wfc, EVENT_NAME='workflow_dispatch', REF_TYPE='branch', REF_NAME='main', INPUT_TAG=inp)
     ok = r.returncode == 0 and o.get('tag') == 'v0.3.0'
     rr = None
+    macos_line = ''
     if ok:
         relc = root / ('real-release-' + (inp or 'default'))
         git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(relc))
@@ -233,14 +264,27 @@ for inp in ['v0.3.0', '']:
             git(jc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', step(j, 'Checkout')['with']['ref'].replace('${{ needs.resolve.outputs.commit }}', o['commit']))
             cr, _ = run_step(jc, step(j, 'Check release tag'), env)
             outs.append((j, cr.returncode, git(jc, 'rev-parse', 'HEAD')))
+            if j == 'build-macos':
+                mr, tested = macos_tests(jc)
+                outs.append(('build-macos/pre-release package list', mr.returncode, ''))
+                macos_line = tested
             if j == 'publish':
                 vr, _ = run_step(jc, verify_step, env)
                 outs.append(('publish/verify-remote', vr.returncode, ''))
         rr = cr
         ok = not old_has_logic and all(code == 0 for _, code, _ in outs) and all(h == o['commit'] for _, _, h in outs if h)
-        rr.stdout = ' ; '.join(f'{j}={code}' for j, code, _ in outs)
-    record(f"real history: {inp or '(default)'} -> v0.3.0 built from its own clean checkout", ok,
+        rr.stdout = ' ; '.join(f'{j}={code}' for j, code, _ in outs) + ' ; macOS step ran: ' + macos_line
+        ok = ok and './internal/desktop/' not in macos_line and macos_line.endswith(' .')
+    record(f"real history: {inp or '(default)'} -> v0.3.0 resolved; Check release tag passes in 3 builds + publish on fresh clones; remote tag verified; macOS pre-release packages exist (go list, root package); not compiled or packaged", ok,
            (r.stdout + r.stderr).strip() + ' | ' + ((rr.stdout + rr.stderr).strip() if rr else ''))
+
+# The new layout: the workflow's own commit keeps the app in internal/desktop.
+headc = root / 'head-layout'
+git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(headc))
+git(headc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head)
+mr, tested = macos_tests(headc)
+record('current layout: macOS pre-release packages exist (go list, internal/desktop); not compiled',
+       mr.returncode == 0 and './internal/desktop/...' in tested and not tested.endswith(' .'), tested + mr.stderr.strip())
 
 print()
 failed = [n for n, ok in results if not ok]
