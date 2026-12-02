@@ -126,12 +126,15 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 		return
 	}
 	var head struct {
-		ThreadID string `json:"threadId"`
+		ThreadID       string `json:"threadId"`
+		ConversationID string `json:"conversationId"`
+		ThreadIDSnake  string `json:"thread_id"`
 	}
 	if json.Unmarshal(params, &head) != nil {
 		return
 	}
-	if head.ThreadID == "" {
+	threadID := firstNonEmpty(head.ThreadID, head.ConversationID, head.ThreadIDSnake)
+	if threadID == "" {
 		if method == "mcpServer/startupStatus/updated" {
 			for _, t := range c.allThreads() {
 				t.notify(method, params)
@@ -139,7 +142,7 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 		}
 		return
 	}
-	if t := c.thread(head.ThreadID); t != nil {
+	if t := c.thread(threadID); t != nil {
 		t.notify(method, params)
 	}
 }

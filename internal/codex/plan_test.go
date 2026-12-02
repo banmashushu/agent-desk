@@ -64,3 +64,42 @@ func TestReadCodexRolloutSteps(t *testing.T) {
 		t.Fatalf("readCodexRolloutSteps = %+v", steps)
 	}
 }
+
+func TestClientRoutesLegacyPlanNotificationAndPlanItemChecklist(t *testing.T) {
+	var got []agent.Event
+	th := &thread{
+		id:        "t-legacy",
+		onEvent:   func(e agent.Event) { got = append(got, e) },
+		started:   map[string]agent.Item{},
+		reasoning: map[string]string{},
+	}
+	c := &Client{threads: map[string]*thread{"t-legacy": th}}
+
+	// Legacy codex/event/plan_update uses conversationId instead of threadId.
+	c.onNotification("codex/event/plan_update", json.RawMessage(`{
+		"conversationId": "t-legacy",
+		"msg": {"plan": [{"step": "Inspect diff", "status": "completed"}, {"step": "Run tests", "status": "in_progress"}]}
+	}`))
+	if len(got) != 1 {
+		t.Fatalf("expected routed plan event via conversationId, got %+v", got)
+	}
+	pu, ok := got[0].(agent.PlanUpdated)
+	if !ok || len(pu.Steps) != 2 || pu.Steps[0].Status != agent.StepDone || pu.Steps[1].Status != agent.StepInProgress {
+		t.Fatalf("unexpected plan event: %+v", got[0])
+	}
+
+	// Completed plan item with markdown checklist also emits PlanUpdated.
+	c.onNotification("item/completed", json.RawMessage(`{
+		"thread_id": "t-legacy",
+		"item": {"type": "plan", "id": "p-1", "text": "- [x] Check schema\n- [ ] Add test"}
+	}`))
+	var foundPlan bool
+	for _, e := range got[1:] {
+		if pu2, ok := e.(agent.PlanUpdated); ok && len(pu2.Steps) == 2 && pu2.Steps[0].Title == "Check schema" && pu2.Steps[1].Status == agent.StepPending {
+			foundPlan = true
+		}
+	}
+	if !foundPlan {
+		t.Fatalf("expected PlanUpdated from plan item checklist, got %+v", got[1:])
+	}
+}

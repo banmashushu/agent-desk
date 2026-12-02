@@ -220,6 +220,11 @@ func (t *thread) itemCompleted(params json.RawMessage) {
 	delete(t.started, it.ID)
 	delete(t.reasoning, it.ID)
 	t.emitLocked(agent.ItemCompleted{Item: it})
+	if p.Item.Type == "plan" {
+		if steps := parseChecklistSteps(p.Item.Text); len(steps) > 0 {
+			t.emitLocked(agent.PlanUpdated{Steps: steps})
+		}
+	}
 }
 
 func (t *thread) reasoningDelta(params json.RawMessage) {

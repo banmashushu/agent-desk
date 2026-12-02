@@ -349,9 +349,33 @@ func loadClaudeSessionHistory(path string) agent.SessionHistory {
 	return agent.SessionHistory{Items: items, Steps: steps, Usage: usage, Model: model, Total: total}
 }
 
+func isClaudeUpdatePlanTool(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	return n == "update_plan" ||
+		strings.HasSuffix(n, "__update_plan") ||
+		strings.HasSuffix(n, ".update_plan") ||
+		strings.HasSuffix(n, "/update_plan")
+}
+
+type flexInts []int
+
+func (f *flexInts) UnmarshalJSON(data []byte) error {
+	var list []int
+	if err := json.Unmarshal(data, &list); err == nil {
+		*f = list
+		return nil
+	}
+	var single int
+	if err := json.Unmarshal(data, &single); err == nil {
+		*f = []int{single}
+		return nil
+	}
+	return nil
+}
+
 func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask) ([]agent.Step, bool) {
-	switch name {
-	case "TodoWrite":
+	switch {
+	case name == "TodoWrite":
 		var p struct {
 			Todos []struct {
 				Content    string `json:"content"`
@@ -377,7 +401,7 @@ func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask
 			})
 		}
 		return steps, true
-	case "TaskCreate":
+	case name == "TaskCreate":
 		var p struct {
 			Subject string `json:"subject"`
 		}
@@ -387,7 +411,7 @@ func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask
 		id := fmt.Sprintf("%d", len(*tasks)+1)
 		*tasks = append(*tasks, claudeTask{id: id, title: strings.TrimSpace(p.Subject), status: agent.StepPending})
 		return claudeTasksToSteps(*tasks), true
-	case "TaskUpdate":
+	case name == "TaskUpdate":
 		var p struct {
 			TaskID  string `json:"taskId"`
 			Subject string `json:"subject"`
@@ -412,8 +436,104 @@ func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask
 			}
 			return claudeTasksToSteps(*tasks), true
 		}
+	case isClaudeUpdatePlanTool(name):
+		type planEntry struct {
+			Content    string `json:"content"`
+			Title      string `json:"title"`
+			Step       string `json:"step"`
+			Text       string `json:"text"`
+			ActiveForm string `json:"activeForm"`
+			Status     string `json:"status"`
+		}
+		var p struct {
+			Items   []planEntry `json:"items"`
+			Plan    []planEntry `json:"plan"`
+			Steps   []planEntry `json:"steps"`
+			Todos   []planEntry `json:"todos"`
+			Advance bool        `json:"advance"`
+			Done    flexInts    `json:"done"`
+			Start   flexInts    `json:"start"`
+		}
+		if json.Unmarshal(input, &p) != nil {
+			return nil, false
+		}
+		rawItems := p.Items
+		if len(rawItems) == 0 {
+			rawItems = p.Plan
+		}
+		if len(rawItems) == 0 {
+			rawItems = p.Steps
+		}
+		if len(rawItems) == 0 {
+			rawItems = p.Todos
+		}
+		if len(rawItems) > 0 {
+			nextTasks := make([]claudeTask, 0, len(rawItems))
+			for _, it := range rawItems {
+				title := firstTrimmed(it.Content, it.Title, it.Step, it.Text, it.ActiveForm)
+				if title == "" {
+					continue
+				}
+				nextTasks = append(nextTasks, claudeTask{
+					id:     fmt.Sprintf("%d", len(nextTasks)+1),
+					title:  title,
+					status: agent.NormalizeStepStatus(it.Status),
+				})
+			}
+			if len(nextTasks) > 0 {
+				*tasks = nextTasks
+				return claudeTasksToSteps(*tasks), true
+			}
+			return nil, false
+		}
+		if len(*tasks) == 0 {
+			return nil, false
+		}
+		changed := false
+		for _, idx := range p.Done {
+			if idx >= 1 && idx <= len(*tasks) {
+				(*tasks)[idx-1].status = agent.StepDone
+				changed = true
+			}
+		}
+		for _, idx := range p.Start {
+			if idx >= 1 && idx <= len(*tasks) {
+				(*tasks)[idx-1].status = agent.StepInProgress
+				changed = true
+			}
+		}
+		if p.Advance {
+			lastActive := -1
+			for i := range *tasks {
+				if (*tasks)[i].status == agent.StepInProgress {
+					(*tasks)[i].status = agent.StepDone
+					lastActive = i
+					changed = true
+				}
+			}
+			startFrom := lastActive + 1
+			for i := startFrom; i < len(*tasks); i++ {
+				if (*tasks)[i].status == agent.StepPending {
+					(*tasks)[i].status = agent.StepInProgress
+					changed = true
+					break
+				}
+			}
+		}
+		if changed {
+			return claudeTasksToSteps(*tasks), true
+		}
 	}
 	return nil, false
+}
+
+func firstTrimmed(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func claudeTasksToSteps(tasks []claudeTask) []agent.Step {

@@ -227,78 +227,9 @@ func (s *session) onAssistant(raw json.RawMessage) {
 }
 
 func (s *session) maybeEmitPlanLocked(name string, input json.RawMessage) {
-	switch name {
-	case "TodoWrite":
-		var p struct {
-			Todos []struct {
-				Content    string `json:"content"`
-				ActiveForm string `json:"activeForm"`
-				Status     string `json:"status"`
-			} `json:"todos"`
-		}
-		if json.Unmarshal(input, &p) != nil {
-			return
-		}
-		steps := make([]agent.Step, 0, len(p.Todos))
-		for _, td := range p.Todos {
-			title := strings.TrimSpace(td.Content)
-			if title == "" {
-				title = strings.TrimSpace(td.ActiveForm)
-			}
-			if title == "" {
-				continue
-			}
-			steps = append(steps, agent.Step{
-				Title:  title,
-				Status: agent.NormalizeStepStatus(td.Status),
-			})
-		}
+	if steps, ok := applyClaudePlanTool(name, input, &s.tasks); ok {
 		s.emitLocked(agent.PlanUpdated{Steps: steps})
-	case "TaskCreate":
-		var p struct {
-			Subject string `json:"subject"`
-		}
-		if json.Unmarshal(input, &p) != nil || strings.TrimSpace(p.Subject) == "" {
-			return
-		}
-		id := strconv.Itoa(len(s.tasks) + 1)
-		s.tasks = append(s.tasks, claudeTask{id: id, title: strings.TrimSpace(p.Subject), status: agent.StepPending})
-		s.emitTasksLocked()
-	case "TaskUpdate":
-		var p struct {
-			TaskID  string `json:"taskId"`
-			Subject string `json:"subject"`
-			Status  string `json:"status"`
-		}
-		if json.Unmarshal(input, &p) != nil || p.TaskID == "" {
-			return
-		}
-		for i := range s.tasks {
-			if s.tasks[i].id != p.TaskID {
-				continue
-			}
-			if p.Status == "deleted" {
-				s.tasks = append(s.tasks[:i], s.tasks[i+1:]...)
-			} else {
-				if strings.TrimSpace(p.Subject) != "" {
-					s.tasks[i].title = strings.TrimSpace(p.Subject)
-				}
-				if p.Status != "" {
-					s.tasks[i].status = agent.NormalizeStepStatus(p.Status)
-				}
-			}
-			s.emitTasksLocked()
-			return
-		}
 	}
-}
-
-func (s *session) emitTasksLocked() {
-	steps := make([]agent.Step, 0, len(s.tasks))
-	for _, t := range s.tasks {
-		steps = append(steps, agent.Step{Title: t.title, Status: t.status})
-	}
-	s.emitLocked(agent.PlanUpdated{Steps: steps})
 }
 
 // onToolResults finishes the tools a user message reports on.

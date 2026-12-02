@@ -191,6 +191,9 @@ func TestIsStepsMetaToolHidesRedundantToolRows(t *testing.T) {
 	if !isStepsMetaTool(agent.Item{Kind: agent.ItemTool, Title: "update_steps"}) {
 		t.Fatal("expected update_steps recognized as steps meta tool")
 	}
+	if !isStepsMetaTool(agent.Item{Kind: agent.ItemTool, Title: "mcp__ccd_turn__update_plan"}) {
+		t.Fatal("expected mcp__ccd_turn__update_plan recognized as steps meta tool")
+	}
 	if isStepsMetaTool(agent.Item{Kind: agent.ItemTool, Title: "go test ./..."}) {
 		t.Fatal("normal command must not be hidden")
 	}

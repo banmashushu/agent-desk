@@ -447,7 +447,12 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 func isStepsMetaTool(it agent.Item) bool {
 	t := strings.ToLower(strings.TrimSpace(it.Title))
 	for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"} {
-		if t == name || strings.HasPrefix(t, name+" ") || strings.HasPrefix(t, name+"(") || strings.Contains(t, " "+name) {
+		if t == name ||
+			strings.HasPrefix(t, name+" ") || strings.HasPrefix(t, name+"(") ||
+			strings.Contains(t, " "+name) ||
+			strings.HasSuffix(t, "__"+name) || strings.HasSuffix(t, "."+name) || strings.HasSuffix(t, "/"+name) ||
+			strings.Contains(t, "__"+name+" ") || strings.Contains(t, "__"+name+"(") ||
+			strings.Contains(t, "."+name+" ") || strings.Contains(t, "."+name+"(") {
 			return true
 		}
 	}

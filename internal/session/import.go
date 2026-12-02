@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -231,7 +232,7 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 			continue
 		}
 		snap := *a.published.Load()
-		if len(snap.Items) > 0 && snap.Usage.ContextWindow > 0 {
+		if len(snap.Items) > 0 && snap.Usage.ContextWindow > 0 && (len(snap.Steps) > 0 || !snapshotNeedsStepsBackfill(snap)) {
 			continue
 		}
 		hctx, cancel := context.WithTimeout(ctx, importHistoryTimeout)
@@ -247,6 +248,21 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 		}
 		_ = m.queue(sm.ID, cmdHydrate{hist: hist})
 	}
+}
+
+func snapshotNeedsStepsBackfill(snap agent.Snapshot) bool {
+	for _, it := range snap.Items {
+		if it.Kind != agent.ItemTool {
+			continue
+		}
+		t := strings.ToLower(strings.TrimSpace(it.Title))
+		for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_plan", "update_steps"} {
+			if t == name || strings.HasSuffix(t, "__"+name) || strings.HasSuffix(t, "."+name) || strings.HasPrefix(t, name+" ") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SyncSession reloads newer turns and context usage from the external CLI
