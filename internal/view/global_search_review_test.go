@@ -367,7 +367,8 @@ func TestReviewSearchLateRestoreStealsSelection(t *testing.T) {
 	oldRestore := jobs[0]
 	m.background = func(f func()) { f() }
 	reviewClick(t, tt, locales.GlobalSearchOpen())
-	tt.Key(ui.Super, ui.KeyA)
+	m.globalSearch.query = ""
+	tt.Frame()
 	tt.Type("second-query")
 	tt.Frame()
 	if m.globalSearch.query != "second-query" {

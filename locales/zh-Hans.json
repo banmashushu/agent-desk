@@ -1057,5 +1057,19 @@
   "toolUpgradeAll": "一键升级全部 CLI",
   "toolUpgradeDone": "{name} 已升级（{version}）",
   "toolUpgradeUpToDate": "{name} 已是最新（{version}）",
-  "toolUpgradeFailed": "{name} 升级失败：{err}"
+  "toolUpgradeFailed": "{name} 升级失败：{err}",
+  "planModeLabel": "规划模式",
+  "planModeDesc": "只读规划，不修改文件",
+  "planModeOn": "已开启规划模式",
+  "planModeOff": "已退出规划模式",
+  "planModeExit": "退出规划模式",
+  "slashPlanDesc": "只读规划模式（/plan [任务|off]）",
+  "slashPermissionSwitched": "权限已切换为：{mode}",
+  "artifactOpen": "查看文档",
+  "artifactOpenExternal": "外部打开",
+  "artifactApprovePlan": "批准并继续",
+  "artifactPlanApprovedPrompt": "方案已确认，请按计划开始实现。",
+  "artifactPlanTag": "实施方案",
+  "artifactDocTag": "文档",
+  "artifactReadFailed": "无法读取该文档。"
 }

@@ -145,6 +145,14 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 		}
 		return
 	}
+	if artPath, ok := resolveAllowlistedArtifactPath(rawURL); ok {
+		if external {
+			m.launchEditorAt(artPath, 0)
+			return
+		}
+		m.OpenArtifactPreview(s.ID, artPath)
+		return
+	}
 	m.HandleWebTargetClick(rawURL, external)
 }
 

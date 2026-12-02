@@ -488,6 +488,10 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 		if len(s.Steps) > 0 && isStepsMetaTool(it) {
 			return
 		}
+		if artPath, ok := extractArtifactPathFromTool(it); ok {
+			m.artifactToolCard(c, tk, s, it, key, artPath)
+			return
+		}
 		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:
 		label, text, color := noteWords(it)

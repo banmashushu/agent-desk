@@ -48,6 +48,8 @@ type SessionMeta struct {
 	ServiceTier string
 	// Permission is how freely the session's agent works.
 	Permission agent.Permission
+	// PlanMode tracks whether orthogonal read-only planning mode is active.
+	PlanMode bool
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
 	// PendingReportsJSON persists a child's completed delegated reports until
@@ -224,8 +226,9 @@ type indexMeta struct {
 	Effort      string    `json:"effort,omitempty"`
 	ServiceTier string    `json:"serviceTier,omitempty"`
 	Restricted bool      `json:"restricted,omitempty"` // before permissions: ask
-	Permission         string    `json:"permission,omitempty"`
-	Reporting          bool      `json:"reporting,omitempty"`
+	Permission string    `json:"permission,omitempty"`
+	PlanMode   bool      `json:"planMode,omitempty"`
+	Reporting  bool      `json:"reporting,omitempty"`
 	PendingReportsJSON string    `json:"pendingReportsJson,omitempty"`
 	Worktree   string    `json:"worktree,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
@@ -302,7 +305,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort, ServiceTier: m.ServiceTier,
-			Permission: readPermission(m), Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Permission: readPermission(m), PlanMode: m.PlanMode, Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
 			Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
@@ -317,7 +320,7 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort, ServiceTier: m.ServiceTier,
-			Permission: string(m.Permission), Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
+			Permission: string(m.Permission), PlanMode: m.PlanMode, Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
 			Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
 			Status: statusName(m.Status), Usage: writeUsage(m.Usage),

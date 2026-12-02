@@ -52,6 +52,7 @@ type Model struct {
 	pastedSeq         int
 	pastePreview      pastePreviewState
 	imagePreview      imagePreviewState
+	artifactPreview   artifactPreviewState
 	bgTaskModal       bgTaskModalState
 	companionDlg      companionModalState
 	companionFallback config.Companion
@@ -513,6 +514,10 @@ func (m *Model) sendFrom(id string) error {
 	if m.runSlash(id) {
 		return nil
 	}
+	return m.sendDraftBody(id)
+}
+
+func (m *Model) sendDraftBody(id string) error {
 	text, files := m.draft(id), m.attached[id]
 	composed := m.applyCompanionInstructions(id, m.composeMessageText(id, *text))
 	var err error

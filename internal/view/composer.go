@@ -74,6 +74,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				displayPlaceholder = ghostSug
 			}
 			m.attachedChips(c, tk, id)
+			m.planModeChip(c, tk, s)
 			m.targetChips(c, tk, id)
 
 			// Sleek Codex-style single-pill row:
@@ -383,6 +384,11 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 		if effortLabel != "" {
 			ui.Text(c, effortLabel).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		}
+		permLabel := permissionName(effectiveApprovalPermission(s))
+		if permLabel != "" {
+			ui.Text(c, "·").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
+			ui.Text(c, permLabel).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+		}
 	})
 	overlay.Popover(c.Key(menuKey{"model", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
 		ui.Column(c).Width(272).Gap(10).Children(func() {
@@ -427,12 +433,29 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 				}
 			}
 
-			// 3. Permission mode (direct 1-click selection with description).
+			// 3. Orthogonal Plan Mode toggle (combinable with any approval permission, including Auto).
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+			planOn := isPlanModeActive(s)
+			if settingsChoiceRow(c.Key(menuKey{"plan-mode", id}), tk, locales.PlanModeLabel(), locales.PlanModeDesc(), planOn) {
+				if err := m.core.SetPlanMode(s.ID, !planOn); err != nil {
+					slog.Warn("toggling plan mode failed", "error", err)
+					feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
+				} else {
+					msg := locales.PlanModeOn()
+					if planOn {
+						msg = locales.PlanModeOff()
+					}
+					feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+					m.Refresh()
+				}
+			}
+
+			// 4. Approval permission mode (orthogonal to Plan Mode).
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 			ui.Column(c).Gap(2).Children(func() {
 				ui.Text(c, locales.PermissionLabel()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
-				curPerm := string(agent.FitPermission(s.Provider, s.Permission))
-				for _, opt := range permissionOptions(s.Provider) {
+				curPerm := string(effectiveApprovalPermission(s))
+				for _, opt := range approvalPermissionOptions(s.Provider) {
 					if settingsChoiceRow(c.Key(menuKey{"pm:" + opt.Value, id}), tk, opt.Label, opt.Detail, opt.Value == curPerm) {
 						if opt.Value != curPerm {
 							m.setPermission(c, s, agent.Permission(opt.Value))

@@ -72,21 +72,43 @@ func TestSlashCommandsSwitchPermissionEffortAndTitle(t *testing.T) {
 	core := newFakeCore()
 	core.models = map[agent.Provider][]agent.Model{agent.Claude: {{ID: "opus", Efforts: []string{"low", "high"}, IsDefault: true}}}
 	m := NewModel(core)
+	sendSlash(t, m, "s-claude", "/auto")
 	sendSlash(t, m, "s-claude", "/plan")
 	sendSlash(t, m, "s-claude", "/effort High")
 	sendSlash(t, m, "s-claude", "/effort")
 	sendSlash(t, m, "s-claude", "/rename Login refactor")
 	s, _ := m.session("s-claude")
-	if s.Permission != agent.PermissionPlan || s.Title != "Login refactor" {
+	if !s.PlanMode || s.Permission != agent.PermissionAuto || s.Title != "Login refactor" {
 		t.Fatalf("session = %+v", s)
 	}
 	sets := core.ctl.modelSets
 	if len(sets) != 2 || sets[0].effort != "high" || sets[1].effort != "" {
 		t.Fatalf("model sets = %+v", sets)
 	}
+	m.toasts = nil
 	sendSlash(t, m, "s-claude", "/effort turbo")
 	if len(core.ctl.modelSets) != 2 || len(m.toasts) != 1 || m.toasts[0].Title != locales.SlashUnknownLevel("turbo") {
 		t.Fatalf("an unknown effort was taken: %+v, %+v", core.ctl.modelSets, m.toasts)
+	}
+}
+
+func TestSlashPlanWorksForCodexForwardsTaskAndPreservesAuto(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	sendSlash(t, m, "s-codex", "/auto")
+	m.attach("s-codex", []string{"/tmp/spec.md"})
+	sendSlash(t, m, "s-codex", "/plan Refactor checkout flow")
+	s, _ := m.session("s-codex")
+	if !s.PlanMode || s.Permission != agent.PermissionAuto {
+		t.Fatalf("expected Codex PlanMode=true with PermissionAuto preserved, got %+v", s)
+	}
+	if len(core.sent) != 1 || core.sent[0].sessionID != "s-codex" || core.sent[0].text != "Refactor checkout flow" || len(core.sent[0].files) != 1 {
+		t.Fatalf("expected /plan task forwarded with attachment, got %+v", core.sent)
+	}
+	sendSlash(t, m, "s-codex", "/plan off")
+	s, _ = m.session("s-codex")
+	if s.PlanMode || s.Permission != agent.PermissionAuto {
+		t.Fatalf("expected /plan off to exit PlanMode while keeping Auto, got %+v", s)
 	}
 }
 
@@ -108,9 +130,9 @@ func TestUnknownSlashCommandsGoToTheAgent(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)
 	sendSlash(t, m, "s-claude", "/review the diff")
-	sendSlash(t, m, "s-codex", "/plan") // Codex has no plan permission
+	sendSlash(t, m, "s-codex", "/custom-cmd")
 	sendSlash(t, m, "s-claude", "plain /codex text")
-	if len(core.sent) != 3 || core.sent[0].text != "/review the diff" || core.sent[1].text != "/plan" {
+	if len(core.sent) != 3 || core.sent[0].text != "/review the diff" || core.sent[1].text != "/custom-cmd" {
 		t.Fatalf("sent = %+v", core.sent)
 	}
 }
@@ -155,7 +177,7 @@ func TestTypingASlashShowsTheCommandsThatFit(t *testing.T) {
 		t.Fatalf("draft = %q", *m.draft("s-claude"))
 	}
 	tt.Advance(time.Second)
-	if tt.HasText(locales.SlashPermission() + " · " + locales.PermissionPlan()) {
+	if tt.HasText(locales.SlashPlanDesc()) {
 		t.Fatal("the hints stay once the command is typed")
 	}
 }

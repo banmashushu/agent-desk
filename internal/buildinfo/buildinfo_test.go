@@ -1,6 +1,7 @@
 package buildinfo
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestSelectPlatformAssetAndChecksums(t *testing.T) {
 	if !ok || got != hash {
 		t.Fatalf("parseChecksumFor = (%q, %v)", got, ok)
 	}
-	if bundle, ok := findMacAppBundle("/Applications/agent-desk.app/Contents/MacOS/agent-desk"); !ok || bundle != "/Applications/agent-desk.app" {
+	if bundle, ok := findMacAppBundle("/Applications/agent-desk.app/Contents/MacOS/agent-desk"); !ok || filepath.ToSlash(bundle) != "/Applications/agent-desk.app" {
 		t.Fatalf("findMacAppBundle = (%q, %v)", bundle, ok)
 	}
 }

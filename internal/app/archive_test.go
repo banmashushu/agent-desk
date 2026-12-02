@@ -132,8 +132,11 @@ func TestPermissionsChangeThroughTheDesk(t *testing.T) {
 	if err := d.SetPermission(root, agent.PermissionAsk); err != nil || byID(d.Sessions(), root).Permission != agent.PermissionAsk {
 		t.Fatalf("SetPermission = %v", err)
 	}
-	if err := d.SetPermission(root, agent.PermissionPlan); !errors.Is(err, session.ErrNoSuchPermission) {
+	if err := d.SetPermission(root, agent.PermissionPlan); err != nil || byID(d.Sessions(), root).Permission != agent.PermissionPlan {
 		t.Fatalf("Codex in plan mode = %v", err)
+	}
+	if err := d.SetPermission(root, "bypassPermissions"); !errors.Is(err, session.ErrNoSuchPermission) {
+		t.Fatalf("Codex with invalid permission = %v", err)
 	}
 	if err := d.SetPermission("nobody", agent.PermissionAsk); !errors.Is(err, agent.ErrUnknownSession) {
 		t.Fatalf("nobody = %v", err)

@@ -228,6 +228,9 @@ type Core interface {
 	// SetPermission changes how freely a session's agent works, from its
 	// next step or turn.
 	SetPermission(sessionID string, p agent.Permission) error
+	// SetPlanMode toggles read-only planning mode independently of the
+	// session's approval permission (ask / edit / auto).
+	SetPlanMode(sessionID string, on bool) error
 	// Delegate hands the user's task to each of agents, as children of the
 	// session, whose results come back to it. It may cut worktrees, so
 	// callers on the main thread run it in the background. It returns the

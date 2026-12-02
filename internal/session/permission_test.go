@@ -27,8 +27,11 @@ func TestARunningAgentSwitchesPermission(t *testing.T) {
 	if starts, resumes := h.driver.counts(); starts != 1 || resumes != 0 {
 		t.Fatalf("the agent was started again: %d starts, %d resumes", starts, resumes)
 	}
-	if err := h.m.SetPermission(id, agent.PermissionPlan); !errors.Is(err, ErrNoSuchPermission) {
+	if err := h.m.SetPermission(id, agent.PermissionPlan); err != nil {
 		t.Fatalf("Codex in plan mode = %v", err)
+	}
+	if err := h.m.SetPermission(id, "bypassPermissions"); !errors.Is(err, ErrNoSuchPermission) {
+		t.Fatalf("Codex with invalid permission = %v", err)
 	}
 	if err := h.m.SetPermission("nobody", agent.PermissionAsk); !errors.Is(err, agent.ErrUnknownSession) {
 		t.Fatalf("nobody = %v", err)
@@ -216,5 +219,41 @@ func TestAChildCannotRisePastAParentThatJustCameDown(t *testing.T) {
 		h.m.mu.Lock()
 		defer h.m.mu.Unlock()
 		return len(h.m.permits) == 0
+	})
+}
+
+func TestOrthogonalPlanModePreservesAutoPermission(t *testing.T) {
+	claudeDrv := newFakeDriver()
+	h := newHarnessWith(t, func(o *Options) { o.Drivers[agent.Claude] = claudeDrv })
+	id := h.spec(Spec{Provider: agent.Claude, Permission: agent.PermissionAuto})
+	if err := h.m.Send(id, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	var agentSide *fakeSession
+	select {
+	case agentSide = <-claudeDrv.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claude agent was never started")
+	}
+	if err := h.m.SetPlanMode(id, true); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.PlanMode && s.Permission == agent.PermissionAuto })
+	waitUntil(t, func() bool {
+		agentSide.mu.Lock()
+		defer agentSide.mu.Unlock()
+		return len(agentSide.permissions) == 1 && agentSide.permissions[0] == agent.PermissionPlan
+	})
+	// Confirmation of wire plan mode must not clobber preserved PermissionAuto.
+	agentSide.emit(agent.PermissionChanged{Permission: agent.PermissionPlan, Allowed: true})
+	// Turning PlanMode off restores PermissionAuto on the wire.
+	if err := h.m.SetPlanMode(id, false); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return !s.PlanMode && s.Permission == agent.PermissionAuto })
+	waitUntil(t, func() bool {
+		agentSide.mu.Lock()
+		defer agentSide.mu.Unlock()
+		return len(agentSide.permissions) == 2 && agentSide.permissions[1] == agent.PermissionAuto
 	})
 }

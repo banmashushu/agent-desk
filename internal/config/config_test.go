@@ -183,8 +183,8 @@ func TestTheOldAskSwitchBecomesCodexAsking(t *testing.T) {
 func TestAPermissionTheAgentLacksIsNotSaved(t *testing.T) {
 	s, _ := Open(filepath.Join(t.TempDir(), "settings.json"))
 	next := s.Get()
-	next.CodexPermission = agent.PermissionPlan
+	next.CodexPermission = "bypassPermissions"
 	if err := s.Save(next); !errors.Is(err, ErrBadPermission) {
-		t.Fatalf("Codex in plan mode = %v", err)
+		t.Fatalf("Codex with unsupported permission = %v", err)
 	}
 }

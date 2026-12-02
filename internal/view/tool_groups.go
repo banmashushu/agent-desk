@@ -28,7 +28,7 @@ type transcriptEntry struct {
 
 func isActivityItem(it agent.Item) bool {
 	if it.Kind == agent.ItemTool {
-		return true
+		return !isArtifactToolItem(it)
 	}
 	return it.Kind == agent.ItemThinking && strings.TrimSpace(it.Text) != ""
 }

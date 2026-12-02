@@ -21,7 +21,7 @@ func TestAChangedPermissionGoesWithTheNextTurns(t *testing.T) {
 		sandbox  string
 	}{
 		{agent.PermissionAsk, "untrusted", "workspaceWrite"},
-		{agent.PermissionPlan, "untrusted", "workspaceWrite"},
+		{agent.PermissionPlan, "untrusted", "readOnly"},
 		{agent.PermissionEdit, "on-request", "workspaceWrite"},
 	}
 	for _, c := range cases {
@@ -84,5 +84,44 @@ func TestOnlyAutoHasCodexReviewItsQuestions(t *testing.T) {
 	th.SetPermission(testCtx(t), agent.PermissionAsk)
 	if got := th.turnParams(nil)["approvalsReviewer"]; got != "user" {
 		t.Fatalf("a switch back: %v", got)
+	}
+}
+
+func TestCodexPlanModeAndAutoReviewOrthogonal(t *testing.T) {
+	// Starting in PlanMode + Auto keeps read-only sandbox AND auto_review together.
+	startP := threadParams(agent.StartOptions{Permission: agent.PermissionAuto, PlanMode: true})
+	if startP["sandbox"] != "read-only" || startP["approvalsReviewer"] != "auto_review" || startP["approvalPolicy"] != "on-request" {
+		t.Fatalf("start params = %v", startP)
+	}
+
+	th, _, _ := openThread(t)
+	if err := th.SetPermission(testCtx(t), agent.PermissionAuto); err != nil {
+		t.Fatal(err)
+	}
+	if err := th.SetPlanMode(testCtx(t), true); err != nil {
+		t.Fatal(err)
+	}
+	p := th.turnParams(nil)
+	sb, _ := p["sandboxPolicy"].(map[string]any)
+	cm, _ := p["collaborationMode"].(map[string]any)
+	if sb["type"] != "readOnly" || p["approvalsReviewer"] != "auto_review" || p["approvalPolicy"] != "on-request" {
+		t.Fatalf("plan+auto turnParams = %v", p)
+	}
+	if cm == nil || cm["mode"] != "plan" {
+		t.Fatalf("expected collaborationMode=plan, got %v", cm)
+	}
+
+	// Exiting PlanMode sends collaborationMode=default + workspaceWrite while preserving auto_review.
+	if err := th.SetPlanMode(testCtx(t), false); err != nil {
+		t.Fatal(err)
+	}
+	p2 := th.turnParams(nil)
+	sb2, _ := p2["sandboxPolicy"].(map[string]any)
+	cm2, _ := p2["collaborationMode"].(map[string]any)
+	if sb2["type"] != "workspaceWrite" || p2["approvalsReviewer"] != "auto_review" {
+		t.Fatalf("exit plan turnParams = %v", p2)
+	}
+	if cm2 == nil || cm2["mode"] != "default" {
+		t.Fatalf("expected collaborationMode=default on exit, got %v", cm2)
 	}
 }

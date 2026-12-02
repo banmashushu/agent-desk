@@ -10745,3 +10745,145 @@ func ToolUpgradeFailed(name string, err string) string {
 func (msgs Messages) ToolUpgradeFailed(name string, err string) string {
 	return Catalog.Format(msgs.locale, "toolUpgradeFailed", map[string]any{"name": name, "err": err})
 }
+
+// PlanModeLabel says "Plan mode"
+// in the language the app shows.
+func PlanModeLabel() string { return In(i18n.Locale()).PlanModeLabel() }
+
+// PlanModeLabel says "Plan mode"
+// in the language of msgs.
+func (msgs Messages) PlanModeLabel() string {
+	return Catalog.Format(msgs.locale, "planModeLabel", nil)
+}
+
+// PlanModeDesc says "Read-only planning; changes no files"
+// in the language the app shows.
+func PlanModeDesc() string { return In(i18n.Locale()).PlanModeDesc() }
+
+// PlanModeDesc says "Read-only planning; changes no files"
+// in the language of msgs.
+func (msgs Messages) PlanModeDesc() string {
+	return Catalog.Format(msgs.locale, "planModeDesc", nil)
+}
+
+// PlanModeOn says "Plan mode enabled"
+// in the language the app shows.
+func PlanModeOn() string { return In(i18n.Locale()).PlanModeOn() }
+
+// PlanModeOn says "Plan mode enabled"
+// in the language of msgs.
+func (msgs Messages) PlanModeOn() string {
+	return Catalog.Format(msgs.locale, "planModeOn", nil)
+}
+
+// PlanModeOff says "Exited Plan mode"
+// in the language the app shows.
+func PlanModeOff() string { return In(i18n.Locale()).PlanModeOff() }
+
+// PlanModeOff says "Exited Plan mode"
+// in the language of msgs.
+func (msgs Messages) PlanModeOff() string {
+	return Catalog.Format(msgs.locale, "planModeOff", nil)
+}
+
+// PlanModeExit says "Exit Plan mode"
+// in the language the app shows.
+func PlanModeExit() string { return In(i18n.Locale()).PlanModeExit() }
+
+// PlanModeExit says "Exit Plan mode"
+// in the language of msgs.
+func (msgs Messages) PlanModeExit() string {
+	return Catalog.Format(msgs.locale, "planModeExit", nil)
+}
+
+// SlashPlanDesc says "Read-only planning (/plan [task|off])"
+// in the language the app shows.
+func SlashPlanDesc() string { return In(i18n.Locale()).SlashPlanDesc() }
+
+// SlashPlanDesc says "Read-only planning (/plan [task|off])"
+// in the language of msgs.
+func (msgs Messages) SlashPlanDesc() string {
+	return Catalog.Format(msgs.locale, "slashPlanDesc", nil)
+}
+
+// SlashPermissionSwitched says "Permission: {mode}"
+// in the language the app shows.
+func SlashPermissionSwitched(mode string) string {
+	return In(i18n.Locale()).SlashPermissionSwitched(mode)
+}
+
+// SlashPermissionSwitched says "Permission: {mode}"
+// in the language of msgs.
+func (msgs Messages) SlashPermissionSwitched(mode string) string {
+	return Catalog.Format(msgs.locale, "slashPermissionSwitched", map[string]any{"mode": mode})
+}
+
+// ArtifactOpen says "View document"
+// in the language the app shows.
+func ArtifactOpen() string { return In(i18n.Locale()).ArtifactOpen() }
+
+// ArtifactOpen says "View document"
+// in the language of msgs.
+func (msgs Messages) ArtifactOpen() string {
+	return Catalog.Format(msgs.locale, "artifactOpen", nil)
+}
+
+// ArtifactOpenExternal says "Open externally"
+// in the language the app shows.
+func ArtifactOpenExternal() string { return In(i18n.Locale()).ArtifactOpenExternal() }
+
+// ArtifactOpenExternal says "Open externally"
+// in the language of msgs.
+func (msgs Messages) ArtifactOpenExternal() string {
+	return Catalog.Format(msgs.locale, "artifactOpenExternal", nil)
+}
+
+// ArtifactApprovePlan says "Approve & proceed"
+// in the language the app shows.
+func ArtifactApprovePlan() string { return In(i18n.Locale()).ArtifactApprovePlan() }
+
+// ArtifactApprovePlan says "Approve & proceed"
+// in the language of msgs.
+func (msgs Messages) ArtifactApprovePlan() string {
+	return Catalog.Format(msgs.locale, "artifactApprovePlan", nil)
+}
+
+// ArtifactPlanApprovedPrompt says "Plan approved — please proceed with implementation."
+// in the language the app shows.
+func ArtifactPlanApprovedPrompt() string { return In(i18n.Locale()).ArtifactPlanApprovedPrompt() }
+
+// ArtifactPlanApprovedPrompt says "Plan approved — please proceed with implementation."
+// in the language of msgs.
+func (msgs Messages) ArtifactPlanApprovedPrompt() string {
+	return Catalog.Format(msgs.locale, "artifactPlanApprovedPrompt", nil)
+}
+
+// ArtifactPlanTag says "Plan"
+// in the language the app shows.
+func ArtifactPlanTag() string { return In(i18n.Locale()).ArtifactPlanTag() }
+
+// ArtifactPlanTag says "Plan"
+// in the language of msgs.
+func (msgs Messages) ArtifactPlanTag() string {
+	return Catalog.Format(msgs.locale, "artifactPlanTag", nil)
+}
+
+// ArtifactDocTag says "Document"
+// in the language the app shows.
+func ArtifactDocTag() string { return In(i18n.Locale()).ArtifactDocTag() }
+
+// ArtifactDocTag says "Document"
+// in the language of msgs.
+func (msgs Messages) ArtifactDocTag() string {
+	return Catalog.Format(msgs.locale, "artifactDocTag", nil)
+}
+
+// ArtifactReadFailed says "Could not read document."
+// in the language the app shows.
+func ArtifactReadFailed() string { return In(i18n.Locale()).ArtifactReadFailed() }
+
+// ArtifactReadFailed says "Could not read document."
+// in the language of msgs.
+func (msgs Messages) ArtifactReadFailed() string {
+	return Catalog.Format(msgs.locale, "artifactReadFailed", nil)
+}

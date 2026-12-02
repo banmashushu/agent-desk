@@ -99,7 +99,8 @@ func TestHandoffNewSearchWhileEarlierRestoreIsFinishing(t *testing.T) {
 				}
 			} else {
 				reviewClick(t, tt, locales.GlobalSearchOpen())
-				tt.Key(ui.Super, ui.KeyA)
+				m.globalSearch.query = ""
+				tt.Frame()
 				tt.Type("second-query")
 				tt.Frame()
 				if !m.globalSearch.open || m.globalSearch.query != "second-query" {

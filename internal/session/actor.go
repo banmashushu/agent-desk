@@ -45,6 +45,10 @@ type (
 		permission agent.Permission
 		seq        uint64
 	}
+	// cmdSetPlanMode toggles orthogonal read-only planning mode.
+	cmdSetPlanMode struct {
+		on bool
+	}
 	cmdAssigned struct{}
 	cmdDeliver  struct {
 		notes       []agent.Item
@@ -158,6 +162,7 @@ type actor struct {
 	// startedPermission is what the agent was started with.
 	staleStart        bool
 	startedPermission agent.Permission
+	startedPlanMode   bool
 	// startedServiceTier is the speed tier the agent was started with.
 	startedServiceTier string
 	// permitSeq is the last permission change taken up since the last
@@ -340,6 +345,9 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
 		a.permitSeq = m.seq
+		a.releaseHeld(ctx)
+	case cmdSetPlanMode:
+		a.setPlanMode(ctx, m.on)
 		a.releaseHeld(ctx)
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
@@ -777,7 +785,7 @@ func (a *actor) snapshot() agent.Snapshot {
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,
-		Permission: a.meta.Permission, Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
+		Permission: a.meta.Permission, PlanMode: a.effectivePlanMode(), Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,
 		Env:        splitEnvText(a.meta.EnvText),
 		Usage:      a.meta.Usage,

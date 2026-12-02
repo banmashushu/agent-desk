@@ -114,6 +114,33 @@ func (m *Model) sendLabel(id string) string {
 	return locales.ComposerSend()
 }
 
+// planModeChip draws a visible dismissible Plan Mode badge above the composer
+// input whenever read-only Plan Mode is active, keeping the user's underlying
+// approval permission (ask / edit / auto) intact when exited.
+func (m *Model) planModeChip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	if !isPlanModeActive(s) {
+		return
+	}
+	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
+		removed := false
+		ui.Row(c.Key(itemKey("plan-mode:"+s.ID))).Gap(4).Padding(2, 2, 2, 8).Radius(tk.BorderRadiusSM).Background(tk.PrimaryBg).
+			AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.ClipboardList()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+			ui.Text(c, locales.PlanModeLabel()).FontSize(12).FontWeight(500).TextColor(tk.PrimaryText).SingleLine()
+			exitLbl := locales.PlanModeExit()
+			removed = action.ActionIcon(c, lucide.X(), small(exitLbl)).Label(exitLbl).Clicked()
+		})
+		if removed {
+			if err := m.core.SetPlanMode(s.ID, false); err != nil {
+				m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
+			} else {
+				m.toast(feedback.ToastProps{Title: locales.PlanModeOff(), Type: feedback.ToastInfo})
+				m.Refresh()
+			}
+		}
+	})
+}
+
 // targetChips show session id's tags above the composer's text, each with
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {

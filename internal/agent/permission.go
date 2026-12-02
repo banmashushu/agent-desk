@@ -13,7 +13,7 @@ import (
 type Permission string
 
 const (
-	// PermissionPlan reads and plans, and changes nothing (Claude only).
+	// PermissionPlan reads and plans, and changes nothing.
 	PermissionPlan Permission = "plan"
 	// PermissionAsk asks before every change and every command.
 	PermissionAsk Permission = "ask"
@@ -31,9 +31,12 @@ var rank = map[Permission]int{PermissionPlan: 0, PermissionAsk: 1, PermissionEdi
 
 // Permissions are the permissions an agent offers, most careful first.
 func Permissions(p Provider) []Permission {
-	if p == Claude || p == Antigravity {
-		return []Permission{PermissionPlan, PermissionAsk, PermissionEdit, PermissionAuto}
-	}
+	return []Permission{PermissionPlan, PermissionAsk, PermissionEdit, PermissionAuto}
+}
+
+// ExecutionPermissions are the approval/execution permissions orthogonal to
+// PlanMode (ask, edit, auto).
+func ExecutionPermissions(p Provider) []Permission {
 	return []Permission{PermissionAsk, PermissionEdit, PermissionAuto}
 }
 
@@ -109,6 +112,12 @@ func FitPermission(p Provider, want Permission) Permission {
 // turn keeps the old one.
 type PermissionSetter interface {
 	SetPermission(ctx context.Context, p Permission) error
+}
+
+// PlanModeSetter is a session whose read-only planning mode can be toggled
+// independently of its approval permission (ask / edit / auto).
+type PlanModeSetter interface {
+	SetPlanMode(ctx context.Context, on bool) error
 }
 
 // ErrPermissionNextTurn is returned when a permission holds from the next

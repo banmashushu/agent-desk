@@ -280,6 +280,8 @@ type Snapshot struct {
 	ServiceTier string
 	// Permission is how freely the session's agent works.
 	Permission Permission
+	// PlanMode reports whether orthogonal read-only planning mode is active.
+	PlanMode bool
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
 	// PendingReports are completed delegated results persisted on a child

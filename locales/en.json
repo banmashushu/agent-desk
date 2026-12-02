@@ -1098,5 +1098,19 @@
   "toolUpgradeAll": "Upgrade all CLIs",
   "toolUpgradeDone": "{name} updated ({version})",
   "toolUpgradeUpToDate": "{name} is up to date ({version})",
-  "toolUpgradeFailed": "{name} upgrade failed: {err}"
+  "toolUpgradeFailed": "{name} upgrade failed: {err}",
+  "planModeLabel": "Plan mode",
+  "planModeDesc": "Read-only planning; changes no files",
+  "planModeOn": "Plan mode enabled",
+  "planModeOff": "Exited Plan mode",
+  "planModeExit": "Exit Plan mode",
+  "slashPlanDesc": "Read-only planning (/plan [task|off])",
+  "slashPermissionSwitched": "Permission: {mode}",
+  "artifactOpen": "View document",
+  "artifactOpenExternal": "Open externally",
+  "artifactApprovePlan": "Approve & proceed",
+  "artifactPlanApprovedPrompt": "Plan approved — please proceed with implementation.",
+  "artifactPlanTag": "Plan",
+  "artifactDocTag": "Document",
+  "artifactReadFailed": "Could not read document."
 }

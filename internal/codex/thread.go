@@ -26,6 +26,7 @@ const (
 	// unasked.
 	restrictedPolicy  = "untrusted"
 	restrictedSandbox = "workspace-write"
+	planSandbox       = "read-only"
 )
 
 var errNoServer = errors.New("codex: the app server is not running")
@@ -92,6 +93,9 @@ func threadParams(opts agent.StartOptions) map[string]any {
 	if asksForEverything(opts.Permission) {
 		params["approvalPolicy"], params["sandbox"] = restrictedPolicy, restrictedSandbox
 	}
+	if opts.PlanMode || opts.Permission == agent.PermissionPlan {
+		params["sandbox"] = planSandbox
+	}
 	params["approvalsReviewer"] = reviewer(opts.Permission)
 	if opts.Cwd != "" {
 		params["cwd"] = opts.Cwd
@@ -138,9 +142,14 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 	cwd := firstNonEmpty(res.Cwd, res.Thread.Cwd, opts.Cwd)
 	t := newThread(c, res.Thread.ID, cwd, opts.OnEvent)
 	// thread/start took the model; only the effort goes with each turn.
+	t.activeModel = firstNonEmpty(opts.Model, res.Model)
 	t.effort = opts.Effort
 	t.serviceTier = firstNonEmpty(opts.ServiceTier, res.ServiceTier)
 	t.overridden = opts.Model != "" || opts.Effort != ""
+	if opts.PlanMode || opts.Permission == agent.PermissionPlan {
+		t.planMode = true
+		t.planModeTouched = true
+	}
 	if opts.Model == "" {
 		// Started on the default: the default is what it started with.
 		t.defModel, t.defEffort = res.Model, res.Effort
@@ -167,8 +176,9 @@ type thread struct {
 	// starts; stopCompact is set when the user stopped it before then, so
 	// that turn is interrupted as soon as its ID is known.
 	compacting, stopCompact bool
-	model                   string // asked for on each turn; the default when empty
-	effort                  string
+	model       string // asked for on each turn; the default when empty
+	activeModel string // effective model of the thread, for collaborationMode
+	effort      string
 	serviceTier             string
 	// defModel and defEffort are what the thread started with; overridden
 	// is set once a turn asked for something else, which holds for the
@@ -190,6 +200,10 @@ type thread struct {
 	settled map[string]bool
 	// permission is asked for on each turn once the user changed it.
 	permission agent.Permission
+	// planMode toggles Codex's native Plan collaboration mode + readOnly
+	// sandbox independently of permission; planModeSent tracks whether an
+	// earlier turn entered plan mode so exiting sends collaborationMode=default.
+	planMode, planModeTouched, planModeSent bool
 }
 
 // pendingReply is the user's decision or question answers for a waiting
@@ -245,6 +259,22 @@ func (t *thread) turnParams(input []map[string]any) map[string]any {
 		params["approvalPolicy"], params["sandboxPolicy"] = turnPolicy(t.permission)
 		params["approvalsReviewer"] = reviewer(t.permission)
 	}
+	if t.planMode || t.permission == agent.PermissionPlan {
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
+		if modeModel := firstNonEmpty(t.model, t.activeModel, t.defModel); modeModel != "" {
+			params["collaborationMode"] = collaborationModeParam("plan", modeModel, firstNonEmpty(t.effort, t.defEffort))
+		}
+		t.planModeSent = true
+	} else if t.planModeSent || t.planModeTouched {
+		if t.permission == "" {
+			params["sandboxPolicy"] = map[string]any{"type": "workspaceWrite"}
+		}
+		if modeModel := firstNonEmpty(t.model, t.activeModel, t.defModel); modeModel != "" {
+			params["collaborationMode"] = collaborationModeParam("default", modeModel, firstNonEmpty(t.effort, t.defEffort))
+		}
+		t.planModeSent = false
+		t.planModeTouched = false
+	}
 	return params
 }
 
@@ -271,6 +301,7 @@ func (t *thread) SetModel(ctx context.Context, model, effort string) error {
 	}
 	t.model, t.effort, t.overridden = m, e, true
 	if m != "" {
+		t.activeModel = m
 		t.emitLocked(agent.SessionStarted{ProviderID: t.id, Model: m})
 	}
 	return nil

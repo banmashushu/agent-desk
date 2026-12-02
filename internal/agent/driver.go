@@ -140,6 +140,9 @@ type StartOptions struct {
 	Effort string
 	// Permission is how freely the agent works; one the agent offers.
 	Permission Permission
+	// PlanMode runs the agent in read-only planning mode independently of the
+	// user's approval permission (ask / edit / auto).
+	PlanMode bool
 	// ServiceTier is the optional speed/service tier (e.g. "priority"/"fast" or "default").
 	ServiceTier string
 	// Env are optional extra KEY=VALUE environment variables from the

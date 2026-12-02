@@ -125,6 +125,28 @@ func (f *fakeCore) SetPermission(id string, perm agent.Permission) error {
 	return nil
 }
 
+func (f *fakeCore) SetPlanMode(id string, on bool) error {
+	f.mu.Lock()
+	if f.ctl.failWith != nil {
+		err := f.ctl.failWith
+		f.mu.Unlock()
+		return err
+	}
+	next := append([]agent.Snapshot(nil), f.sessions...)
+	for i := range next {
+		if next[i].ID == id {
+			next[i].PlanMode = on
+			if !on && next[i].Permission == agent.PermissionPlan {
+				next[i].Permission = agent.DefaultPermission(next[i].Provider)
+			}
+		}
+	}
+	f.sessions = next
+	f.mu.Unlock()
+	f.changed()
+	return nil
+}
+
 func (f *fakeCore) Rename(id, title string) error {
 	f.mu.Lock()
 	if f.ctl.failWith != nil {

@@ -38,7 +38,7 @@ func TestAChildIsNeverFreerThanItsParent(t *testing.T) {
 		// Claude's auto-edit asks before commands; Codex's does not: under
 		// it a Codex child asks.
 		{agent.Claude, agent.PermissionEdit, agent.Codex, agent.PermissionAsk},
-		{agent.Claude, agent.PermissionPlan, agent.Codex, agent.PermissionAsk}, // Codex has no plan
+		{agent.Claude, agent.PermissionPlan, agent.Codex, agent.PermissionPlan},
 		{agent.Claude, agent.PermissionPlan, agent.Claude, agent.PermissionPlan},
 		// Children follow their parent, however the user starts their agent.
 		{agent.Codex, agent.PermissionEdit, agent.Claude, agent.PermissionEdit},

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -121,11 +122,11 @@ func TestFollowingKeepsTheCarefulOneAboveAll(t *testing.T) {
 	if err := h.m.SetPermission(root, agent.PermissionPlan); err != nil {
 		t.Fatal(err)
 	}
-	h.session(kid, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionAsk })
+	h.session(kid, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionPlan })
 	h.session(grandkid, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionPlan })
-	// The Codex agent's ask is all it has: choosing it is no rise.
-	if err := h.m.SetPermission(kid, agent.PermissionAsk); err != nil {
-		t.Fatalf("Codex asking under a plan = %v", err)
+	// Codex cannot rise above a planning parent.
+	if err := h.m.SetPermission(kid, agent.PermissionAsk); !errors.Is(err, ErrFreerThanParent) {
+		t.Fatalf("Codex asking under a plan = %v, want ErrFreerThanParent", err)
 	}
 	if got := h.spec(Spec{Provider: agent.Claude, ParentID: kid, Permission: agent.PermissionAuto}); got != "" {
 		h.session(got, func(s agent.Snapshot) bool { return s.Permission == agent.PermissionPlan })

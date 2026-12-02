@@ -34,7 +34,7 @@ func TestNewSessionPermission(t *testing.T) {
 		{"project without permission", envs, agent.Claude, "/proj/plain", agent.PermissionEdit},
 		{"project plan", envs, agent.Claude, "/proj/plan", agent.PermissionPlan},
 		{"project plan, unclean path", envs, agent.Claude, "/proj/plan/", agent.PermissionPlan},
-		{"project plan fitted to codex", envs, agent.Codex, "/proj/plan", agent.PermissionAsk},
+		{"project plan for codex", envs, agent.Codex, "/proj/plan", agent.PermissionPlan},
 		{"no environments", nil, agent.Codex, "/proj/plan", agent.PermissionAsk},
 	}
 	for _, tc := range cases {

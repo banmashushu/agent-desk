@@ -6,7 +6,7 @@ func TestPermissionsFitTheAgent(t *testing.T) {
 	if got := Permissions(Claude); len(got) != 4 || got[0] != PermissionPlan || got[3] != PermissionAuto {
 		t.Fatalf("claude = %v", got)
 	}
-	if got := Permissions(Codex); len(got) != 3 || got[0] != PermissionAsk || got[2] != PermissionAuto {
+	if got := Permissions(Codex); len(got) != 4 || got[0] != PermissionPlan || got[3] != PermissionAuto {
 		t.Fatalf("codex = %v", got)
 	}
 	cases := []struct {
@@ -16,7 +16,7 @@ func TestPermissionsFitTheAgent(t *testing.T) {
 	}{
 		{Claude, "", PermissionAsk},
 		{Codex, "", PermissionEdit},
-		{Codex, PermissionPlan, PermissionAsk},
+		{Codex, PermissionPlan, PermissionPlan},
 		{Claude, PermissionPlan, PermissionPlan},
 		{Codex, PermissionAsk, PermissionAsk},
 		{Claude, "bypassPermissions", PermissionPlan},
@@ -45,7 +45,7 @@ func TestFreedomComparesAcrossAgents(t *testing.T) {
 	}{
 		{Codex, 2, PermissionAsk}, // under Claude's auto-edit
 		{Codex, 3, PermissionEdit},
-		{Codex, 0, PermissionAsk}, // nothing as careful as plan: its most careful
+		{Codex, 0, PermissionPlan}, // Codex supports native plan mode
 		{Claude, 3, PermissionEdit},
 		{Claude, 1, PermissionAsk},
 		{Claude, 0, PermissionPlan},

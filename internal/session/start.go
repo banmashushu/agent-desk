@@ -17,13 +17,15 @@ func (a *actor) beginStart(ctx context.Context) {
 	if a.meta.EnvText != "" {
 		env = strings.Split(a.meta.EnvText, "\n")
 	}
+	wirePerm := a.wirePermission()
+	planMode := a.effectivePlanMode()
 	opts := agent.StartOptions{
-		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier, Permission: a.meta.Permission, Env: env,
+		Cwd: a.meta.Cwd, Model: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier, Permission: wirePerm, PlanMode: planMode, Env: env,
 		OnEvent: func(e agent.Event) { a.inbox.push(event{gen: gen, e: e}) },
 	}
 	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom
 	opts.MCP = a.issueMCP()
-	a.startedModel, a.startedPermission, a.startedServiceTier = a.choice(), a.meta.Permission, a.meta.ServiceTier
+	a.startedModel, a.startedPermission, a.startedPlanMode, a.startedServiceTier = a.choice(), wirePerm, planMode, a.meta.ServiceTier
 	drv := a.m.opts.Drivers[provider]
 	sctx, cancel := context.WithTimeout(ctx, startTimeout)
 	a.cancelStart = cancel
@@ -75,7 +77,10 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	if a.startedModel != a.choice() {
 		a.switchModel(ctx, a.startedModel) // chosen while the agent started
 	}
-	if a.startedPermission != a.meta.Permission {
+	if a.startedPlanMode != a.effectivePlanMode() {
+		a.switchPlanMode(ctx) // toggled while the agent started
+	}
+	if a.startedPermission != a.wirePermission() {
 		a.switchPermission(ctx) // chosen while the agent started
 	}
 	if a.startedServiceTier != a.meta.ServiceTier {

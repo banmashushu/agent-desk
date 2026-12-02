@@ -55,6 +55,7 @@ type SessionSource interface {
 	SetPinned(sessionID string, pinned bool) error
 	SetBranch(sessionID, branch string) error
 	SetPermission(sessionID string, p agent.Permission) error
+	SetPlanMode(sessionID string, on bool) error
 	Record(sessionID string, notes []agent.Item) error
 }
 
@@ -521,6 +522,10 @@ func (d *Desk) SetPinned(sessionID string, pinned bool) error {
 
 func (d *Desk) SetPermission(sessionID string, p agent.Permission) error {
 	return d.sessions.SetPermission(sessionID, p)
+}
+
+func (d *Desk) SetPlanMode(sessionID string, on bool) error {
+	return d.sessions.SetPlanMode(sessionID, on)
 }
 
 func (d *Desk) Respond(sessionID, approvalID string, decision agent.Decision) error {

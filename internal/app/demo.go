@@ -403,6 +403,25 @@ func (d *Demo) SetPermission(sessionID string, p agent.Permission) error {
 	return nil
 }
 
+// SetPlanMode toggles a demo session's orthogonal PlanMode.
+func (d *Demo) SetPlanMode(sessionID string, on bool) error {
+	d.mu.Lock()
+	i := slices.IndexFunc(d.sessions, func(s agent.Snapshot) bool { return s.ID == sessionID })
+	if i < 0 {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	next := slices.Clone(d.sessions)
+	next[i].PlanMode = on
+	if !on && next[i].Permission == agent.PermissionPlan {
+		next[i].Permission = agent.DefaultPermission(next[i].Provider)
+	}
+	d.sessions = next
+	d.mu.Unlock()
+	d.changes.Notify()
+	return nil
+}
+
 // Record adds notes to a session.
 func (d *Demo) Record(sessionID string, notes []agent.Item) error {
 	d.mu.Lock()

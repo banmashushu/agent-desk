@@ -24,6 +24,26 @@ func permissionOptions(p agent.Provider) []pickOption {
 	return out
 }
 
+func approvalPermissionOptions(p agent.Provider) []pickOption {
+	var out []pickOption
+	for _, perm := range agent.ExecutionPermissions(p) {
+		out = append(out, pickOption{Value: string(perm), Label: permissionName(perm), Detail: permissionDetail(p, perm)})
+	}
+	return out
+}
+
+func effectiveApprovalPermission(s agent.Snapshot) agent.Permission {
+	p := agent.FitPermission(s.Provider, s.Permission)
+	if p == agent.PermissionPlan {
+		return agent.DefaultPermission(s.Provider)
+	}
+	return p
+}
+
+func isPlanModeActive(s agent.Snapshot) bool {
+	return s.PlanMode || s.Permission == agent.PermissionPlan
+}
+
 func permissionName(perm agent.Permission) string {
 	switch perm {
 	case agent.PermissionPlan:

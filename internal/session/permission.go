@@ -132,15 +132,81 @@ func (m *Manager) mostLocked(parent *actor, p agent.Provider) agent.Permission {
 	return agent.Within(p, m.freedomLocked(parent))
 }
 
+// SetPlanMode toggles read-only planning mode independently of the session's
+// approval permission (ask / edit / auto).
+func (m *Manager) SetPlanMode(sessionID string, on bool) error {
+	return m.queue(sessionID, cmdSetPlanMode{on: on})
+}
+
 // permissionTimeout bounds asking a running agent to switch permission.
 const permissionTimeout = 10 * time.Second
+
+func (a *actor) effectivePlanMode() bool {
+	return a.meta.PlanMode || a.meta.Permission == agent.PermissionPlan
+}
+
+func (a *actor) hasOrthogonalPlanMode() bool {
+	if a.sess != nil {
+		_, ok := a.sess.(agent.PlanModeSetter)
+		return ok
+	}
+	return a.meta.Provider == agent.Codex
+}
+
+// wirePermission is the permission mode sent to the underlying driver.
+// Drivers with orthogonal PlanModeSetter (Codex) receive the approval
+// permission independently of PlanMode; single-mode drivers (Claude,
+// Antigravity) run in PermissionPlan while PlanMode is active and restore
+// a.meta.Permission when PlanMode turns off.
+func (a *actor) wirePermission() agent.Permission {
+	if a.effectivePlanMode() && !a.hasOrthogonalPlanMode() {
+		return agent.PermissionPlan
+	}
+	return a.meta.Permission
+}
+
+func (a *actor) setPlanMode(ctx context.Context, on bool) {
+	if on == a.meta.PlanMode && !(a.meta.Permission == agent.PermissionPlan && !on) {
+		return
+	}
+	a.meta.PlanMode = on
+	if !on && a.meta.Permission == agent.PermissionPlan {
+		a.meta.Permission = agent.DefaultPermission(a.meta.Provider)
+	}
+	if a.sess != nil {
+		a.switchPlanMode(ctx)
+	}
+}
+
+func (a *actor) switchPlanMode(ctx context.Context) {
+	if setter, ok := a.sess.(agent.PlanModeSetter); ok {
+		sctx, cancel := context.WithTimeout(ctx, permissionTimeout)
+		err := setter.SetPlanMode(sctx, a.effectivePlanMode())
+		cancel()
+		switch {
+		case err == nil:
+			a.staleStart = false
+			a.startedPlanMode = a.effectivePlanMode()
+			return
+		case errors.Is(err, agent.ErrPermissionNextTurn):
+			a.staleStart = false
+			a.startedPlanMode = a.effectivePlanMode()
+			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NotePermissionLater})
+			return
+		default:
+			a.m.opts.Logger.Warn("session: the agent did not switch plan mode", "session", a.id, "error", err)
+		}
+	}
+	a.switchPermission(ctx)
+}
 
 func (a *actor) setPermission(ctx context.Context, p agent.Permission) {
 	if p == a.meta.Permission {
 		return
 	}
+	prevWire := a.wirePermission()
 	a.meta.Permission = p
-	if a.sess != nil {
+	if a.sess != nil && (a.hasOrthogonalPlanMode() || a.wirePermission() != prevWire) {
 		a.switchPermission(ctx)
 	}
 	// Starting, or not running: the start in flight is caught up when it
@@ -151,11 +217,12 @@ func (a *actor) setPermission(ctx context.Context, p agent.Permission) {
 // at once where it can; from the next turn where only that can be; or by
 // starting it again, before its next turn, where it cannot switch at all.
 func (a *actor) switchPermission(ctx context.Context) {
+	target := a.wirePermission()
 	setter, ok := a.sess.(agent.PermissionSetter)
 	var err error
 	if ok {
 		sctx, cancel := context.WithTimeout(ctx, permissionTimeout)
-		err = setter.SetPermission(sctx, a.meta.Permission)
+		err = setter.SetPermission(sctx, target)
 		cancel()
 	}
 	switch {
@@ -191,7 +258,21 @@ func (a *actor) onPermissionChanged(e agent.PermissionChanged) {
 		if a.sess != nil {
 			a.switchPermission(a.m.ctx)
 		}
-	case e.Permission == a.meta.Permission || a.sess == nil || a.staleStart:
+	case a.sess == nil || a.staleStart:
+	case e.Permission == agent.PermissionPlan && a.meta.PlanMode:
+		// Confirmation of wire plan mode: preserve the user's underlying
+		// approval permission (e.g. PermissionAuto).
+	case e.Permission != agent.PermissionPlan && a.meta.PlanMode:
+		// The agent left plan mode on its own (e.g. user approved ExitPlanMode).
+		a.meta.PlanMode = false
+		a.startedPlanMode = false
+		if a.meta.Permission != "" && a.meta.Permission != agent.PermissionPlan && a.meta.Permission != e.Permission {
+			// Restore the user's preserved approval permission (e.g. auto).
+			a.switchPermission(a.m.ctx)
+		} else {
+			a.meta.Permission = e.Permission
+		}
+	case e.Permission == a.meta.Permission:
 	case e.Permission == a.startedPermission:
 		// What the agent started with, reported late: the user's later
 		// choice stands, and the switch to it is on its way.
