@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.1 (2026-12-02)
+
+### Highlights
+- **Claude & Codex Live Task Progress (`任务进度`) Fixes**:
+  - Added full support for Claude's `mcp__ccd_turn__update_plan` (and `update_plan` variants) across both live streaming and history sync, handling `items`, `advance`, `done`, and `start` updates, automatically backfilling missing steps for imported sessions on startup, and hiding redundant plan tool rows.
+  - Fixed Codex notification routing to accept `conversationId` and `thread_id` alongside `threadId` so legacy `codex/event/plan_update` events are never dropped, and added live checklist extraction for completed `plan` items.
+- **Windows Atomic Storage & CI Compatibility**:
+  - Skipped directory `fsync` (`FlushFileBuffers` on directory handles) in `internal/store` on Windows where it failed with `Access is denied`, and updated executable program detection in `internal/config` to match Windows extensions (`.exe`, `.cmd`, `.bat`, `.com`).
+
+
 ## v0.4.0 (2026-12-02)
 
 ### Highlights
@@ -14,7 +24,6 @@
 - **Antigravity Composer Suggestions & Minimal Project Layout**:
   - Fixed `agy -p` flag ordering and timeout so Antigravity sessions reliably show AI-predicted follow-up prompts in the empty composer.
   - Consolidated root desktop wiring into `internal/desktop/`, keeping a single clean `main.go` entry point at the repository root.
-
 
 ## v0.3.0 (2026-12-01)
 
