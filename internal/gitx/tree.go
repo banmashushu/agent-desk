@@ -104,8 +104,40 @@ func (g Git) CurrentBranch(ctx context.Context, dir string) (branch string, ahea
 				behind, _ = strconv.Atoi(fields[1])
 			}
 		}
+		if ahead > 0 && behind > 0 {
+			ahead, behind = g.publishedCounts(ctx, root, branch, ahead, behind)
+		}
 	}
 	return branch, ahead, behind, nil
+}
+
+// publishedCounts are ahead and behind for a branch whose local history
+// holds a private snapshot its upstream never got: counted from the history
+// as it is published, so a branch just published is level with its
+// upstream. Otherwise they stay as given.
+func (g Git) publishedCounts(ctx context.Context, root, branch string, ahead, behind int) (int, int) {
+	out, err := g.run(ctx, root, "config", "--get", "branch."+branch+".remote")
+	remote := strings.TrimSpace(out)
+	if err != nil || !validRemoteName(remote) {
+		return ahead, behind
+	}
+	head, err := g.Head(ctx, root)
+	if err != nil {
+		return ahead, behind
+	}
+	published, rewritten, err := g.publishable(ctx, root, head, remote)
+	if err != nil || !rewritten {
+		return ahead, behind
+	}
+	ab, err := g.run(ctx, root, "rev-list", "--left-right", "--count", published+"...@{u}")
+	if f := strings.Fields(ab); err == nil && len(f) == 2 {
+		a, errA := strconv.Atoi(f[0])
+		b, errB := strconv.Atoi(f[1])
+		if errA == nil && errB == nil {
+			return a, b
+		}
+	}
+	return ahead, behind
 }
 
 // LoadTree reads local branches, repo worktrees, and the commit graph for dir's

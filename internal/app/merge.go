@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/gitx"
@@ -45,6 +48,15 @@ func (d *Desk) MergeChild(childID string) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
 	n, err := d.worktrees.Merge(ctx, gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base}, parent.Cwd)
+	var clash *gitx.MergeConflictError
+	if errors.As(err, &clash) {
+		// Keep the very changes that clashed, for resolving this conflict.
+		path, werr := writeReadOnly(mergePrefix, "changes.patch", clash.Patch)
+		if werr != nil {
+			return 0, err
+		}
+		return 0, &ConflictPatch{ChildID: childID, Path: path, Files: gitx.PatchFiles(clash.Patch), err: err}
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -53,6 +65,33 @@ func (d *Desk) MergeChild(childID string) (int, error) {
 		slog.Warn("app: a merge went in but was not noted", "session", parent.ID, "error", err)
 	}
 	return n, nil
+}
+
+// ConflictPatch is a merge refused as ErrMergeConflict, with the patch
+// that clashed written to the read-only file Path, changing Files: what an
+// agent asked to resolve this conflict works from, whatever the child's
+// worktree holds by then.
+type ConflictPatch struct {
+	ChildID string
+	Path    string
+	Files   []string
+	err     error
+}
+
+func (c *ConflictPatch) Error() string { return c.Unwrap().Error() }
+
+func (c *ConflictPatch) Unwrap() error {
+	if c.err == nil {
+		return ErrMergeConflict
+	}
+	return c.err
+}
+
+// Discard removes the patch file, once no agent is to be handed it.
+func (c *ConflictPatch) Discard() {
+	if c != nil && c.Path != "" {
+		_ = os.RemoveAll(filepath.Dir(c.Path))
+	}
 }
 
 type mergeChecker interface {
@@ -90,6 +129,100 @@ func (d *Desk) CheckMergeChild(childID string) ([]string, error) {
 	return checker.CheckMerge(ctx, gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base}, parent.Cwd)
 }
 
+type childPatcher interface {
+	ChildPatch(ctx context.Context, from gitx.Worktree) ([]byte, error)
+}
+
+// ChildPatchFile writes exactly the changes MergeChild would bring from
+// childID's worktree, the ones its merge preview lists, to a new read-only
+// file, and returns the file and the paths it changes: what an agent asked
+// to resolve a conflicting merge works from, so it brings in nothing the
+// branch has besides, such as the parent's uncommitted changes the child
+// started on.
+func (d *Desk) ChildPatchFile(childID string) (string, []string, error) {
+	if d.worktrees == nil {
+		return "", nil, errors.New("app: git is not available for worktrees")
+	}
+	patcher, ok := d.worktrees.(childPatcher)
+	if !ok {
+		return "", nil, errors.New("app: the worktrees cannot give a child's changes")
+	}
+	child, parent := d.childAndParent(childID)
+	switch {
+	case child.ID == "":
+		return "", nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, childID)
+	case child.Worktree == "" || child.Base == "" || parent.ID == "":
+		return "", nil, ErrNoWorktree
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	patch, err := patcher.ChildPatch(ctx, gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base})
+	if err != nil {
+		return "", nil, err
+	}
+	if len(patch) == 0 {
+		return "", nil, ErrNothingToMerge
+	}
+	path, err := writeReadOnly(mergePrefix, "changes.patch", patch)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, gitx.PatchFiles(patch), nil
+}
+
+func (d *Desk) childAndParent(childID string) (child, parent agent.Snapshot) {
+	sessions := d.sessions.Sessions()
+	for _, s := range sessions {
+		if s.ID == childID {
+			child = s
+		}
+	}
+	for _, s := range sessions {
+		if child.ParentID != "" && s.ID == child.ParentID {
+			parent = s
+		}
+	}
+	return child, parent
+}
+
+// Patch files handed to agents live in their own folders under the
+// temporary directory, named by these prefixes.
+const (
+	reviewPrefix = "agent-desk-review-"
+	mergePrefix  = "agent-desk-merge-"
+	// keepHanded is how long a patch file handed to an agent is kept: the
+	// agent reads it while it works, and nothing says when it is done.
+	keepHanded = 7 * 24 * time.Hour
+)
+
+// writeReadOnly writes data to name in a new folder only the user can open,
+// and leaves the file read-only. Folders of the same kind older than
+// keepHanded go first.
+func writeReadOnly(prefix, name string, data []byte) (string, error) {
+	sweepHanded(prefix, time.Now().Add(-keepHanded))
+	dir, err := os.MkdirTemp("", prefix)
+	if err != nil {
+		return "", fmt.Errorf("app: write %s: %w", name, err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0o400); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("app: write %s: %w", name, err)
+	}
+	return path, nil
+}
+
 func (d *Desk) SearchSessions(query string, includeArchived bool, limit int) []agent.SessionSearchHit {
 	return d.sessions.SearchSessions(query, includeArchived, limit)
+}
+
+// sweepHanded removes the folders writeReadOnly made with prefix before
+// cutoff.
+func sweepHanded(prefix string, cutoff time.Time) {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), prefix+"*"))
+	for _, dir := range dirs {
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && info.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(dir)
+		}
+	}
 }

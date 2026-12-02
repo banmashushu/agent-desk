@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"agent-desk/internal/proc"
@@ -28,7 +29,20 @@ var (
 	// ErrMergeConflict is returned when changes do not apply cleanly to the
 	// checkout they would go into, which is then left as it was.
 	ErrMergeConflict = errors.New("gitx: the changes clash with the checkout")
+	// ErrPatchTooLarge is returned when the changes are too large to carry
+	// as one patch.
+	ErrPatchTooLarge = errors.New("gitx: the changes are too large")
 )
+
+// MergeConflictError is a merge refused as ErrMergeConflict, with the
+// exact patch that clashed: what resolving that conflict is about.
+type MergeConflictError struct {
+	Patch []byte
+	err   error
+}
+
+func (e *MergeConflictError) Error() string { return e.err.Error() }
+func (e *MergeConflictError) Unwrap() error { return e.err }
 
 // Merge brings everything a worktree under Root changed since its base,
 // committed or not and new files too, into the checkout at intoDir, as
@@ -51,6 +65,9 @@ func (w Worktrees) Merge(ctx context.Context, from Worktree, intoDir string) (in
 		return 0, err
 	}
 	if err := w.Git.apply(ctx, root, patch); err != nil {
+		if errors.Is(err, ErrMergeConflict) {
+			return 0, &MergeConflictError{Patch: patch, err: err}
+		}
 		return 0, err
 	}
 	return bytes.Count(patch, []byte("\ndiff --git ")) + 1, nil
@@ -79,9 +96,37 @@ func (w Worktrees) CheckMerge(ctx context.Context, from Worktree, intoDir string
 }
 
 func (g Git) checkApply(ctx context.Context, root string, patch []byte) ([]string, error) {
+	clean, err := g.applies(ctx, root, patch)
+	if err != nil || clean {
+		return nil, err
+	}
+	// Which files clash is asked of git one file at a time, not read from
+	// its messages, which are in the user's language and name a path in a
+	// form that cannot be told apart from the rest of the line.
+	var conflicts []string
+	for _, sec := range splitPatch(patch) {
+		ok, err := g.applies(ctx, root, sec.patch)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			conflicts = append(conflicts, sec.path)
+		}
+	}
+	if len(conflicts) == 0 {
+		// Each file applies alone but not all together.
+		return nil, fmt.Errorf("%w: the files apply one by one but not together", ErrMergeConflict)
+	}
+	slices.Sort(conflicts)
+	return slices.Compact(conflicts), nil
+}
+
+// applies dry-runs patch against the checkout at root: true when all of it
+// applies, false when git refuses it, and an error when git could not say.
+func (g Git) applies(ctx context.Context, root string, patch []byte) (bool, error) {
 	f, err := os.CreateTemp("", "agent-desk-check-*.patch")
 	if err != nil {
-		return nil, fmt.Errorf("gitx: check merge: %w", err)
+		return false, fmt.Errorf("gitx: check merge: %w", err)
 	}
 	defer os.Remove(f.Name())
 	_, werr := f.Write(patch)
@@ -89,73 +134,85 @@ func (g Git) checkApply(ctx context.Context, root string, patch []byte) ([]strin
 		werr = cerr
 	}
 	if werr != nil {
-		return nil, fmt.Errorf("gitx: check merge: %w", werr)
+		return false, fmt.Errorf("gitx: check merge: %w", werr)
 	}
 	s, err := g.sealed(ctx, root)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	env := s.Env
-	if env == nil {
-		env = proc.CleanEnv(os.Environ())
-	}
-	env = append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	env := append(slices.Clone(s.Env), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	args := append(slices.Clone(safeArgs), "apply", "--check", "--binary", "--whitespace=nowarn", f.Name())
 	_, _, runErr := proc.OutputLimited(ctx, proc.Spec{Path: s.Path, Args: args, Dir: root, Env: env}, maxOutput)
 	if runErr == nil {
-		return nil, nil
+		return true, nil
 	}
 	var exit *exec.ExitError
-	if !errors.As(runErr, &exit) {
-		return nil, fmt.Errorf("gitx: check merge: %w", runErr)
+	if errors.As(runErr, &exit) && exit.ExitCode() == 1 {
+		return false, nil // git apply's "does not apply"
 	}
-	conflicts := parseApplyCheckConflicts(string(exit.Stderr))
-	if len(conflicts) == 0 {
-		conflicts = []string{"(working tree)"}
-	}
-	return conflicts, nil
+	return false, fmt.Errorf("gitx: check merge: %w", runErr)
 }
 
-// parseApplyCheckConflicts extracts unique file paths reported by `git apply --check`.
-func parseApplyCheckConflicts(stderr string) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		p = strings.TrimPrefix(p, "a/")
-		p = strings.TrimPrefix(p, "b/")
-		if p == "" || seen[p] {
+// patchSection is one file's part of a patch Patch made.
+type patchSection struct {
+	path  string
+	patch []byte
+}
+
+// splitPatch cuts a patch Patch made into its files. Every file starts with
+// a "diff --git " line; no hunk or binary line can start so, as hunk lines
+// start with a space, +, - or \ and base85 has no space.
+func splitPatch(patch []byte) []patchSection {
+	var out []patchSection
+	start := -1
+	add := func(end int) {
+		if start < 0 {
 			return
 		}
-		seen[p] = true
-		out = append(out, p)
+		sec := patch[start:end]
+		line, _, _ := bytes.Cut(sec, []byte("\n"))
+		out = append(out, patchSection{path: headerPath(string(line)), patch: sec})
 	}
-	for _, line := range strings.Split(stderr, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "error:") {
-			continue
+	for i := 0; i < len(patch); {
+		if bytes.HasPrefix(patch[i:], []byte("diff --git ")) {
+			add(i)
+			start = i
 		}
-		rest := strings.TrimSpace(strings.TrimPrefix(line, "error:"))
-		if strings.HasPrefix(rest, "patch failed:") {
-			part := strings.TrimSpace(strings.TrimPrefix(rest, "patch failed:"))
-			if path, _, ok := strings.Cut(part, ":"); ok {
-				add(path)
-			}
-			continue
+		next := bytes.IndexByte(patch[i:], '\n')
+		if next < 0 {
+			break
 		}
-		if path, msg, ok := strings.Cut(rest, ":"); ok {
-			msg = strings.TrimSpace(msg)
-			if strings.Contains(msg, "does not apply") ||
-				strings.Contains(msg, "already exists in working directory") ||
-				strings.Contains(msg, "does not exist in working tree") ||
-				strings.Contains(msg, "No such file or directory") ||
-				strings.Contains(msg, "does not match") {
-				add(path)
-			}
-		}
+		i += next + 1
 	}
-	slices.Sort(out)
+	add(len(patch))
 	return out
+}
+
+// headerPath is the path a "diff --git a/<path> b/<path>" line names. With
+// no renames both paths are the same, so an unquoted line splits in half
+// whatever spaces or colons the path holds; git quotes one with special
+// characters C-style.
+func headerPath(line string) string {
+	rest := strings.TrimPrefix(line, "diff --git ")
+	if strings.HasPrefix(rest, `"`) {
+		end := 1
+		for end < len(rest) && rest[end] != '"' {
+			if rest[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end < len(rest) {
+			if p, err := strconv.Unquote(rest[:end+1]); err == nil {
+				return strings.TrimPrefix(p, "a/")
+			}
+		}
+		return rest
+	}
+	if n := len(rest) - len("a/ b/"); n > 0 && n%2 == 0 {
+		return rest[len("a/") : len("a/")+n/2]
+	}
+	return rest
 }
 
 func dirOf(path string) string {
@@ -201,7 +258,7 @@ func (g Git) Patch(ctx context.Context, dir, base string) ([]byte, error) {
 		}
 		out = append(out, added...)
 		if len(out) > maxMerge {
-			return nil, fmt.Errorf("gitx: the changes are over %d bytes", maxMerge)
+			return nil, fmt.Errorf("%w: over %d bytes", ErrPatchTooLarge, maxMerge)
 		}
 	}
 	return out, nil
@@ -223,7 +280,7 @@ func (g Git) diff(ctx context.Context, dir string, args ...string) (string, erro
 		return "", gitError(args[0], err)
 	}
 	if truncated {
-		return "", fmt.Errorf("gitx: the changes are over %d bytes", maxMerge)
+		return "", fmt.Errorf("%w: over %d bytes", ErrPatchTooLarge, maxMerge)
 	}
 	return string(out), nil
 }
@@ -251,4 +308,77 @@ func (g Git) apply(ctx context.Context, root string, patch []byte) error {
 	}
 	_, err = s.run(ctx, root, "apply", "--binary", "--whitespace=nowarn", f.Name())
 	return err
+}
+
+// ChildPatch is exactly what Merge would bring into a checkout from the
+// worktree: every change since its base, committed or not, new files too.
+func (w Worktrees) ChildPatch(ctx context.Context, from Worktree) ([]byte, error) {
+	if !samePath(dirOf(from.Path), w.Root) || !revRE.MatchString(from.Base) {
+		return nil, fmt.Errorf("gitx: %q is not a worktree agent-desk made", from.Path)
+	}
+	return w.Git.Patch(ctx, from.Path, from.Base)
+}
+
+// PatchFiles lists the files a patch Patch made changes, in its order.
+func PatchFiles(patch []byte) []string {
+	secs := splitPatch(patch)
+	out := make([]string, 0, len(secs))
+	for _, s := range secs {
+		out = append(out, s.path)
+	}
+	return out
+}
+
+// ReviewInput is a fixed set of changes to review: everything from Base to
+// Commit, and its patch, made from Commit, not the live files, so nothing
+// saved later changes it. Patch is nil when the changes are too large for
+// one patch; the commits still hold them.
+type ReviewInput struct {
+	Base, Commit string
+	Patch        []byte
+}
+
+// ReviewSnapshot freezes what the checkout at dir changed since base, ""
+// for HEAD, committed or not, untracked files too: its working state is
+// written as a commit, as CarryDirty writes one, and the patch is read from
+// that commit.
+func (w Worktrees) ReviewSnapshot(ctx context.Context, dir, base string) (ReviewInput, error) {
+	if base == "" {
+		base = "HEAD"
+	}
+	if !revRE.MatchString(base) {
+		return ReviewInput{}, fmt.Errorf("gitx: bad base %q", base)
+	}
+	root, err := w.Git.Root(ctx, dir)
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	out, err := w.Git.run(ctx, root, "rev-parse", "--verify", "-q", base+"^{commit}")
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	in := ReviewInput{Base: strings.TrimSpace(out)}
+	head, err := w.Git.Head(ctx, root)
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	if in.Commit, err = w.Git.snapshotCommit(ctx, root, head); err != nil {
+		return ReviewInput{}, err
+	}
+	if in.Commit == "" {
+		in.Commit = head
+	}
+	s, err := w.Git.sealed(ctx, root)
+	if err != nil {
+		return ReviewInput{}, err
+	}
+	patch, err := s.diff(ctx, root, append(append([]string{"diff"}, patchArgs...), in.Base, in.Commit, "--")...)
+	switch {
+	case errors.Is(err, ErrPatchTooLarge):
+	case err != nil:
+		return ReviewInput{}, err
+	default:
+		in.Patch = []byte(patch)
+	}
+	return in, nil
 }

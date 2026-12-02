@@ -145,19 +145,11 @@ func (m *Model) crossReviewMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	}
 }
 
-func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provider, files []gitx.FileChange) {
-	var list []string
-	for i, f := range files {
-		if i >= 25 {
-			list = append(list, fmt.Sprintf("... (+%d more files)", len(files)-i))
-			break
-		}
-		list = append(list, fmt.Sprintf("- %s (%s, +%d/-%d)", f.Path, f.Status, f.Added, f.Deleted))
-	}
-	prompt := "Please perform an independent, thorough code review of the current git diff in this repository.\n\n" +
-		"Changed files:\n" + strings.Join(list, "\n") + "\n\n" +
-		"Run `git diff` to inspect all changes carefully. Report any bugs, edge cases, race conditions, security issues, or regressions with exact `file:line` references, severity (P0/P1/P2), and concise fix recommendations. Do not modify files."
-	if _, err := m.core.Delegate(s.ID, []agent.Provider{reviewer}, prompt); err != nil {
+// launchCrossEngineReview hands reviewer a review of what s changed. The
+// review goes with the fixed patch and its commits, not the session's
+// conversation; see app.Core.DelegateReview.
+func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provider, _ []gitx.FileChange) {
+	if err := m.core.DelegateReview(s.ID, reviewer); err != nil {
 		slog.Warn("cross-engine review delegation failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: err.Error(), Type: feedback.ToastError})
 		return

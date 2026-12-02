@@ -279,6 +279,10 @@ type Snapshot struct {
 	Worktree, Branch, Base string
 	// Repo is the checkout the worktree was cut from.
 	Repo string
+	// Env are the KEY=VALUE project environment overrides the session's
+	// agent runs with. A non-nil slice, even empty, says what they are; nil
+	// says nothing about them.
+	Env []string
 	// Usage is what the session used so far.
 	Usage     Usage
 	UpdatedAt time.Time

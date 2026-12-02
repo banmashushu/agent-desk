@@ -68,6 +68,9 @@ func TestChangesRevertCommitAndMergeConflictResolution(t *testing.T) {
 		Worktree: "/wt/kid-1", Branch: "agent-desk/fix-parser-1",
 	}
 	core.replace(append(core.Sessions(), child))
+	core.mu.Lock()
+	core.changes["kid-1"] = changes.Result{State: changes.Ready, Changes: gitx.Changes{Files: []gitx.FileChange{{Path: "parser.go", Status: "modified"}}}}
+	core.mu.Unlock()
 	m.Refresh()
 	core.mergeErr = app.ErrMergeConflict
 	m.merge(child)
@@ -80,7 +83,10 @@ func TestChangesRevertCommitAndMergeConflictResolution(t *testing.T) {
 	}
 	tt.Frame()
 	sent := core.sentMessages()
-	if len(sent) != 2 || sent[1].sessionID != "s-claude" || !strings.Contains(sent[1].text, "agent-desk/fix-parser-1") {
+	// The parent's agent gets exactly the child's previewed changes, as a
+	// patch file, never the branch, which holds more than the preview.
+	if len(sent) != 2 || sent[1].sessionID != "s-claude" || !strings.Contains(sent[1].text, "/fake/kid-1/changes.patch") ||
+		!strings.Contains(sent[1].text, "- parser.go") || strings.Contains(sent[1].text, "agent-desk/fix-parser-1") {
 		t.Fatalf("conflict resolve sent = %+v", sent)
 	}
 }

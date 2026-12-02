@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,7 +64,13 @@ func taskMessage(caller agent.Snapshot, prompt, nonce string, wt gitx.Worktree, 
 // parent session so a user-delegated child understands references like
 // "fix these issues". Tool dumps and thinking blocks are omitted.
 func parentContext(caller agent.Snapshot) string {
-	if len(caller.Items) == 0 {
+	items := caller.Items
+	// A reply still streaming is on the user's screen already: a task such
+	// as "fix what you just found" means it.
+	if live := caller.Live; live != nil && live.Kind == agent.ItemAgent && strings.TrimSpace(live.Text) != "" {
+		items = append(slices.Clip(items), *live)
+	}
+	if len(items) == 0 {
 		return ""
 	}
 	type entry struct {
@@ -72,8 +79,8 @@ func parentContext(caller agent.Snapshot) string {
 	}
 	var picked []entry
 	budget := maxParentContext
-	for i := len(caller.Items) - 1; i >= 0 && len(picked) < maxParentContextEvents && budget > 0; i-- {
-		it := caller.Items[i]
+	for i := len(items) - 1; i >= 0 && len(picked) < maxParentContextEvents && budget > 0; i-- {
+		it := items[i]
 		text := strings.TrimSpace(it.Text)
 		if text == "" {
 			continue

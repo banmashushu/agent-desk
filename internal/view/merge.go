@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -25,6 +26,9 @@ type mergeCheckState struct {
 	checked   bool
 	conflicts []string
 	empty     bool
+	// failed is set when the dry run itself failed, so whether the merge
+	// is clean is not known.
+	failed bool
 }
 
 func (m *Model) startMergeCheck(childID string) {
@@ -53,6 +57,9 @@ func (m *Model) finishMergeCheck(childID string, conflicts []string, err error) 
 		return
 	}
 	if err != nil {
+		slog.Warn("checking a merge failed", "error", err)
+		m.mergeCheck.failed = true
+		m.mergeCheck.conflicts = nil
 		return
 	}
 	m.mergeCheck.conflicts = conflicts
@@ -134,6 +141,8 @@ func (m *Model) mergePreviewList(c *ui.Context, tk *theme.Tokens, k agent.Snapsh
 				switch {
 				case m.mergeCheck.loading:
 					ui.Text(c, locales.MergeCheckLoading()).FontSize(11).TextColor(tk.TextDescription)
+				case m.mergeCheck.checked && m.mergeCheck.failed:
+					display.Tag(c, locales.MergeCheckFailed(), display.TagProps{Size: theme.Small, Color: display.TagError})
 				case m.mergeCheck.checked && len(m.mergeCheck.conflicts) > 0:
 					display.Tag(c, locales.MergeCheckConflictCount(strconv.Itoa(len(m.mergeCheck.conflicts))), display.TagProps{Size: theme.Small, Color: display.TagError})
 				case m.mergeCheck.checked && !m.mergeCheck.empty:
@@ -209,8 +218,19 @@ func (m *Model) merged(k agent.Snapshot, n int, err error) {
 		m.Refresh()
 	case errors.Is(err, app.ErrMergeConflict):
 		m.toast(feedback.ToastProps{Title: locales.MergeFailed(), Description: locales.MergeConflict(), Type: feedback.ToastWarning})
+		m.conflictPatch.Discard()
+		m.conflictPatch = nil
 		if k.ParentID != "" && k.Branch != "" {
 			m.mergeConflict = k.ID
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) && clash.ChildID == k.ID {
+				m.conflictPatch = clash
+			}
+		} else {
+			var clash *app.ConflictPatch
+			if errors.As(err, &clash) {
+				clash.Discard()
+			}
 		}
 	case errors.Is(err, app.ErrNothingToMerge):
 		m.toast(feedback.ToastProps{Title: locales.MergeNothing(), Type: feedback.ToastInfo})
@@ -239,9 +259,33 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 	if !open || yes {
 		m.mergeConflict = ""
 	}
-	if yes && k.ParentID != "" {
-		prompt := locales.MergeResolvePrompt(k.Branch, k.Worktree)
-		if err := m.core.Send(k.ParentID, prompt); err != nil {
+	switch {
+	case yes && k.ParentID != "":
+		m.resolveWithAgent(k)
+	case !open && m.conflictPatch != nil:
+		m.conflictPatch.Discard() // no agent will read it
+		m.conflictPatch = nil
+	}
+}
+
+// resolveWithAgent hands the parent's agent exactly the child's changes the
+// merge preview listed, as a fixed patch file, never the child's branch:
+// that also holds the parent's uncommitted changes the child started on,
+// which the user may have discarded since.
+func (m *Model) resolveWithAgent(k agent.Snapshot) {
+	core := m.core
+	clash := m.conflictPatch
+	m.conflictPatch = nil
+	send := func(path string, files []string, err error) {
+		if err == nil {
+			list := make([]string, len(files))
+			for i, f := range files {
+				list[i] = "- " + f
+			}
+			err = core.Send(k.ParentID, locales.MergeResolvePrompt(k.Worktree, path, strings.Join(list, "\n")))
+		}
+		if err != nil {
+			clash.Discard()
 			slog.Warn("sending conflict resolution prompt failed", "error", err)
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
 			return
@@ -249,6 +293,21 @@ func (m *Model) mergeConflictDialog(c *ui.Context, tk *theme.Tokens) {
 		m.Select(k.ParentID)
 		m.Refresh()
 	}
+	if clash != nil && clash.ChildID == k.ID {
+		// The changes the user saw clash, not what the worktree holds now.
+		send(clash.Path, clash.Files, nil)
+		return
+	}
+	clash = nil
+	if m.post == nil {
+		send(core.ChildPatchFile(k.ID))
+		return
+	}
+	post := m.post
+	m.background(func() {
+		path, files, err := core.ChildPatchFile(k.ID)
+		post(func() { send(path, files, err) })
+	})
 }
 
 // session finds a session by its ID.
