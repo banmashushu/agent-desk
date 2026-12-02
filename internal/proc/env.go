@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -38,7 +39,8 @@ func CleanEnv(env []string) []string {
 func WithPath(env []string, path string) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "PATH=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(name, "PATH") {
 			out = append(out, kv)
 		}
 	}
@@ -46,11 +48,11 @@ func WithPath(env []string, path string) []string {
 }
 
 // LookPath finds an executable named name in the directories of path. A name
-// with a slash is checked as it is.
+// with a path separator is checked as it is.
 func LookPath(name, path string) (string, error) {
-	if strings.Contains(name, "/") {
-		if isExecutable(name) {
-			return name, nil
+	if strings.ContainsAny(name, `/\`) {
+		if found, ok := checkExecutable(name); ok {
+			return found, nil
 		}
 		return "", fmt.Errorf("proc: %s is not an executable file", name)
 	}
@@ -59,16 +61,57 @@ func LookPath(name, path string) (string, error) {
 			continue
 		}
 		candidate := filepath.Join(dir, name)
-		if isExecutable(candidate) {
-			return candidate, nil
+		if found, ok := checkExecutable(candidate); ok {
+			return found, nil
 		}
 	}
 	return "", fmt.Errorf("proc: %s not found in PATH", name)
 }
 
+func checkExecutable(path string) (string, bool) {
+	if runtime.GOOS != "windows" {
+		if isExecutable(path) {
+			return path, true
+		}
+		return "", false
+	}
+	if filepath.Ext(path) != "" {
+		if isExecutable(path) {
+			return path, true
+		}
+		return "", false
+	}
+	exts := []string{".exe", ".cmd", ".bat", ".com"}
+	if raw := os.Getenv("PATHEXT"); raw != "" {
+		var parsed []string
+		for _, e := range strings.Split(raw, ";") {
+			e = strings.TrimSpace(e)
+			if e != "" {
+				parsed = append(parsed, strings.ToLower(e))
+			}
+		}
+		if len(parsed) > 0 {
+			exts = parsed
+		}
+	}
+	for _, ext := range exts {
+		cand := path + ext
+		if isExecutable(cand) {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
 func isExecutable(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
 }
 
 const (
@@ -81,6 +124,9 @@ const (
 // the agents' programs usually live. Shell start-up files may print anything,
 // so the value is read between markers.
 func LoginPath(ctx context.Context, shell string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return os.Getenv("PATH"), nil
+	}
 	out, err := Output(ctx, Spec{Path: shell, Args: []string{"-lic", `printf '` + pathStart + `%s` + pathEnd + `' "$PATH"`}})
 	if start := bytes.Index(out, []byte(pathStart)); start >= 0 {
 		rest := out[start+len(pathStart):]
@@ -99,9 +145,22 @@ func LoginPath(ctx context.Context, shell string) (string, error) {
 func FallbackPath(path string) string {
 	dirs := filepath.SplitList(path)
 	home, _ := os.UserHomeDir()
-	extra := []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
-	if home != "" {
-		extra = append(extra, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".bun", "bin"))
+	var extra []string
+	if runtime.GOOS == "windows" {
+		if home != "" {
+			extra = append(extra,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".bun", "bin"),
+				filepath.Join(home, "AppData", "Roaming", "npm"),
+				filepath.Join(home, "AppData", "Local", "Programs", "Git", "cmd"),
+			)
+		}
+		extra = append(extra, `C:\Program Files\Git\cmd`, `C:\Program Files\nodejs`)
+	} else {
+		extra = []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
+		if home != "" {
+			extra = append(extra, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".bun", "bin"))
+		}
 	}
 	for _, dir := range extra {
 		if !slices.Contains(dirs, dir) {

@@ -1,0 +1,247 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+	"agent-desk/internal/view"
+	"agent-desk/locales"
+)
+
+// shell is agent-desk's place in the system: its window, menu bar, Dock
+// badge, notifications and quitting. Its fields are used on the main
+// thread only.
+type shell struct {
+	eng         *engine
+	model       *view.Model
+	alerter     *alerter
+	automations *automationScheduler
+	guard       *quitGuard
+	tray        *trayController
+	quickAsk    *quickAskController
+	sleep       *sleepGuard
+	watcher     *workspaceWatcher
+	win         *mygo.Window
+	unfollow    func()
+}
+
+func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore) *shell {
+	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
+	s.guard = &quitGuard{
+		busy:     func() int { return busySessions(eng.desk.Sessions()) },
+		ask:      askToQuit,
+		quit:     mygo.App.Quit,
+		relaunch: func() { mygo.App.Relaunch() },
+	}
+	s.model.UseSettings(view.Settings{
+		Store:        settings,
+		Templates:    templates,
+		Environments: envs,
+		Snippets:     snippets,
+		Workflows:    workflows,
+		Automations:  automations,
+		Memories:     memories,
+		PreviewAuth:  previewAuth,
+		InUse:        eng.tools,
+		Relaunch:     s.guard.restart,
+		Locale:       mygo.App.ChosenLocale,
+		SetLocale: func(tag string) {
+			mygo.App.SetLocale(tag)
+			mygo.App.SetMenu(s.menu())
+		},
+	})
+	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
+	s.model.SetAutomationRunner(s.automations.RunJob)
+	s.model.SetVoiceRecognizer(newNativeVoice())
+	s.model.SetWebPreviewFactory(newNativeWebPreview)
+	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)
+	s.alerter.quotas = eng.desk.Quotas
+	s.alerter.active = mygo.App.IsActive
+	s.alerter.badge = mygo.App.SetBadgeCount
+	s.alerter.show = showNotice
+	s.tray = newTrayController(s)
+	s.quickAsk = newQuickAskController(s)
+	s.sleep = newSleepGuard(func() int { return busySessions(eng.desk.Sessions()) })
+	s.watcher = newWorkspaceWatcher(func(snap agent.Snapshot) {
+		eng.desk.RefreshChanges(snap)
+		if s.win != nil {
+			s.win.Update(func() { s.model.InvalidateFileTree(snap.Cwd) })
+		}
+	})
+	s.model.SetOnSelect(s.watcher.Watch)
+	if eng.lazy != nil {
+		s.model.SetConnectorLoader(eng.lazy.Connectors)
+	}
+	s.model.SetMCPOAuthRunner(newMCPOAuthRunner(eng.tools, eng.env))
+	s.model.SetPredictors(newPromptPredictors(eng.tools, eng.env))
+	return s
+}
+
+// install sets the shell up before the app runs.
+func (s *shell) install() {
+	mygo.App.SetMenu(s.menu())
+	mygo.App.WhenReady(func() {
+		s.tray.start()
+		s.quickAsk.start()
+		s.openWindow()
+		go s.eng.start()
+		go s.alerter.run(s.eng.ctx)
+		go s.automations.run(s.eng.ctx)
+		go s.watchBinaryRebuild(s.eng.ctx)
+		s.eng.desk.Subscribe(s.alerter.poke)
+		s.eng.desk.Subscribe(s.sleep.sync)
+	})
+	// The agents keep working with the window closed; the Dock icon opens
+	// it again.
+	mygo.App.OnWindowAllClosed(func() {})
+	mygo.App.OnActivate(func(visible bool) {
+		if !visible {
+			s.openWindow()
+		}
+	})
+	// A click on a notice can launch agent-desk: the window waits for the
+	// app to be ready.
+	mygo.App.OnSecondInstance(func([]string, string) { mygo.App.WhenReady(func() { s.do(func() {}) }) })
+	mygo.App.OnNotificationClick(func(id string) {
+		mygo.App.WhenReady(func() { s.do(func() { s.model.OpenSession(noticeSession(id)) }) })
+	})
+	// What the user sees in the window does not wait in Notification Center.
+	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { s.guard.before(e, e.SessionEnding) })
+	mygo.App.OnQuitCanceled(s.guard.canceled)
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if s.unfollow != nil {
+			s.unfollow()
+			s.unfollow = nil
+		}
+		s.watcher.Close()
+		s.quickAsk.destroy()
+		s.sleep.close()
+		s.tray.destroy()
+		s.model.StopVoice()
+		s.model.CloseWebPreview()
+		s.model.CloseTerminals()
+	})
+	mygo.App.OnQuit(s.eng.shutdown)
+}
+
+func (s *shell) menu() *mygo.Menu {
+	return mygo.NewMenu(s.model.Menu(view.MenuHooks{Do: s.do, Dev: mygo.IsDev()}))
+}
+
+// do runs fn with the window open and in front, then draws it.
+func (s *shell) do(fn func()) {
+	s.openWindow()
+	s.win.Update(fn)
+	mygo.App.Focus()
+}
+
+// openWindow opens the main window, or brings it to the front.
+func (s *shell) openWindow() {
+	if s.win != nil {
+		s.win.Restore()
+		s.win.Focus()
+		return
+	}
+	win := mygo.NewWindow(view.WindowOptions(s.model))
+	s.win = win
+	// Changes pushed by the engine reach the window through Update, which
+	// runs on the main thread and never blocks the engine's goroutines.
+	s.unfollow = s.model.Follow(win.Update)
+	// What changed while no window followed shows at once.
+	s.model.Refresh()
+	s.model.ScheduleAutoUpdateCheck()
+	win.OnFileDrop(func(e *mygo.FileDropEvent) {
+		if e == nil || len(e.Paths) == 0 {
+			return
+		}
+		win.Update(func() { s.model.AttachDroppedFiles(e.Paths) })
+	})
+	win.OnClosed(func() {
+		if s.win == win {
+			s.unfollow()
+			s.win = nil
+		}
+	})
+}
+
+// showNotice shows a notification without waiting for the system, which
+// asks the user the first time.
+func showNotice(n notice) {
+	if !mygo.NotificationsSupported() {
+		return
+	}
+	go func() {
+		err := mygo.NewNotification(mygo.NotificationOptions{
+			ID: n.ID, Title: n.Title, Body: n.Body, Group: noticeSession(n.ID),
+		}).Show()
+		if err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
+			slog.Warn("a notification was not shown", "error", err)
+		}
+	}()
+}
+
+// askToQuit asks whether to quit, or restart, with sessions at work, and
+// waits.
+func askToQuit(busy int, restart bool) bool {
+	title, confirm := locales.QuitTitle(), locales.QuitConfirm()
+	if restart {
+		title, confirm = locales.RestartTitle(), locales.SettingsRestart()
+	}
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type:          mygo.MessageWarning,
+		Message:       title,
+		Detail:        locales.QuitDetail(strconv.Itoa(busy)),
+		Buttons:       []string{confirm, locales.QuitCancel()},
+		DefaultButton: 1,
+		CancelButton:  1,
+	})
+	if err != nil {
+		slog.Warn("the quit question failed; quitting", "error", err)
+		return true
+	}
+	return res.Button == 0
+}
+
+// watchBinaryRebuild polls our own executable's mtime every 4 seconds and
+// lights up a 1-click "New build · Restart" pill in the title bar whenever a
+// fresh `mygo build` replaces the app bundle on disk.
+func (s *shell) watchBinaryRebuild(ctx context.Context) {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return
+	}
+	bootMod := info.ModTime()
+	bootSize := info.Size()
+	t := time.NewTicker(4 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			cur, err := os.Stat(exe)
+			if err != nil {
+				continue
+			}
+			if cur.ModTime().After(bootMod) || cur.Size() != bootSize {
+				if s.win != nil {
+					s.win.Update(func() { s.model.SetNewBuildReady(true) })
+				}
+				return
+			}
+		}
+	}
+}

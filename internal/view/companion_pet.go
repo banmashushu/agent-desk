@@ -9,7 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"golang.org/x/image/webp"
 )
 
 // detectCodexPet looks for an installed Codex Desktop pet under ~/.codex/pets/
@@ -61,35 +64,7 @@ func importCodexPetAvatar(home, spritesheetPath string) (string, error) {
 	if home == "" || spritesheetPath == "" {
 		return "", fmt.Errorf("missing home or spritesheet path")
 	}
-	tmpFile, err := os.CreateTemp("", "agent-desk-pet-*.png")
-	if err != nil {
-		return "", err
-	}
-	tmpPNG := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer os.Remove(tmpPNG)
-
-	if strings.HasSuffix(strings.ToLower(spritesheetPath), ".png") {
-		raw, err := os.ReadFile(spritesheetPath)
-		if err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(tmpPNG, raw, 0o600); err != nil {
-			return "", err
-		}
-	} else {
-		cmd := exec.Command("sips", "-s", "format", "png", spritesheetPath, "--out", tmpPNG)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("convert spritesheet: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
-	}
-
-	f, err := os.Open(tmpPNG)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	src, err := png.Decode(f)
+	src, err := decodeSpritesheet(spritesheetPath)
 	if err != nil {
 		return "", err
 	}
@@ -112,6 +87,48 @@ func importCodexPetAvatar(home, spritesheetPath string) (string, error) {
 		return "", err
 	}
 	return outPath, nil
+}
+
+func decodeSpritesheet(path string) (image.Image, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	lower := strings.ToLower(path)
+	var img image.Image
+	switch {
+	case strings.HasSuffix(lower, ".webp"):
+		img, err = webp.Decode(f)
+	case strings.HasSuffix(lower, ".png"):
+		img, err = png.Decode(f)
+	default:
+		img, _, err = image.Decode(f)
+	}
+	_ = f.Close()
+	if err == nil {
+		return img, nil
+	}
+	if runtime.GOOS != "darwin" {
+		return nil, fmt.Errorf("decode spritesheet: %w", err)
+	}
+	// Fallback on macOS for animated/extended WebP formats via sips.
+	tmpFile, terr := os.CreateTemp("", "agent-desk-pet-*.png")
+	if terr != nil {
+		return nil, err
+	}
+	tmpPNG := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(tmpPNG)
+	cmd := exec.Command("sips", "-s", "format", "png", path, "--out", tmpPNG)
+	if out, cerr := cmd.CombinedOutput(); cerr != nil {
+		return nil, fmt.Errorf("convert spritesheet: %w (%s)", cerr, strings.TrimSpace(string(out)))
+	}
+	pf, perr := os.Open(tmpPNG)
+	if perr != nil {
+		return nil, perr
+	}
+	defer pf.Close()
+	return png.Decode(pf)
 }
 
 // extractFirstSpriteFrame locates the first contiguous non-transparent sprite

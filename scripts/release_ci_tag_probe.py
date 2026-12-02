@@ -11,10 +11,14 @@ doc = json.loads(subprocess.check_output(['ruby', '-ryaml', '-rjson', '-e',
     'print JSON.generate(YAML.load_file(ARGV[0]))', str(wf)], text=True))
 jobs = doc['jobs']
 resolve_step = next(s for s in jobs['resolve']['steps'] if s.get('id') == 'meta')
-rel = jobs['release-macos']
-check_step = next(s for s in rel['steps'] if s['name'] == 'Check release tag')
-verify_step = next(s for s in rel['steps'] if s['name'] == 'Check tag on GitHub')
-publish_step = next(s for s in rel['steps'] if s['name'] == 'Publish GitHub Release')
+BUILDS = ['build-macos', 'build-linux', 'build-windows']
+DOWNSTREAM = BUILDS + ['publish']
+pub = jobs['publish']
+def step(job, name):
+    return next(s for s in jobs[job]['steps'] if s.get('name') == name)
+check_step = step('build-macos', 'Check release tag')
+verify_step = step('publish', 'Check tag on GitHub')
+publish_step = step('publish', 'Publish GitHub Release')
 
 results = []
 def record(name, ok, detail=''):
@@ -26,11 +30,29 @@ text = wf.read_text()
 record('no workflow expression inside any run script',
        all('${{' not in s.get('run', '') for j in jobs.values() for s in j['steps']))
 record('manual input reaches the script only via env', resolve_step['env'].get('INPUT_TAG') == '${{ inputs.tag }}')
-record('top-level token read-only; write only on the release job',
-       doc['permissions'] == {'contents': 'read'} and rel['permissions'] == {'contents': 'write'} and 'permissions' not in jobs['resolve'])
-record('release job concurrency keyed by resolved tag, not github.ref',
-       rel['concurrency']['group'] == 'release-${{ needs.resolve.outputs.tag }}' and rel['concurrency']['cancel-in-progress'] is False and 'concurrency' not in doc)
-record('release job checks out the resolved commit', next(s for s in rel['steps'] if s['name'] == 'Checkout')['with']['ref'] == '${{ needs.resolve.outputs.commit }}')
+record('top-level token read-only; write only on the publish job',
+       doc['permissions'] == {'contents': 'read'} and pub['permissions'] == {'contents': 'write'}
+       and all('permissions' not in jobs[j] for j in ['resolve'] + BUILDS))
+record('every build and the publish: needs resolve, concurrency keyed by the resolved tag (not github.ref)',
+       'concurrency' not in doc and all(
+           'resolve' in ([jobs[j]['needs']] if isinstance(jobs[j]['needs'], str) else jobs[j]['needs'])
+           and jobs[j]['concurrency']['group'] == 'release-${{ needs.resolve.outputs.tag }}-' + j.split('-')[-1]
+           and jobs[j]['concurrency']['cancel-in-progress'] is False for j in DOWNSTREAM))
+record('three builds and the publish check out the one resolved commit',
+       all(step(j, 'Checkout')['with']['ref'] == '${{ needs.resolve.outputs.commit }}'
+           and jobs[j]['env']['RELEASE_COMMIT'] == '${{ needs.resolve.outputs.commit }}' for j in DOWNSTREAM))
+record('each of them runs the same Check release tag right after checkout (bash, also on Windows)',
+       all([x.get('name') for x in jobs[j]['steps']][:2] == ['Checkout', 'Check release tag']
+           and step(j, 'Check release tag')['run'] == check_step['run']
+           and step(j, 'Check release tag').get('shell') == 'bash' for j in DOWNSTREAM))
+record('publish waits for all three builds, then checks the remote tag before gh',
+       sorted(pub['needs']) == sorted(['resolve'] + BUILDS)
+       and [x.get('name') for x in pub['steps']].index('Check tag on GitHub') < [x.get('name') for x in pub['steps']].index('Publish GitHub Release'))
+record('three platform builds and artifacts kept, one SHA256SUMS over all',
+       [jobs[j]['runs-on'] for j in BUILDS] == ['macos-15', 'ubuntu-latest', 'windows-latest']
+       and [next(x for x in jobs[j]['steps'] if x.get('uses', '').startswith('actions/upload-artifact'))['with']['name'] for j in BUILDS] == ['dist-macos', 'dist-linux', 'dist-windows']
+       and next(x for x in pub['steps'] if x.get('uses', '').startswith('actions/download-artifact'))['with'].get('merge-multiple') is True
+       and 'sha256sum' in step('publish', 'Generate SHA256SUMS.txt')['run'] and 'artifacts/*' in publish_step['run'])
 record('steps run no repository script (logic comes from this workflow)', not any(re.search(r'\bscripts/', s.get('run', '')) for j in jobs.values() for s in j['steps']))
 
 root = Path(tempfile.mkdtemp(prefix='release-probe-'))
@@ -146,8 +168,8 @@ rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.
 record('release job re-check passes at resolved commit', rr.returncode == 0, rr.stdout.strip() + rr.stderr.strip())
 rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.0', RELEASE_COMMIT='0' * 40))
 record('release job re-check refuses a commit other than the checkout', rr.returncode != 0, rr.stderr.strip())
-rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.0', RELEASE_VERSION='0.3.1', RELEASE_COMMIT=c3))
-record('release job re-check refuses a version other than the checkout', rr.returncode != 0, rr.stderr.strip())
+rr, _ = run_step(rel, check_step, dict(RELEASE_TAG='v0.3.1', RELEASE_VERSION='0.3.1', RELEASE_COMMIT=c3))
+record('release job re-check refuses a tag that does not name the checkout', rr.returncode != 0, rr.stderr.strip())
 
 c31 = commit(b, '0.3.1', 'local only'); git(b, 'tag', 'v0.3.1')
 r, o = resolve(b, EVENT_NAME='workflow_dispatch', INPUT_TAG='v0.3.1')
@@ -174,7 +196,7 @@ fake = root / 'bin'; fake.mkdir()
 log = root / 'gh.log'
 (fake / 'gh').write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\nif [[ "$1 $2" == "release view" ]]; then exit "${GH_VIEW_EXIT:-1}"; fi\n')
 (fake / 'gh').chmod(0o755)
-(b / 'dist').mkdir(exist_ok=True); (b / 'dist/agent-desk-0.3.0-darwin-arm64.zip').write_text('x'); (b / 'release-notes.md').write_text('notes')
+(b / 'artifacts').mkdir(exist_ok=True); (b / 'artifacts/agent-desk-0.3.0-darwin-arm64.zip').write_text('x'); (b / 'release-notes.md').write_text('notes')
 for tag, view_exit, label in [('v0.3.0', '1', 'new stable'), ('v0.3.0', '0', 'existing stable'), ('v0.4.0-rc.1', '1', 'new RC'), ('v0.4.0-rc.1', '0', 'existing RC')]:
     log.write_text('')
     p, _ = run_step(b, publish_step, dict(PATH=f"{fake}:{os.environ['PATH']}", GH_LOG=str(log), GH_VIEW_EXIT=view_exit, RELEASE_TAG=tag, GH_TOKEN='fake'))
@@ -203,8 +225,20 @@ for inp in ['v0.3.0', '']:
         git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(relc))
         git(relc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', o['commit'])
         old_has_logic = (relc / 'scripts/release-ci-tag.sh').exists()
-        rr, _ = run_step(relc, check_step, dict(RELEASE_TAG=o['tag'], RELEASE_VERSION=o['version'], RELEASE_COMMIT=o['commit']))
-        ok = rr.returncode == 0 and not old_has_logic and git(relc, 'status', '--porcelain') == ''
+        env = dict(RELEASE_TAG=o['tag'], RELEASE_VERSION=o['version'], RELEASE_COMMIT=o['commit'])
+        outs = []
+        for j in DOWNSTREAM:
+            jc = root / ('real-' + j + '-' + (inp or 'default'))
+            git(root, 'clone', '-q', '--no-hardlinks', str(real_bare), str(jc))
+            git(jc, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', step(j, 'Checkout')['with']['ref'].replace('${{ needs.resolve.outputs.commit }}', o['commit']))
+            cr, _ = run_step(jc, step(j, 'Check release tag'), env)
+            outs.append((j, cr.returncode, git(jc, 'rev-parse', 'HEAD')))
+            if j == 'publish':
+                vr, _ = run_step(jc, verify_step, env)
+                outs.append(('publish/verify-remote', vr.returncode, ''))
+        rr = cr
+        ok = not old_has_logic and all(code == 0 for _, code, _ in outs) and all(h == o['commit'] for _, _, h in outs if h)
+        rr.stdout = ' ; '.join(f'{j}={code}' for j, code, _ in outs)
     record(f"real history: {inp or '(default)'} -> v0.3.0 built from its own clean checkout", ok,
            (r.stdout + r.stderr).strip() + ' | ' + ((rr.stdout + rr.stderr).strip() if rr else ''))
 

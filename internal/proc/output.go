@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"syscall"
 	"time"
 )
 
@@ -52,8 +51,7 @@ func shortLived(ctx context.Context, spec Spec) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
 	cmd.Env = envOrClean(spec.Env)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	ConfigureContextGroup(cmd)
 	cmd.WaitDelay = outputWaitDelay
 	return cmd
 }
@@ -61,9 +59,7 @@ func shortLived(ctx context.Context, spec Spec) *exec.Cmd {
 // finish kills what the program left behind, and forgives a pipe that only
 // a leftover child held open.
 func finish(cmd *exec.Cmd, err error) error {
-	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	KillGroup(cmd)
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return nil
 	}

@@ -17,10 +17,11 @@ permissions:
 jobs:
   # Picks the tag and its commit, read-only. The manual input reaches the
   # step as data (env), which accepts only an existing refs/tags/vX.Y.Z[-pre]
-  # on origin whose commit carries that app version. The steps' scripts are
-  # all inline: they come from this workflow, never from the tag released.
+  # on origin whose commit carries that app version. Every step's script is
+  # inline: they come from this workflow, never from the tag released, and
+  # all three builds and the publish check out the one commit resolved.
   resolve:
-    name: Resolve release tag
+    name: Resolve Release Tag
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -86,16 +87,14 @@ jobs:
             echo "commit=$COMMIT"
           } >> "$GITHUB_OUTPUT"
 
-  release-macos:
-    name: Build & Publish macOS Release
+  build-macos:
+    name: Build macOS (arm64)
     needs: resolve
     runs-on: macos-15
-    permissions:
-      contents: write
-    # One release run per version, however it was started: a tag push and
-    # a manual run of the same version wait for each other.
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
     concurrency:
-      group: release-${{ needs.resolve.outputs.tag }}
+      group: release-${{ needs.resolve.outputs.tag }}-macos
       cancel-in-progress: false
     env:
       GOTOOLCHAIN: auto
@@ -111,11 +110,11 @@ jobs:
           fetch-tags: true
 
       - name: Check release tag
-        # The tag still names the commit resolved, which is the one checked
-        # out, with the version resolved.
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
         run: |
-          # Runs as written in this workflow, against the tag's checkout,
-          # which only supplies what is built.
           set -euo pipefail
           die() { echo "::error::release: $*" >&2; exit 1; }
           [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
@@ -123,13 +122,9 @@ jobs:
           [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
           TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
           [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
-          MANIFEST="$(python3 -c 'import json,sys; print(json.load(open("mygo.json"))["version"])')"
-          DEFAULT="$(sed -n 's/^const DefaultVersion = "\([^"]*\)"$/\1/p' internal/buildinfo/buildinfo.go)"
-          [[ "$MANIFEST" == "$RELEASE_VERSION" && "$DEFAULT" == "$RELEASE_VERSION" ]] || die "checkout builds $MANIFEST/$DEFAULT, not $RELEASE_VERSION"
           echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
@@ -137,13 +132,12 @@ jobs:
       - name: Vet & pre-release tests
         run: |
           go tool mygo vet .
-          go test -race -count=1 ./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
+          go test -race -count=1 ./internal/buildinfo/... ./internal/desktop/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...
 
       - name: Build macOS app & DMG
-        run: |
-          go tool mygo build -platform darwin/arm64
+        run: go tool mygo build -platform darwin/arm64
 
-      - name: Package release artifacts
+      - name: Package macOS artifacts
         run: |
           mkdir -p dist
           VERSION="$RELEASE_VERSION"
@@ -155,14 +149,197 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent \
             build/darwin-arm64/agent-desk.app \
             "dist/agent-desk-${VERSION}-darwin-arm64.zip"
-          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
           ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  build-linux:
+    name: Build Linux (amd64)
+    needs: resolve
+    runs-on: ubuntu-latest
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-linux
+      cancel-in-progress: false
+    env:
+      GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux packages
+        run: go tool mygo build -platform linux/amd64
+
+      - name: Package Linux artifacts
+        run: |
+          mkdir -p dist
+          shopt -s nullglob
+          for f in build/linux-amd64/*.tar.gz build/linux-amd64/*.deb build/linux-amd64/*.rpm; do
+            cp "$f" dist/
+          done
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  build-windows:
+    name: Build Windows (amd64)
+    needs: resolve
+    runs-on: windows-latest
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-windows
+      cancel-in-progress: false
+    env:
+      GOTOOLCHAIN: auto
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows binary & installer
+        shell: pwsh
+        run: go tool mygo build -platform windows/amd64
+
+      - name: Package Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $ver = $env:RELEASE_VERSION
+          Get-ChildItem -Path build/windows-amd64 -Filter "*setup*.exe" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "dist/agent-desk-setup-$ver-windows-amd64.exe"
+          }
+          $portable = New-Item -ItemType Directory -Force -Path "dist/portable/agent-desk"
+          Copy-Item "build/windows-amd64/agent-desk.exe" -Destination $portable
+          if (Test-Path "build/windows-amd64/ghostty-vt.dll") {
+            Copy-Item "build/windows-amd64/ghostty-vt.dll" -Destination $portable
+          }
+          if (Test-Path "build/windows-amd64/icon.png") {
+            Copy-Item "build/windows-amd64/icon.png" -Destination $portable
+          }
+          Compress-Archive -Path "dist/portable/agent-desk" -DestinationPath "dist/agent-desk-$ver-windows-amd64.zip" -Force
+          Remove-Item -Recurse -Force "dist/portable"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [resolve, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # A tag push and a manual run of the same version do not run this job
+    # at the same time.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.tag }}-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check release tag
+        # As written in this workflow, on the tag's checkout, which only
+        # supplies what is built: HEAD is the resolved commit, unchanged, and
+        # the tag still names it. (Git Bash on Windows too.)
+        shell: bash
+        run: |
+          set -euo pipefail
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $(printf '%q' "$RELEASE_COMMIT")"
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || die "checked out $(git rev-parse HEAD), not $RELEASE_COMMIT"
+          [[ -z "$(git status --porcelain)" ]] || die "the checkout of $RELEASE_TAG is not clean"
+          TAGGED="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          [[ "$TAGGED" == "$RELEASE_COMMIT" ]] || die "$RELEASE_TAG now names ${TAGGED:-nothing}, not $RELEASE_COMMIT resolved earlier"
+          echo "release: building $RELEASE_TAG at $RELEASE_COMMIT, app version $RELEASE_VERSION"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+          ls -lh artifacts/
 
       - name: Extract release notes from CHANGELOG.md
         run: |
           python3 - "$RELEASE_TAG" <<'PY' > release-notes.md
           import pathlib, re, sys
           tag = sys.argv[1]
+          ver = tag.lstrip("v")
           cl = pathlib.Path("CHANGELOG.md")
           notes = ""
           if cl.exists():
@@ -173,12 +350,14 @@ jobs:
           if notes:
               print(notes)
               print()
-          print("### Installation (macOS Apple Silicon)")
-          print("- Download `agent-desk-" + tag.lstrip("v") + "-darwin-arm64.dmg` (or `.zip`) and move `agent-desk.app` to `/Applications`.")
-          print("- Because this build is ad-hoc signed, if macOS Gatekeeper blocks first launch, run:")
-          print("  ```bash")
-          print("  xattr -cr /Applications/agent-desk.app")
-          print("  ```")
+          print("### Downloads & Installation")
+          print(f"- **macOS (Apple Silicon)**: Download `agent-desk-{ver}-darwin-arm64.dmg` (or `.zip`) and drag `agent-desk.app` to `/Applications`.")
+          print("  - If macOS Gatekeeper blocks first launch on this ad-hoc signed build, run:")
+          print("    ```bash")
+          print("    xattr -cr /Applications/agent-desk.app")
+          print("    ```")
+          print(f"- **Windows (x64)**: Run `agent-desk-setup-{ver}-windows-amd64.exe` installer, or unzip `agent-desk-{ver}-windows-amd64.zip`.")
+          print(f"- **Linux (x64)**: Install `agent-desk_{ver}_amd64.deb` / `agent-desk-{ver}-1.x86_64.rpm`, or unpack `agent-desk-{ver}-linux-amd64.tar.gz`.")
           PY
           cat release-notes.md
 
@@ -212,11 +391,11 @@ jobs:
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --verify-tag "${MARKS[@]}" --notes-file release-notes.md
-            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release upload "$RELEASE_TAG" artifacts/* --clobber
           else
             # --verify-tag: never let gh create a missing tag from the
             # default branch.
-            gh release create "$RELEASE_TAG" dist/* \
+            gh release create "$RELEASE_TAG" artifacts/* \
               --verify-tag \
               "${MARKS[@]}" \
               --title "Agent Desk ${RELEASE_TAG}" \

@@ -3,6 +3,7 @@ package view
 import (
 	"log/slog"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -29,11 +30,42 @@ func (m *Model) openExternalTerminal(dir string) {
 // revealInFinder shows a folder in the Finder.
 func revealInFinder(path string) { mygo.Shell.ShowItemInFolder(path) }
 
-// terminalAt opens the Terminal app in dir. The folder goes to open as
-// one argument, never through a shell.
+// terminalAt opens the system's terminal app in dir without passing dir
+// through a shell.
 func terminalAt(dir string) error {
 	if strings.HasPrefix(dir, "-") {
 		return exec.ErrNotFound
 	}
-	return exec.Command("/usr/bin/open", "-a", "Terminal", "--", dir).Run()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("/usr/bin/open", "-a", "Terminal", "--", dir).Run()
+	case "windows":
+		if wt, err := exec.LookPath("wt"); err == nil {
+			return exec.Command(wt, "-d", dir).Start()
+		}
+		cmd := exec.Command("cmd.exe", "/C", "start", "", "/D", dir, "cmd.exe")
+		return cmd.Start()
+	default:
+		candidates := []struct {
+			bin  string
+			args []string
+		}{
+			{"x-terminal-emulator", nil},
+			{"gnome-terminal", []string{"--working-directory=" + dir}},
+			{"konsole", []string{"--workdir", dir}},
+			{"xfce4-terminal", []string{"--working-directory=" + dir}},
+			{"kitty", []string{"--directory", dir}},
+			{"alacritty", []string{"--working-directory", dir}},
+			{"wezterm", []string{"start", "--cwd", dir}},
+			{"xterm", nil},
+		}
+		for _, c := range candidates {
+			if path, err := exec.LookPath(c.bin); err == nil {
+				cmd := exec.Command(path, c.args...)
+				cmd.Dir = dir
+				return cmd.Start()
+			}
+		}
+		return exec.ErrNotFound
+	}
 }

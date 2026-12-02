@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 var (
@@ -72,7 +71,7 @@ func realPathOf(path string) (string, error) {
 // refuses a link put at the path after it was resolved, and O_NONBLOCK
 // keeps a pipe put there from hanging the UI.
 func readPreviewFile(path string, limit int64) ([]byte, os.FileMode, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openPreviewNoFollow(path)
 	if err != nil {
 		return nil, 0, err
 	}
