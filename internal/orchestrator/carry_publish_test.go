@@ -597,3 +597,100 @@ func TestFailedCarryCheckoutDoesNotStartTheChild(t *testing.T) {
 		t.Fatal("the parent's changes moved")
 	}
 }
+
+func TestFirstPushOfAnOrdinaryBranchPublishesAndTracks(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	h.git(t, h.repo, "switch", "-q", "-c", "feature")
+	h.git(t, h.repo, "config", "push.default", "simple")
+	carryWrite(t, h.repo, "task.txt", "public\n")
+	h.git(t, h.repo, "add", "task.txt")
+	h.git(t, h.repo, "commit", "-qm", "task")
+	if err := h.wt.Push(context.Background(), h.repo); err != nil {
+		t.Fatal(err)
+	}
+	if up := h.git(t, h.repo, "rev-parse", "--abbrev-ref", "@{u}"); up != "origin/feature" {
+		t.Fatalf("upstream = %q", up)
+	}
+	if got := h.git(t, origin, "show", "feature:task.txt"); got != "public" {
+		t.Fatalf("remote task.txt = %q", got)
+	}
+}
+
+func TestFirstPushOfACarriedChildTracksAndPulls(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "task.txt", "own work\n")
+	h.git(t, w.Path, "add", "task.txt")
+	h.git(t, w.Path, "commit", "-qm", "own work")
+	if err := h.wt.Push(context.Background(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	if up := h.git(t, w.Path, "rev-parse", "--abbrev-ref", "@{u}"); up != "origin/"+w.Branch {
+		t.Fatalf("upstream = %q", up)
+	}
+	if err := h.wt.Pull(context.Background(), w.Path); err != nil {
+		t.Fatalf("Pull after first Push: %v", err)
+	}
+	if h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("the parent's note reached the remote")
+	}
+	// A plain push of the local history is still refused.
+	if _, err := h.try(w.Path, "push"); err == nil {
+		t.Fatal("a plain git push could send the snapshot")
+	}
+}
+
+func TestPushFollowsASingleConfiguredRefspec(t *testing.T) {
+	h := newCarryHarness(t)
+	origin := h.withRemote(t)
+	// An ordinary branch: git's own push does it.
+	h.git(t, h.repo, "switch", "-q", "-c", "feature")
+	carryWrite(t, h.repo, "task.txt", "first\n")
+	h.git(t, h.repo, "add", "task.txt")
+	h.git(t, h.repo, "commit", "-qm", "first")
+	h.git(t, h.repo, "push", "-q", "-u", "origin", "feature")
+	h.git(t, h.repo, "config", "remote.origin.push", "refs/heads/feature:refs/heads/review-feature")
+	carryWrite(t, h.repo, "task.txt", "second\n")
+	h.git(t, h.repo, "commit", "-qam", "second")
+	if err := h.wt.Push(context.Background(), h.repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, origin, "show", "review-feature:task.txt"); got != "second" {
+		t.Fatalf("review-feature task.txt = %q", got)
+	}
+
+	// A carried child mapped the same way goes to the mapped branch,
+	// without the snapshot; a mapping this cannot follow sends nothing.
+	h.git(t, h.repo, "config", "--unset", "remote.origin.push")
+	h.git(t, h.repo, "switch", "-q", "main")
+	carryWrite(t, h.repo, "local-note.txt", "parent's private note\n")
+	_, w := h.delegate(t, "root")
+	carryWrite(t, w.Path, "child.txt", "child\n")
+	h.git(t, w.Path, "add", "child.txt")
+	h.git(t, w.Path, "commit", "-qm", "child")
+	if err := h.wt.Push(context.Background(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	h.git(t, w.Path, "config", "remote.origin.push", "refs/heads/"+w.Branch+":refs/heads/review-child")
+	carryWrite(t, w.Path, "child.txt", "child two\n")
+	h.git(t, w.Path, "commit", "-qam", "child two")
+	if err := h.wt.Push(context.Background(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.git(t, origin, "show", "review-child:child.txt"); got != "child two" {
+		t.Fatalf("review-child child.txt = %q", got)
+	}
+	h.git(t, w.Path, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/elsewhere")
+	carryWrite(t, w.Path, "child.txt", "child three\n")
+	h.git(t, w.Path, "commit", "-qam", "child three")
+	before := h.git(t, origin, "for-each-ref", "--format=%(refname) %(objectname)")
+	if err := h.wt.Push(context.Background(), w.Path); !errors.Is(err, gitx.ErrUnsupportedPush) {
+		t.Fatalf("Push = %v, want ErrUnsupportedPush", err)
+	}
+	if h.git(t, origin, "for-each-ref", "--format=%(refname) %(objectname)") != before || h.remoteHasBlob(t, origin, "parent's private note\n") {
+		t.Fatal("an unsupported push sent something")
+	}
+}

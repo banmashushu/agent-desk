@@ -188,9 +188,11 @@ type pushTarget struct {
 
 // pushDestination is where git itself would push branch with a plain
 // `git push`: branch.<b>.pushRemote, else remote.pushDefault, else
-// branch.<b>.remote, else origin; and the ref push.default names there. ok
-// is false when git would not push the branch at all without being told
-// where, as push.default=simple with no upstream.
+// branch.<b>.remote, else origin; and there the ref a single
+// remote.<r>.push mapping of the branch names, or else the one push.default
+// names. ok is false when git would not push the branch at all without
+// being told where, as a branch with no upstream and no push remote of its
+// own. An error says git would push somewhere this cannot follow exactly.
 func (g Git) pushDestination(ctx context.Context, root, branch string) (pushTarget, bool, error) {
 	get := func(key string) string {
 		out, _ := g.run(ctx, root, "config", "--get", key)
@@ -202,19 +204,24 @@ func (g Git) pushDestination(ctx context.Context, root, branch string) (pushTarg
 		remote = get("remote.pushDefault")
 	}
 	if remote == "" {
+		if upRemote == "" {
+			return pushTarget{}, false, nil // nowhere yet: a first publication
+		}
 		remote = upRemote
-	}
-	if remote == "" {
-		remote = "origin"
 	}
 	if !validRemoteName(remote) {
 		return pushTarget{}, false, fmt.Errorf("gitx: unsupported push remote %q", remote)
 	}
-	if get("remote."+remote+".push") != "" {
-		return pushTarget{}, false, fmt.Errorf("gitx: remote %q has its own push refspecs; push from a terminal", remote)
-	}
-	same := "refs/heads/" + branch
 	central := remote == upRemote && upRef != ""
+	same := "refs/heads/" + branch
+	specs, _ := g.run(ctx, root, "config", "--get-all", "remote."+remote+".push")
+	if specs = strings.TrimSpace(specs); specs != "" {
+		ref, err := mappedRef(specs, branch)
+		if err != nil {
+			return pushTarget{remote: remote}, false, err
+		}
+		return pushTarget{remote: remote, ref: ref, tracked: central && upRef == ref}, true, nil
+	}
 	switch mode := get("push.default"); mode {
 	case "nothing":
 		return pushTarget{}, false, fmt.Errorf("gitx: push.default=nothing")
@@ -235,6 +242,27 @@ func (g Git) pushDestination(ctx context.Context, root, branch string) (pushTarg
 		return pushTarget{remote: remote, ref: same, tracked: true}, true, nil
 	}
 }
+
+// mappedRef is the remote ref the configured push refspecs send branch to:
+// only a single, plain refs/heads/<branch>:refs/heads/<name> mapping of it
+// is followed. Anything else, forced, wildcard, several mappings or none
+// for branch, is an error rather than a guess.
+func mappedRef(specs, branch string) (string, error) {
+	lines := strings.Split(specs, "\n")
+	if len(lines) == 1 {
+		src, dst, ok := strings.Cut(strings.TrimSpace(lines[0]), ":")
+		if ok && src == "refs/heads/"+branch && strings.HasPrefix(dst, "refs/heads/") &&
+			validBranchName(strings.TrimPrefix(dst, "refs/heads/")) && !strings.Contains(dst, "*") {
+			return dst, nil
+		}
+	}
+	return "", fmt.Errorf("%w: the remote's push refspecs (%s) do not map %s to a single branch", ErrUnsupportedPush, strings.Join(lines, ", "), branch)
+}
+
+// ErrUnsupportedPush is returned when a branch holding a private snapshot
+// would go where git's configuration sends it, but that cannot be followed
+// exactly: nothing is pushed.
+var ErrUnsupportedPush = errors.New("gitx: this push configuration cannot be followed without the private snapshot; push from a terminal")
 
 // pushPublishable pushes HEAD's branch to t as publishable gives it. A
 // history without snapshots goes as git would push it, with plain; one with
