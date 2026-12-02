@@ -69,9 +69,11 @@ func oneShotPredictor(p agent.Provider, base proc.Spec) view.Predictor {
 		spec := base
 		// Clip, so concurrent calls never share the appended slot.
 		spec.Args = append(slices.Clip(base.Args), prompt)
-		if len(env) > 0 {
-			// The session's project environment goes on top, as the
-			// session's own agent gets it.
+		if len(env) > 0 && providerUsesSessionEnv(p) {
+			// The session's project environment goes on top only for providers
+			// whose session driver runs with per-session Env (e.g. Claude).
+			// Shared-process providers like Antigravity run sessions with the
+			// app's base environment, so predictions must follow that same route.
 			spec.Env = append(slices.Clip(base.Env), env...)
 		}
 		out, err := proc.Output(ctx, spec)
@@ -80,4 +82,8 @@ func oneShotPredictor(p agent.Provider, base proc.Spec) view.Predictor {
 		}
 		return string(out), nil
 	}
+}
+
+func providerUsesSessionEnv(p agent.Provider) bool {
+	return p == agent.Claude
 }

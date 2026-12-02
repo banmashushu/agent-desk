@@ -203,6 +203,16 @@ type Step struct {
 	Status StepStatus
 }
 
+// PendingReport is a child session's completed delegated answer persisted
+// until its parent durably records it.
+type PendingReport struct {
+	ID     string `json:"id"`
+	Title  string `json:"title,omitempty"`
+	Status Status `json:"status"`
+	Result string `json:"result"`
+	Task   string `json:"task,omitempty"`
+}
+
 // Snapshot is a session as of one moment.
 //
 // Item IDs are unique within a session, including the live item's: the
@@ -254,6 +264,9 @@ type Snapshot struct {
 	Permission Permission
 	// Reporting is set while a child still owes its parent its result.
 	Reporting bool
+	// PendingReports are completed delegated results persisted on a child
+	// until the parent durably records each one.
+	PendingReports []PendingReport
 	// Pinned keeps a session at the top of its project group in the sidebar.
 	Pinned bool
 	// Worktree is the session's own git worktree, if it has one, on Branch;
@@ -261,6 +274,9 @@ type Snapshot struct {
 	Worktree, Branch, Base string
 	// Repo is the checkout the worktree was cut from.
 	Repo string
+	// Env are the KEY=VALUE project environment overrides saved when the
+	// session was created. A non-nil slice (even empty) is authoritative.
+	Env []string
 	// Usage is what the session used so far.
 	Usage     Usage
 	UpdatedAt time.Time

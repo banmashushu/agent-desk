@@ -81,6 +81,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: o.childModel(provider),
 		Permission: childPermission(caller, provider), Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
+		Env: slices.Clone(caller.Env),
 	})
 	if err != nil {
 		o.dropWorktree(wt)

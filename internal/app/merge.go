@@ -16,6 +16,16 @@ import (
 var ErrNoWorktree = errors.New("app: the agent has no worktree of its own to merge from")
 
 func (d *Desk) MergeChild(childID string) (int, error) {
+	return d.mergeChild(childID, nil)
+}
+
+// MergeChildPreview merges childID's worktree into its parent only when the
+// worktree's current changes still match the preview the user confirmed.
+func (d *Desk) MergeChildPreview(childID string, preview gitx.Changes) (int, error) {
+	return d.mergeChild(childID, &preview)
+}
+
+func (d *Desk) mergeChild(childID string, preview *gitx.Changes) (int, error) {
 	if d.worktrees == nil {
 		return 0, errors.New("app: git is not available for worktrees")
 	}
@@ -44,7 +54,22 @@ func (d *Desk) MergeChild(childID string) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
-	n, err := d.worktrees.Merge(ctx, gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base}, parent.Cwd)
+	wt := gitx.Worktree{Repo: child.Repo, Path: child.Worktree, Branch: child.Branch, Base: child.Base}
+	var (
+		n   int
+		err error
+	)
+	if preview != nil {
+		if checked, ok := d.worktrees.(interface {
+			MergeChecked(context.Context, gitx.Worktree, string, gitx.Changes) (int, error)
+		}); ok {
+			n, err = checked.MergeChecked(ctx, wt, parent.Cwd, *preview)
+		} else {
+			n, err = d.worktrees.Merge(ctx, wt, parent.Cwd)
+		}
+	} else {
+		n, err = d.worktrees.Merge(ctx, wt, parent.Cwd)
+	}
 	if err != nil {
 		return 0, err
 	}

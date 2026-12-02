@@ -37,6 +37,7 @@ type automationScheduler struct {
 
 	mu        sync.Mutex
 	lastFired map[string]time.Time // automation ID -> minute truncated timestamp
+	watchCtx  context.Context      // app/scheduler lifecycle context for Dot watchers
 }
 
 func newAutomationScheduler(store *config.Automations, core automationCore, logger *slog.Logger, settings *config.Store, envs *config.Environments) *automationScheduler {
@@ -69,6 +70,9 @@ func (s *automationScheduler) run(ctx context.Context) {
 	if s == nil || s.store == nil || s.core == nil {
 		return
 	}
+	s.mu.Lock()
+	s.watchCtx = ctx
+	s.mu.Unlock()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -114,7 +118,7 @@ func (s *automationScheduler) claimMinute(id string, minute time.Time) bool {
 
 // RunJob launches a single automation immediately (used both by the cron ticker
 // and the UI "Run now" button) and records the result back to automations.json.
-func (s *automationScheduler) RunJob(_ context.Context, job config.Automation) (string, error) {
+func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation) (string, error) {
 	if s == nil || s.core == nil {
 		return "", fmt.Errorf("automation runner unavailable")
 	}
@@ -147,8 +151,21 @@ func (s *automationScheduler) RunJob(_ context.Context, job config.Automation) (
 	return sessionID, nil
 }
 
+func (s *automationScheduler) watcherContext() context.Context {
+	s.mu.Lock()
+	ctx := s.watchCtx
+	s.mu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 // watchForCompanion watches a scheduled automation run and posts its final
-// summary into the user's Companion ("Dot") timeline once it finishes.
+// summary into the user's Companion ("Dot") timeline once both the automation
+// session and every delegated descendant under it have finished reporting.
+// The subscription follows the scheduler/app lifecycle rather than the
+// short-lived launch request context (such as a manual "Run Now" button click).
 func (s *automationScheduler) watchForCompanion(job config.Automation, runSessionID string) {
 	if s.settings == nil {
 		return
@@ -161,6 +178,7 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 	if !ok {
 		return
 	}
+	ctx := s.watcherContext()
 	go func() {
 		doneCh := make(chan struct{}, 1)
 		unsub := rep.Subscribe(func() {
@@ -171,14 +189,13 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 		})
 		defer unsub()
 
-		deadline := time.NewTimer(15 * time.Minute)
-		defer deadline.Stop()
 		sawWork := false
 
 		check := func() (agent.Snapshot, bool) {
-			for _, sn := range rep.Sessions() {
+			all := rep.Sessions()
+			for _, sn := range all {
 				if sn.ID == runSessionID {
-					if sn.AtWork() {
+					if sn.AtWork() || treeBusyOrReporting(all, runSessionID) {
 						sawWork = true
 						return sn, false
 					}
@@ -225,11 +242,39 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 			}
 			select {
 			case <-doneCh:
-			case <-deadline.C:
+			case <-ctx.Done():
 				return
 			}
 		}
 	}()
+}
+
+// treeBusyOrReporting reports whether any descendant of rootID is still
+// actively working or still owes its parent a report.
+func treeBusyOrReporting(sessions []agent.Snapshot, rootID string) bool {
+	children := make(map[string][]agent.Snapshot)
+	for _, sn := range sessions {
+		if sn.ParentID != "" {
+			children[sn.ParentID] = append(children[sn.ParentID], sn)
+		}
+	}
+	queue := []string{rootID}
+	seen := map[string]bool{rootID: true}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, kid := range children[cur] {
+			if seen[kid.ID] {
+				continue
+			}
+			seen[kid.ID] = true
+			if kid.AtWork() || kid.Reporting {
+				return true
+			}
+			queue = append(queue, kid.ID)
+		}
+	}
+	return false
 }
 
 func lastAgentSummary(s agent.Snapshot) string {

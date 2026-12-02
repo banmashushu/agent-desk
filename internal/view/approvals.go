@@ -165,14 +165,6 @@ func (m *Model) decideNextApproval(allow bool) {
 				break
 			}
 		}
-		if chosen == "" {
-			for _, d := range ap.Options {
-				if d != agent.Deny && d != agent.DenyAndStop {
-					chosen = d
-					break
-				}
-			}
-		}
 	} else {
 		for _, d := range ap.Options {
 			if d == agent.Deny {

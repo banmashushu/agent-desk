@@ -116,9 +116,54 @@ func unseenText(reps []report) string {
 func resultNotes(reps []report) []agent.Item {
 	out := make([]agent.Item, 0, len(reps))
 	for _, r := range reps {
-		out = append(out, agent.Item{Kind: agent.ItemNote, Code: agent.NoteChildResult, Title: r.title, Text: shorten(r.result), Ref: r.id})
+		id := ""
+		if r.reportID != "" {
+			id = "cr-" + r.reportID
+		}
+		out = append(out, agent.Item{ID: id, Kind: agent.ItemNote, Code: agent.NoteChildResult, Title: r.title, Text: shorten(r.result), Ref: r.id})
 	}
 	return out
+}
+
+func lastTaskID(s agent.Snapshot) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Code == agent.NoteTask && s.Items[i].ID != "" {
+			return s.Items[i].ID
+		}
+	}
+	return ""
+}
+
+func reportIDFor(s agent.Snapshot) string {
+	if tid := lastTaskID(s); tid != "" {
+		return s.ID + "-" + tid
+	}
+	return s.ID + "-" + newNonce()
+}
+
+func hasItemID(s agent.Snapshot, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, it := range s.Items {
+		if it.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func lastTurnWasAgentCancelled(s agent.Snapshot) bool {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		if it.Code == agent.NoteCancelled {
+			return true
+		}
+		if it.Kind == agent.ItemUser || it.Code == agent.NoteTask {
+			return false
+		}
+	}
+	return false
 }
 
 // turnResult is the agent's last reply in a session: what it says it did.

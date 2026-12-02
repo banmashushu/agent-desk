@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 
@@ -145,6 +146,14 @@ func (m *Model) crossReviewMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	}
 }
 
+// maxCrossReviewPromptBytes stays strictly within orchestrator's 32 KiB task
+// prompt limit; inline diff excerpts are budgeted inside this ceiling while
+// oversized diffs are additionally written to a fixed read-only snapshot file.
+const (
+	maxCrossReviewPromptBytes = 28 << 10
+	maxCrossReviewInlineBytes = 22 << 10
+)
+
 func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provider, files []gitx.FileChange) {
 	var list []string
 	for i, f := range files {
@@ -154,9 +163,45 @@ func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provide
 		}
 		list = append(list, fmt.Sprintf("- %s (%s, +%d/-%d)", f.Path, f.Status, f.Added, f.Deleted))
 	}
-	prompt := "Please perform an independent, thorough code review of the current git diff in this repository.\n\n" +
-		"Changed files:\n" + strings.Join(list, "\n") + "\n\n" +
-		"Run `git diff` to inspect all changes carefully. Report any bugs, edge cases, race conditions, security issues, or regressions with exact `file:line` references, severity (P0/P1/P2), and concise fix recommendations. Do not modify files."
+	res := m.core.Changes(s)
+	fullPatch := strings.TrimSpace(res.Changes.Patch)
+	truncated := res.Changes.Truncated
+	inlinePatch := fullPatch
+	snapshotPath := ""
+	if len(fullPatch) > maxCrossReviewInlineBytes {
+		snapshotPath = writeReadOnlyDiffSnapshot(fullPatch)
+		inlinePatch = fairSharePatchExcerpt(fullPatch, maxCrossReviewInlineBytes)
+		truncated = true
+	}
+	var b strings.Builder
+	b.WriteString("Please perform an independent, thorough code review of the fixed diff snapshot captured below.\n")
+	b.WriteString("Note: your git worktree was cut from HEAD and does not contain the parent workspace's uncommitted edits or untracked files. Review the diff snapshot below directly rather than running `git diff` in your worktree.\n\n")
+	b.WriteString("Changed files:\n")
+	b.WriteString(strings.Join(list, "\n"))
+	b.WriteString("\n\n")
+	if snapshotPath != "" {
+		fmt.Fprintf(&b, "Full read-only diff snapshot file: %s (%d bytes)\n\n", snapshotPath, len(fullPatch))
+	}
+	if inlinePatch != "" {
+		b.WriteString("Diff snapshot:\n```diff\n")
+		b.WriteString(inlinePatch)
+		b.WriteString("\n```\n")
+		if truncated {
+			if snapshotPath != "" {
+				fmt.Fprintf(&b, "\n(Note: inline diff excerpt was truncated to fit the task prompt budget; read %s for the complete diff.)\n", snapshotPath)
+			} else {
+				b.WriteString("\n(Note: the diff snapshot was truncated due to size; mention any parts that could not be inspected in full.)\n")
+			}
+		}
+		b.WriteString("\n")
+	} else {
+		b.WriteString("(No inline diff text was available; inspect only the changed files listed above if present.)\n\n")
+	}
+	b.WriteString("Report any bugs, edge cases, race conditions, security issues, or regressions with exact `file:line` references, severity (P0/P1/P2), and concise fix recommendations. Do not modify files.")
+	prompt := b.String()
+	if len(prompt) > maxCrossReviewPromptBytes {
+		prompt = prompt[:maxCrossReviewPromptBytes]
+	}
 	if _, err := m.core.Delegate(s.ID, []agent.Provider{reviewer}, prompt); err != nil {
 		slog.Warn("cross-engine review delegation failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.DelegateFailed(), Description: err.Error(), Type: feedback.ToastError})
@@ -164,6 +209,81 @@ func (m *Model) launchCrossEngineReview(s agent.Snapshot, reviewer agent.Provide
 	}
 	m.toast(feedback.ToastProps{Title: locales.ChangesCrossReviewStarted(providerName(reviewer)), Type: feedback.ToastSuccess})
 	m.Refresh()
+}
+
+func writeReadOnlyDiffSnapshot(patch string) string {
+	f, err := os.CreateTemp("", "agent-desk-review-*.diff")
+	if err != nil {
+		return ""
+	}
+	path := f.Name()
+	if _, err := f.WriteString(patch + "\n"); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return ""
+	}
+	if err := f.Chmod(0o400); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return ""
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return ""
+	}
+	return path
+}
+
+// fairSharePatchExcerpt keeps every file section represented inside budget so
+// one very large file cannot crowd out subsequent changed or untracked files.
+func fairSharePatchExcerpt(patch string, budget int) string {
+	if len(patch) <= budget {
+		return patch
+	}
+	var sections []string
+	lines := strings.Split(patch, "\n")
+	start := 0
+	for i := 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "diff --git ") {
+			sections = append(sections, strings.Join(lines[start:i], "\n"))
+			start = i
+		}
+	}
+	sections = append(sections, strings.Join(lines[start:], "\n"))
+	if len(sections) == 1 {
+		return patch[:budget] + "\n... [truncated]"
+	}
+	// Allocate budget fairly: smaller sections keep their full content first,
+	// and remaining budget is split evenly among oversized sections.
+	taken := make([]string, len(sections))
+	remaining := budget
+	oversized := make([]int, 0, len(sections))
+	for i, sec := range sections {
+		share := remaining / max(len(sections)-i, 1)
+		if len(sec) <= share {
+			taken[i] = sec
+			remaining -= len(sec) + 1
+		} else {
+			oversized = append(oversized, i)
+		}
+	}
+	if len(oversized) > 0 {
+		marker := "\n... [file diff truncated]"
+		per := max((remaining/len(oversized))-len(marker)-1, 128)
+		for _, idx := range oversized {
+			sec := sections[idx]
+			if len(sec) <= per {
+				taken[idx] = sec
+			} else {
+				taken[idx] = sec[:per] + marker
+			}
+		}
+	}
+	out := strings.Join(taken, "\n")
+	if len(out) > budget {
+		return out[:budget]
+	}
+	return out
 }
 
 func patchView(c *ui.Context, tk *theme.Tokens, lines []string, more int) {

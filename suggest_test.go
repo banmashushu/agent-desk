@@ -103,4 +103,16 @@ func TestPromptPredictorRunsWithTheSessionsProjectEnv(t *testing.T) {
 	if got := strings.TrimSpace(out); got != "app" {
 		t.Fatalf("predictor env gave %q, want the app's alone", got)
 	}
+
+	// Shared-process Antigravity sessions run with base env, not per-session
+	// project overrides, so Antigravity predictions stay on base env.
+	agyCLI := fakeCLI(t, "agy", `echo "$BASE_MARK"`)
+	agyPreds := newPromptPredictors(config.Tools{Antigravity: agyCLI}, base)
+	out, err = agyPreds[agent.Antigravity](context.Background(), "predict", []string{"BASE_MARK=project-override"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out); got != "app" {
+		t.Fatalf("Antigravity predictor env gave %q, want base app route", got)
+	}
 }

@@ -289,6 +289,10 @@ type Model struct {
 	suggestions map[string]*sugState
 	// predictors are the next-prompt predictors, one per provider.
 	predictors map[agent.Provider]Predictor
+	// sessionEnvs remembers the project environment captured when a session
+	// without an explicit Snapshot.Env was first observed for its project, so
+	// later edits to the project's environment profile do not reroute it.
+	sessionEnvs map[sessionEnvKey][]string
 	// composerBound/composerLast/pendingDraft keep programmatic composer
 	// insertions (Tab ghost text, @ mentions, snippets, completions) routed
 	// through ReplaceText so Cmd+Z / Shift+Cmd+Z undo & redo always work.
@@ -306,6 +310,7 @@ func NewModel(core app.Core) *Model {
 		attached:       map[string][]string{},
 		pastedBlocks:   map[string][]pastedBlock{},
 		imageCache:     map[string]cachedImgEntry{},
+		sessionEnvs:    map[sessionEnvKey][]string{},
 		sidebarWidth:   defaultSidebarWidth,
 		sidebarOpen:    true,
 		panelWidth:     defaultPanelWidth,
@@ -426,6 +431,12 @@ func (m *Model) Refresh() {
 			delete(m.transcripts, id)
 		}
 	}
+	for k := range m.sessionEnvs {
+		if !live[k.id] {
+			delete(m.sessionEnvs, k)
+		}
+	}
+	m.latchSessionEnvs()
 	pruneBySessionPrefix(m.openTools, live)
 	pruneBySessionPrefix(m.openToolGroups, live)
 	pruneBySessionPrefix(m.openThinking, live)
