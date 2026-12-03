@@ -11451,3 +11451,107 @@ func SettingsChromeRemoteDebugCopied() string {
 func (msgs Messages) SettingsChromeRemoteDebugCopied() string {
 	return Catalog.Format(msgs.locale, "settingsChromeRemoteDebugCopied", nil)
 }
+
+// GitTreePushPreviewTitle says "Push preview · {branch} → {target}"
+// in the language the app shows.
+func GitTreePushPreviewTitle(branch string, target string) string {
+	return In(i18n.Locale()).GitTreePushPreviewTitle(branch, target)
+}
+
+// GitTreePushPreviewTitle says "Push preview · {branch} → {target}"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewTitle(branch string, target string) string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewTitle", map[string]any{"branch": branch, "target": target})
+}
+
+// GitTreePushPreviewLoading says "Loading outgoing commits and files…"
+// in the language the app shows.
+func GitTreePushPreviewLoading() string { return In(i18n.Locale()).GitTreePushPreviewLoading() }
+
+// GitTreePushPreviewLoading says "Loading outgoing commits and files…"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewLoading() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewLoading", nil)
+}
+
+// GitTreePushPreviewSummary says "{commits} commits · {files} files"
+// in the language the app shows.
+func GitTreePushPreviewSummary(commits string, files string) string {
+	return In(i18n.Locale()).GitTreePushPreviewSummary(commits, files)
+}
+
+// GitTreePushPreviewSummary says "{commits} commits · {files} files"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewSummary(commits string, files string) string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewSummary", map[string]any{"commits": commits, "files": files})
+}
+
+// GitTreePushPreviewEmpty says "Branch is up to date — nothing to push."
+// in the language the app shows.
+func GitTreePushPreviewEmpty() string { return In(i18n.Locale()).GitTreePushPreviewEmpty() }
+
+// GitTreePushPreviewEmpty says "Branch is up to date — nothing to push."
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewEmpty() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewEmpty", nil)
+}
+
+// GitTreePushPreviewNewBranch says "New branch"
+// in the language the app shows.
+func GitTreePushPreviewNewBranch() string { return In(i18n.Locale()).GitTreePushPreviewNewBranch() }
+
+// GitTreePushPreviewNewBranch says "New branch"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewNewBranch() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewNewBranch", nil)
+}
+
+// GitTreePushPreviewCommits says "Commits to push"
+// in the language the app shows.
+func GitTreePushPreviewCommits() string { return In(i18n.Locale()).GitTreePushPreviewCommits() }
+
+// GitTreePushPreviewCommits says "Commits to push"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewCommits() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewCommits", nil)
+}
+
+// GitTreePushPreviewFiles says "Files to push"
+// in the language the app shows.
+func GitTreePushPreviewFiles() string { return In(i18n.Locale()).GitTreePushPreviewFiles() }
+
+// GitTreePushPreviewFiles says "Files to push"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewFiles() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewFiles", nil)
+}
+
+// GitTreePushConfirm says "Confirm Push"
+// in the language the app shows.
+func GitTreePushConfirm() string { return In(i18n.Locale()).GitTreePushConfirm() }
+
+// GitTreePushConfirm says "Confirm Push"
+// in the language of msgs.
+func (msgs Messages) GitTreePushConfirm() string {
+	return Catalog.Format(msgs.locale, "gitTreePushConfirm", nil)
+}
+
+// GitTreeAutoFetching says "Syncing remote…"
+// in the language the app shows.
+func GitTreeAutoFetching() string { return In(i18n.Locale()).GitTreeAutoFetching() }
+
+// GitTreeAutoFetching says "Syncing remote…"
+// in the language of msgs.
+func (msgs Messages) GitTreeAutoFetching() string {
+	return Catalog.Format(msgs.locale, "gitTreeAutoFetching", nil)
+}
+
+// GitTreeAutoFetchedAt says "Synced {time}"
+// in the language the app shows.
+func GitTreeAutoFetchedAt(time_ string) string { return In(i18n.Locale()).GitTreeAutoFetchedAt(time_) }
+
+// GitTreeAutoFetchedAt says "Synced {time}"
+// in the language of msgs.
+func (msgs Messages) GitTreeAutoFetchedAt(time_ string) string {
+	return Catalog.Format(msgs.locale, "gitTreeAutoFetchedAt", map[string]any{"time": time_})
+}

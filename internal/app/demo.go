@@ -563,7 +563,13 @@ func (d *Demo) AbortMerge(sessionID string) error { return d.known(sessionID) }
 
 func (d *Demo) FetchGit(sessionID string) error                         { return d.known(sessionID) }
 func (d *Demo) PullGit(sessionID string) error                          { return d.known(sessionID) }
-func (d *Demo) PushGit(sessionID string) error                          { return d.known(sessionID) }
+func (d *Demo) PushGit(sessionID string) error { return d.known(sessionID) }
+func (d *Demo) PushPreview(sessionID string) (gitx.PushPreview, error) {
+	if err := d.known(sessionID); err != nil {
+		return gitx.PushPreview{}, err
+	}
+	return gitx.PushPreview{Branch: "main", Target: "origin/main"}, nil
+}
 func (d *Demo) CreateBranchAt(sessionID, _, _ string) error             { return d.known(sessionID) }
 func (d *Demo) ForceDeleteBranch(sessionID, _ string) error             { return d.known(sessionID) }
 func (d *Demo) RebaseBranch(sessionID, _ string) error                  { return d.known(sessionID) }

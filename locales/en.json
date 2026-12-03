@@ -1167,5 +1167,15 @@
   "chromePreviewFocus": "Show tab in Chrome",
   "settingsChromeOpenRemoteDebug": "Open Remote Debugging",
   "settingsChromeRemoteDebugOpened": "Opened chrome://inspect/#remote-debugging — check \"Allow remote debugging\".",
-  "settingsChromeRemoteDebugCopied": "Copied chrome://inspect/#remote-debugging to clipboard — paste it in Chrome's address bar."
+  "settingsChromeRemoteDebugCopied": "Copied chrome://inspect/#remote-debugging to clipboard — paste it in Chrome's address bar.",
+  "gitTreePushPreviewTitle": "Push preview · {branch} → {target}",
+  "gitTreePushPreviewLoading": "Loading outgoing commits and files…",
+  "gitTreePushPreviewSummary": "{commits} commits · {files} files",
+  "gitTreePushPreviewEmpty": "Branch is up to date — nothing to push.",
+  "gitTreePushPreviewNewBranch": "New branch",
+  "gitTreePushPreviewCommits": "Commits to push",
+  "gitTreePushPreviewFiles": "Files to push",
+  "gitTreePushConfirm": "Confirm Push",
+  "gitTreeAutoFetching": "Syncing remote…",
+  "gitTreeAutoFetchedAt": "Synced {time}"
 }

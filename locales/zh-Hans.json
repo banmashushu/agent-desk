@@ -1126,5 +1126,15 @@
   "chromePreviewFocus": "在 Chrome 中查看此标签页",
   "settingsChromeOpenRemoteDebug": "一键打开 Chrome 远程调试",
   "settingsChromeRemoteDebugOpened": "已在 Chrome 打开远程调试页，勾选「允许远程调试」即可直连主浏览器。",
-  "settingsChromeRemoteDebugCopied": "已复制 chrome://inspect/#remote-debugging 到剪贴板并切到 Chrome，直接粘贴回车即可。"
+  "settingsChromeRemoteDebugCopied": "已复制 chrome://inspect/#remote-debugging 到剪贴板并切到 Chrome，直接粘贴回车即可。",
+  "gitTreePushPreviewTitle": "推送预览 · {branch} → {target}",
+  "gitTreePushPreviewLoading": "正在读取待推送的提交与文件…",
+  "gitTreePushPreviewSummary": "{commits} 个提交 · {files} 个文件",
+  "gitTreePushPreviewEmpty": "当前分支已是最新，暂无待推送提交。",
+  "gitTreePushPreviewNewBranch": "新分支",
+  "gitTreePushPreviewCommits": "待推送提交",
+  "gitTreePushPreviewFiles": "将推送的文件",
+  "gitTreePushConfirm": "确认 Push 推送",
+  "gitTreeAutoFetching": "同步远端中…",
+  "gitTreeAutoFetchedAt": "已同步 {time}"
 }

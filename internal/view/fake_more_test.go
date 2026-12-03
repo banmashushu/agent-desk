@@ -483,7 +483,13 @@ func (f *fakeCore) recordGitOp(op string) error {
 
 func (f *fakeCore) FetchGit(id string) error                  { return f.recordGitOp("fetch:" + id) }
 func (f *fakeCore) PullGit(id string) error                   { return f.recordGitOp("pull:" + id) }
-func (f *fakeCore) PushGit(id string) error                   { return f.recordGitOp("push:" + id) }
+func (f *fakeCore) PushGit(id string) error { return f.recordGitOp("push:" + id) }
+func (f *fakeCore) PushPreview(_ string) (gitx.PushPreview, error) {
+	if f.gitErr != nil {
+		return gitx.PushPreview{}, f.gitErr
+	}
+	return f.pushPreview, nil
+}
 func (f *fakeCore) CreateBranchAt(id, br, from string) error  { return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from) }
 func (f *fakeCore) ForceDeleteBranch(id, br string) error     { return f.recordGitOp("force-del:" + id + ":" + br) }
 func (f *fakeCore) RebaseBranch(id, onto string) error        { return f.recordGitOp("rebase:" + id + ":" + onto) }

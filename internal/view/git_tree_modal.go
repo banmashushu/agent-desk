@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -31,6 +32,8 @@ const (
 	gitTreeLeftWidth       = 305
 	maxCommitPatchLines    = 500
 	commitSplitGutterWidth = 36
+	gitAutoFetchInitial    = 200 * time.Millisecond
+	gitAutoFetchInterval   = 45 * time.Second
 	// gitTreeMaxLeftShare caps the branches column's share of the modal so
 	// the commit graph and diff keep most of a narrow modal.
 	gitTreeMaxLeftShare = 0.4
@@ -59,17 +62,28 @@ type gitDangerConfirm struct {
 	target string // commit SHA or branch name
 }
 
+type gitPushPreviewState struct {
+	open    bool
+	loading bool
+	err     string
+	data    gitx.PushPreview
+}
+
 type gitTreeState struct {
 	open           bool
 	sessionID      string
 	loading        bool
 	busy           bool
+	autoFetching   bool
+	lastFetchedAt  time.Time
+	autoFetchStop  chan struct{}
 	notRepo        bool
 	problem        string
 	dirtyBranch    string // non-empty when SwitchBranch hit ErrDirtyCheckout
 	conflictKind   string // "pop", "merge", "rebase", "cherry-pick", "revert"
 	conflictTarget string
 	danger         gitDangerConfirm
+	pushPreview    gitPushPreviewState
 	tree           gitx.GitTree
 	query          string
 	newBranch      string
@@ -102,12 +116,121 @@ func (m *Model) OpenGitTree() {
 	if !ok {
 		return
 	}
+	m.stopGitAutoFetch()
 	m.gitTree = gitTreeState{
 		open:      true,
 		sessionID: s.ID,
 		loading:   true,
 	}
 	m.reloadGitTree(s.ID)
+	m.startGitAutoFetch(s.ID)
+}
+
+func (m *Model) stopGitAutoFetch() {
+	if ch := m.gitTree.autoFetchStop; ch != nil {
+		close(ch)
+		m.gitTree.autoFetchStop = nil
+	}
+	m.gitTree.autoFetching = false
+}
+
+// startGitAutoFetch runs a silent background fetch shortly after opening the
+// Git Tree modal and periodically thereafter while open so remote branch
+// updates (↓N) appear live without blocking initial render.
+func (m *Model) startGitAutoFetch(sessionID string) {
+	// Skip timer goroutine in headless/synchronous tests that do not attach a relay.
+	if !m.relay.isFollowed() {
+		return
+	}
+	stop := make(chan struct{})
+	m.gitTree.autoFetchStop = stop
+	go func() {
+		timer := time.NewTimer(gitAutoFetchInitial)
+		defer timer.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-timer.C:
+			}
+			m.relay.run(func() {
+				if !m.gitTree.open || m.gitTree.sessionID != sessionID || m.gitTree.autoFetchStop != stop {
+					return
+				}
+				m.autoFetchOnce(sessionID)
+			})
+			timer.Reset(gitAutoFetchInterval)
+		}
+	}()
+}
+
+// autoFetchOnce triggers one silent background `git fetch --all --prune` and
+// reloads branches/graph + live session branch badges when complete.
+func (m *Model) autoFetchOnce(sessionID string) {
+	if !m.gitTree.open || m.gitTree.sessionID != sessionID || m.gitTree.autoFetching || m.gitTree.busy || m.gitTree.notRepo {
+		return
+	}
+	m.gitTree.autoFetching = true
+	finish := func(err error) {
+		if !m.gitTree.open || m.gitTree.sessionID != sessionID {
+			return
+		}
+		m.gitTree.autoFetching = false
+		if err != nil {
+			slog.Debug("background git auto-fetch failed", "session", sessionID, "error", err)
+			return
+		}
+		nowFn := m.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		m.gitTree.lastFetchedAt = nowFn()
+		if s, ok := m.session(sessionID); ok {
+			m.core.RefreshChanges(s)
+		}
+		m.reloadGitTree(sessionID)
+		if m.gitTree.pushPreview.open && !m.gitTree.pushPreview.loading {
+			m.openPushPreview(sessionID)
+		}
+	}
+	if m.post == nil {
+		finish(m.core.FetchGit(sessionID))
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		err := core.FetchGit(sessionID)
+		post(func() { finish(err) })
+	})
+}
+
+func (m *Model) openPushPreview(sessionID string) {
+	if m.gitTree.busy {
+		return
+	}
+	m.gitTree.pushPreview = gitPushPreviewState{open: true, loading: true}
+	apply := func(p gitx.PushPreview, err error) {
+		if !m.gitTree.open || m.gitTree.sessionID != sessionID || !m.gitTree.pushPreview.open {
+			return
+		}
+		m.gitTree.pushPreview.loading = false
+		if err != nil {
+			m.gitTree.pushPreview.err = err.Error()
+			return
+		}
+		m.gitTree.pushPreview.err = ""
+		m.gitTree.pushPreview.data = p
+	}
+	if m.post == nil {
+		p, err := m.core.PushPreview(sessionID)
+		apply(p, err)
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		p, err := core.PushPreview(sessionID)
+		post(func() { apply(p, err) })
+	})
 }
 
 func (m *Model) reloadGitTree(sessionID string) {
@@ -189,6 +312,7 @@ func (m *Model) switchBranch(sessionID, branch string) {
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
 	m.gitTree.danger = gitDangerConfirm{}
+	m.gitTree.pushPreview = gitPushPreviewState{}
 	finish := func(err error) {
 		m.gitTree.busy = false
 		if errors.Is(err, gitx.ErrDirtyCheckout) {
@@ -229,6 +353,7 @@ func (m *Model) smartSwitchBranch(sessionID, branch string, restoreStash bool) {
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
 	m.gitTree.danger = gitDangerConfirm{}
+	m.gitTree.pushPreview = gitPushPreviewState{}
 	finish := func(res gitx.SmartSwitchResult, err error) {
 		m.gitTree.busy = false
 		if err != nil {
@@ -276,6 +401,7 @@ func (m *Model) runConflictCapableOp(sessionID, kind, target, successMsg string,
 	m.gitTree.dirtyBranch = ""
 	m.gitTree.conflictKind = ""
 	m.gitTree.danger = gitDangerConfirm{}
+	m.gitTree.pushPreview = gitPushPreviewState{}
 	finish := func(err error) {
 		m.gitTree.busy = false
 		if errors.Is(err, gitx.ErrMergeConflict) {
@@ -371,6 +497,9 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 	s, ok := m.Selected()
 	if !ok {
 		closedDialog(c, &m.gitTree.open)
+		if m.gitTree.autoFetchStop != nil {
+			m.stopGitAutoFetch()
+		}
 		return
 	}
 	title := locales.GitTreeTitle()
@@ -419,6 +548,9 @@ func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+	if !m.gitTree.open && m.gitTree.autoFetchStop != nil {
+		m.stopGitAutoFetch()
+	}
 }
 
 func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
@@ -503,6 +635,10 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 				m.gitTree.conflictTarget = ""
 			}
 		})
+	}
+
+	if m.gitTree.pushPreview.open {
+		m.gitTreePushPreviewCard(c, tk, s)
 	}
 
 	if m.gitTree.problem != "" {
@@ -714,7 +850,7 @@ func (m *Model) gitBranchRow(c *ui.Context, tk *theme.Tokens, sessionID, curBran
 	case "pull":
 		m.runGitBranchOp(sessionID, locales.GitTreePulled(), func() error { return m.core.PullGit(sessionID) })
 	case "push":
-		m.runGitBranchOp(sessionID, locales.GitTreePushed(), func() error { return m.core.PushGit(sessionID) })
+		m.openPushPreview(sessionID)
 	case "copy":
 		c.WriteClipboard(b.Name)
 	case "delete":
@@ -817,14 +953,29 @@ func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snap
 					Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, locales.GitTreeCommits()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
+						if m.gitTree.autoFetching {
+							ui.Text(c, locales.GitTreeAutoFetching()).FontSize(11).TextColor(tk.Primary).SingleLine().Shrink(0)
+						} else if !m.gitTree.lastFetchedAt.IsZero() {
+							ui.Text(c, locales.GitTreeAutoFetchedAt(m.gitTree.lastFetchedAt.Format("15:04"))).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+						}
 						if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).Label(locales.GitTreeFetch()).Disabled(m.gitTree.busy).Clicked() {
-							m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error { return m.core.FetchGit(s.ID) })
+							m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error {
+								err := m.core.FetchGit(s.ID)
+								if err == nil {
+									nowFn := m.now
+									if nowFn == nil {
+										nowFn = time.Now
+									}
+									m.toMain(m.post, func() { m.gitTree.lastFetchedAt = nowFn() })
+								}
+								return err
+							})
 						}
 						if action.ActionIcon(c, lucide.ArrowDown(), small(locales.GitTreePull())).Label(locales.GitTreePull()).Disabled(m.gitTree.busy).Clicked() {
 							m.runGitBranchOp(s.ID, locales.GitTreePulled(), func() error { return m.core.PullGit(s.ID) })
 						}
 						if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreePush())).Label(locales.GitTreePush()).Disabled(m.gitTree.busy).Clicked() {
-							m.runGitBranchOp(s.ID, locales.GitTreePushed(), func() error { return m.core.PushGit(s.ID) })
+							m.openPushPreview(s.ID)
 						}
 						if m.gitTree.tree.Branch != "" {
 							m.copyButton(c, "git-branch:"+s.ID+":"+m.gitTree.tree.Branch, m.gitTree.tree.Branch)

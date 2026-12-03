@@ -97,6 +97,7 @@ type Worktrees interface {
 	Fetch(ctx context.Context, dir string) error
 	Pull(ctx context.Context, dir string) error
 	Push(ctx context.Context, dir string) error
+	PushPreview(ctx context.Context, dir string) (gitx.PushPreview, error)
 	CreateBranchAt(ctx context.Context, dir, branch, startPoint string) error
 	ForceDeleteBranch(ctx context.Context, dir, branch string) error
 	RebaseBranch(ctx context.Context, dir, onto string) error

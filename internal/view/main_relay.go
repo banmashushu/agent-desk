@@ -39,6 +39,13 @@ func (r *mainRelay) follow(post func(func())) (unfollow func()) {
 	}
 }
 
+// isFollowed reports whether a live window has ever attached to this relay.
+func (r *mainRelay) isFollowed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.followed
+}
+
 // run posts f to the window followed now, or keeps it for the next one.
 // It reports false when no window ever followed, so the caller falls back
 // to its own way.

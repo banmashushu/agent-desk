@@ -211,7 +211,10 @@ func (f fakeWorktrees) MergeBranch(_ context.Context, _, _ string) error  { retu
 func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error             { return f.err }
 func (f fakeWorktrees) Fetch(_ context.Context, _ string) error                  { return f.err }
 func (f fakeWorktrees) Pull(_ context.Context, _ string) error                   { return f.err }
-func (f fakeWorktrees) Push(_ context.Context, _ string) error                   { return f.err }
+func (f fakeWorktrees) Push(_ context.Context, _ string) error { return f.err }
+func (f fakeWorktrees) PushPreview(_ context.Context, _ string) (gitx.PushPreview, error) {
+	return gitx.PushPreview{}, f.err
+}
 func (f fakeWorktrees) CreateBranchAt(_ context.Context, _, _, _ string) error   { return f.err }
 func (f fakeWorktrees) ForceDeleteBranch(_ context.Context, _, _ string) error   { return f.err }
 func (f fakeWorktrees) RebaseBranch(_ context.Context, _, _ string) error        { return f.err }

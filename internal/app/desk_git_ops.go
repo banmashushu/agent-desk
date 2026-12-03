@@ -43,6 +43,19 @@ func (d *Desk) PushGit(sessionID string) error {
 	})
 }
 
+func (d *Desk) PushPreview(sessionID string) (gitx.PushPreview, error) {
+	if d.worktrees == nil {
+		return gitx.PushPreview{}, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return gitx.PushPreview{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.PushPreview(ctx, s.Cwd)
+}
+
 func (d *Desk) CreateBranchAt(sessionID, branch, startPoint string) error {
 	return d.runGitOp(sessionID, true, func(ctx context.Context, dir string) error {
 		return d.worktrees.CreateBranchAt(ctx, dir, branch, startPoint)

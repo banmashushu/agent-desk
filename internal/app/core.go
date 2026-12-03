@@ -190,6 +190,9 @@ type Core interface {
 	PullGit(sessionID string) error
 	// PushGit pushes the current branch in sessionID's repository.
 	PushGit(sessionID string) error
+	// PushPreview returns the outgoing commits and changed files that PushGit
+	// would send for sessionID's checked-out branch.
+	PushPreview(sessionID string) (gitx.PushPreview, error)
 	// CreateBranchAt creates and checks out a branch from startPoint (branch or SHA).
 	CreateBranchAt(sessionID, branch, startPoint string) error
 	// ForceDeleteBranch force-deletes a local branch (`git branch -D`).
