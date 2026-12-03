@@ -308,6 +308,8 @@ type Model struct {
 	onSelect func(agent.Snapshot, bool)
 	// suggestions stores per-session ghost-text follow-up predictions.
 	suggestions map[string]*sugState
+	// sugCache optionally persists generated suggestions across restarts.
+	sugCache SuggestionCache
 	// predictors are the next-prompt predictors, one per provider.
 	predictors map[agent.Provider]Predictor
 	// sessionEnvs remembers the project environment captured when a session

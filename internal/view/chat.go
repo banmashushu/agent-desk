@@ -502,6 +502,19 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 		}
 		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:
+		if it.Code == agent.NoteInterrupted {
+			_, text, _ := noteWords(it)
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(2, 0).Children(func() {
+				ui.Box(c).Grow(1).Height(1).Background(tk.BorderSecondary)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(3, 10).Radius(999).
+					Background(tk.WarningBg).Border(1, tk.WarningBorder).Shrink(0).Children(func() {
+					ui.Icon(c, lucide.Square()).FontSize(10).TextColor(tk.WarningText).Shrink(0)
+					ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(tk.WarningText).SingleLine()
+				})
+				ui.Box(c).Grow(1).Height(1).Background(tk.BorderSecondary)
+			})
+			return
+		}
 		label, text, color := noteWords(it)
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			display.Tag(c, label, display.TagProps{Size: theme.Small, Color: color}).Shrink(0)
@@ -552,6 +565,11 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteChildResult(), it.Text, display.TagSuccess
 	case agent.NoteCancelled:
 		return locales.NoteLabel(), locales.NoteCancelled(), display.TagWarning
+	case agent.NoteInterrupted:
+		if it.Text == "replaced" {
+			return locales.NoteInterruptedLabel(), locales.NoteInterruptedReplaced(), display.TagWarning
+		}
+		return locales.NoteInterruptedLabel(), locales.NoteInterrupted(), display.TagWarning
 	case agent.NoteMerged:
 		return locales.NoteMerged(), locales.NoteMergedFiles(it.Text), display.TagSuccess
 	case agent.NoteDelegated:

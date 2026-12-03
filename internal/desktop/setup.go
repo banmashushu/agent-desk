@@ -95,6 +95,14 @@ func openPreviewAuth(dir string, logger *slog.Logger) *config.PreviewAuthStore {
 	return p
 }
 
+func openSuggestions(dir string, logger *slog.Logger) *config.Suggestions {
+	s, err := config.OpenSuggestions(filepath.Join(dir, "suggestions.json"))
+	if err != nil {
+		logger.Warn("prompt suggestion cache unreadable", "error", err)
+	}
+	return s
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

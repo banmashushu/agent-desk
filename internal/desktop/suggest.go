@@ -13,7 +13,7 @@ import (
 	"agent-desk/internal/view"
 )
 
-const suggestTimeout = 25 * time.Second
+const suggestTimeout = 60 * time.Second
 
 // newPromptPredictors returns the composer's ghost-text predictors, keyed by
 // provider. A session's conversation may only reach the agent it already

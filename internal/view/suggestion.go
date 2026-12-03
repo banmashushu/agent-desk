@@ -12,6 +12,18 @@ import (
 	"agent-desk/internal/changes"
 )
 
+// SuggestionCache persists generated follow-up suggestions across app restarts
+// so reopening a completed session shows its suggestion immediately.
+type SuggestionCache interface {
+	Get(sessionID string) (turnKey, text string, dismissed bool, ok bool)
+	Set(sessionID, turnKey, text string, dismissed bool)
+}
+
+// SetSuggestionCache attaches an optional persistent suggestion cache.
+func (m *Model) SetSuggestionCache(c SuggestionCache) {
+	m.sugCache = c
+}
+
 type sugState struct {
 	turnKey   string
 	text      string
@@ -91,12 +103,26 @@ func (m *Model) activeSuggestion(s agent.Snapshot) string {
 		st.loading = false
 		st.dismissed = false
 		st.tried = false
+		if m.sugCache != nil {
+			if cachedTK, cachedText, cachedDismissed, ok := m.sugCache.Get(s.ID); ok && cachedTK == tk {
+				st.text = cleanSuggestion(cachedText)
+				st.dismissed = cachedDismissed
+				if st.text != "" || st.dismissed {
+					st.tried = true
+				}
+			}
+		}
 	}
 	if st.dismissed {
 		return ""
 	}
 	if native := cleanSuggestion(s.Suggestion); native != "" {
-		st.text = native
+		if st.text != native {
+			st.text = native
+			if m.sugCache != nil {
+				m.sugCache.Set(s.ID, tk, native, false)
+			}
+		}
 		return native
 	}
 	if st.text != "" {
@@ -126,6 +152,9 @@ func (m *Model) dismissSuggestion(s agent.Snapshot) {
 	st.turnKey = tk
 	st.dismissed = true
 	st.loading = false
+	if m.sugCache != nil {
+		m.sugCache.Set(s.ID, tk, "", true)
+	}
 }
 
 func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
@@ -162,6 +191,9 @@ func (m *Model) startSuggestion(s agent.Snapshot, st *sugState, tk string) {
 		}
 		if cleaned := cleanSuggestion(raw); cleaned != "" {
 			st.text = cleaned
+			if m.sugCache != nil {
+				m.sugCache.Set(s.ID, tk, cleaned, false)
+			}
 		} else if st.text == "" {
 			st.text = localFallbackSuggestion(s, m.core.Changes(s))
 		}

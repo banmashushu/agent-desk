@@ -57,6 +57,7 @@ func Run() {
 		openAutomations(dir, logger),
 		openMemories(dir, logger),
 		openPreviewAuth(dir, logger),
+		openSuggestions(dir, logger),
 	).install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()

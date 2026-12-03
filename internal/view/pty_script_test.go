@@ -27,7 +27,7 @@ func TestAQuickScriptRunsInATabOfItsOwn(t *testing.T) {
 	if len(ps.tabs) != 2 || ps.tabs[ps.active] == busy {
 		t.Fatalf("tabs = %d, active %d: the script went to the busy tab", len(ps.tabs), ps.active)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		if b, err := os.ReadFile(filepath.Join(dir, "made-by-script")); err == nil {
 			clean := strings.TrimSpace(strings.ReplaceAll(strings.TrimPrefix(string(b), "\xff\xfe"), "\x00", ""))

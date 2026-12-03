@@ -148,6 +148,9 @@ const (
 	// NoteCancelled means the agent session that started this one stopped
 	// it.
 	NoteCancelled NoteCode = "cancelled"
+	// NoteInterrupted means the running turn was interrupted by the user
+	// (either via Stop or by editing/promoting a revised message).
+	NoteInterrupted NoteCode = "interrupted"
 	// NoteOutOfTime means the agents this session started ran too long on
 	// their own, so agent-desk stopped them; Text is how many hours.
 	NoteOutOfTime NoteCode = "outOfTime"

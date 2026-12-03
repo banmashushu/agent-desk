@@ -199,6 +199,13 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	if status.Busy() || status == agent.StatusIdle {
 		status = agent.StatusDone
 	}
+	if status == agent.StatusInterrupted && !a.turnHasTerminalNote() {
+		reason := ""
+		if a.sendAfterInterrupt != nil {
+			reason = "replaced"
+		}
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteInterrupted, Text: reason})
+	}
 	a.setStatus(status)
 	a.syncLog()
 	if a.sendAfterInterrupt != nil {
@@ -219,6 +226,25 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 		return
 	}
 	a.turnOver()
+}
+
+// turnHasTerminalNote reports whether the current turn already ended with a
+// local interruption/cancellation/disconnect note so we do not append a
+// redundant NoteInterrupted.
+func (a *actor) turnHasTerminalNote() bool {
+	for i := len(a.items) - 1; i >= 0; i-- {
+		it := a.items[i]
+		if it.Kind == agent.ItemUser || it.Code == agent.NoteTask {
+			return false
+		}
+		if it.Kind == agent.ItemNote {
+			switch it.Code {
+			case agent.NoteNotSent, agent.NoteDisconnected, agent.NoteCancelled, agent.NoteInterrupted:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // itemPrefix starts the ID of an item agent-desk records.

@@ -112,7 +112,10 @@ func (m *Model) runScriptInNewTab(s agent.Snapshot, command string) bool {
 	if tab == nil || tab.term == nil {
 		return false
 	}
-	tab.term.Send([]byte(strings.TrimSpace(command) + "\n"))
+	// Send CR rather than LF: Enter in a terminal is '\r', which works in
+	// POSIX PTYs (ICRNL / line editors) and is required by Windows ConPTY
+	// (PowerShell / cmd.exe), where a bare '\n' does not submit the line.
+	tab.term.Send([]byte(strings.TrimSpace(command) + "\r"))
 	return true
 }
 

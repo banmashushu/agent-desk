@@ -10907,3 +10907,33 @@ func EditResendCancel() string { return In(i18n.Locale()).EditResendCancel() }
 func (msgs Messages) EditResendCancel() string {
 	return Catalog.Format(msgs.locale, "editResendCancel", nil)
 }
+
+// NoteInterruptedLabel says "Interrupted"
+// in the language the app shows.
+func NoteInterruptedLabel() string { return In(i18n.Locale()).NoteInterruptedLabel() }
+
+// NoteInterruptedLabel says "Interrupted"
+// in the language of msgs.
+func (msgs Messages) NoteInterruptedLabel() string {
+	return Catalog.Format(msgs.locale, "noteInterruptedLabel", nil)
+}
+
+// NoteInterrupted says "Turn interrupted."
+// in the language the app shows.
+func NoteInterrupted() string { return In(i18n.Locale()).NoteInterrupted() }
+
+// NoteInterrupted says "Turn interrupted."
+// in the language of msgs.
+func (msgs Messages) NoteInterrupted() string {
+	return Catalog.Format(msgs.locale, "noteInterrupted", nil)
+}
+
+// NoteInterruptedReplaced says "Turn interrupted · sent revised message"
+// in the language the app shows.
+func NoteInterruptedReplaced() string { return In(i18n.Locale()).NoteInterruptedReplaced() }
+
+// NoteInterruptedReplaced says "Turn interrupted · sent revised message"
+// in the language of msgs.
+func (msgs Messages) NoteInterruptedReplaced() string {
+	return Catalog.Format(msgs.locale, "noteInterruptedReplaced", nil)
+}

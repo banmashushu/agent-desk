@@ -33,7 +33,7 @@ type shell struct {
 	unfollow    func()
 }
 
-func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore) *shell {
+func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -81,7 +81,9 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		s.model.SetConnectorLoader(eng.lazy.Connectors)
 	}
 	s.model.SetMCPOAuthRunner(newMCPOAuthRunner(eng.tools, eng.env))
-	s.model.SetPredictors(newPromptPredictors(eng.tools, eng.env))
+	if suggestions != nil {
+		s.model.SetSuggestionCache(suggestions)
+	}
 	return s
 }
 
@@ -156,6 +158,9 @@ func (s *shell) openWindow() {
 	// Changes pushed by the engine reach the window through Update, which
 	// runs on the main thread and never blocks the engine's goroutines.
 	s.unfollow = s.model.Follow(win.Update)
+	// Install background prompt predictors only after Follow sets m.post so
+	// the initial frame during NewWindow never runs CLI predictors synchronously.
+	s.model.SetPredictors(newPromptPredictors(s.eng.tools, s.eng.env))
 	// What changed while no window followed shows at once.
 	s.model.Refresh()
 	s.model.ScheduleAutoUpdateCheck()

@@ -147,3 +147,89 @@ func TestLocalFallbackIgnoresTransientToolErrorsInCompletedTurn(t *testing.T) {
 		t.Fatalf("failed turn should still suggest fixing last failed tool, got %q", got)
 	}
 }
+
+type memSuggestionCache struct {
+	entries map[string]struct {
+		tk        string
+		text      string
+		dismissed bool
+	}
+}
+
+func (c *memSuggestionCache) Get(sessionID string) (string, string, bool, bool) {
+	e, ok := c.entries[sessionID]
+	return e.tk, e.text, e.dismissed, ok
+}
+
+func (c *memSuggestionCache) Set(sessionID, turnKey, text string, dismissed bool) {
+	if c.entries == nil {
+		c.entries = map[string]struct {
+			tk        string
+			text      string
+			dismissed bool
+		}{}
+	}
+	c.entries[sessionID] = struct {
+		tk        string
+		text      string
+		dismissed bool
+	}{tk: turnKey, text: text, dismissed: dismissed}
+}
+
+func TestSuggestionPersistsAcrossRestartAndRemembersDismissal(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusDone
+	sessions[0].Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "帮我查一下 CI 报错"},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "已经定位到 Windows PTY 换行符问题。"},
+	}
+	core.replace(sessions)
+
+	cache := &memSuggestionCache{}
+	calls := 0
+
+	// First run: predictor generates a suggestion and persists it into cache.
+	m1 := NewModel(core)
+	m1.background = func(f func()) { f() }
+	m1.post = func(f func()) { f() }
+	m1.SetSuggestionCache(cache)
+	m1.SetPredictors(map[agent.Provider]Predictor{
+		sessions[0].Provider: func(_ context.Context, _ string, _ []string) (string, error) {
+			calls++
+			return "把修复提交并推到远端看看 CI", nil
+		},
+	})
+	tt1 := newTester(t, m1)
+	if !tt1.HasText("把修复提交并推到远端看看 CI") || calls != 1 {
+		t.Fatalf("first run failed: calls=%d texts=%q", calls, tt1.Texts())
+	}
+
+	// Simulated app restart: new Model with same cache shows suggestion immediately
+	// without re-invoking the predictor CLI.
+	m2 := NewModel(core)
+	m2.background = func(f func()) { f() }
+	m2.post = func(f func()) { f() }
+	m2.SetSuggestionCache(cache)
+	m2.SetPredictors(map[agent.Provider]Predictor{
+		sessions[0].Provider: func(_ context.Context, _ string, _ []string) (string, error) {
+			calls++
+			return "should not run again", nil
+		},
+	})
+	tt2 := newTester(t, m2)
+	if !tt2.HasText("把修复提交并推到远端看看 CI") {
+		t.Fatalf("restarted model lost persisted suggestion; texts=%q", tt2.Texts())
+	}
+	if calls != 1 {
+		t.Fatalf("expected 0 extra predictor calls after restart, got total=%d", calls)
+	}
+
+	// Dismissing persists dismissal across another restart for the same turn.
+	m2.dismissSuggestion(sessions[0])
+	m3 := NewModel(core)
+	m3.SetSuggestionCache(cache)
+	if got := m3.activeSuggestion(sessions[0]); got != "" {
+		t.Fatalf("dismissed suggestion reappeared after restart: %q", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 func TestStepsCardRendersAndTogglesCollapse(t *testing.T) {
 	core := newFakeCore()
 	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusWorking
 	sessions[0].Steps = []agent.Step{
 		{Title: "Locate download-center PR", Status: agent.StepDone},
 		{Title: "Compare merge conflict diff", Status: agent.StepInProgress},

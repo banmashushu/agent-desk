@@ -86,3 +86,32 @@ func TestEditResendWhileBusyInterruptsAndSendsRevisedPrompt(t *testing.T) {
 		t.Fatalf("Escape must not interrupt, got %v", core.ctl.interrupts)
 	}
 }
+
+func TestInterruptedTurnRendersDividerNote(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Items = []agent.Item{
+		{ID: "u-1", Kind: agent.ItemUser, Text: "first attempt"},
+		{ID: "a-1", Kind: agent.ItemAgent, Text: "partial reply"},
+		{ID: "n-int-1", Kind: agent.ItemNote, Local: true, Code: agent.NoteInterrupted, Text: "replaced"},
+		{ID: "u-2", Kind: agent.ItemUser, Text: "revised attempt"},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if !tt.HasText(locales.NoteInterruptedReplaced()) {
+		t.Fatalf("missing replaced interrupt divider; texts=%q", tt.Texts())
+	}
+
+	sessions = core.Sessions()
+	sessions[0].Items = append(sessions[0].Items,
+		agent.Item{ID: "n-int-2", Kind: agent.ItemNote, Local: true, Code: agent.NoteInterrupted},
+	)
+	core.replace(sessions)
+	m.Refresh()
+	tt.Frame()
+	if !tt.HasText(locales.NoteInterrupted()) {
+		t.Fatalf("missing manual stop interrupt divider; texts=%q", tt.Texts())
+	}
+}

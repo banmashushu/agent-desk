@@ -22,7 +22,8 @@ func TestInterruptAndSendStopsRunningTurnAndDispatchesRevisedPrompt(t *testing.T
 		return agentSide.interrupts == 1
 	})
 
-	// Once the interrupted turn ends, the revised prompt is sent immediately.
+	// Once the interrupted turn ends, a NoteInterrupted divider is recorded
+	// before the revised prompt is sent immediately.
 	agentSide.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
 	select {
 	case got := <-agentSide.sent:
@@ -31,6 +32,21 @@ func TestInterruptAndSendStopsRunningTurnAndDispatchesRevisedPrompt(t *testing.T
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("revised prompt was not dispatched after interrupt")
+	}
+	s := h.session(id, func(s agent.Snapshot) bool {
+		return len(s.Items) >= 3 && s.Items[len(s.Items)-1].Text == "fixed prompt"
+	})
+	noteIdx, userIdx := -1, -1
+	for i, it := range s.Items {
+		if it.Kind == agent.ItemNote && it.Code == agent.NoteInterrupted && it.Text == "replaced" {
+			noteIdx = i
+		}
+		if it.Kind == agent.ItemUser && it.Text == "fixed prompt" {
+			userIdx = i
+		}
+	}
+	if noteIdx < 0 || userIdx < 0 || noteIdx >= userIdx {
+		t.Fatalf("expected NoteInterrupted(replaced) before revised user message, items=%+v", s.Items)
 	}
 
 	// When idle, InterruptAndSend sends directly without interrupting.

@@ -21,6 +21,11 @@ type Predictor func(ctx context.Context, prompt string, env []string) (string, e
 // suggestion only.
 func (m *Model) SetPredictors(p map[agent.Provider]Predictor) {
 	m.predictors = maps.Clone(p)
+	for _, st := range m.suggestions {
+		if !st.tried && !st.loading && !st.dismissed {
+			st.text = ""
+		}
+	}
 }
 
 // predictorFor returns the predictor of s's own provider, or nil when that
