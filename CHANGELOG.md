@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.5.3 (2026-12-03)
+
+### Highlights
+- **External Deep Links (`agentdesk://new?path=<dir>&prompt=<text>`)**:
+  - Registered the `agentdesk://` custom URL scheme across macOS (`CFBundleURLTypes`), Linux (`.desktop`), and Windows (installer + runtime registration) so external tools (Slack, Jira, Raycast, scripts) can hand off context straight into Agent Desk.
+  - Opens an inline new-session draft with the target directory selected (expanding `~` and falling back to the usual default directory if `path` is missing or not an existing directory) and the composer pre-filled with `prompt`—never auto-sending and never creating a worktree eagerly.
+  - Both `path` and `prompt` are optional (`agentdesk://new` opens a blank draft), in-progress worktree draft creations are never overwritten, and unknown paths (anything other than `new`) are silently ignored.
+- **Auto Patch Release CI on Owner PR Merge**:
+  - Added `.github/workflows/auto-release-pr.yml` and `workflow_call` support to `release.yml` so whenever the repository owner merges a PR into `main` (unless labeled `skip-release`/`no-release`), CI automatically bumps the patch version, updates `CHANGELOG.md`, tags `vX.Y.Z`, and builds & publishes the cross-platform GitHub Release.
+
+
 ## v0.5.2 (2026-12-03)
 
 ### Highlights
@@ -14,7 +25,6 @@
   - Right-click any commit in the commit graph (or click `+` in Tags) to open a top **Create Tag** card with optional annotation message and **Push after creating** toggle; right-click any tag or tagged commit to delete local, remote, or both—with a dedicated **Confirm Delete Remote Tag** modal to prevent accidental remote deletions.
 - **macOS One-Click Chrome Remote Debugging Fix**:
   - Switched macOS `Open Remote Debugging` to open `chrome://inspect/#remote-debugging` directly in Chrome/Canary/Chromium/Edge via AppleScript (`NSAppleEventsUsageDescription`), with automatic clipboard + browser activation fallback when Automation permission is declined.
-
 
 ## v0.5.1 (2026-12-03)
 
