@@ -31,6 +31,7 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		}
 	}
 	folded := m.foldedSteps[s.ID]
+	running := s.Status == agent.StatusWorking
 
 	ui.Column(c.Key(stepsCardKey(s.ID))).Shrink(0).Margin(0, 16, 8, 16).Padding(10, 14).Gap(8).
 		Radius(12).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
@@ -43,7 +44,7 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			if done == len(s.Steps) {
 				hdrIcon = lucide.CircleCheck()
 				hdrColor = tk.SuccessText
-			} else if activeTitle != "" {
+			} else if running && activeTitle != "" {
 				hdrIcon = lucide.LoaderCircle()
 				hdrColor = tk.Primary
 				spinning = true
@@ -78,7 +79,7 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 
 		renderRows := func() {
 			for i, st := range s.Steps {
-				stepRow(c.Key(i), tk, st)
+				stepRow(c.Key(i), tk, st, running)
 			}
 		}
 		if len(s.Steps) > 6 {
@@ -89,21 +90,29 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	})
 }
 
-func stepRow(c *ui.Context, tk *theme.Tokens, st agent.Step) {
+func stepRow(c *ui.Context, tk *theme.Tokens, st agent.Step, running bool) {
 	icon := lucide.CircleDashed()
 	iconColor := tk.TextDescription
 	textColor := tk.TextSecondary
 	weight := 400
+	spin := false
 	switch st.Status {
 	case agent.StepDone:
 		icon = lucide.CircleCheck()
 		iconColor = tk.TextDescription
 		textColor = tk.TextDescription
 	case agent.StepInProgress:
-		icon = lucide.LoaderCircle()
-		iconColor = tk.Primary
-		textColor = tk.Text
-		weight = 500
+		if running {
+			icon = lucide.LoaderCircle()
+			iconColor = tk.Primary
+			textColor = tk.Text
+			weight = 500
+			spin = true
+		} else {
+			icon = lucide.CircleDot()
+			iconColor = tk.TextSecondary
+			textColor = tk.TextSecondary
+		}
 	case agent.StepFailed:
 		icon = lucide.CircleX()
 		iconColor = tk.ErrorText
@@ -114,7 +123,7 @@ func stepRow(c *ui.Context, tk *theme.Tokens, st agent.Step) {
 		textColor = tk.TextDescription
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if st.Status == agent.StepInProgress {
+		if spin {
 			spinningStepIcon(c, icon, 14, iconColor)
 		} else {
 			ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)

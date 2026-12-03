@@ -40,3 +40,20 @@ func TestStepsCardRendersAndTogglesCollapse(t *testing.T) {
 		t.Fatalf("collapsed header should preview active step: %q", tt.Texts())
 	}
 }
+
+func TestStepsCardDoesNotSpinWhenSessionIdle(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusIdle
+	sessions[0].Steps = []agent.Step{
+		{Title: "Read Slack thread", Status: agent.StepDone},
+		{Title: "Trace git blame", Status: agent.StepInProgress},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if !tt.HasText(locales.StepsProgress("1", "2")) || !tt.HasText("Trace git blame") {
+		t.Fatalf("idle steps card did not render: %q", tt.Texts())
+	}
+}
