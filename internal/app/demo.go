@@ -230,7 +230,7 @@ func (d *Demo) SetServiceTier(sessionID, tier string) error {
 // Create adds an idle session.
 func (d *Demo) Create(spec session.Spec) (string, error) {
 	p, cwd, model := spec.Provider, spec.Cwd, spec.Model
-	if !p.Valid() {
+	if !slices.Contains(d.Providers(), p) {
 		return "", fmt.Errorf("demo: unknown provider %q", p)
 	}
 	d.mu.Lock()

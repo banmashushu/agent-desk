@@ -40,7 +40,7 @@ func (m *Manager) Skills(p agent.Provider, cwd string) []agent.Skill {
 		c = &skillCache{}
 		m.skills[key] = c
 	}
-	lister, ok := m.opts.Drivers[p].(agent.SkillLister)
+	lister, ok := m.driver(p).(agent.SkillLister)
 	if ok && !m.closed && !c.fetching && (c.fetchedAt.IsZero() || m.opts.Now().Sub(c.fetchedAt) >= skillsTTL) {
 		c.fetching = true
 		go m.fetchSkills(key, lister)

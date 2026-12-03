@@ -4,7 +4,6 @@ package antigravity
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -17,8 +16,14 @@ const stopGrace = 1 * time.Second
 
 // ServerOptions configures StartServer.
 type ServerOptions struct {
-	// Path is the agy binary.
+	// Name labels this ACP server in logs/errors (defaults to "antigravity").
+	Name string
+	// Path is the ACP-capable CLI binary (e.g. agy, opencode, gemini, zcode-acp-server).
 	Path string
+	// Args are the arguments passed to Path to launch its ACP stdio server.
+	// When nil, defaults to []string{"acp", "--stdio"} for Antigravity compatibility.
+	// Pass an explicit empty slice ([]string{}) for standalone *-acp binaries that take no args.
+	Args []string
 	// Env is the server's environment.
 	Env []string
 	// Dir is the working directory of the server process.
@@ -29,7 +34,7 @@ type ServerOptions struct {
 	Client Options
 }
 
-// Server is a running `agy acp --stdio` process and the client connected to it.
+// Server is a running ACP stdio process and the client connected to it.
 type Server struct {
 	process *proc.Process
 	client  *Client
@@ -37,19 +42,27 @@ type Server struct {
 	stop    sync.Once
 }
 
-// StartServer starts `agy acp --stdio` and completes the ACP handshake.
+// StartServer starts an ACP stdio server and completes the ACP handshake.
 func StartServer(ctx context.Context, opts ServerOptions) (*Server, error) {
+	name := opts.Name
+	if name == "" {
+		name = "antigravity"
+	}
 	if opts.Path == "" {
-		return nil, errors.New("antigravity: no path to the agy program")
+		return nil, fmt.Errorf("%s: no path to the ACP program", name)
+	}
+	args := opts.Args
+	if args == nil {
+		args = []string{"acp", "--stdio"}
 	}
 	p, err := proc.Start(proc.Spec{
 		Path: opts.Path,
-		Args: []string{"acp", "--stdio"},
+		Args: args,
 		Dir:  opts.Dir,
 		Env:  opts.Env,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("antigravity: start acp server: %w", err)
+		return nil, fmt.Errorf("%s: start acp server: %w", name, err)
 	}
 	s := &Server{
 		process: p,
@@ -58,7 +71,7 @@ func StartServer(ctx context.Context, opts ServerOptions) (*Server, error) {
 	}
 	go s.watch()
 	if err := s.client.Initialize(ctx, opts.Version); err != nil {
-		logger(opts.Client.Logger).Debug("antigravity: acp server failed to start", "stderr", lastBytes(p.StderrTail(), 2048))
+		logger(opts.Client.Logger).Debug(name+": acp server failed to start", "stderr", lastBytes(p.StderrTail(), 2048))
 		s.Stop()
 		return nil, err
 	}

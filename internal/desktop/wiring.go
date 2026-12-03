@@ -12,6 +12,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/antigravity"
 	"agent-desk/internal/app"
+	"agent-desk/internal/buildinfo"
 	"agent-desk/internal/changes"
 	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/claude"
@@ -25,7 +26,7 @@ import (
 )
 
 const (
-	appVersion       = "0.1.0"
+	appVersion       = buildinfo.DefaultVersion
 	startTimeout     = 30 * time.Second
 	shellTimeout     = 5 * time.Second
 	shutdownTimeout  = 2500 * time.Millisecond
@@ -195,6 +196,13 @@ type engine struct {
 	restarts    int
 	agyServer   *antigravity.Server
 	agyRestarts int
+
+	discoveryMu  sync.Mutex
+	customAgents *config.CustomAgentsStore
+	discovered   []agent.ProviderInfo
+	lazyACP      map[agent.Provider]*antigravity.LazyACPDriver
+	activeSpec   map[agent.Provider]agentDriverKey
+	scanAgents   func(context.Context) []agent.ProviderInfo
 }
 
 // newEngine sets up what the window needs without waiting on any agent:
@@ -310,6 +318,7 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 // start starts the Codex app server and Antigravity ACP server, then keeps the
 // quota fresh. It runs on its own goroutine; the window is already open.
 func (e *engine) start() {
+	go e.syncDiscoveredAgents(e.ctx)
 	go e.sessions.HydrateImported(e.ctx, agent.Claude)
 	if e.agyPath != "" {
 		go e.startAntigravity()
@@ -335,7 +344,7 @@ func (e *engine) startCodex() {
 	defer cancel()
 	home, _ := os.UserHomeDir()
 	srv, err := codex.StartServer(ctx, codex.ServerOptions{
-		Path: e.codexPath, Env: e.env, Dir: home, Version: appVersion,
+		Path: e.codexPath, Env: e.env, Dir: home, Version: buildinfo.Current().Version,
 		Client: codex.Options{Logger: e.logger, OnRateLimitsUpdated: e.quotas.ApplyCodexUpdate},
 	})
 	if err != nil {
@@ -391,7 +400,7 @@ func (e *engine) startAntigravity() {
 	defer cancel()
 	home, _ := os.UserHomeDir()
 	srv, err := antigravity.StartServer(ctx, antigravity.ServerOptions{
-		Path: e.agyPath, Env: e.env, Dir: home, Version: appVersion,
+		Path: e.agyPath, Env: e.env, Dir: home, Version: buildinfo.Current().Version,
 		Client: antigravity.Options{Logger: e.logger},
 	})
 	if err != nil {
@@ -473,6 +482,7 @@ func (e *engine) shutdown() {
 	if agySrv != nil {
 		run(agySrv.Stop)
 	}
+	run(e.closeLazyACP)
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()

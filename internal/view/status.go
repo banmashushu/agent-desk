@@ -59,16 +59,7 @@ func statusTagColor(s agent.Status) display.TagColor {
 
 // providerName is the name shown for a provider.
 func providerName(p agent.Provider) string {
-	switch p {
-	case agent.Claude:
-		return "Claude"
-	case agent.Codex:
-		return "Codex"
-	case agent.Antigravity:
-		return "Antigravity"
-	default:
-		return string(p)
-	}
+	return agent.ProviderDisplayName(p)
 }
 
 // sessionTitle names a session; a new one is named after its first message.

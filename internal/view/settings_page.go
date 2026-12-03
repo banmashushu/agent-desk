@@ -43,6 +43,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 					m.choiceSettings(c, tk)
 					m.workflowSettings(c, tk)
 					m.toolSettings(c, tk)
+					m.agentsSettings(c, tk)
 					m.archivedSettings(c, tk)
 					m.worktreeSettings(c, tk)
 					m.automationSettings(c, tk)

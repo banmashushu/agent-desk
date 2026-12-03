@@ -162,10 +162,18 @@ func (m *Model) onboardingStepWelcome(c *ui.Context, tk *theme.Tokens) {
 
 	// Live CLI detection checklist.
 	var tools config.Tools
+	var extraAgents []agent.ProviderInfo
 	if m.settings.hooks != nil {
 		tools = m.settings.hooks.InUse
+		if m.settings.hooks.Agents.List != nil {
+			for _, a := range m.settings.hooks.Agents.List() {
+				if a.Enabled && a.Binary != "" {
+					extraAgents = append(extraAgents, a)
+				}
+			}
+		}
 	}
-	hasAgentCLI := tools.Claude != "" || tools.Codex != "" || tools.Antigravity != ""
+	hasAgentCLI := tools.Claude != "" || tools.Codex != "" || tools.Antigravity != "" || len(extraAgents) > 0
 
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -248,6 +256,31 @@ func (m *Model) onboardingStepWelcome(c *ui.Context, tk *theme.Tokens) {
 				})
 			}
 		})
+
+		if len(extraAgents) > 0 {
+			ui.Text(c, locales.OnboardingExtraAgents()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
+			ui.Column(c).Gap(6).Children(func() {
+				for _, extra := range extraAgents {
+					a := extra
+					ui.Row(c.Key(onboardingToolKey("extra:"+string(a.ID)))).Padding(8, 10).Gap(10).AlignItems(ui.Center).
+						Radius(tk.BorderRadius).Background(tk.BgElevated).Border(1, tk.BorderSecondary).Children(func() {
+						providerAvatar(c, tk, a.ID, agent.StatusIdle, 26)
+						ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(tk.Text).Shrink(0)
+						display.Tag(c, locales.OnboardingCliReady(), display.TagProps{
+							Size:  theme.Small,
+							Color: display.TagSuccess,
+						}).Shrink(0)
+						display.Tag(c, protocolTagLabel(a.Protocol), display.TagProps{
+							Size: theme.Small,
+						}).Shrink(0)
+						ui.Spacer(c)
+						short := compactBinaryPath(a.Binary)
+						pathText := ui.Text(c, short).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(1).MinWidth(0)
+						overlay.Tooltip(c, pathText, a.Binary, overlay.TooltipProps{})
+					})
+				}
+			})
+		}
 
 		if !hasAgentCLI && m.settings.hooks != nil {
 			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadius).

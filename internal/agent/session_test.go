@@ -109,12 +109,14 @@ func TestStatusBusy(t *testing.T) {
 }
 
 func TestProviderValid(t *testing.T) {
-	for _, p := range []Provider{Claude, Codex} {
+	for _, p := range []Provider{Claude, Codex, Antigravity, "zcode", "gemini", "opencode", "my-agent_2"} {
 		if !p.Valid() {
 			t.Errorf("%q should be valid", p)
 		}
 	}
-	if Provider("gemini").Valid() {
-		t.Error("unknown provider reported valid")
+	for _, bad := range []Provider{"", "-bad", "9num", "HasUpper", "has space", "../escape", "a/b"} {
+		if bad.Valid() {
+			t.Errorf("%q should be invalid", bad)
+		}
 	}
 }

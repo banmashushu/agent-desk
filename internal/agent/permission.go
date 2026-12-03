@@ -40,13 +40,13 @@ func ExecutionPermissions(p Provider) []Permission {
 	return []Permission{PermissionAsk, PermissionEdit, PermissionAuto}
 }
 
-// DefaultPermission is how an agent works unless told otherwise: Claude and
-// Antigravity ask, Codex edits in its folder.
+// DefaultPermission is how an agent works unless told otherwise: Codex edits
+// in its sandbox, while Claude, Antigravity, and third-party agents ask first.
 func DefaultPermission(p Provider) Permission {
-	if p == Claude || p == Antigravity {
-		return PermissionAsk
+	if p == Codex {
+		return PermissionEdit
 	}
-	return PermissionEdit
+	return PermissionAsk
 }
 
 // Valid reports whether p is a permission at all.

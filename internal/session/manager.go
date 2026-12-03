@@ -103,8 +103,10 @@ type Manager struct {
 	cancel  context.CancelFunc
 	changes notify.Notifier
 
-	mu     sync.Mutex
-	actors map[string]*actor
+	mu        sync.Mutex
+	driversMu sync.RWMutex
+	drivers   map[agent.Provider]agent.Driver
+	actors    map[string]*actor
 	// leaving are the actors of sessions being archived, until they stop.
 	leaving map[string]*actor
 	closed  bool
@@ -136,9 +138,16 @@ func NewManager(opts Options) *Manager {
 	if opts.BackgroundGrace <= 0 {
 		opts.BackgroundGrace = defaultBackgroundGrace
 	}
+	drivers := make(map[agent.Provider]agent.Driver, len(opts.Drivers))
+	for p, d := range opts.Drivers {
+		if d != nil {
+			drivers[p] = d
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		opts: opts, ctx: ctx, cancel: cancel, actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
+		opts: opts, ctx: ctx, cancel: cancel, drivers: drivers,
+		actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
 	var active []store.SessionMeta
@@ -236,15 +245,66 @@ func (m *Manager) load(saved store.SessionMeta) *actor {
 	return m.add(meta, saved, items)
 }
 
-// Providers returns the agents with a driver, Codex first.
+func (m *Manager) driver(p agent.Provider) agent.Driver {
+	m.driversMu.RLock()
+	d := m.drivers[p]
+	m.driversMu.RUnlock()
+	return d
+}
+
+// RegisterDriver hot-plugs a driver for provider p at runtime and notifies
+// subscribers so the UI immediately offers p without restarting.
+func (m *Manager) RegisterDriver(p agent.Provider, d agent.Driver) {
+	if !p.Valid() || d == nil {
+		return
+	}
+	m.driversMu.Lock()
+	m.drivers[p] = d
+	m.driversMu.Unlock()
+	m.mu.Lock()
+	delete(m.models, p)
+	delete(m.modelTried, p)
+	m.mu.Unlock()
+	m.changes.Notify()
+}
+
+// UnregisterDriver removes a non-built-in driver for provider p at runtime.
+func (m *Manager) UnregisterDriver(p agent.Provider) {
+	m.driversMu.Lock()
+	_, existed := m.drivers[p]
+	delete(m.drivers, p)
+	m.driversMu.Unlock()
+	if existed {
+		m.mu.Lock()
+		delete(m.models, p)
+		delete(m.modelTried, p)
+		m.mu.Unlock()
+		m.changes.Notify()
+	}
+}
+
+// Providers returns the agents with a registered driver: built-ins first
+// (Codex, Claude, Antigravity), followed by auto-discovered & custom agents
+// sorted alphabetically.
 func (m *Manager) Providers() []agent.Provider {
-	out := make([]agent.Provider, 0, len(m.opts.Drivers))
+	m.driversMu.RLock()
+	defer m.driversMu.RUnlock()
+	out := make([]agent.Provider, 0, len(m.drivers))
+	seen := make(map[agent.Provider]bool, 3)
 	for _, p := range []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity} {
-		if m.opts.Drivers[p] != nil {
+		if m.drivers[p] != nil {
 			out = append(out, p)
+			seen[p] = true
 		}
 	}
-	return out
+	var extra []agent.Provider
+	for p, d := range m.drivers {
+		if d != nil && !seen[p] {
+			extra = append(extra, p)
+		}
+	}
+	slices.Sort(extra)
+	return append(out, extra...)
 }
 
 // NewSession creates an idle session of the given agent in cwd. An empty
@@ -255,7 +315,7 @@ func (m *Manager) NewSession(p agent.Provider, cwd, model string) (string, error
 
 // Create creates an idle session as spec says.
 func (m *Manager) Create(spec Spec) (string, error) {
-	if _, ok := m.opts.Drivers[spec.Provider]; !ok {
+	if m.driver(spec.Provider) == nil {
 		return "", fmt.Errorf("session: no driver for %q", spec.Provider)
 	}
 	if !filepath.IsAbs(spec.Cwd) {

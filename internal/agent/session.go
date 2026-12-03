@@ -21,8 +21,29 @@ const (
 	Antigravity Provider = "antigravity"
 )
 
-// Valid reports whether p is a provider agent-desk can drive.
+// Valid reports whether p is a valid provider identifier (built-in or a
+// safe lowercase slug such as "zcode", "opencode", "gemini").
 func (p Provider) Valid() bool {
+	if len(p) == 0 || len(p) > 32 {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !isLower {
+				return false
+			}
+		} else if !isLower && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// BuiltIn reports whether p is one of Agent Desk's three core bundled drivers.
+func (p Provider) BuiltIn() bool {
 	return p == Claude || p == Codex || p == Antigravity
 }
 

@@ -53,7 +53,7 @@ func (m *Manager) Models(p agent.Provider) []agent.Model {
 	if list, ok := m.models[p]; ok {
 		return slices.Clone(list)
 	}
-	lister, ok := m.opts.Drivers[p].(agent.ModelLister)
+	lister, ok := m.driver(p).(agent.ModelLister)
 	if !ok || m.closed || m.fetching[p] || m.opts.Now().Sub(m.modelTried[p]) < modelRetry {
 		return nil
 	}

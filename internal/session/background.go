@@ -76,7 +76,7 @@ func (m *Manager) LoadBackgroundTask(ctx context.Context, sessionID, taskID stri
 			break
 		}
 	}
-	loader, ok := m.opts.Drivers[snap.Provider].(agent.BackgroundTaskLoader)
+	loader, ok := m.driver(snap.Provider).(agent.BackgroundTaskLoader)
 	if !ok {
 		return agent.BackgroundTaskDetail{TaskID: taskID, Prompt: task.Prompt}, nil
 	}

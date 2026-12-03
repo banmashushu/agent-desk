@@ -93,10 +93,12 @@ func (s Settings) Permission(p agent.Provider) agent.Permission {
 	switch p {
 	case agent.Claude:
 		return agent.FitPermission(p, s.ClaudePermission)
+	case agent.Codex:
+		return agent.FitPermission(p, s.CodexPermission)
 	case agent.Antigravity:
 		return agent.FitPermission(p, s.AntigravityPermission)
 	default:
-		return agent.FitPermission(p, s.CodexPermission)
+		return agent.DefaultPermission(p)
 	}
 }
 

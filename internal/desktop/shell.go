@@ -128,6 +128,14 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				}
 			},
 		},
+		Agents: view.AgentsHooks{
+			List:   eng.discoveredAgents,
+			Rescan: eng.syncDiscoveredAgents,
+			Toggle: eng.setAgentEnabled,
+			Save:   eng.saveCustomAgent,
+			Delete: eng.deleteCustomAgent,
+			Test:   eng.testDiscoveredAgent,
+		},
 	})
 	emergencyStopAll := func() {
 		var sid string

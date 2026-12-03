@@ -23,7 +23,7 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		return "", err
 	}
 	snap := *src.published.Load()
-	if _, ok := m.opts.Drivers[snap.Provider]; !ok {
+	if m.driver(snap.Provider) == nil {
 		return "", fmt.Errorf("session: no driver for %q", snap.Provider)
 	}
 	// Read the source's stored ProviderID (or pending ForkFrom if the source
@@ -43,7 +43,7 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 			break
 		}
 	}
-	if _, ok := m.opts.Drivers[snap.Provider].(agent.Forker); forkFrom != "" && !ok {
+	if _, ok := m.driver(snap.Provider).(agent.Forker); forkFrom != "" && !ok {
 		return "", ErrCannotFork
 	}
 

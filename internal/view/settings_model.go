@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/locales"
@@ -48,6 +49,24 @@ type Settings struct {
 	PreviewAuth *config.PreviewAuthStore
 	// Automation wires Chrome Use & Computer Use diagnostics and emergency stop.
 	Automation AutomationHooks
+	// Agents wires AI agent auto-discovery, hot-plugging, and custom CLI management.
+	Agents AgentsHooks
+}
+
+// AgentsHooks connects Settings UI and Onboarding to the auto-discovery &
+// custom AI agent registry without importing desktop runtime packages.
+type AgentsHooks struct {
+	List   func() []agent.ProviderInfo
+	Rescan func(ctx context.Context) ([]agent.ProviderInfo, int)
+	Toggle func(ctx context.Context, id agent.Provider, enabled bool) ([]agent.ProviderInfo, error)
+	Save   func(ctx context.Context, ca config.CustomAgent) ([]agent.ProviderInfo, error)
+	Delete func(ctx context.Context, id agent.Provider) ([]agent.ProviderInfo, error)
+	Test   func(ctx context.Context, id agent.Provider) (string, error)
+}
+
+type agentTestResult struct {
+	ok  bool
+	msg string
 }
 
 // ComputerPerms reports native macOS TCC permission states for Settings UI.
@@ -108,6 +127,19 @@ type settingsState struct {
 	compDeniedText    string
 	compPerms         ComputerPerms
 	compPermsLoaded   bool
+
+	// discoveredAgents holds auto-discovered and custom third-party AI agents.
+	discoveredAgents []agent.ProviderInfo
+	agentsScanning   bool
+	agentsTesting    map[agent.Provider]bool
+	agentsTestRes    map[agent.Provider]agentTestResult
+	agentFormOpen    bool
+	agentFormID      string
+	agentFormName    string
+	agentFormBinary  string
+	agentFormProto   string
+	agentFormArgs    string
+	agentFormErr     string
 }
 
 // UseSettings gives the window a settings page.
@@ -136,6 +168,7 @@ func (m *Model) OpenSettings() {
 	m.loadWorktrees()
 	m.probeToolVersions()
 	m.refreshComputerPerms()
+	m.refreshDiscoveredAgents()
 }
 
 // CloseSettings goes back to the session.

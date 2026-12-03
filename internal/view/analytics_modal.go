@@ -223,6 +223,16 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
 		res.byProvider = append(res.byProvider, *provMap[p])
 	}
+	var extraProvs []agent.Provider
+	for p := range provMap {
+		if !p.BuiltIn() {
+			extraProvs = append(extraProvs, p)
+		}
+	}
+	slices.Sort(extraProvs)
+	for _, p := range extraProvs {
+		res.byProvider = append(res.byProvider, *provMap[p])
+	}
 	for _, prj := range projMap {
 		res.byProject = append(res.byProject, *prj)
 	}

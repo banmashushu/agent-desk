@@ -26,7 +26,7 @@ func (a *actor) beginStart(ctx context.Context) {
 	provider, providerID, forkFrom := a.meta.Provider, a.meta.ProviderID, a.meta.ForkFrom
 	opts.MCP = a.issueMCP()
 	a.startedModel, a.startedPermission, a.startedPlanMode, a.startedServiceTier = a.choice(), wirePerm, planMode, a.meta.ServiceTier
-	drv := a.m.opts.Drivers[provider]
+	drv := a.m.driver(provider)
 	sctx, cancel := context.WithTimeout(ctx, startTimeout)
 	a.cancelStart = cancel
 	go func() {

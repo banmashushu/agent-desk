@@ -40,7 +40,7 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 	var out []agent.ExternalSession
 	at := map[string]int{} // where each listed session is in out
 	for _, p := range m.Providers() {
-		lister, ok := m.opts.Drivers[p].(agent.SessionLister)
+		lister, ok := m.driver(p).(agent.SessionLister)
 		if !ok {
 			continue
 		}
@@ -82,7 +82,7 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 // refused with ErrImportArchived. The import counts only once its history is
 // written down: otherwise it leaves nothing behind and can be tried again.
 func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
-	if _, ok := m.opts.Drivers[ext.Provider]; !ok {
+	if m.driver(ext.Provider) == nil {
 		return "", fmt.Errorf("session: no driver for %q", ext.Provider)
 	}
 	if ext.ProviderID == "" {
@@ -164,7 +164,7 @@ func (m *Manager) importedAs(ext agent.ExternalSession) (string, error) {
 // loadImportHistory loads ext's history, if its driver can. A history that
 // cannot be loaded is left for a later hydration to fill in.
 func (m *Manager) loadImportHistory(ext agent.ExternalSession) agent.SessionHistory {
-	loader, ok := m.opts.Drivers[ext.Provider].(agent.SessionHistoryLoader)
+	loader, ok := m.driver(ext.Provider).(agent.SessionHistoryLoader)
 	if !ok {
 		return agent.SessionHistory{}
 	}
@@ -216,7 +216,7 @@ func (m *Manager) dropImport(id string) {
 // HydrateImported loads historical transcript and context usage for any active
 // imported session (ProviderID != "") whose local transcript is still empty.
 func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) {
-	loader, ok := m.opts.Drivers[provider].(agent.SessionHistoryLoader)
+	loader, ok := m.driver(provider).(agent.SessionHistoryLoader)
 	if !ok {
 		return
 	}
@@ -286,7 +286,7 @@ func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
 	if providerID == "" {
 		return nil
 	}
-	loader, ok := m.opts.Drivers[snap.Provider].(agent.SessionHistoryLoader)
+	loader, ok := m.driver(snap.Provider).(agent.SessionHistoryLoader)
 	if !ok {
 		return nil
 	}

@@ -1,0 +1,418 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/antigravity"
+	"agent-desk/internal/buildinfo"
+	"agent-desk/internal/claude"
+	"agent-desk/internal/cliagent"
+	"agent-desk/internal/config"
+	"agent-desk/internal/discovery"
+)
+
+const agentTestTimeout = 4 * time.Second
+
+type agentDriverKey struct {
+	protocol agent.Protocol
+	binary   string
+	args     string
+}
+
+// setCustomAgents attaches the ~/.agent-desk/agents.json store and immediately
+// registers saved custom agent display metadata so existing sessions render
+// proper names and badges before background PATH discovery completes.
+func (e *engine) setCustomAgents(store *config.CustomAgentsStore) {
+	e.discoveryMu.Lock()
+	e.customAgents = store
+	e.discoveryMu.Unlock()
+	if store == nil {
+		return
+	}
+	for _, ca := range store.List() {
+		agent.RegisterProviderInfo(agent.ProviderInfo{
+			ID:        ca.ID,
+			Name:      ca.Name,
+			Protocol:  ca.Protocol,
+			Binary:    ca.Binary,
+			Args:      slices.Clone(ca.Args),
+			AccentHex: ca.AccentHex,
+			Custom:    true,
+			Enabled:   ca.Enabled && !store.IsDisabled(ca.ID),
+		})
+	}
+}
+
+// discoveredAgents returns a copy of all currently known auto-discovered and
+// user-configured third-party AI agents.
+func (e *engine) discoveredAgents() []agent.ProviderInfo {
+	e.discoveryMu.Lock()
+	defer e.discoveryMu.Unlock()
+	return cloneProviderInfos(e.discovered)
+}
+
+// syncDiscoveredAgents scans PATH for installed AI agent CLIs, merges them with
+// user-defined custom agents in ~/.agent-desk/agents.json, and hot-registers or
+// unregisters their drivers on session.Manager with zero app restart.
+func (e *engine) syncDiscoveredAgents(ctx context.Context) ([]agent.ProviderInfo, int) {
+	e.discoveryMu.Lock()
+	scanFn := e.scanAgents
+	store := e.customAgents
+	e.discoveryMu.Unlock()
+
+	var autoFound []agent.ProviderInfo
+	if scanFn != nil {
+		autoFound = scanFn(ctx)
+	} else {
+		autoFound = discovery.Scan(ctx, discovery.Options{Env: e.env})
+	}
+
+	byID := make(map[agent.Provider]agent.ProviderInfo, len(autoFound))
+	for _, info := range autoFound {
+		if !info.ID.Valid() || info.ID.BuiltIn() {
+			continue
+		}
+		if store != nil {
+			info.Enabled = !store.IsDisabled(info.ID)
+		}
+		byID[info.ID] = info
+	}
+
+	if store != nil {
+		for _, ca := range store.List() {
+			if !ca.ID.Valid() || ca.ID.BuiltIn() {
+				continue
+			}
+			prev, hadAuto := byID[ca.ID]
+			resolved := discovery.ResolveExecutable(ca.Binary, e.env)
+			binPath := ca.Binary
+			if resolved != "" {
+				binPath = resolved
+			}
+			proto := ca.Protocol
+			args := slices.Clone(ca.Args)
+			if proto == "" || proto == agent.ProtocolAuto {
+				if resolved != "" {
+					probedProto, probedArgs := discovery.ProbeBinary(ctx, resolved, e.env)
+					proto = probedProto
+					if len(args) == 0 {
+						args = probedArgs
+					}
+				} else {
+					proto = agent.ProtocolCLI
+				}
+			}
+			if proto == agent.ProtocolACP && args == nil {
+				// Empty non-nil slice tells antigravity.StartServer to run the
+				// binary directly without Antigravity's default "acp --stdio".
+				args = []string{}
+			}
+			accent := ca.AccentHex
+			if accent == "" {
+				accent = prev.AccentHex
+			}
+			byID[ca.ID] = agent.ProviderInfo{
+				ID:          ca.ID,
+				Name:        ca.Name,
+				Protocol:    proto,
+				Binary:      binPath,
+				Args:        args,
+				AccentHex:   accent,
+				AutoFound:   hadAuto,
+				Custom:      true,
+				Enabled:     ca.Enabled && !store.IsDisabled(ca.ID),
+				InstallHint: prev.InstallHint,
+			}
+		}
+	}
+
+	merged := make([]agent.ProviderInfo, 0, len(byID))
+	for _, info := range byID {
+		merged = append(merged, info)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].ID < merged[j].ID })
+
+	return e.reconcileDiscoveredAgents(merged)
+}
+
+func (e *engine) reconcileDiscoveredAgents(merged []agent.ProviderInfo) ([]agent.ProviderInfo, int) {
+	type regOp struct {
+		id  agent.Provider
+		drv agent.Driver
+	}
+
+	var (
+		toRegister   []regOp
+		toUnregister []agent.Provider
+		toClose      []*antigravity.LazyACPDriver
+		newlyAdded   int
+	)
+
+	e.discoveryMu.Lock()
+	if e.lazyACP == nil {
+		e.lazyACP = map[agent.Provider]*antigravity.LazyACPDriver{}
+	}
+	if e.activeSpec == nil {
+		e.activeSpec = map[agent.Provider]agentDriverKey{}
+	}
+	prevIDs := make(map[agent.Provider]bool, len(e.discovered))
+	for _, prev := range e.discovered {
+		prevIDs[prev.ID] = true
+	}
+	nextIDs := make(map[agent.Provider]bool, len(merged))
+
+	for _, info := range merged {
+		nextIDs[info.ID] = true
+		if !prevIDs[info.ID] {
+			newlyAdded++
+		}
+		agent.RegisterProviderInfo(info)
+
+		resolved := discovery.ResolveExecutable(info.Binary, e.env)
+		active := info.Enabled && resolved != ""
+		if active {
+			spec := agentDriverKey{
+				protocol: info.Protocol,
+				binary:   resolved,
+				args:     strings.Join(info.Args, "\x00"),
+			}
+			if cur, ok := e.activeSpec[info.ID]; !ok || cur != spec {
+				if old, ok := e.lazyACP[info.ID]; ok {
+					toClose = append(toClose, old)
+					delete(e.lazyACP, info.ID)
+				}
+				effective := info
+				effective.Binary = resolved
+				drv, lazy := e.buildAgentDriver(effective)
+				if lazy != nil {
+					e.lazyACP[info.ID] = lazy
+				}
+				e.activeSpec[info.ID] = spec
+				toRegister = append(toRegister, regOp{id: info.ID, drv: drv})
+			}
+		} else {
+			if old, ok := e.lazyACP[info.ID]; ok {
+				toClose = append(toClose, old)
+				delete(e.lazyACP, info.ID)
+			}
+			if _, ok := e.activeSpec[info.ID]; ok {
+				delete(e.activeSpec, info.ID)
+				toUnregister = append(toUnregister, info.ID)
+			}
+		}
+	}
+
+	for id := range e.activeSpec {
+		if !nextIDs[id] {
+			if old, ok := e.lazyACP[id]; ok {
+				toClose = append(toClose, old)
+				delete(e.lazyACP, id)
+			}
+			delete(e.activeSpec, id)
+			toUnregister = append(toUnregister, id)
+		}
+	}
+	for id := range prevIDs {
+		if !nextIDs[id] {
+			agent.UnregisterProviderInfo(id)
+		}
+	}
+	e.discovered = cloneProviderInfos(merged)
+	e.discoveryMu.Unlock()
+
+	for _, lazy := range toClose {
+		lazy.Close()
+	}
+	if e.sessions != nil {
+		for _, id := range toUnregister {
+			e.sessions.UnregisterDriver(id)
+		}
+		for _, op := range toRegister {
+			e.sessions.RegisterDriver(op.id, op.drv)
+		}
+	}
+	if newlyAdded > 0 && e.logger != nil {
+		e.logger.Info("auto-discovered external AI agents", "total", len(merged), "added", newlyAdded)
+	}
+	return cloneProviderInfos(merged), newlyAdded
+}
+
+func (e *engine) buildAgentDriver(info agent.ProviderInfo) (agent.Driver, *antigravity.LazyACPDriver) {
+	switch info.Protocol {
+	case agent.ProtocolACP:
+		args := slices.Clone(info.Args)
+		if args == nil {
+			args = []string{}
+		}
+		home, _ := os.UserHomeDir()
+		drv := antigravity.NewLazyACPDriver(antigravity.ServerOptions{
+			Name:    info.Name,
+			Path:    info.Binary,
+			Args:    args,
+			Env:     e.env,
+			Dir:     home,
+			Version: buildinfo.Current().Version,
+			Client:  antigravity.Options{Logger: e.logger},
+		})
+		return drv, drv
+	case agent.ProtocolClaude:
+		return &claude.Driver{
+			Path:   info.Binary,
+			Env:    e.env,
+			Logger: e.logger,
+		}, nil
+	default:
+		return &cliagent.Driver{
+			Name:   info.Name,
+			Path:   info.Binary,
+			Args:   slices.Clone(info.Args),
+			Env:    e.env,
+			Logger: e.logger,
+		}, nil
+	}
+}
+
+func (e *engine) setAgentEnabled(ctx context.Context, id agent.Provider, enabled bool) ([]agent.ProviderInfo, error) {
+	e.discoveryMu.Lock()
+	store := e.customAgents
+	cached := cloneProviderInfos(e.discovered)
+	e.discoveryMu.Unlock()
+
+	if store == nil {
+		return cached, errors.New("custom agent store unavailable")
+	}
+	if err := store.SetEnabled(id, enabled); err != nil {
+		return cached, err
+	}
+	found := false
+	for i := range cached {
+		if cached[i].ID == id {
+			cached[i].Enabled = enabled
+			found = true
+			break
+		}
+	}
+	if found {
+		list, _ := e.reconcileDiscoveredAgents(cached)
+		return list, nil
+	}
+	list, _ := e.syncDiscoveredAgents(ctx)
+	return list, nil
+}
+
+func (e *engine) saveCustomAgent(ctx context.Context, ca config.CustomAgent) ([]agent.ProviderInfo, error) {
+	e.discoveryMu.Lock()
+	store := e.customAgents
+	e.discoveryMu.Unlock()
+	if store == nil {
+		return e.discoveredAgents(), errors.New("custom agent store unavailable")
+	}
+	if err := store.Upsert(ca); err != nil {
+		return e.discoveredAgents(), err
+	}
+	list, _ := e.syncDiscoveredAgents(ctx)
+	return list, nil
+}
+
+func (e *engine) deleteCustomAgent(ctx context.Context, id agent.Provider) ([]agent.ProviderInfo, error) {
+	e.discoveryMu.Lock()
+	store := e.customAgents
+	e.discoveryMu.Unlock()
+	if store == nil {
+		return e.discoveredAgents(), errors.New("custom agent store unavailable")
+	}
+	if err := store.Delete(id); err != nil {
+		return e.discoveredAgents(), err
+	}
+	list, _ := e.syncDiscoveredAgents(ctx)
+	return list, nil
+}
+
+func (e *engine) testDiscoveredAgent(ctx context.Context, id agent.Provider) (string, error) {
+	var info agent.ProviderInfo
+	found := false
+	for _, a := range e.discoveredAgents() {
+		if a.ID == id {
+			info = a
+			found = true
+			break
+		}
+	}
+	if !found {
+		var ok bool
+		info, ok = agent.LookupProviderInfo(id)
+		if !ok {
+			return "", fmt.Errorf("agent %q not found", id)
+		}
+	}
+	resolved := discovery.ResolveExecutable(info.Binary, e.env)
+	if resolved == "" {
+		return "", fmt.Errorf("executable %q not found on PATH", info.Binary)
+	}
+
+	protoLabel := strings.ToUpper(string(info.Protocol))
+	if protoLabel == "" {
+		protoLabel = "CLI"
+	}
+	for _, flag := range []string{"--version", "-v"} {
+		tctx, cancel := context.WithTimeout(ctx, agentTestTimeout)
+		cmd := exec.CommandContext(tctx, resolved, flag)
+		if len(e.env) > 0 {
+			cmd.Env = e.env
+		}
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err == nil {
+			if line := firstMeaningfulLine(string(out)); line != "" {
+				return protoLabel + " · " + line, nil
+			}
+		}
+	}
+	return protoLabel + " · " + resolved, nil
+}
+
+func (e *engine) closeLazyACP() {
+	e.discoveryMu.Lock()
+	drivers := make([]*antigravity.LazyACPDriver, 0, len(e.lazyACP))
+	for _, d := range e.lazyACP {
+		drivers = append(drivers, d)
+	}
+	e.lazyACP = nil
+	e.activeSpec = nil
+	e.discoveryMu.Unlock()
+	for _, d := range drivers {
+		d.Close()
+	}
+}
+
+func cloneProviderInfos(in []agent.ProviderInfo) []agent.ProviderInfo {
+	out := make([]agent.ProviderInfo, len(in))
+	for i, info := range in {
+		info.Args = slices.Clone(info.Args)
+		out[i] = info
+	}
+	return out
+}
+
+func firstMeaningfulLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if len(line) > 64 {
+			return line[:64] + "…"
+		}
+		return line
+	}
+	return ""
+}

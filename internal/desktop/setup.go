@@ -103,6 +103,14 @@ func openSuggestions(dir string, logger *slog.Logger) *config.Suggestions {
 	return s
 }
 
+func openCustomAgents(dir string, logger *slog.Logger) *config.CustomAgentsStore {
+	s, err := config.OpenCustomAgents(filepath.Join(dir, "agents.json"))
+	if err != nil {
+		logger.Warn("custom agents unreadable", "error", err)
+	}
+	return s
+}
+
 // findTool is the program to run for a tool: the path the settings chose,
 // while it is still a program, or else the one on the login shell's PATH.
 func findTool(name, chosen string, env []string, logger *slog.Logger) (string, error) {

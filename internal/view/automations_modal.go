@@ -189,8 +189,12 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 			}).Label(locales.AutomationsPromptLabel())
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			autoProvs := m.core.Providers()
+			if len(autoProvs) == 0 {
+				autoProvs = []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity}
+			}
+			for _, p := range autoProvs {
 				v := action.ButtonVariant(0)
 				if m.autoDlg.provider == p {
 					v = action.Primary

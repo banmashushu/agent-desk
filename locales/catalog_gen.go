@@ -12391,3 +12391,311 @@ func GitTreeTagDeleteConfirmOk() string { return In(i18n.Locale()).GitTreeTagDel
 func (msgs Messages) GitTreeTagDeleteConfirmOk() string {
 	return Catalog.Format(msgs.locale, "gitTreeTagDeleteConfirmOk", nil)
 }
+
+// SettingsAgentsTitle says "Auto-Discovered & Custom AI Agents"
+// in the language the app shows.
+func SettingsAgentsTitle() string { return In(i18n.Locale()).SettingsAgentsTitle() }
+
+// SettingsAgentsTitle says "Auto-Discovered & Custom AI Agents"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsTitle", nil)
+}
+
+// SettingsAgentsDesc says "Automatically detects installed AI coding CLIs (ZCode, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Copilot, AtomCo…"
+// in the language the app shows.
+func SettingsAgentsDesc() string { return In(i18n.Locale()).SettingsAgentsDesc() }
+
+// SettingsAgentsDesc says "Automatically detects installed AI coding CLIs (ZCode, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Copilot, AtomCo…"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsDesc() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsDesc", nil)
+}
+
+// SettingsAgentsRescan says "Rescan Installed Agents"
+// in the language the app shows.
+func SettingsAgentsRescan() string { return In(i18n.Locale()).SettingsAgentsRescan() }
+
+// SettingsAgentsRescan says "Rescan Installed Agents"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsRescan() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsRescan", nil)
+}
+
+// SettingsAgentsRescanning says "Scanning…"
+// in the language the app shows.
+func SettingsAgentsRescanning() string { return In(i18n.Locale()).SettingsAgentsRescanning() }
+
+// SettingsAgentsRescanning says "Scanning…"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsRescanning() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsRescanning", nil)
+}
+
+// SettingsAgentsRescanFound says "Detected {total} agents ({added} new)"
+// in the language the app shows.
+func SettingsAgentsRescanFound(total string, added string) string {
+	return In(i18n.Locale()).SettingsAgentsRescanFound(total, added)
+}
+
+// SettingsAgentsRescanFound says "Detected {total} agents ({added} new)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsRescanFound(total string, added string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsRescanFound", map[string]any{"total": total, "added": added})
+}
+
+// SettingsAgentsRescanUpToDate says "Scan complete · {total} agents available"
+// in the language the app shows.
+func SettingsAgentsRescanUpToDate(total string) string {
+	return In(i18n.Locale()).SettingsAgentsRescanUpToDate(total)
+}
+
+// SettingsAgentsRescanUpToDate says "Scan complete · {total} agents available"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsRescanUpToDate(total string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsRescanUpToDate", map[string]any{"total": total})
+}
+
+// SettingsAgentsEmpty says "No extra AI agent CLIs detected yet. Install a CLI like zcode or opencode and click Rescan, or add a custom CLI below."
+// in the language the app shows.
+func SettingsAgentsEmpty() string { return In(i18n.Locale()).SettingsAgentsEmpty() }
+
+// SettingsAgentsEmpty says "No extra AI agent CLIs detected yet. Install a CLI like zcode or opencode and click Rescan, or add a custom CLI below."
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsEmpty() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsEmpty", nil)
+}
+
+// SettingsAgentsAdd says "Add Custom Agent"
+// in the language the app shows.
+func SettingsAgentsAdd() string { return In(i18n.Locale()).SettingsAgentsAdd() }
+
+// SettingsAgentsAdd says "Add Custom Agent"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsAdd() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsAdd", nil)
+}
+
+// SettingsAgentsCancel says "Cancel"
+// in the language the app shows.
+func SettingsAgentsCancel() string { return In(i18n.Locale()).SettingsAgentsCancel() }
+
+// SettingsAgentsCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsCancel() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsCancel", nil)
+}
+
+// SettingsAgentsTest says "Test"
+// in the language the app shows.
+func SettingsAgentsTest() string { return In(i18n.Locale()).SettingsAgentsTest() }
+
+// SettingsAgentsTest says "Test"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsTest() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsTest", nil)
+}
+
+// SettingsAgentsTesting says "Testing…"
+// in the language the app shows.
+func SettingsAgentsTesting() string { return In(i18n.Locale()).SettingsAgentsTesting() }
+
+// SettingsAgentsTesting says "Testing…"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsTesting() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsTesting", nil)
+}
+
+// SettingsAgentsTestOk says "Ready · {detail}"
+// in the language the app shows.
+func SettingsAgentsTestOk(detail string) string {
+	return In(i18n.Locale()).SettingsAgentsTestOk(detail)
+}
+
+// SettingsAgentsTestOk says "Ready · {detail}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsTestOk(detail string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsTestOk", map[string]any{"detail": detail})
+}
+
+// SettingsAgentsTestFailed says "Failed · {detail}"
+// in the language the app shows.
+func SettingsAgentsTestFailed(detail string) string {
+	return In(i18n.Locale()).SettingsAgentsTestFailed(detail)
+}
+
+// SettingsAgentsTestFailed says "Failed · {detail}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsTestFailed(detail string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsTestFailed", map[string]any{"detail": detail})
+}
+
+// SettingsAgentsAutoBadge says "Auto"
+// in the language the app shows.
+func SettingsAgentsAutoBadge() string { return In(i18n.Locale()).SettingsAgentsAutoBadge() }
+
+// SettingsAgentsAutoBadge says "Auto"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsAutoBadge() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsAutoBadge", nil)
+}
+
+// SettingsAgentsCustomBadge says "Custom"
+// in the language the app shows.
+func SettingsAgentsCustomBadge() string { return In(i18n.Locale()).SettingsAgentsCustomBadge() }
+
+// SettingsAgentsCustomBadge says "Custom"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsCustomBadge() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsCustomBadge", nil)
+}
+
+// SettingsAgentsFieldID says "Agent ID (lowercase slug)"
+// in the language the app shows.
+func SettingsAgentsFieldID() string { return In(i18n.Locale()).SettingsAgentsFieldID() }
+
+// SettingsAgentsFieldID says "Agent ID (lowercase slug)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsFieldID() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsFieldID", nil)
+}
+
+// SettingsAgentsFieldName says "Display Name"
+// in the language the app shows.
+func SettingsAgentsFieldName() string { return In(i18n.Locale()).SettingsAgentsFieldName() }
+
+// SettingsAgentsFieldName says "Display Name"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsFieldName() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsFieldName", nil)
+}
+
+// SettingsAgentsFieldBinary says "Executable (name on PATH or full path)"
+// in the language the app shows.
+func SettingsAgentsFieldBinary() string { return In(i18n.Locale()).SettingsAgentsFieldBinary() }
+
+// SettingsAgentsFieldBinary says "Executable (name on PATH or full path)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsFieldBinary() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsFieldBinary", nil)
+}
+
+// SettingsAgentsFieldProtocol says "Protocol"
+// in the language the app shows.
+func SettingsAgentsFieldProtocol() string { return In(i18n.Locale()).SettingsAgentsFieldProtocol() }
+
+// SettingsAgentsFieldProtocol says "Protocol"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsFieldProtocol() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsFieldProtocol", nil)
+}
+
+// SettingsAgentsFieldArgs says "Launch Arguments (optional, space-separated)"
+// in the language the app shows.
+func SettingsAgentsFieldArgs() string { return In(i18n.Locale()).SettingsAgentsFieldArgs() }
+
+// SettingsAgentsFieldArgs says "Launch Arguments (optional, space-separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsFieldArgs() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsFieldArgs", nil)
+}
+
+// SettingsAgentsProtoAuto says "Auto-detect (ACP / Claude / CLI)"
+// in the language the app shows.
+func SettingsAgentsProtoAuto() string { return In(i18n.Locale()).SettingsAgentsProtoAuto() }
+
+// SettingsAgentsProtoAuto says "Auto-detect (ACP / Claude / CLI)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsProtoAuto() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsProtoAuto", nil)
+}
+
+// SettingsAgentsProtoACP says "ACP (JSON-RPC stdio)"
+// in the language the app shows.
+func SettingsAgentsProtoACP() string { return In(i18n.Locale()).SettingsAgentsProtoACP() }
+
+// SettingsAgentsProtoACP says "ACP (JSON-RPC stdio)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsProtoACP() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsProtoACP", nil)
+}
+
+// SettingsAgentsProtoClaude says "Claude stream-json"
+// in the language the app shows.
+func SettingsAgentsProtoClaude() string { return In(i18n.Locale()).SettingsAgentsProtoClaude() }
+
+// SettingsAgentsProtoClaude says "Claude stream-json"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsProtoClaude() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsProtoClaude", nil)
+}
+
+// SettingsAgentsProtoCLI says "CLI prompt (streaming)"
+// in the language the app shows.
+func SettingsAgentsProtoCLI() string { return In(i18n.Locale()).SettingsAgentsProtoCLI() }
+
+// SettingsAgentsProtoCLI says "CLI prompt (streaming)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsProtoCLI() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsProtoCLI", nil)
+}
+
+// SettingsAgentsSave says "Save & Enable"
+// in the language the app shows.
+func SettingsAgentsSave() string { return In(i18n.Locale()).SettingsAgentsSave() }
+
+// SettingsAgentsSave says "Save & Enable"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsSave() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsSave", nil)
+}
+
+// SettingsAgentsSaved says "Saved and enabled {name}"
+// in the language the app shows.
+func SettingsAgentsSaved(name string) string { return In(i18n.Locale()).SettingsAgentsSaved(name) }
+
+// SettingsAgentsSaved says "Saved and enabled {name}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsSaved(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsSaved", map[string]any{"name": name})
+}
+
+// SettingsAgentsDelete says "Remove"
+// in the language the app shows.
+func SettingsAgentsDelete() string { return In(i18n.Locale()).SettingsAgentsDelete() }
+
+// SettingsAgentsDelete says "Remove"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsDelete() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsDelete", nil)
+}
+
+// SettingsAgentsDeleted says "Removed custom agent {name}"
+// in the language the app shows.
+func SettingsAgentsDeleted(name string) string { return In(i18n.Locale()).SettingsAgentsDeleted(name) }
+
+// SettingsAgentsDeleted says "Removed custom agent {name}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsDeleted(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsDeleted", map[string]any{"name": name})
+}
+
+// SettingsAgentsValidation says "Please enter a valid lowercase ID (e.g. zcode) and executable path."
+// in the language the app shows.
+func SettingsAgentsValidation() string { return In(i18n.Locale()).SettingsAgentsValidation() }
+
+// SettingsAgentsValidation says "Please enter a valid lowercase ID (e.g. zcode) and executable path."
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsValidation() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsValidation", nil)
+}
+
+// OnboardingExtraAgents says "Auto-discovered third-party agents"
+// in the language the app shows.
+func OnboardingExtraAgents() string { return In(i18n.Locale()).OnboardingExtraAgents() }
+
+// OnboardingExtraAgents says "Auto-discovered third-party agents"
+// in the language of msgs.
+func (msgs Messages) OnboardingExtraAgents() string {
+	return Catalog.Format(msgs.locale, "onboardingExtraAgents", nil)
+}

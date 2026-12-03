@@ -37,7 +37,13 @@ func TestStatusPresentation(t *testing.T) {
 }
 
 func TestProviderName(t *testing.T) {
-	cases := map[agent.Provider]string{agent.Claude: "Claude", agent.Codex: "Codex", "other": "other"}
+	cases := map[agent.Provider]string{
+		agent.Claude:      "Claude",
+		agent.Codex:       "Codex",
+		agent.Antigravity: "Antigravity",
+		"other":           "Other",
+		"cursor-agent":    "Cursor Agent",
+	}
 	for p, want := range cases {
 		if got := providerName(p); got != want {
 			t.Errorf("providerName(%q) = %q, want %q", p, got, want)

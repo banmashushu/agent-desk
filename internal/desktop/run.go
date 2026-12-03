@@ -47,6 +47,7 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	eng.setCustomAgents(openCustomAgents(dir, logger))
 	newShell(
 		eng,
 		settings,

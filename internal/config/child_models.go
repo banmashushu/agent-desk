@@ -19,10 +19,12 @@ func (s Settings) ChildModel(p agent.Provider) string {
 	switch p {
 	case agent.Claude:
 		return strings.TrimSpace(s.ChildModels.Claude)
+	case agent.Codex:
+		return strings.TrimSpace(s.ChildModels.Codex)
 	case agent.Antigravity:
 		return strings.TrimSpace(s.ChildModels.Antigravity)
 	default:
-		return strings.TrimSpace(s.ChildModels.Codex)
+		return ""
 	}
 }
 

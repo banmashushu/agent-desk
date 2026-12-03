@@ -166,6 +166,11 @@ func (m *Model) envModal(c *ui.Context, tk *theme.Tokens) {
 		{Value: string(agent.Claude), Label: "Claude"},
 		{Value: string(agent.Antigravity), Label: "Antigravity"},
 	}
+	for _, p := range m.core.Providers() {
+		if !p.BuiltIn() {
+			providerOpts = append(providerOpts, field.SelectOption{Value: string(p), Label: providerName(p)})
+		}
+	}
 	permOpts := []field.SelectOption{
 		{Value: "", Label: locales.EnvDefault()},
 		{Value: string(agent.PermissionPlan), Label: permissionName(agent.PermissionPlan)},
