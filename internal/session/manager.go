@@ -442,7 +442,8 @@ func (m *Manager) InterruptAndSend(sessionID, text string, files []string) error
 	// Written down before it is taken: once this returns nil, the message
 	// survives the agent going away and agent-desk stopping.
 	rid := newID()
-	if err := m.keepResend(sessionID, rid, out); err != nil {
+	out.itemID = resendItemID(rid)
+	if _, err := m.keepResend(sessionID, rid, out); err != nil {
 		return err
 	}
 	if m.opts.OnSend != nil {
@@ -504,7 +505,7 @@ func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
 	if err != nil {
 		return err
 	}
-	rid := ""
+	rid, fresh := "", false
 	for _, q := range a.published.Load().Queued {
 		if q.ID != queueID {
 			continue
@@ -517,15 +518,27 @@ func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
 		if err != nil {
 			break // nothing a user could send: the actor sorts it out
 		}
-		if err := m.keepResend(sessionID, r, out); err != nil {
+		// Its row: the one it has when recorded already, else the one it
+		// gets under this record.
+		out.itemID = q.ItemID
+		if out.itemID == "" {
+			out.itemID = resendItemID(r)
+		}
+		if fresh, err = m.keepResend(sessionID, r, out); err != nil {
 			return err
 		}
 		rid = r
 		break
 	}
-	// rid is not forgotten when queueing fails: an earlier click may have
-	// written it for a message on its way, and the next start shows it.
-	return m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid})
+	if err := m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid, fresh: fresh}); err != nil {
+		// Only a record this click made is nobody else's: an earlier
+		// click's may be of a message on its way, shown at the next start.
+		if fresh {
+			_ = m.opts.Store.RemoveResend(sessionID, rid)
+		}
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) stopping(sessionID string) {

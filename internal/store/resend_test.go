@@ -73,3 +73,21 @@ func TestAResendTakenButNotLoggedIsMarkedSent(t *testing.T) {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
 }
+
+func TestKeepResendSaysWhetherItMadeTheRecord(t *testing.T) {
+	s, err := OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.KeepResend("s1", Resend{ID: "r1", Text: "one", ItemID: "u-1"})
+	if err != nil || !created {
+		t.Fatalf("first = %v, %v", created, err)
+	}
+	created, err = s.KeepResend("s1", Resend{ID: "r1", Text: "other"})
+	if err != nil || created {
+		t.Fatalf("again = %v, %v", created, err)
+	}
+	if list, _ := s.Resends("s1"); len(list) != 1 || list[0].Text != "one" || list[0].ItemID != "u-1" {
+		t.Fatalf("list = %+v", list)
+	}
+}

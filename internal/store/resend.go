@@ -21,6 +21,9 @@ type Resend struct {
 	// could not be written: the record is then the only copy of the text,
 	// kept until the transcript holds it. It is never sent again.
 	Sent bool `json:"sent,omitempty"`
+	// ItemID is the transcript row the message has, or gets when it goes:
+	// sent again, it adds no second one.
+	ItemID string `json:"itemId,omitempty"`
 }
 
 // Resends are written apart from the index, one small file per session in
@@ -81,20 +84,30 @@ func (s *Sessions) writeResendsLocked(id string, list []Resend) error {
 // AddResend durably adds r to session id's waiting messages: once it
 // returns nil, r survives a crash.
 func (s *Sessions) AddResend(id string, r Resend) error {
+	_, err := s.KeepResend(id, r)
+	return err
+}
+
+// KeepResend is AddResend, reporting whether it made the record: false
+// when one with r's ID was there already, which it leaves as it was.
+func (s *Sessions) KeepResend(id string, r Resend) (created bool, err error) {
 	if r.ID == "" {
-		return errors.New("store: a resend needs an ID")
+		return false, errors.New("store: a resend needs an ID")
 	}
 	s.resendMu.Lock()
 	defer s.resendMu.Unlock()
 	list, err := s.readResendsLocked(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if slices.ContainsFunc(list, func(x Resend) bool { return x.ID == r.ID }) {
-		return nil
+		return false, nil
 	}
 	r.Files = slices.Clone(r.Files)
-	return s.writeResendsLocked(id, append(list, r))
+	if err := s.writeResendsLocked(id, append(list, r)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RemoveResend forgets session id's waiting message rid, as once it went out

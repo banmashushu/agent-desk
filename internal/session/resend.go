@@ -46,27 +46,50 @@ const keptQueuePrefix = "k-"
 func resendItemID(rid string) string { return "u-r" + rid }
 
 // keptEntry is a user's message kept on disk as rid until the agent took it.
+// Its transcript row is out.itemID when the message has one (or gets one
+// under that ID), else one named after rid: the same row it is posted under
+// whenever it goes, so it never shows twice.
 func keptEntry(out outgoing, rid string) queuedEntry {
 	out.resendID = rid
+	if out.itemID == "" {
+		out.itemID = resendItemID(rid)
+	}
+	out.user = true
 	return queuedEntry{
 		id:    keptQueuePrefix + rid,
 		out:   out,
-		items: []agent.Item{{ID: resendItemID(rid), Kind: agent.ItemUser, Text: out.text, Files: out.files}},
+		items: []agent.Item{{ID: out.itemID, Kind: agent.ItemUser, Text: out.text, Files: out.files}},
 	}
 }
 
 // userEntry reports whether q is the user's own queued message, not one
-// agent-desk delivered (a task, a child's result).
+// agent-desk delivered (a task, a child's result): one waiting to be
+// posted with its user item, or one posted as the user's and held again
+// (dispatch, restartFor), whose row the transcript has already.
 func userEntry(q queuedEntry) bool {
-	return q.onPersisted == nil && len(q.items) == 1 && q.items[0].Kind == agent.ItemUser && !q.out.empty()
+	if q.onPersisted != nil || q.out.empty() {
+		return false
+	}
+	switch len(q.items) {
+	case 0:
+		return q.out.user && q.out.itemID != ""
+	case 1:
+		return q.items[0].Kind == agent.ItemUser
+	}
+	return false
 }
 
-// keep turns the user's queued message q into one kept as rid.
+// keep turns the user's queued message q into one kept as rid. One not yet
+// posted gets the row named after rid; one posted already keeps its row.
 func (q queuedEntry) keep(rid string) queuedEntry {
 	q.out.resendID = rid
-	item := q.items[0]
-	item.ID = resendItemID(rid)
-	q.items = []agent.Item{item}
+	q.out.user = true
+	if len(q.items) == 1 {
+		item := q.items[0]
+		item.ID = resendItemID(rid)
+		q.items = []agent.Item{item}
+		q.out.itemID = item.ID
+	}
 	return q
 }
 
@@ -79,14 +102,17 @@ func queuedResendID(queueID string) (rid string, kept bool) {
 	return strings.TrimPrefix(queueID, "q-"), false
 }
 
-// keepResend writes out down for session id as rid, before the user hears
-// it was taken. Writing the same rid again keeps the one record.
-func (m *Manager) keepResend(id, rid string, out outgoing) error {
-	if err := m.opts.Store.AddResend(id, store.Resend{ID: rid, Text: out.text, Files: out.files}); err != nil {
+// keepResend writes out down for session id as rid, with its transcript row
+// out.itemID, before the user hears it was taken. Writing the same rid
+// again keeps the one record as it was; created says whether this call
+// made it.
+func (m *Manager) keepResend(id, rid string, out outgoing) (created bool, err error) {
+	created, err = m.opts.Store.KeepResend(id, store.Resend{ID: rid, Text: out.text, Files: out.files, ItemID: out.itemID})
+	if err != nil {
 		m.opts.Logger.Warn("session: saving a message to send failed", "session", id, "error", err)
-		return fmt.Errorf("%w: %w", ErrNotKept, err)
+		return false, fmt.Errorf("%w: %w", ErrNotKept, err)
 	}
-	return nil
+	return created, nil
 }
 
 // restoreResends brings back the messages kept from before agent-desk
@@ -107,6 +133,7 @@ func (a *actor) restoreResends() []queuedEntry {
 			a.dropResend(r.ID)
 			continue
 		}
+		o.itemID = r.ItemID // its row, when it has one already
 		e := keptEntry(o, r.ID)
 		if !r.Sent {
 			out = append(out, e)

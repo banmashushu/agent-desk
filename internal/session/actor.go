@@ -63,12 +63,18 @@ type (
 		text        string
 		onPersisted func()
 	}
-	cmdInterrupt     struct{}
-	cmdCompact       struct{}
-	cmdCancelQueued  struct{ queueID string }
-	cmdSendQueuedNow struct{ queueID, resendID string }
-	cmdEvict         struct{ gen int }
-	cmdRespond       struct {
+	cmdInterrupt    struct{}
+	cmdCompact      struct{}
+	cmdCancelQueued struct{ queueID string }
+	// cmdSendQueuedNow sends a queued message now. resendID is the record
+	// the manager wrote for it, fresh when this very click made it: only
+	// then may the actor forget it as nobody's (resend.go).
+	cmdSendQueuedNow struct {
+		queueID, resendID string
+		fresh             bool
+	}
+	cmdEvict   struct{ gen int }
+	cmdRespond struct {
 		approvalID string
 		decision   agent.Decision
 	}
@@ -384,7 +390,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
 	case cmdSendQueuedNow:
-		a.sendQueuedNow(ctx, m.queueID, m.resendID)
+		a.sendQueuedNow(ctx, m.queueID, m.resendID, m.fresh)
 	case cmdBackgroundSettled:
 		a.backgroundSettled(m)
 		if !a.releaseHeld(ctx) && a.staleStart && a.sess != nil && !a.meta.Status.Busy() && a.backgroundRunning() == 0 && !a.reportDue {
@@ -432,7 +438,15 @@ func (a *actor) cancelQueued(queueID string) {
 // the record the manager wrote of it, when it was the user's message: the
 // message is then kept until it goes. A message delivered to the session,
 // or one kept already, needs no new record.
-func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string) {
+//
+// A click whose message left the queue meanwhile (sent, taken off, or sent
+// by an earlier click) forgets the record only when it made it itself
+// (fresh): then nothing else had it, and kept, it would come back after a
+// restart as a message that already went. A record that was there before
+// the click is an earlier click's, of a message on its way, failed, or
+// taken by the agent but not yet in the transcript: never this click's to
+// forget, whatever is left in memory.
+func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string, fresh bool) {
 	idx := -1
 	for i, q := range a.pendingQueue {
 		if q.id == queueID {
@@ -441,10 +455,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string) {
 		}
 	}
 	if idx < 0 {
-		// Sent, taken off or promoted already. A record the manager wrote
-		// for this click that nothing here waits on is forgotten: a second
-		// click on a message on its way keeps that message's record.
-		if !a.holdsResend(rid) {
+		if fresh && !a.holdsResend(rid) {
 			a.dropResend(rid)
 		}
 		return
@@ -452,7 +463,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string) {
 	chosen := a.pendingQueue[idx]
 	if chosen.out.resendID == "" && rid != "" && userEntry(chosen) {
 		chosen = chosen.keep(rid) // the record the manager wrote for it
-	} else if rid != chosen.out.resendID && !a.holdsResend(rid) {
+	} else if fresh && rid != chosen.out.resendID && !a.holdsResend(rid) {
 		a.dropResend(rid)
 	}
 	a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:idx]...), a.pendingQueue[idx+1:]...)
@@ -531,9 +542,13 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 		}
 	}
 	var writeErr error
+	userItem := ""
 	for i, it := range items {
 		if it.ID == "" {
 			it.ID = itemPrefix(it.Kind) + newID()
+		}
+		if len(items) == 1 && it.Kind == agent.ItemUser {
+			userItem = it.ID
 		}
 		it.Local = it.Kind == agent.ItemNote && i != carrier
 		if it.Kind == agent.ItemUser && !out.empty() && it.Checkpoint == "" && a.meta.Cwd != "" && a.m.opts.SaveCheckpoint != nil {
@@ -575,6 +590,10 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 		// Whether the transcript holds it on disk, for its kept record
 		// (resend.go). Without items, it was recorded when first posted.
 		out.logged = writeErr == nil && syncErr == nil && (a.log != nil || onDisk)
+		// Whether it is the user's own message, and its row: so it stays
+		// the user's if it is held again after this (resend.go).
+		out.user = onPersisted == nil && userItem != ""
+		out.itemID = userItem
 	}
 	if a.sess == nil {
 		a.background = nil // the user's turn: what ended was shown until now
@@ -888,6 +907,9 @@ func (a *actor) snapshot() agent.Snapshot {
 		for i, q := range a.pendingQueue {
 			s.Queued[i] = agent.QueuedMessage{ID: q.id, Text: q.out.text, Files: q.out.files,
 				FromUser: userEntry(q), Kept: q.out.resendID != ""}
+			if len(q.items) == 0 {
+				s.Queued[i].ItemID = q.out.itemID // recorded already
+			}
 		}
 	}
 	if len(a.mcpServers) > 0 {

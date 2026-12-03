@@ -30,6 +30,11 @@ type outgoing struct {
 	// holds it on disk.
 	resendID string
 	logged   bool
+	// user marks the user's own message, posted with one user item, whose
+	// transcript row is itemID: so one held again after it was posted (as
+	// while a turn runs) stays the user's, with its row (resend.go).
+	user   bool
+	itemID string
 }
 
 func newOutgoing(text string, files []string) (outgoing, error) {
