@@ -12017,3 +12017,227 @@ func OnboardingDone() string { return In(i18n.Locale()).OnboardingDone() }
 func (msgs Messages) OnboardingDone() string {
 	return Catalog.Format(msgs.locale, "onboardingDone", nil)
 }
+
+// GitTreeTags says "Tags"
+// in the language the app shows.
+func GitTreeTags() string { return In(i18n.Locale()).GitTreeTags() }
+
+// GitTreeTags says "Tags"
+// in the language of msgs.
+func (msgs Messages) GitTreeTags() string {
+	return Catalog.Format(msgs.locale, "gitTreeTags", nil)
+}
+
+// GitTreeTagsEmpty says "No tags yet"
+// in the language the app shows.
+func GitTreeTagsEmpty() string { return In(i18n.Locale()).GitTreeTagsEmpty() }
+
+// GitTreeTagsEmpty says "No tags yet"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagsEmpty() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagsEmpty", nil)
+}
+
+// GitTreeTagNew says "New tag…"
+// in the language the app shows.
+func GitTreeTagNew() string { return In(i18n.Locale()).GitTreeTagNew() }
+
+// GitTreeTagNew says "New tag…"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagNew() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagNew", nil)
+}
+
+// GitTreeTagNewAt says "New tag at {ref}…"
+// in the language the app shows.
+func GitTreeTagNewAt(ref string) string { return In(i18n.Locale()).GitTreeTagNewAt(ref) }
+
+// GitTreeTagNewAt says "New tag at {ref}…"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagNewAt(ref string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagNewAt", map[string]any{"ref": ref})
+}
+
+// GitTreeTagCreate says "Create Tag"
+// in the language the app shows.
+func GitTreeTagCreate() string { return In(i18n.Locale()).GitTreeTagCreate() }
+
+// GitTreeTagCreate says "Create Tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagCreate() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagCreate", nil)
+}
+
+// GitTreeTagCreated says "Created tag {tag}"
+// in the language the app shows.
+func GitTreeTagCreated(tag string) string { return In(i18n.Locale()).GitTreeTagCreated(tag) }
+
+// GitTreeTagCreated says "Created tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagCreated(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagCreated", map[string]any{"tag": tag})
+}
+
+// GitTreeTagFromCommit says "Create tag here…"
+// in the language the app shows.
+func GitTreeTagFromCommit() string { return In(i18n.Locale()).GitTreeTagFromCommit() }
+
+// GitTreeTagFromCommit says "Create tag here…"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagFromCommit() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagFromCommit", nil)
+}
+
+// GitTreeTagPush says "Push tag"
+// in the language the app shows.
+func GitTreeTagPush() string { return In(i18n.Locale()).GitTreeTagPush() }
+
+// GitTreeTagPush says "Push tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPush() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPush", nil)
+}
+
+// GitTreeTagPushAll says "Push all tags"
+// in the language the app shows.
+func GitTreeTagPushAll() string { return In(i18n.Locale()).GitTreeTagPushAll() }
+
+// GitTreeTagPushAll says "Push all tags"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPushAll() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPushAll", nil)
+}
+
+// GitTreeTagPushed says "Pushed tag {tag}"
+// in the language the app shows.
+func GitTreeTagPushed(tag string) string { return In(i18n.Locale()).GitTreeTagPushed(tag) }
+
+// GitTreeTagPushed says "Pushed tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPushed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPushed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagPushedAll says "Pushed tags to remote"
+// in the language the app shows.
+func GitTreeTagPushedAll() string { return In(i18n.Locale()).GitTreeTagPushedAll() }
+
+// GitTreeTagPushedAll says "Pushed tags to remote"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPushedAll() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPushedAll", nil)
+}
+
+// GitTreeTagLocal says "Local"
+// in the language the app shows.
+func GitTreeTagLocal() string { return In(i18n.Locale()).GitTreeTagLocal() }
+
+// GitTreeTagLocal says "Local"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagLocal() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagLocal", nil)
+}
+
+// GitTreeTagSynced says "Synced"
+// in the language the app shows.
+func GitTreeTagSynced() string { return In(i18n.Locale()).GitTreeTagSynced() }
+
+// GitTreeTagSynced says "Synced"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagSynced() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagSynced", nil)
+}
+
+// GitTreeTagRemoteOnly says "Remote"
+// in the language the app shows.
+func GitTreeTagRemoteOnly() string { return In(i18n.Locale()).GitTreeTagRemoteOnly() }
+
+// GitTreeTagRemoteOnly says "Remote"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagRemoteOnly() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagRemoteOnly", nil)
+}
+
+// GitTreeTagCopy says "Copy tag {tag}"
+// in the language the app shows.
+func GitTreeTagCopy(tag string) string { return In(i18n.Locale()).GitTreeTagCopy(tag) }
+
+// GitTreeTagCopy says "Copy tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagCopy(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagCopy", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeleteLocal says "Delete local tag"
+// in the language the app shows.
+func GitTreeTagDeleteLocal() string { return In(i18n.Locale()).GitTreeTagDeleteLocal() }
+
+// GitTreeTagDeleteLocal says "Delete local tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteLocal() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteLocal", nil)
+}
+
+// GitTreeTagDeleteRemote says "Delete remote tag"
+// in the language the app shows.
+func GitTreeTagDeleteRemote() string { return In(i18n.Locale()).GitTreeTagDeleteRemote() }
+
+// GitTreeTagDeleteRemote says "Delete remote tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteRemote() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteRemote", nil)
+}
+
+// GitTreeTagDeleted says "Deleted tag {tag}"
+// in the language the app shows.
+func GitTreeTagDeleted(tag string) string { return In(i18n.Locale()).GitTreeTagDeleted(tag) }
+
+// GitTreeTagDeleted says "Deleted tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleted(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleted", map[string]any{"tag": tag})
+}
+
+// GitTreeTagConfirmDeleteRemote says "Delete tag {tag} from the remote repository? This cannot be undone easily."
+// in the language the app shows.
+func GitTreeTagConfirmDeleteRemote(tag string) string {
+	return In(i18n.Locale()).GitTreeTagConfirmDeleteRemote(tag)
+}
+
+// GitTreeTagConfirmDeleteRemote says "Delete tag {tag} from the remote repository? This cannot be undone easily."
+// in the language of msgs.
+func (msgs Messages) GitTreeTagConfirmDeleteRemote(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagConfirmDeleteRemote", map[string]any{"tag": tag})
+}
+
+// GitTreePushPreviewTags says "Unpushed local tags"
+// in the language the app shows.
+func GitTreePushPreviewTags() string { return In(i18n.Locale()).GitTreePushPreviewTags() }
+
+// GitTreePushPreviewTags says "Unpushed local tags"
+// in the language of msgs.
+func (msgs Messages) GitTreePushPreviewTags() string {
+	return Catalog.Format(msgs.locale, "gitTreePushPreviewTags", nil)
+}
+
+// GitTreePushIncludeTags says "Push tags too ({count})"
+// in the language the app shows.
+func GitTreePushIncludeTags(count string) string {
+	return In(i18n.Locale()).GitTreePushIncludeTags(count)
+}
+
+// GitTreePushIncludeTags says "Push tags too ({count})"
+// in the language of msgs.
+func (msgs Messages) GitTreePushIncludeTags(count string) string {
+	return Catalog.Format(msgs.locale, "gitTreePushIncludeTags", map[string]any{"count": count})
+}
+
+// GitTreePushConfirmWithTags says "Confirm Push + Tags"
+// in the language the app shows.
+func GitTreePushConfirmWithTags() string { return In(i18n.Locale()).GitTreePushConfirmWithTags() }
+
+// GitTreePushConfirmWithTags says "Confirm Push + Tags"
+// in the language of msgs.
+func (msgs Messages) GitTreePushConfirmWithTags() string {
+	return Catalog.Format(msgs.locale, "gitTreePushConfirmWithTags", nil)
+}

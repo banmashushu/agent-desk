@@ -173,3 +173,95 @@ func TestGitTreeAutoFetchUpdatesRemoteBadgesAndTimestamp(t *testing.T) {
 		t.Fatalf("expected updated ↓3 behind badge after auto-fetch, texts=%q", tt.Texts())
 	}
 }
+
+func TestGitTreeTagsRemoteVisibilityAndPushTag(t *testing.T) {
+	core := newFakeCore()
+	core.changes = map[string]changes.Result{
+		"s-claude": {
+			State:   changes.Ready,
+			Changes: gitx.Changes{Branch: "main", Ahead: 1},
+		},
+	}
+	core.gitTree = gitx.GitTree{
+		Root:   "/src/app",
+		Branch: "main",
+		Ahead:  1,
+		Branches: []gitx.BranchInfo{
+			{Name: "main", Current: true, Ahead: 1, Commit: "bbb2222", Subject: "release prep"},
+		},
+		Tags: []gitx.TagInfo{
+			{Name: "v0.6.0", Hash: "bbb2222", Subject: "v0.6.0", Annotated: true},
+			{Name: "v0.5.1", Hash: "aaa1111", Subject: "v0.5.1", Annotated: true},
+		},
+		Graph: []gitx.GraphRow{
+			{Graph: "* ", Hash: "bbb2222", Refs: []string{"HEAD -> main", "tag: v0.6.0"}, Subject: "release prep"},
+			{Graph: "* ", Hash: "aaa1111", Refs: []string{"tag: v0.5.1"}, Subject: "previous"},
+		},
+	}
+	core.remoteName = "origin"
+	core.remoteTags = map[string]string{
+		"v0.5.1": "aaa1111",
+		"v0.5.0": "9990000", // remote-only tag
+	}
+	core.pushPreview = gitx.PushPreview{
+		Branch:  "main",
+		Target:  "origin/main",
+		Commits: []gitx.PushCommit{{Hash: "bbb2222", Subject: "release prep"}},
+		Files:   []gitx.FileChange{{Path: "main.go", Status: "modified", Added: 5}},
+	}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+	tt := newTester(t, m)
+
+	if err := tt.Click(locales.GitTreeOpen()); err != nil {
+		t.Fatal(err)
+	}
+	m.loadRemoteTags("s-claude")
+	tt.Frame()
+
+	// All 3 tag states should be visible: local-only v0.6.0, synced v0.5.1, remote-only v0.5.0.
+	for _, want := range []string{
+		locales.GitTreeTags(),
+		"v0.6.0",
+		locales.GitTreeTagLocal(),
+		"v0.5.1",
+		locales.GitTreeTagSynced(),
+		"v0.5.0",
+		locales.GitTreeTagRemoteOnly(),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("tags panel missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	// Clicking inline Push Tag button on v0.6.0 runs PushTag.
+	if err := tt.Click(locales.GitTreeTagPush() + " v0.6.0"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) != 1 || core.gitOps[0] != "tag-push:s-claude:v0.6.0" {
+		t.Fatalf("expected tag-push:s-claude:v0.6.0, got %v", core.gitOps)
+	}
+
+	// Open Push Preview -> toggle "Push tags too" -> confirm pushes both branch and tags.
+	if err := tt.Click(locales.GitTreePush()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.GitTreePushPreviewTags() + ":") {
+		t.Fatalf("expected unpushed tags strip in Push Preview; texts=%q", tt.Texts())
+	}
+	if err := tt.Click(locales.GitTreePushIncludeTags("1")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.GitTreePushConfirmWithTags()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) < 3 || core.gitOps[1] != "push:s-claude" || core.gitOps[2] != "tag-push-all:s-claude" {
+		t.Fatalf("expected push + tag-push-all, got %v", core.gitOps)
+	}
+}

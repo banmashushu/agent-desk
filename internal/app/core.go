@@ -193,6 +193,16 @@ type Core interface {
 	// PushPreview returns the outgoing commits and changed files that PushGit
 	// would send for sessionID's checked-out branch.
 	PushPreview(sessionID string) (gitx.PushPreview, error)
+	// RemoteTags queries the repository's primary remote for its tags.
+	RemoteTags(sessionID string) (string, map[string]string, error)
+	// CreateTag creates a local tag at target (or HEAD when target is empty).
+	CreateTag(sessionID, name, target, message string) error
+	// PushTag pushes a single local tag to the repository's primary remote.
+	PushTag(sessionID, name string) error
+	// PushAllTags pushes all local tags to the repository's primary remote.
+	PushAllTags(sessionID string) error
+	// DeleteTag removes a local tag, or deletes it from the remote when deleteRemote is true.
+	DeleteTag(sessionID, name string, deleteRemote bool) error
 	// CreateBranchAt creates and checks out a branch from startPoint (branch or SHA).
 	CreateBranchAt(sessionID, branch, startPoint string) error
 	// ForceDeleteBranch force-deletes a local branch (`git branch -D`).

@@ -570,6 +570,16 @@ func (d *Demo) PushPreview(sessionID string) (gitx.PushPreview, error) {
 	}
 	return gitx.PushPreview{Branch: "main", Target: "origin/main"}, nil
 }
+func (d *Demo) RemoteTags(sessionID string) (string, map[string]string, error) {
+	if err := d.known(sessionID); err != nil {
+		return "", nil, err
+	}
+	return "origin", map[string]string{}, nil
+}
+func (d *Demo) CreateTag(sessionID, _, _, _ string) error   { return d.known(sessionID) }
+func (d *Demo) PushTag(sessionID, _ string) error           { return d.known(sessionID) }
+func (d *Demo) PushAllTags(sessionID string) error          { return d.known(sessionID) }
+func (d *Demo) DeleteTag(sessionID, _ string, _ bool) error { return d.known(sessionID) }
 func (d *Demo) CreateBranchAt(sessionID, _, _ string) error             { return d.known(sessionID) }
 func (d *Demo) ForceDeleteBranch(sessionID, _ string) error             { return d.known(sessionID) }
 func (d *Demo) RebaseBranch(sessionID, _ string) error                  { return d.known(sessionID) }

@@ -490,6 +490,35 @@ func (f *fakeCore) PushPreview(_ string) (gitx.PushPreview, error) {
 	}
 	return f.pushPreview, nil
 }
+func (f *fakeCore) RemoteTags(_ string) (string, map[string]string, error) {
+	if f.gitErr != nil {
+		return "", nil, f.gitErr
+	}
+	name := f.remoteName
+	if name == "" {
+		name = "origin"
+	}
+	out := make(map[string]string, len(f.remoteTags))
+	for k, v := range f.remoteTags {
+		out[k] = v
+	}
+	return name, out, nil
+}
+func (f *fakeCore) CreateTag(id, name, target, msg string) error {
+	return f.recordGitOp("tag-create:" + id + ":" + name + ":" + target + ":" + msg)
+}
+func (f *fakeCore) PushTag(id, name string) error {
+	return f.recordGitOp("tag-push:" + id + ":" + name)
+}
+func (f *fakeCore) PushAllTags(id string) error {
+	return f.recordGitOp("tag-push-all:" + id)
+}
+func (f *fakeCore) DeleteTag(id, name string, deleteRemote bool) error {
+	if deleteRemote {
+		return f.recordGitOp("tag-delete-remote:" + id + ":" + name)
+	}
+	return f.recordGitOp("tag-delete:" + id + ":" + name)
+}
 func (f *fakeCore) CreateBranchAt(id, br, from string) error  { return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from) }
 func (f *fakeCore) ForceDeleteBranch(id, br string) error     { return f.recordGitOp("force-del:" + id + ":" + br) }
 func (f *fakeCore) RebaseBranch(id, onto string) error        { return f.recordGitOp("rebase:" + id + ":" + onto) }

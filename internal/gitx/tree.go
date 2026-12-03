@@ -56,6 +56,15 @@ type GraphRow struct {
 	RelDate string
 }
 
+// TagInfo describes one local Git tag in a repository.
+type TagInfo struct {
+	Name      string
+	Hash      string // dereferenced commit short SHA
+	Subject   string // tag message or commit subject
+	RelDate   string
+	Annotated bool
+}
+
 // GitTree is the snapshot displayed in the lazygit-style Git Tree modal.
 type GitTree struct {
 	Root      string
@@ -64,6 +73,7 @@ type GitTree struct {
 	Ahead     int
 	Behind    int
 	Branches  []BranchInfo
+	Tags      []TagInfo
 	Worktrees []RepoWorktree
 	Stashes   []StashEntry
 	Graph     []GraphRow
@@ -175,6 +185,7 @@ func (g Git) LoadTree(ctx context.Context, dir string, maxCommits int) (GitTree,
 			break
 		}
 	}
+	out.Tags = g.listTags(ctx, root)
 	out.Stashes = g.listStashes(ctx, root)
 	out.Graph = g.commitGraph(ctx, root, maxCommits)
 	return out, nil

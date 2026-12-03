@@ -56,6 +56,43 @@ func (d *Desk) PushPreview(sessionID string) (gitx.PushPreview, error) {
 	return d.worktrees.PushPreview(ctx, s.Cwd)
 }
 
+func (d *Desk) RemoteTags(sessionID string) (string, map[string]string, error) {
+	if d.worktrees == nil {
+		return "", nil, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return "", nil, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.RemoteTags(ctx, s.Cwd)
+}
+
+func (d *Desk) CreateTag(sessionID, name, target, message string) error {
+	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
+		return d.worktrees.CreateTag(ctx, cwd, name, target, message)
+	})
+}
+
+func (d *Desk) PushTag(sessionID, name string) error {
+	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
+		return d.worktrees.PushTag(ctx, cwd, name)
+	})
+}
+
+func (d *Desk) PushAllTags(sessionID string) error {
+	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
+		return d.worktrees.PushAllTags(ctx, cwd)
+	})
+}
+
+func (d *Desk) DeleteTag(sessionID, name string, deleteRemote bool) error {
+	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
+		return d.worktrees.DeleteTag(ctx, cwd, name, deleteRemote)
+	})
+}
+
 func (d *Desk) CreateBranchAt(sessionID, branch, startPoint string) error {
 	return d.runGitOp(sessionID, true, func(ctx context.Context, dir string) error {
 		return d.worktrees.CreateBranchAt(ctx, dir, branch, startPoint)

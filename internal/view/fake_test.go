@@ -60,6 +60,8 @@ type fakeCore struct {
 	prs         []gitx.CreatePRRequest
 	gitTree     gitx.GitTree
 	pushPreview gitx.PushPreview
+	remoteName  string
+	remoteTags  map[string]string
 	commitInfo  map[string]gitx.CommitDetail
 	switched     []string
 	smartSw      []string

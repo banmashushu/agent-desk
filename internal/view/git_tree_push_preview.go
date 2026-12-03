@@ -35,8 +35,23 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 	if target == "" && branch != "" {
 		target = "origin/" + branch
 	}
-	nothingToPush := !pp.loading && pp.err == "" && !p.NewBranch && len(p.Commits) == 0 && len(p.Files) == 0
-	confirmDisabled := m.gitTree.busy || pp.loading || pp.err != "" || nothingToPush
+	unpushedTags := m.unpushedLocalTags()
+	hasBranchWork := p.NewBranch || len(p.Commits) > 0 || len(p.Files) > 0
+	hasUnpushedTags := len(unpushedTags) > 0
+	// When the branch itself has no outgoing commits but unpushed tags exist,
+	// default to pushing tags so the user can ship their tags in one click.
+	includeTags := pp.includeTags || (!hasBranchWork && hasUnpushedTags)
+	nothingToPush := !pp.loading && pp.err == "" && !hasBranchWork && !hasUnpushedTags
+	confirmDisabled := m.gitTree.busy || pp.loading || pp.err != "" || nothingToPush || (!hasBranchWork && !includeTags)
+
+	confirmLabel := locales.GitTreePushConfirm()
+	if hasUnpushedTags && includeTags {
+		if hasBranchWork {
+			confirmLabel = locales.GitTreePushConfirmWithTags()
+		} else {
+			confirmLabel = locales.GitTreeTagPushAll()
+		}
+	}
 
 	ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
 		Background(tk.BgElevated).Border(1, tk.PrimaryBorder).Children(func() {
@@ -56,19 +71,72 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 					FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
 			}
 			ui.Spacer(c)
-			if action.Button(c, locales.GitTreePushConfirm(), action.ButtonProps{
+			if action.Button(c, confirmLabel, action.ButtonProps{
 				Variant: action.Primary,
 				Size:    theme.Small,
 			}).Disabled(confirmDisabled).Shrink(0).Clicked() {
+				pushBranch := hasBranchWork
+				pushTags := hasUnpushedTags && includeTags
 				m.gitTree.pushPreview = gitPushPreviewState{}
-				m.runGitBranchOp(s.ID, locales.GitTreePushed(), func() error {
-					return m.core.PushGit(s.ID)
+				msg := locales.GitTreePushed()
+				if !pushBranch && pushTags {
+					msg = locales.GitTreeTagPushedAll()
+				}
+				m.runGitTagOp(s.ID, msg, func() error {
+					if pushBranch {
+						if err := m.core.PushGit(s.ID); err != nil {
+							return err
+						}
+					}
+					if pushTags {
+						return m.core.PushAllTags(s.ID)
+					}
+					return nil
 				})
 			}
 			if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
 				m.gitTree.pushPreview = gitPushPreviewState{}
 			}
 		})
+
+		// Unpushed local tags strip (with opt-in toggle to push tags alongside branch).
+		if !pp.loading && pp.err == "" && hasUnpushedTags {
+			ui.Row(c).Padding(6, 8).Gap(6).AlignItems(ui.Center).Wrap().Radius(tk.BorderRadiusSM).
+				Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Icon(c, lucide.Tag()).FontSize(12).TextColor(tk.WarningText).Shrink(0)
+				ui.Text(c, locales.GitTreePushPreviewTags()+":").FontSize(11).FontWeight(600).TextColor(tk.TextSecondary).Shrink(0)
+				for _, t := range unpushedTags {
+					display.Tag(c.Key(gitTagKey("preview:"+t.Name)), t.Name, display.TagProps{
+						Size:  theme.Small,
+						Color: display.TagWarning,
+					}).Shrink(0)
+				}
+				ui.Spacer(c)
+				if hasBranchWork {
+					toggle := ui.ButtonBase(c).Label(locales.GitTreePushIncludeTags(strconv.Itoa(len(unpushedTags)))).
+						Row().Gap(5).Padding(2, 8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+					if includeTags {
+						toggle.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+					} else {
+						toggle.Background(tk.BgElevated).Border(1, tk.BorderSecondary)
+					}
+					toggle.Children(func() {
+						if includeTags {
+							ui.Icon(c, lucide.Check()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+						}
+						col := tk.TextSecondary
+						if includeTags {
+							col = tk.Primary
+						}
+						ui.Text(c, locales.GitTreePushIncludeTags(strconv.Itoa(len(unpushedTags)))).
+							FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+					})
+					if toggle.Clicked() {
+						m.gitTree.pushPreview.includeTags = !m.gitTree.pushPreview.includeTags
+					}
+				}
+			})
+		}
 
 		// Body: loading / error / empty / two-column commits + files list.
 		switch {
@@ -77,7 +145,9 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 		case pp.err != "":
 			ui.Text(c, pp.err).FontSize(12).TextColor(tk.ErrorText).Selectable()
 		case len(p.Commits) == 0 && len(p.Files) == 0:
-			ui.Text(c, locales.GitTreePushPreviewEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			if !hasUnpushedTags {
+				ui.Text(c, locales.GitTreePushPreviewEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			}
 		default:
 			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
 				// Left column: Outgoing commits (clickable to inspect diff below).

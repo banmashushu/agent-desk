@@ -124,7 +124,8 @@ func (g Git) stashOp(ctx context.Context, dir, id, verb string) error {
 	return nil
 }
 
-// Fetch runs `git fetch --all --prune`.
+// Fetch runs `git fetch --all --prune --tags` so both remote branches and
+// remote tags are kept up to date.
 func (g Git) Fetch(ctx context.Context, dir string) error {
 	root, err := g.Root(ctx, dir)
 	if err != nil {
@@ -134,7 +135,7 @@ func (g Git) Fetch(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.run(ctx, root, "fetch", "--all", "--prune")
+	_, err = s.run(ctx, root, "fetch", "--all", "--prune", "--tags")
 	return err
 }
 

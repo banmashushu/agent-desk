@@ -98,6 +98,11 @@ type Worktrees interface {
 	Pull(ctx context.Context, dir string) error
 	Push(ctx context.Context, dir string) error
 	PushPreview(ctx context.Context, dir string) (gitx.PushPreview, error)
+	RemoteTags(ctx context.Context, dir string) (string, map[string]string, error)
+	CreateTag(ctx context.Context, dir, name, target, message string) error
+	PushTag(ctx context.Context, dir, name string) error
+	PushAllTags(ctx context.Context, dir string) error
+	DeleteTag(ctx context.Context, dir, name string, deleteRemote bool) error
 	CreateBranchAt(ctx context.Context, dir, branch, startPoint string) error
 	ForceDeleteBranch(ctx context.Context, dir, branch string) error
 	RebaseBranch(ctx context.Context, dir, onto string) error

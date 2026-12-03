@@ -63,36 +63,43 @@ type gitDangerConfirm struct {
 }
 
 type gitPushPreviewState struct {
-	open    bool
-	loading bool
-	err     string
-	data    gitx.PushPreview
+	open        bool
+	loading     bool
+	err         string
+	data        gitx.PushPreview
+	includeTags bool
 }
 
 type gitTreeState struct {
-	open           bool
-	sessionID      string
-	loading        bool
-	busy           bool
-	autoFetching   bool
-	lastFetchedAt  time.Time
-	autoFetchStop  chan struct{}
-	notRepo        bool
-	problem        string
-	dirtyBranch    string // non-empty when SwitchBranch hit ErrDirtyCheckout
-	conflictKind   string // "pop", "merge", "rebase", "cherry-pick", "revert"
-	conflictTarget string
-	danger         gitDangerConfirm
-	pushPreview    gitPushPreviewState
-	tree           gitx.GitTree
-	query          string
-	newBranch      string
-	branchBase     string // optional start point (branch or commit SHA) for new branch
-	selectedCommit string
-	selectedFile   string
-	fileQuery      string
-	detailLoading  bool
-	detail         *gitx.CommitDetail
+	open             bool
+	sessionID        string
+	loading          bool
+	busy             bool
+	autoFetching     bool
+	lastFetchedAt    time.Time
+	autoFetchStop    chan struct{}
+	notRepo          bool
+	problem          string
+	dirtyBranch      string // non-empty when SwitchBranch hit ErrDirtyCheckout
+	conflictKind     string // "pop", "merge", "rebase", "cherry-pick", "revert"
+	conflictTarget   string
+	danger           gitDangerConfirm
+	pushPreview      gitPushPreviewState
+	tree             gitx.GitTree
+	remoteName       string
+	remoteTags       map[string]string
+	remoteTagsLoaded bool
+	newTagOpen       bool
+	newTagName       string
+	newTagTarget     string
+	query            string
+	newBranch        string
+	branchBase       string // optional start point (branch or commit SHA) for new branch
+	selectedCommit   string
+	selectedFile     string
+	fileQuery        string
+	detailLoading    bool
+	detail           *gitx.CommitDetail
 }
 
 func liveBranchOf(s agent.Snapshot, res changes.Result) (branch string, ahead, behind int) {
@@ -189,6 +196,7 @@ func (m *Model) autoFetchOnce(sessionID string) {
 			m.core.RefreshChanges(s)
 		}
 		m.reloadGitTree(sessionID)
+		m.loadRemoteTags(sessionID)
 		if m.gitTree.pushPreview.open && !m.gitTree.pushPreview.loading {
 			m.openPushPreview(sessionID)
 		}
@@ -208,7 +216,8 @@ func (m *Model) openPushPreview(sessionID string) {
 	if m.gitTree.busy {
 		return
 	}
-	m.gitTree.pushPreview = gitPushPreviewState{open: true, loading: true}
+	m.gitTree.pushPreview = gitPushPreviewState{open: true, loading: true, includeTags: m.gitTree.pushPreview.includeTags}
+	m.loadRemoteTags(sessionID)
 	apply := func(p gitx.PushPreview, err error) {
 		if !m.gitTree.open || m.gitTree.sessionID != sessionID || !m.gitTree.pushPreview.open {
 			return
@@ -578,8 +587,11 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	// Destructive Git action confirmation banner (Reset --hard / Force Delete -D).
 	if m.gitTree.danger.kind != "" {
 		desc := locales.GitTreeConfirmHardReset(m.gitTree.danger.target)
-		if m.gitTree.danger.kind == "force-delete" {
+		switch m.gitTree.danger.kind {
+		case "force-delete":
 			desc = locales.GitTreeConfirmForceDelete(m.gitTree.danger.target)
+		case "delete-remote-tag":
+			desc = locales.GitTreeTagConfirmDeleteRemote(m.gitTree.danger.target)
 		}
 		ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(tk.BorderRadius).
 			Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
@@ -591,13 +603,18 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			if action.Button(c, locales.GitTreeConfirmRun(), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Disabled(m.gitTree.busy).Shrink(0).Clicked() {
 				d := m.gitTree.danger
 				m.gitTree.danger = gitDangerConfirm{}
-				if d.kind == "hard-reset" {
+				switch d.kind {
+				case "hard-reset":
 					m.runGitBranchOp(s.ID, locales.GitTreeResetDone(d.target, "hard"), func() error {
 						return m.core.ResetToCommit(s.ID, d.target, gitx.ResetHard)
 					})
-				} else if d.kind == "force-delete" {
+				case "force-delete":
 					m.runGitBranchOp(s.ID, locales.GitTreeDeleted(d.target), func() error {
 						return m.core.ForceDeleteBranch(s.ID, d.target)
+					})
+				case "delete-remote-tag":
+					m.runGitTagOp(s.ID, locales.GitTreeTagDeleted(d.target), func() error {
+						return m.core.DeleteTag(s.ID, d.target, true)
 					})
 				}
 			}
@@ -711,6 +728,9 @@ func (m *Model) gitTreeLeftColumn(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 				}
 			})
 		})
+
+		// Tags card (local + remote tags, with Push Tag / Create Tag / Delete actions).
+		m.gitTreeTagsSection(c, tk, s, subListMaxH)
 
 		// Stashes card (when repository has stashes — right-click or click Apply/Pop/Drop).
 		if len(m.gitTree.tree.Stashes) > 0 {
@@ -966,7 +986,10 @@ func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snap
 									if nowFn == nil {
 										nowFn = time.Now
 									}
-									m.toMain(m.post, func() { m.gitTree.lastFetchedAt = nowFn() })
+									m.toMain(m.post, func() {
+										m.gitTree.lastFetchedAt = nowFn()
+										m.loadRemoteTags(s.ID)
+									})
 								}
 								return err
 							})
@@ -1042,6 +1065,7 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 		{Key: "cherry-pick", Label: locales.GitTreeCherryPick(), Icon: lucide.GitCommitHorizontal(), Disabled: m.gitTree.busy},
 		{Key: "revert", Label: locales.GitTreeRevertCommit(), Icon: lucide.Undo2(), Disabled: m.gitTree.busy},
 		{Key: "new-branch", Label: locales.GitTreeNewBranchFrom(), Icon: lucide.GitBranchPlus()},
+		{Key: "new-tag", Label: locales.GitTreeTagFromCommit(), Icon: lucide.Tag()},
 		{Divider: true},
 		{Key: "reset-soft", Label: locales.GitTreeResetSoft(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
 		{Key: "reset-mixed", Label: locales.GitTreeResetMixed(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
@@ -1064,6 +1088,9 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 		})
 	case "new-branch":
 		m.gitTree.branchBase = row.Hash
+	case "new-tag":
+		m.gitTree.newTagOpen = true
+		m.gitTree.newTagTarget = row.Hash
 	case "reset-soft":
 		hash := row.Hash
 		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "soft"), func() error {

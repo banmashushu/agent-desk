@@ -215,6 +215,15 @@ func (f fakeWorktrees) Push(_ context.Context, _ string) error { return f.err }
 func (f fakeWorktrees) PushPreview(_ context.Context, _ string) (gitx.PushPreview, error) {
 	return gitx.PushPreview{}, f.err
 }
+func (f fakeWorktrees) RemoteTags(_ context.Context, _ string) (string, map[string]string, error) {
+	return "origin", nil, f.err
+}
+func (f fakeWorktrees) CreateTag(_ context.Context, _, _, _, _ string) error { return f.err }
+func (f fakeWorktrees) PushTag(_ context.Context, _, _ string) error         { return f.err }
+func (f fakeWorktrees) PushAllTags(_ context.Context, _ string) error        { return f.err }
+func (f fakeWorktrees) DeleteTag(_ context.Context, _, _ string, _ bool) error {
+	return f.err
+}
 func (f fakeWorktrees) CreateBranchAt(_ context.Context, _, _, _ string) error   { return f.err }
 func (f fakeWorktrees) ForceDeleteBranch(_ context.Context, _, _ string) error   { return f.err }
 func (f fakeWorktrees) RebaseBranch(_ context.Context, _, _ string) error        { return f.err }
