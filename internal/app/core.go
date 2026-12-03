@@ -184,25 +184,33 @@ type Core interface {
 	MergeBranch(sessionID, branch string) error
 	// AbortMerge aborts an in-progress git merge, rebase, cherry-pick, or revert.
 	AbortMerge(sessionID string) error
-	// FetchGit runs `git fetch --all --prune` in sessionID's repository.
+	// FetchGit updates and prunes the remote-tracking branches of every
+	// remote in sessionID's repository, leaving local tags alone.
 	FetchGit(sessionID string) error
+	// FetchTag fetches the one remote tag named by tag.Remote and tag.Name.
+	FetchTag(sessionID string, tag gitx.TagRef) error
 	// PullGit runs `git pull --ff-only` in sessionID's repository.
 	PullGit(sessionID string) error
-	// PushGit pushes the current branch in sessionID's repository.
-	PushGit(sessionID string) error
-	// PushPreview returns the outgoing commits and changed files that PushGit
-	// would send for sessionID's checked-out branch.
+	// PushGit pushes plan, the plan of a push preview of sessionID's
+	// repository the user confirmed, only while it is still what a push
+	// would send; otherwise it fails with gitx.ErrPushChanged.
+	PushGit(sessionID string, plan gitx.PushPlan) error
+	// PushPreview returns the outgoing commits and changed files that a push
+	// of sessionID's checked-out branch would send, with its plan.
 	PushPreview(sessionID string) (gitx.PushPreview, error)
-	// RemoteTags queries the repository's primary remote for its tags.
-	RemoteTags(sessionID string) (string, map[string]string, error)
+	// RemoteTags queries the repository's tag remote for its tags.
+	RemoteTags(sessionID string) (gitx.RemoteTagList, error)
 	// CreateTag creates a local tag at target (or HEAD when target is empty).
 	CreateTag(sessionID, name, target, message string) error
-	// PushTag pushes a single local tag to the repository's primary remote.
-	PushTag(sessionID, name string) error
-	// PushAllTags pushes all local tags to the repository's primary remote.
-	PushAllTags(sessionID string) error
-	// DeleteTag removes a local tag, or deletes it from the remote when deleteRemote is true.
-	DeleteTag(sessionID, name string, deleteRemote bool) error
+	// PushTag pushes exactly the one local tag shown, as the object shown, to
+	// the remote shown with it.
+	PushTag(sessionID string, tag gitx.TagRef) error
+	// PushTags pushes exactly the local tags listed, as the objects shown, to
+	// the remote they were shown with.
+	PushTags(sessionID string, tags []gitx.TagRef) error
+	// DeleteTag removes the local tag shown or, when deleteRemote is true,
+	// deletes it from the remote shown, while it still names the object shown.
+	DeleteTag(sessionID string, tag gitx.TagRef, deleteRemote bool) error
 	// CreateBranchAt creates and checks out a branch from startPoint (branch or SHA).
 	CreateBranchAt(sessionID, branch, startPoint string) error
 	// ForceDeleteBranch force-deletes a local branch (`git branch -D`).

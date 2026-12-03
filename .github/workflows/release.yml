@@ -16,6 +16,13 @@ on:
         description: "Release tag to build & publish (e.g. v0.5.3)"
         required: true
         type: string
+      caller:
+        # A called workflow's github.event_name is the caller's event (for
+        # the auto release, pull_request_target), so a called run is told
+        # apart by this input, which push and workflow_dispatch runs lack.
+        description: "Who calls this workflow (auto-release)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -47,6 +54,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          CALLER: ${{ inputs.caller }}
         run: |
           # The release logic lives in this workflow file, the version that
           # runs: an older tag being released need not carry any of it.
@@ -54,6 +62,13 @@ jobs:
           TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           die() { echo "::error::release: $*" >&2; exit 1; }
+          CALLED=""
+          if [[ -n "${CALLER:-}" ]]; then
+            # Called from the auto-release workflow, whatever event started it.
+            [[ "$CALLER" == "auto-release" ]] || die "unknown caller $(printf '%q' "$CALLER")"
+            [[ -n "${INPUT_TAG:-}" ]] || die "a called release requires inputs.tag"
+            TAG="$INPUT_TAG"; SOURCE="auto-release (${EVENT_NAME:-?})"; CALLED=1
+          else
           case "${EVENT_NAME:-}" in
             push)
               [[ "${REF_TYPE:-}" == "tag" ]] || die "a push release runs for tags only, not ${REF_TYPE:-?} ${REF_NAME:-?}"
@@ -70,13 +85,14 @@ jobs:
                 SOURCE="latest stable tag"
               fi ;;
             workflow_call)
-              [[ -n "${INPUT_TAG:-}" ]] || die "workflow_call requires inputs.tag"
-              TAG="$INPUT_TAG"; SOURCE="auto-release" ;;
+              die "a called release requires inputs.caller" ;;
             *) die "unexpected event ${EVENT_NAME:-<none>}" ;;
           esac
+          fi
           [[ ${#TAG} -le 64 && "$TAG" =~ $TAG_RE ]] || die "not a release tag (want vMAJOR.MINOR.PATCH[-PRERELEASE]): $(printf '%q' "$TAG")"
-          # Ensure freshly pushed tags are fetched when invoked via workflow_call from a PR event.
-          if [[ "${EVENT_NAME:-}" == "workflow_call" ]]; then
+          # The caller pushed the tag after this run's event: fetch it (never
+          # replacing a different local tag of that name).
+          if [[ -n "$CALLED" ]]; then
             git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
           fi
           # Only refs/tags/<tag> counts: a branch of the same name is no release.
@@ -414,15 +430,44 @@ jobs:
           else
             MARKS=(--prerelease=false)
           fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --verify-tag "${MARKS[@]}" --notes-file release-notes.md
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          # Machine output (stdout) and diagnostics (stderr) are kept apart:
+          # only a definite "release not found" means there is none yet.
+          VIEW_ERR="$(mktemp)"
+          if VIEW="$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>"$VIEW_ERR")"; then
+            WAS_DRAFT="$(VIEW="$VIEW" python3 -c 'import json,os; print("true" if json.loads(os.environ["VIEW"])["isDraft"] else "false")')" \
+              || die "cannot parse the existing release of $RELEASE_TAG"
+            # Assets first: a draft stays a draft until every artifact is
+            # uploaded, so a failed upload leaves nothing half-published and
+            # the next attempt edits this same release instead of making one.
             gh release upload "$RELEASE_TAG" artifacts/* --clobber
-          else
+            NAMES="$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>"$VIEW_ERR")" \
+              || die "cannot read $RELEASE_TAG back after uploading: $(cat "$VIEW_ERR")"
+            NAMES="$NAMES" python3 - artifacts/* <<'PY' || die "$RELEASE_TAG is missing uploaded artifacts; left as it was"
+          import json, os, sys
+          from pathlib import Path
+          have = {a["name"] for a in json.loads(os.environ["NAMES"])["assets"]}
+          missing = [Path(f).name for f in sys.argv[1:] if Path(f).name not in have]
+          if missing:
+              print("missing: " + ", ".join(missing), file=sys.stderr)
+          sys.exit(1 if missing else 0)
+          PY
+            EDIT=(--verify-tag "${MARKS[@]}" --notes-file release-notes.md)
+            if [[ "$WAS_DRAFT" == "true" ]]; then
+              # Published only now, with every artifact in place.
+              EDIT+=(--draft=false)
+            fi
+            gh release edit "$RELEASE_TAG" "${EDIT[@]}"
+          elif grep -qi 'release not found' "$VIEW_ERR"; then
             # --verify-tag: never let gh create a missing tag from the
-            # default branch.
+            # default branch. gh uploads the assets to a draft and
+            # publishes it last, so a failed upload leaves a draft the next
+            # attempt completes above.
             gh release create "$RELEASE_TAG" artifacts/* \
               --verify-tag \
               "${MARKS[@]}" \
               --title "Agent Desk ${RELEASE_TAG}" \
               --notes-file release-notes.md
+          else
+            die "cannot read the GitHub Release of $RELEASE_TAG: $(cat "$VIEW_ERR")"
           fi

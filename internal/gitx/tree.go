@@ -60,6 +60,7 @@ type GraphRow struct {
 type TagInfo struct {
 	Name      string
 	Hash      string // dereferenced commit short SHA
+	Object    string // full ID of the object the tag ref names (the tag object when annotated)
 	Subject   string // tag message or commit subject
 	RelDate   string
 	Annotated bool

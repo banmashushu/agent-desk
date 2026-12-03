@@ -36,13 +36,17 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 		target = "origin/" + branch
 	}
 	unpushedTags := m.unpushedLocalTags()
-	hasBranchWork := p.NewBranch || len(p.Commits) > 0 || len(p.Files) > 0
+	// Branch work is whatever the push plan would update: the plan the
+	// preview was computed from, and the only thing confirming it sends.
+	hasBranchWork := len(p.Plan.Refs) > 0
 	hasUnpushedTags := len(unpushedTags) > 0
 	// When the branch itself has no outgoing commits but unpushed tags exist,
 	// default to pushing tags so the user can ship their tags in one click.
 	includeTags := pp.includeTags || (!hasBranchWork && hasUnpushedTags)
 	nothingToPush := !pp.loading && pp.err == "" && !hasBranchWork && !hasUnpushedTags
-	confirmDisabled := m.gitTree.busy || pp.loading || pp.err != "" || nothingToPush || (!hasBranchWork && !includeTags)
+	// A preview of another session's repository is never confirmed here.
+	foreign := pp.sessionID != s.ID
+	confirmDisabled := m.gitTree.busy || pp.loading || pp.err != "" || foreign || nothingToPush || (!hasBranchWork && !includeTags)
 
 	confirmLabel := locales.GitTreePushConfirm()
 	if hasUnpushedTags && includeTags {
@@ -75,21 +79,29 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 				Variant: action.Primary,
 				Size:    theme.Small,
 			}).Disabled(confirmDisabled).Shrink(0).Clicked() {
+				// Exactly what the card shows goes: the previewed plan of
+				// the previewed session, and the tags listed here, each as
+				// the object listed, to the remote listed.
+				sid, plan := pp.sessionID, p.Plan
 				pushBranch := hasBranchWork
 				pushTags := hasUnpushedTags && includeTags
+				var tagRefs []gitx.TagRef
+				if pushTags {
+					tagRefs = m.tagRefs(unpushedTags)
+				}
 				m.gitTree.pushPreview = gitPushPreviewState{}
 				msg := locales.GitTreePushed()
 				if !pushBranch && pushTags {
 					msg = locales.GitTreeTagPushedAll()
 				}
-				m.runGitTagOp(s.ID, msg, func() error {
+				m.runGitTagOp(sid, msg, func() error {
 					if pushBranch {
-						if err := m.core.PushGit(s.ID); err != nil {
+						if err := m.core.PushGit(sid, plan); err != nil {
 							return err
 						}
 					}
 					if pushTags {
-						return m.core.PushAllTags(s.ID)
+						return m.core.PushTags(sid, tagRefs)
 					}
 					return nil
 				})
@@ -136,6 +148,19 @@ func (m *Model) gitTreePushPreviewCard(c *ui.Context, tk *theme.Tokens, s agent.
 					}
 				}
 			})
+		}
+
+		// Other refs the push plan updates besides the branch (a matching
+		// push or remote.<name>.push), listed so the confirmation covers
+		// everything that goes.
+		if !pp.loading && pp.err == "" {
+			for _, r := range p.Plan.Refs {
+				if r.Src == "refs/heads/"+p.Plan.Branch {
+					continue
+				}
+				ui.Text(c, r.Src+" → "+p.Plan.Remote+" "+r.Dst).Font("monospace").FontSize(11).
+					TextColor(tk.TextSecondary).SingleLine().Selectable()
+			}
 		}
 
 		// Body: loading / error / empty / two-column commits + files list.

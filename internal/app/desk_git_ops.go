@@ -37,9 +37,18 @@ func (d *Desk) PullGit(sessionID string) error {
 	})
 }
 
-func (d *Desk) PushGit(sessionID string) error {
+// FetchTag fetches the one remote tag tag names into sessionID's repository.
+func (d *Desk) FetchTag(sessionID string, tag gitx.TagRef) error {
 	return d.runGitOp(sessionID, true, func(ctx context.Context, dir string) error {
-		return d.worktrees.Push(ctx, dir)
+		return d.worktrees.FetchTag(ctx, dir, tag)
+	})
+}
+
+// PushGit sends plan, a push preview of sessionID's repository the user
+// confirmed, only while it is still what a push from there would send.
+func (d *Desk) PushGit(sessionID string, plan gitx.PushPlan) error {
+	return d.runGitOp(sessionID, true, func(ctx context.Context, dir string) error {
+		return d.worktrees.PushConfirmed(ctx, dir, plan)
 	})
 }
 
@@ -56,13 +65,13 @@ func (d *Desk) PushPreview(sessionID string) (gitx.PushPreview, error) {
 	return d.worktrees.PushPreview(ctx, s.Cwd)
 }
 
-func (d *Desk) RemoteTags(sessionID string) (string, map[string]string, error) {
+func (d *Desk) RemoteTags(sessionID string) (gitx.RemoteTagList, error) {
 	if d.worktrees == nil {
-		return "", nil, errors.New("app: git is not available")
+		return gitx.RemoteTagList{}, errors.New("app: git is not available")
 	}
 	s, ok := d.findSession(sessionID)
 	if !ok {
-		return "", nil, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+		return gitx.RemoteTagList{}, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
 	defer cancel()
@@ -75,21 +84,21 @@ func (d *Desk) CreateTag(sessionID, name, target, message string) error {
 	})
 }
 
-func (d *Desk) PushTag(sessionID, name string) error {
+func (d *Desk) PushTag(sessionID string, tag gitx.TagRef) error {
 	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
-		return d.worktrees.PushTag(ctx, cwd, name)
+		return d.worktrees.PushTag(ctx, cwd, tag)
 	})
 }
 
-func (d *Desk) PushAllTags(sessionID string) error {
+func (d *Desk) PushTags(sessionID string, tags []gitx.TagRef) error {
 	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
-		return d.worktrees.PushAllTags(ctx, cwd)
+		return d.worktrees.PushTags(ctx, cwd, tags)
 	})
 }
 
-func (d *Desk) DeleteTag(sessionID, name string, deleteRemote bool) error {
+func (d *Desk) DeleteTag(sessionID string, tag gitx.TagRef, deleteRemote bool) error {
 	return d.runGitOp(sessionID, false, func(ctx context.Context, cwd string) error {
-		return d.worktrees.DeleteTag(ctx, cwd, name, deleteRemote)
+		return d.worktrees.DeleteTag(ctx, cwd, tag, deleteRemote)
 	})
 }
 
