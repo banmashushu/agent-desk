@@ -16,6 +16,13 @@ on:
         description: "Release tag to build & publish (e.g. v0.5.3)"
         required: true
         type: string
+      caller:
+        # A called workflow's github.event_name is the caller's event (for
+        # the auto release, pull_request_target), so a called run is told
+        # apart by this input, which push and workflow_dispatch runs lack.
+        description: "Who calls this workflow (auto-release)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -47,6 +54,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          CALLER: ${{ inputs.caller }}
         run: |
           # The release logic lives in this workflow file, the version that
           # runs: an older tag being released need not carry any of it.
@@ -54,6 +62,13 @@ jobs:
           TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           STABLE_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           die() { echo "::error::release: $*" >&2; exit 1; }
+          CALLED=""
+          if [[ -n "${CALLER:-}" ]]; then
+            # Called from the auto-release workflow, whatever event started it.
+            [[ "$CALLER" == "auto-release" ]] || die "unknown caller $(printf '%q' "$CALLER")"
+            [[ -n "${INPUT_TAG:-}" ]] || die "a called release requires inputs.tag"
+            TAG="$INPUT_TAG"; SOURCE="auto-release (${EVENT_NAME:-?})"; CALLED=1
+          else
           case "${EVENT_NAME:-}" in
             push)
               [[ "${REF_TYPE:-}" == "tag" ]] || die "a push release runs for tags only, not ${REF_TYPE:-?} ${REF_NAME:-?}"
@@ -70,13 +85,14 @@ jobs:
                 SOURCE="latest stable tag"
               fi ;;
             workflow_call)
-              [[ -n "${INPUT_TAG:-}" ]] || die "workflow_call requires inputs.tag"
-              TAG="$INPUT_TAG"; SOURCE="auto-release" ;;
+              die "a called release requires inputs.caller" ;;
             *) die "unexpected event ${EVENT_NAME:-<none>}" ;;
           esac
+          fi
           [[ ${#TAG} -le 64 && "$TAG" =~ $TAG_RE ]] || die "not a release tag (want vMAJOR.MINOR.PATCH[-PRERELEASE]): $(printf '%q' "$TAG")"
-          # Ensure freshly pushed tags are fetched when invoked via workflow_call from a PR event.
-          if [[ "${EVENT_NAME:-}" == "workflow_call" ]]; then
+          # The caller pushed the tag after this run's event: fetch it (never
+          # replacing a different local tag of that name).
+          if [[ -n "$CALLED" ]]; then
             git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
           fi
           # Only refs/tags/<tag> counts: a branch of the same name is no release.

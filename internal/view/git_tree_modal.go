@@ -62,19 +62,28 @@ type gitDangerConfirm struct {
 	target string // commit SHA or branch name
 }
 
+// gitPushPreviewState is the push preview open in the Git Tree: of
+// sessionID's repository, with data.Plan pinning what confirming it sends.
 type gitPushPreviewState struct {
 	open        bool
 	loading     bool
 	err         string
+	sessionID   string
 	data        gitx.PushPreview
 	includeTags bool
 }
 
+// gitTagDeleteConfirm is a tag deletion awaiting confirmation, bound to
+// the session, the remote and the objects shown in the dialog: remote is
+// the remote tag (Remote, Name, Object on that remote) and local, when
+// deleteBoth, the local tag as listed.
 type gitTagDeleteConfirm struct {
 	open       bool
 	sessionID  string
 	tag        string
 	deleteBoth bool
+	remote     gitx.TagRef
+	local      gitx.TagRef
 }
 
 type gitTreeState struct {
@@ -95,8 +104,9 @@ type gitTreeState struct {
 	pushPreview      gitPushPreviewState
 	tree             gitx.GitTree
 	remoteName       string
-	remoteTags       map[string]string
+	remoteTags       map[string]gitx.RemoteTag
 	remoteTagsLoaded bool
+	remoteTagsGen    int // bumped when the listed remote tags stop applying
 	newTagOpen       bool
 	newTagName       string
 	newTagMsg        string
@@ -228,10 +238,10 @@ func (m *Model) openPushPreview(sessionID string) {
 	if m.gitTree.busy {
 		return
 	}
-	m.gitTree.pushPreview = gitPushPreviewState{open: true, loading: true, includeTags: m.gitTree.pushPreview.includeTags}
+	m.gitTree.pushPreview = gitPushPreviewState{open: true, loading: true, sessionID: sessionID, includeTags: m.gitTree.pushPreview.includeTags}
 	m.loadRemoteTags(sessionID)
 	apply := func(p gitx.PushPreview, err error) {
-		if !m.gitTree.open || m.gitTree.sessionID != sessionID || !m.gitTree.pushPreview.open {
+		if !m.gitTree.open || m.gitTree.sessionID != sessionID || !m.gitTree.pushPreview.open || m.gitTree.pushPreview.sessionID != sessionID {
 			return
 		}
 		m.gitTree.pushPreview.loading = false
@@ -271,7 +281,14 @@ func (m *Model) reloadGitTree(sessionID string) {
 			return
 		}
 		m.gitTree.notRepo = false
+		prevBranch := m.gitTree.tree.Branch
 		m.gitTree.tree = tree
+		if prevBranch != "" && tree.Branch != prevBranch {
+			// The tag remote follows the checked-out branch: what was
+			// listed for the old one no longer says where a tag goes.
+			m.invalidateRemoteTags()
+			m.loadRemoteTags(sessionID)
+		}
 		if m.gitTree.selectedCommit == "" {
 			for _, row := range tree.Graph {
 				if row.Hash != "" {
@@ -515,8 +532,11 @@ func clampF32(v, lo, hi float32) float32 {
 }
 
 func (m *Model) gitTreeModal(c *ui.Context, tk *theme.Tokens) {
-	s, ok := m.Selected()
-	if !ok {
+	// The modal belongs to the session it was opened for: selecting another
+	// session meanwhile (from a notification, say) must not point its
+	// actions, previews or confirmations at that one.
+	s, ok := m.session(m.gitTree.sessionID)
+	if !ok || m.gitTree.sessionID == "" {
 		closedDialog(c, &m.gitTree.open)
 		if m.gitTree.autoFetchStop != nil {
 			m.stopGitAutoFetch()
@@ -1085,11 +1105,13 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 	if len(commitTags) > 0 {
 		items = append(items, overlay.MenuItem{Divider: true})
 		for _, tag := range commitTags {
+			_, listed := m.gitTree.remoteTags[tag]
+			offRemote := !m.gitTree.remoteTagsLoaded || !listed
 			items = append(items,
 				overlay.MenuItem{Key: "tag-push:" + tag, Label: locales.GitTreeTagPushNamed(tag), Icon: lucide.ArrowUp(), Disabled: m.gitTree.busy},
 				overlay.MenuItem{Key: "tag-del-local:" + tag, Label: locales.GitTreeTagDeleteLocalNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
-				overlay.MenuItem{Key: "tag-del-remote:" + tag, Label: locales.GitTreeTagDeleteRemoteNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
-				overlay.MenuItem{Key: "tag-del-both:" + tag, Label: locales.GitTreeTagDeleteBothNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+				overlay.MenuItem{Key: "tag-del-remote:" + tag, Label: locales.GitTreeTagDeleteRemoteNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy || offRemote},
+				overlay.MenuItem{Key: "tag-del-both:" + tag, Label: locales.GitTreeTagDeleteBothNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy || offRemote},
 			)
 		}
 	}
@@ -1120,14 +1142,14 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 	case chosen == "new-tag":
 		m.openCreateTag(row.Hash, row.Subject)
 	case strings.HasPrefix(chosen, "tag-push:"):
-		tag := strings.TrimPrefix(chosen, "tag-push:")
-		m.runGitTagOp(sessionID, locales.GitTreeTagPushed(tag), func() error {
-			return m.core.PushTag(sessionID, tag)
+		ref := m.localTagRef(strings.TrimPrefix(chosen, "tag-push:"))
+		m.runGitTagOp(sessionID, locales.GitTreeTagPushed(ref.Name), func() error {
+			return m.core.PushTag(sessionID, ref)
 		})
 	case strings.HasPrefix(chosen, "tag-del-local:"):
-		tag := strings.TrimPrefix(chosen, "tag-del-local:")
-		m.runGitTagOp(sessionID, locales.GitTreeTagDeleted(tag), func() error {
-			return m.core.DeleteTag(sessionID, tag, false)
+		ref := m.localTagRef(strings.TrimPrefix(chosen, "tag-del-local:"))
+		m.runGitTagOp(sessionID, locales.GitTreeTagDeleted(ref.Name), func() error {
+			return m.core.DeleteTag(sessionID, ref, false)
 		})
 	case strings.HasPrefix(chosen, "tag-del-remote:"):
 		tag := strings.TrimPrefix(chosen, "tag-del-remote:")

@@ -177,7 +177,7 @@ func (f fakeWorktrees) Merge(_ context.Context, from gitx.Worktree, into string)
 	return 3, nil
 }
 
-func (f fakeWorktrees) RevertFile(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) RevertFile(_ context.Context, _, _ string) error  { return f.err }
 func (f fakeWorktrees) RevertPatch(_ context.Context, _, _ string) error { return f.err }
 
 func (f fakeWorktrees) RestoreCheckpoint(_ context.Context, _, _ string) error { return f.err }
@@ -208,27 +208,33 @@ func (f fakeWorktrees) SmartSwitchBranch(_ context.Context, _, _ string, _ bool)
 func (f fakeWorktrees) CreateBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) DeleteBranch(_ context.Context, _, _ string) error { return f.err }
 func (f fakeWorktrees) MergeBranch(_ context.Context, _, _ string) error  { return f.err }
-func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error             { return f.err }
-func (f fakeWorktrees) Fetch(_ context.Context, _ string) error                  { return f.err }
-func (f fakeWorktrees) Pull(_ context.Context, _ string) error                   { return f.err }
-func (f fakeWorktrees) Push(_ context.Context, _ string) error { return f.err }
+func (f fakeWorktrees) AbortMerge(_ context.Context, _ string) error      { return f.err }
+func (f fakeWorktrees) Fetch(_ context.Context, _ string) error           { return f.err }
+func (f fakeWorktrees) Pull(_ context.Context, _ string) error            { return f.err }
+func (f fakeWorktrees) Push(_ context.Context, _ string) error            { return f.err }
 func (f fakeWorktrees) PushPreview(_ context.Context, _ string) (gitx.PushPreview, error) {
 	return gitx.PushPreview{}, f.err
 }
-func (f fakeWorktrees) RemoteTags(_ context.Context, _ string) (string, map[string]string, error) {
-	return "origin", nil, f.err
-}
-func (f fakeWorktrees) CreateTag(_ context.Context, _, _, _, _ string) error { return f.err }
-func (f fakeWorktrees) PushTag(_ context.Context, _, _ string) error         { return f.err }
-func (f fakeWorktrees) PushAllTags(_ context.Context, _ string) error        { return f.err }
-func (f fakeWorktrees) DeleteTag(_ context.Context, _, _ string, _ bool) error {
+func (f fakeWorktrees) PushConfirmed(_ context.Context, _ string, _ gitx.PushPlan) error {
 	return f.err
 }
-func (f fakeWorktrees) CreateBranchAt(_ context.Context, _, _, _ string) error   { return f.err }
-func (f fakeWorktrees) ForceDeleteBranch(_ context.Context, _, _ string) error   { return f.err }
-func (f fakeWorktrees) RebaseBranch(_ context.Context, _, _ string) error        { return f.err }
-func (f fakeWorktrees) CherryPick(_ context.Context, _, _ string) error          { return f.err }
-func (f fakeWorktrees) RevertCommit(_ context.Context, _, _ string) error        { return f.err }
+func (f fakeWorktrees) RemoteTags(_ context.Context, _ string) (gitx.RemoteTagList, error) {
+	return gitx.RemoteTagList{Remote: "origin"}, f.err
+}
+func (f fakeWorktrees) CreateTag(_ context.Context, _, _, _, _ string) error     { return f.err }
+func (f fakeWorktrees) PushTag(_ context.Context, _ string, _ gitx.TagRef) error { return f.err }
+func (f fakeWorktrees) PushTags(_ context.Context, _ string, _ []gitx.TagRef) error {
+	return f.err
+}
+func (f fakeWorktrees) FetchTag(_ context.Context, _ string, _ gitx.TagRef) error { return f.err }
+func (f fakeWorktrees) DeleteTag(_ context.Context, _ string, _ gitx.TagRef, _ bool) error {
+	return f.err
+}
+func (f fakeWorktrees) CreateBranchAt(_ context.Context, _, _, _ string) error { return f.err }
+func (f fakeWorktrees) ForceDeleteBranch(_ context.Context, _, _ string) error { return f.err }
+func (f fakeWorktrees) RebaseBranch(_ context.Context, _, _ string) error      { return f.err }
+func (f fakeWorktrees) CherryPick(_ context.Context, _, _ string) error        { return f.err }
+func (f fakeWorktrees) RevertCommit(_ context.Context, _, _ string) error      { return f.err }
 func (f fakeWorktrees) ResetToCommit(_ context.Context, _, _ string, _ gitx.ResetMode) error {
 	return f.err
 }

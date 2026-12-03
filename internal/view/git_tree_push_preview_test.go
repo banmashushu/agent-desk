@@ -261,8 +261,8 @@ func TestGitTreeTagsRemoteVisibilityAndPushTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(core.gitOps) < 3 || core.gitOps[1] != "push:s-claude" || core.gitOps[2] != "tag-push-all:s-claude" {
-		t.Fatalf("expected push + tag-push-all, got %v", core.gitOps)
+	if len(core.gitOps) < 3 || core.gitOps[1] != "push:s-claude" || core.gitOps[2] != "tag-push-tags:s-claude:v0.6.0" {
+		t.Fatalf("expected push + the listed unpushed tag, got %v", core.gitOps)
 	}
 }
 

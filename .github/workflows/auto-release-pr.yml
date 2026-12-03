@@ -38,14 +38,88 @@ jobs:
           fetch-tags: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Bump patch version, update CHANGELOG, commit, and tag
+      - name: Bump patch version, update CHANGELOG, commit, and tag (or reuse this PR's tag)
         id: bump
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          die() { echo "::error::auto-release: $*" >&2; exit 1; }
+          [[ "${PR_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || die "not a pull request number: $(printf '%q' "${PR_NUMBER:-}")"
+          [[ "${PR_MERGE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "not a merge commit: $(printf '%q' "${PR_MERGE_SHA:-}")"
+          git merge-base --is-ancestor "$PR_MERGE_SHA" HEAD || die "PR #${PR_NUMBER}'s merge commit $PR_MERGE_SHA is not on main"
+
+          # release_complete TAG: true when TAG's GitHub Release is published
+          # (not a draft) with SHA256SUMS.txt and every asset it lists; false
+          # when the release is missing or incomplete. Any other gh failure
+          # stops the job rather than guess.
+          release_complete() {
+            local tag="$1" view dir
+            if ! view="$(gh release view "$tag" --json isDraft,assets 2>&1)"; then
+              if grep -qi 'not found' <<<"$view"; then return 1; fi
+              die "cannot read the GitHub Release of $tag: $view"
+            fi
+            dir="$(mktemp -d)"
+            if ! gh release download "$tag" --pattern SHA256SUMS.txt --dir "$dir" >/dev/null 2>&1; then
+              rm -rf "$dir"; return 1
+            fi
+            VIEW="$view" python3 - "$dir/SHA256SUMS.txt" <<'PY' || { rm -rf "$dir"; return 1; }
+          import json, os, sys
+          view = json.loads(os.environ["VIEW"])
+          names = {a["name"] for a in view.get("assets", [])}
+          listed = [l.split()[-1].lstrip("*") for l in open(sys.argv[1]) if l.strip()]
+          ok = not view.get("isDraft") and "SHA256SUMS.txt" in names and listed and all(n in names for n in listed)
+          sys.exit(0 if ok else 1)
+          PY
+            rm -rf "$dir"
+          }
+
+          # A rerun of this workflow for the same PR reuses the tag its first
+          # run made, found by the PR and merge commit recorded in the tag,
+          # never a newer tag another PR made. It publishes only a release
+          # that is not complete yet.
+          OWN="$(python3 - <<'PY'
+          import os, re, subprocess
+          pr, merge = os.environ["PR_NUMBER"], os.environ["PR_MERGE_SHA"]
+          stable = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+          def git(*a, check=True):
+              return subprocess.run(["git", *a], text=True, capture_output=True, check=check)
+          found = []
+          for line in git("for-each-ref", "--format=%(refname:strip=2) %(objecttype)", "refs/tags").stdout.splitlines():
+              name, kind = line.rsplit(" ", 1)
+              if kind != "tag" or not stable.fullmatch(name):
+                  continue
+              body = git("cat-file", "tag", "refs/tags/" + name).stdout.splitlines()
+              if f"Auto-Release-PR: {pr}" in body and f"Auto-Release-Merge: {merge}" in body:
+                  found.append(name)
+          if len(found) > 1:
+              raise SystemExit(f"PR #{pr} has more than one auto-release tag: {', '.join(found)}")
+          print(found[0] if found else "")
+          PY
+          )"
+          if [[ -n "$OWN" ]]; then
+            COMMIT="$(git rev-parse --verify "refs/tags/$OWN^{commit}")"
+            git merge-base --is-ancestor "$PR_MERGE_SHA" "$COMMIT" || die "$OWN does not contain PR #${PR_NUMBER}'s merge commit"
+            git merge-base --is-ancestor "$COMMIT" HEAD || die "$OWN ($COMMIT) is not on main"
+            REMOTE="$(git ls-remote --tags origin "refs/tags/$OWN" | awk '{ print $1 }')"
+            [[ "$REMOTE" == "$(git rev-parse --verify "refs/tags/$OWN")" ]] || die "$OWN on origin is ${REMOTE:-missing}, not the tag fetched"
+            if release_complete "$OWN"; then
+              echo "PR #${PR_NUMBER} was already released as ${OWN}; nothing to do."
+              echo "released=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Reusing ${OWN} made for PR #${PR_NUMBER}: its release is missing or incomplete."
+              {
+                echo "released=true"
+                echo "tag=${OWN}"
+              } >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
 
           # Skip if HEAD is already tagged with a release tag (avoid double release).
           EXISTING="$(git tag --points-at HEAD --list 'v*.*.*' | head -n 1 || true)"
@@ -134,8 +208,11 @@ jobs:
           git config user.name "banmashushu"
           git config user.email "939588372@qq.com"
           git add -- mygo.json internal/buildinfo/buildinfo.go CHANGELOG.md
-          git commit -m "chore(release): ${TAG}"
-          git tag -a "${TAG}" -m "Release ${TAG}"
+          # The trailers let a rerun for this PR find and reuse this tag.
+          TRAILERS="Auto-Release-PR: ${PR_NUMBER}
+          Auto-Release-Merge: ${PR_MERGE_SHA}"
+          git commit -m "chore(release): ${TAG}" -m "$TRAILERS"
+          git tag -a "${TAG}" -m "Release ${TAG}" -m "$TRAILERS"
           git push --atomic origin refs/heads/main "refs/tags/${TAG}"
 
           {
@@ -150,5 +227,8 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      # A called workflow sees the caller's event (pull_request_target),
+      # so the release workflow selects its tag by this input instead.
+      caller: auto-release
     permissions:
       contents: write

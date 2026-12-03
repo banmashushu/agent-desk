@@ -318,10 +318,11 @@ func (g Git) pullPublished(ctx context.Context, root, branch string) (ok bool, e
 }
 
 // plannedRef is one ref a push would update: from the local ref src, whose
-// object is object, to dst on the remote, forced or not.
+// object is object, to dst on the remote, forced or not, creating dst when
+// isNew is set.
 type plannedRef struct {
 	src, dst, object string
-	force            bool
+	force, isNew     bool
 }
 
 // planPush is exactly what a plain `git push` to remote would send from
@@ -359,21 +360,20 @@ func (g Git) planPush(ctx context.Context, root, remote string) ([]plannedRef, e
 		if err != nil {
 			return nil, err
 		}
-		plan = append(plan, plannedRef{src: src, dst: dst, object: strings.TrimSpace(obj), force: flag == "+"})
+		plan = append(plan, plannedRef{src: src, dst: dst, object: strings.TrimSpace(obj), force: flag == "+", isNew: flag == "*"})
 	}
 	return plan, nil
 }
 
-// pushPlanned pushes the planned refs of branch's checkout, read as head
-// when the push began, to remote, each
+// pushPlanned pushes plan, the refs planPush planned for branch's
+// checkout, read as head when the push began, to remote, each
 // from the object checked, none holding a private snapshot the remote
 // lacks. The one exception is a plan of branch alone, which goes as
 // pushPublishable sends it, without the snapshot. Any other plan that would
 // carry a snapshot is refused before anything is sent.
-func (g Git) pushPlanned(ctx context.Context, root, branch, head, remote string) error {
-	plan, err := g.planPush(ctx, root, remote)
-	if err != nil || len(plan) == 0 {
-		return err
+func (g Git) pushPlanned(ctx context.Context, root, branch, head, remote string, plan []plannedRef) error {
+	if len(plan) == 0 {
+		return nil
 	}
 	for _, p := range plan {
 		if p.src == "refs/heads/"+branch && p.object != head {
@@ -407,7 +407,7 @@ func (g Git) pushPlanned(ctx context.Context, root, branch, head, remote string)
 		}
 		args = append(args, spec)
 	}
-	_, err = g.run(ctx, root, args...)
+	_, err := g.run(ctx, root, args...)
 	return err
 }
 

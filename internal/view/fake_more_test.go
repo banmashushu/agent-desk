@@ -483,41 +483,74 @@ func (f *fakeCore) recordGitOp(op string) error {
 
 func (f *fakeCore) FetchGit(id string) error                  { return f.recordGitOp("fetch:" + id) }
 func (f *fakeCore) PullGit(id string) error                   { return f.recordGitOp("pull:" + id) }
-func (f *fakeCore) PushGit(id string) error { return f.recordGitOp("push:" + id) }
-func (f *fakeCore) PushPreview(_ string) (gitx.PushPreview, error) {
+func (f *fakeCore) PushGit(id string, plan gitx.PushPlan) error {
+	f.mu.Lock()
+	f.pushedPlans = append(f.pushedPlans, plan)
+	f.mu.Unlock()
+	return f.recordGitOp("push:" + id)
+}
+func (f *fakeCore) FetchTag(id string, tag gitx.TagRef) error {
+	return f.recordGitOp("tag-fetch:" + id + ":" + tag.Remote + ":" + tag.Name)
+}
+
+// PushPreview returns f.pushPreview, giving one with outgoing work and no
+// plan of its own the plan of a push of its branch to origin, as a real
+// preview carries.
+func (f *fakeCore) PushPreview(id string) (gitx.PushPreview, error) {
 	if f.gitErr != nil {
 		return gitx.PushPreview{}, f.gitErr
 	}
-	return f.pushPreview, nil
+	p := f.pushPreview
+	if p.Plan.Root == "" && (p.NewBranch || len(p.Commits) > 0 || len(p.Files) > 0) {
+		ref := "refs/heads/" + p.Branch
+		p.Plan = gitx.PushPlan{
+			Root: "/fake/" + id, Branch: p.Branch, Head: "fake-head", Remote: "origin",
+			Refs: []gitx.PushRef{{Src: ref, Dst: ref, Object: "fake-head", New: p.NewBranch}},
+		}
+	}
+	return p, nil
 }
-func (f *fakeCore) RemoteTags(_ string) (string, map[string]string, error) {
+func (f *fakeCore) RemoteTags(_ string) (gitx.RemoteTagList, error) {
 	if f.gitErr != nil {
-		return "", nil, f.gitErr
+		return gitx.RemoteTagList{}, f.gitErr
 	}
 	name := f.remoteName
 	if name == "" {
 		name = "origin"
 	}
-	out := make(map[string]string, len(f.remoteTags))
+	out := make(map[string]gitx.RemoteTag, len(f.remoteTags))
 	for k, v := range f.remoteTags {
-		out[k] = v
+		out[k] = gitx.RemoteTag{Object: v, Commit: v}
 	}
-	return name, out, nil
+	return gitx.RemoteTagList{Remote: name, Tags: out}, nil
 }
 func (f *fakeCore) CreateTag(id, name, target, msg string) error {
 	return f.recordGitOp("tag-create:" + id + ":" + name + ":" + target + ":" + msg)
 }
-func (f *fakeCore) PushTag(id, name string) error {
-	return f.recordGitOp("tag-push:" + id + ":" + name)
+func (f *fakeCore) PushTag(id string, tag gitx.TagRef) error {
+	f.mu.Lock()
+	f.tagRefs = append(f.tagRefs, tag)
+	f.mu.Unlock()
+	return f.recordGitOp("tag-push:" + id + ":" + tag.Name)
 }
-func (f *fakeCore) PushAllTags(id string) error {
-	return f.recordGitOp("tag-push-all:" + id)
-}
-func (f *fakeCore) DeleteTag(id, name string, deleteRemote bool) error {
-	if deleteRemote {
-		return f.recordGitOp("tag-delete-remote:" + id + ":" + name)
+func (f *fakeCore) PushTags(id string, tags []gitx.TagRef) error {
+	names := make([]string, 0, len(tags))
+	for _, t := range tags {
+		names = append(names, t.Name)
 	}
-	return f.recordGitOp("tag-delete:" + id + ":" + name)
+	f.mu.Lock()
+	f.tagRefs = append(f.tagRefs, tags...)
+	f.mu.Unlock()
+	return f.recordGitOp("tag-push-tags:" + id + ":" + strings.Join(names, ","))
+}
+func (f *fakeCore) DeleteTag(id string, tag gitx.TagRef, deleteRemote bool) error {
+	f.mu.Lock()
+	f.tagRefs = append(f.tagRefs, tag)
+	f.mu.Unlock()
+	if deleteRemote {
+		return f.recordGitOp("tag-delete-remote:" + id + ":" + tag.Name)
+	}
+	return f.recordGitOp("tag-delete:" + id + ":" + tag.Name)
 }
 func (f *fakeCore) CreateBranchAt(id, br, from string) error  { return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from) }
 func (f *fakeCore) ForceDeleteBranch(id, br string) error     { return f.recordGitOp("force-del:" + id + ":" + br) }

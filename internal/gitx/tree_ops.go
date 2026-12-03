@@ -124,8 +124,15 @@ func (g Git) stashOp(ctx context.Context, dir, id, verb string) error {
 	return nil
 }
 
-// Fetch runs `git fetch --all --prune --tags` so both remote branches and
-// remote tags are kept up to date.
+// Fetch updates every configured remote's remote-tracking branches and
+// prunes the ones gone from the remote, and nothing else: no tag is
+// fetched, followed or pruned, whatever fetch.pruneTags,
+// remote.<name>.pruneTags, remote.<name>.tagOpt or a tag refspec in
+// remote.<name>.fetch say. A local tag not yet pushed therefore survives
+// a background fetch, and a tag deleted locally but still on the remote
+// is not brought back by one; remote tags are listed with RemoteTags and
+// fetched one at a time with FetchTag. Remotes marked skipFetchAll are
+// left out, as `git fetch --all` leaves them.
 func (g Git) Fetch(ctx context.Context, dir string) error {
 	root, err := g.Root(ctx, dir)
 	if err != nil {
@@ -135,14 +142,58 @@ func (g Git) Fetch(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.run(ctx, root, "fetch", "--all", "--prune", "--tags")
-	return err
+	remotes, err := s.remotes(ctx, root)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, remote := range remotes {
+		if skip, _ := s.run(ctx, root, "config", "--type=bool", "--get", "remote."+remote+".skipFetchAll"); strings.TrimSpace(skip) == "true" {
+			continue
+		}
+		specs := s.trackingRefspecs(ctx, root, remote)
+		if len(specs) == 0 {
+			continue
+		}
+		args := append([]string{"fetch", "--no-tags", "--prune", "--no-prune-tags", "--", remote}, specs...)
+		if _, err := s.run(ctx, root, args...); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// trackingRefspecs is remote's configured fetch refspecs that update
+// remote-tracking refs (refs/remotes/...), with its negative refspecs: the
+// ones a fetch that leaves tags alone may follow and prune.
+func (g Git) trackingRefspecs(ctx context.Context, root, remote string) []string {
+	out, err := g.run(ctx, root, "config", "--get-all", "remote."+remote+".fetch")
+	if err != nil {
+		return nil
+	}
+	var specs, negative []string
+	for _, line := range strings.Split(out, "\n") {
+		spec := strings.TrimSpace(line)
+		if strings.HasPrefix(spec, "^") {
+			negative = append(negative, spec)
+			continue
+		}
+		_, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+		if ok && strings.HasPrefix(dst, "refs/remotes/") {
+			specs = append(specs, spec)
+		}
+	}
+	if len(specs) == 0 {
+		return nil
+	}
+	return append(specs, negative...)
 }
 
 // Push pushes the current branch where a plain `git push` would, setting
 // its upstream on origin when it has neither upstream nor a push
 // destination of its own. A private snapshot the branch was started on
-// never goes; see pushPublishable.
+// never goes; see pushPublishable. PushPreview shows the same plan, and
+// PushConfirmed sends a previewed plan only while it is still the plan.
 func (g Git) Push(ctx context.Context, dir string) error {
 	root, err := g.Root(ctx, dir)
 	if err != nil {
@@ -152,25 +203,14 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	// The branch and its commit are read once, here: what is checked and
-	// sent is this commit, whatever is committed while the push runs.
-	out, err := s.run(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
-	branch := strings.TrimSpace(out)
-	if err != nil || !validBranchName(branch) {
-		return ErrBadBranchName
-	}
-	head, err := s.Head(ctx, root)
+	// The branch and its commit are read once, when planning: what is
+	// checked and sent is this commit, whatever is committed while the
+	// push runs.
+	plan, err := s.planBranchPush(ctx, root)
 	if err != nil {
 		return err
 	}
-	remote := s.pushRemote(ctx, root, branch)
-	if remote == "" {
-		// A first publication: to origin, under its own name, tracked.
-		t := pushTarget{remote: "origin", ref: "refs/heads/" + branch}
-		return s.pushPublishable(ctx, root, branch, head, t, true)
-	}
-	// Otherwise exactly the refs git's own push would send, each checked.
-	return s.pushPlanned(ctx, root, branch, head, remote)
+	return s.sendPush(ctx, plan)
 }
 
 // Pull brings the upstream's new commits into the checked-out branch as a

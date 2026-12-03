@@ -37,28 +37,69 @@ func (m *Model) loadRemoteTags(sessionID string) {
 	if !m.gitTree.open || m.gitTree.sessionID != sessionID || m.gitTree.notRepo {
 		return
 	}
-	apply := func(remote string, tags map[string]string, err error) {
-		if !m.gitTree.open || m.gitTree.sessionID != sessionID {
+	gen := m.gitTree.remoteTagsGen
+	apply := func(list gitx.RemoteTagList, err error) {
+		if !m.gitTree.open || m.gitTree.sessionID != sessionID || m.gitTree.remoteTagsGen != gen {
 			return
 		}
 		if err != nil {
 			slog.Debug("loading remote git tags failed", "session", sessionID, "error", err)
 			return
 		}
-		m.gitTree.remoteName = remote
-		m.gitTree.remoteTags = tags
+		m.gitTree.remoteName = list.Remote
+		m.gitTree.remoteTags = list.Tags
 		m.gitTree.remoteTagsLoaded = true
 	}
 	if m.post == nil {
-		remote, tags, err := m.core.RemoteTags(sessionID)
-		apply(remote, tags, err)
+		list, err := m.core.RemoteTags(sessionID)
+		apply(list, err)
 		return
 	}
 	core, post := m.core, m.post
 	m.background(func() {
-		remote, tags, err := core.RemoteTags(sessionID)
-		post(func() { apply(remote, tags, err) })
+		list, err := core.RemoteTags(sessionID)
+		post(func() { apply(list, err) })
 	})
+}
+
+// invalidateRemoteTags forgets the listed remote tags, and drops any
+// answer still on its way, until they are listed again.
+func (m *Model) invalidateRemoteTags() {
+	m.gitTree.remoteTagsGen++
+	m.gitTree.remoteName = ""
+	m.gitTree.remoteTags = nil
+	m.gitTree.remoteTagsLoaded = false
+}
+
+// localTagRef is the local tag name as listed, for pushing it to the
+// remote shown: pinned to the object the listed tag names.
+func (m *Model) localTagRef(name string) gitx.TagRef {
+	ref := gitx.TagRef{Remote: m.gitTree.remoteName, Name: name}
+	for _, t := range m.gitTree.tree.Tags {
+		if t.Name == name {
+			ref.Object = t.Object
+			break
+		}
+	}
+	return ref
+}
+
+// remoteTagRef is the tag name as listed on the remote shown, pinned to
+// the object the remote's tag named; Object is empty when it is not listed.
+func (m *Model) remoteTagRef(name string) gitx.TagRef {
+	ref := gitx.TagRef{Name: name}
+	if m.gitTree.remoteTagsLoaded {
+		ref.Remote = m.gitTree.remoteName
+		ref.Object = m.gitTree.remoteTags[name].Object
+	}
+	return ref
+}
+
+func shortHash(h string) string {
+	if len(h) > 7 {
+		return h[:7]
+	}
+	return h
 }
 
 func (m *Model) unpushedLocalTags() []gitx.TagInfo {
@@ -100,7 +141,7 @@ func (m *Model) mergedGitTags() []gitMergedTag {
 		for _, name := range remoteOnly {
 			out = append(out, gitMergedTag{
 				Name:   name,
-				Hash:   m.gitTree.remoteTags[name],
+				Hash:   shortHash(m.gitTree.remoteTags[name].Commit),
 				Local:  false,
 				Remote: true,
 			})
@@ -197,6 +238,7 @@ func (m *Model) gitTreeCreateTagCard(c *ui.Context, tk *theme.Tokens, s agent.Sn
 				target := m.gitTree.newTagTarget
 				msg := strings.TrimSpace(m.gitTree.newTagMsg)
 				pushAfter := m.gitTree.newTagPush
+				remoteName := m.gitTree.remoteName
 				m.closeCreateTag()
 				toastMsg := locales.GitTreeTagCreated(tagName)
 				if pushAfter {
@@ -207,7 +249,7 @@ func (m *Model) gitTreeCreateTagCard(c *ui.Context, tk *theme.Tokens, s agent.Sn
 						return err
 					}
 					if pushAfter {
-						return m.core.PushTag(s.ID, tagName)
+						return m.core.PushTag(s.ID, gitx.TagRef{Remote: remoteName, Name: tagName})
 					}
 					return nil
 				})
@@ -216,12 +258,24 @@ func (m *Model) gitTreeCreateTagCard(c *ui.Context, tk *theme.Tokens, s agent.Sn
 	})
 }
 
+// confirmDeleteRemoteTag asks to delete tag from the remote shown (and
+// locally too when deleteBoth). The dialog, and the deletion it confirms,
+// stay bound to that remote and to the objects listed now, whatever the
+// checkout or the tags do meanwhile. A tag not listed on a loaded remote
+// cannot be deleted from it.
 func (m *Model) confirmDeleteRemoteTag(sessionID, tag string, deleteBoth bool) {
+	remote := m.remoteTagRef(tag)
+	if remote.Remote == "" || remote.Object == "" {
+		m.toast(feedback.ToastProps{Title: locales.GitTreeActionFailed(), Description: gitx.ErrTagChanged.Error(), Type: feedback.ToastError})
+		return
+	}
 	m.gitTree.tagDeleteConfirm = gitTagDeleteConfirm{
 		open:       true,
 		sessionID:  sessionID,
 		tag:        tag,
 		deleteBoth: deleteBoth,
+		remote:     remote,
+		local:      m.localTagRef(tag),
 	}
 }
 
@@ -240,8 +294,8 @@ func (m *Model) gitTagDeleteConfirmModal(c *ui.Context, tk *theme.Tokens) {
 				Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
 				ui.Icon(c, lucide.TriangleAlert()).FontSize(16).TextColor(tk.ErrorText).Shrink(0)
 				ui.Text(c, cur.tag).Font("monospace").FontSize(12).FontWeight(600).TextColor(tk.ErrorText).SingleLine().Shrink(1).MinWidth(0)
-				if m.gitTree.remoteName != "" {
-					display.Tag(c, m.gitTree.remoteName, display.TagProps{Size: theme.Small}).Shrink(0)
+				if cur.remote.Remote != "" {
+					display.Tag(c, cur.remote.Remote, display.TagProps{Size: theme.Small}).Shrink(0)
 				}
 			})
 			desc := locales.GitTreeTagConfirmDeleteRemote(cur.tag)
@@ -255,17 +309,18 @@ func (m *Model) gitTagDeleteConfirmModal(c *ui.Context, tk *theme.Tokens) {
 		return
 	}
 	sid, tag, both := cur.sessionID, cur.tag, cur.deleteBoth
+	remote, local := cur.remote, cur.local
 	if both {
 		m.runGitTagOp(sid, locales.GitTreeTagDeletedBoth(tag), func() error {
-			if err := m.core.DeleteTag(sid, tag, true); err != nil {
+			if err := m.core.DeleteTag(sid, remote, true); err != nil {
 				return err
 			}
-			return m.core.DeleteTag(sid, tag, false)
+			return m.core.DeleteTag(sid, local, false)
 		})
 		return
 	}
 	m.runGitTagOp(sid, locales.GitTreeTagDeleted(tag), func() error {
-		return m.core.DeleteTag(sid, tag, true)
+		return m.core.DeleteTag(sid, remote, true)
 	})
 }
 
@@ -299,8 +354,9 @@ func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			if len(unpushed) > 0 {
 				if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreeTagPushAll())).
 					Label(locales.GitTreeTagPushAll()).Disabled(m.gitTree.busy).Clicked() {
+					refs := m.tagRefs(unpushed)
 					m.runGitTagOp(s.ID, locales.GitTreeTagPushedAll(), func() error {
-						return m.core.PushAllTags(s.ID)
+						return m.core.PushTags(s.ID, refs)
 					})
 				}
 			}
@@ -370,16 +426,17 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 		if t.Local && (!t.Remote || !m.gitTree.remoteTagsLoaded) {
 			if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreeTagPush())).
 				Label(locales.GitTreeTagPush() + " " + t.Name).Disabled(m.gitTree.busy).Clicked() {
-				name := t.Name
-				m.runGitTagOp(sessionID, locales.GitTreeTagPushed(name), func() error {
-					return m.core.PushTag(sessionID, name)
+				ref := m.localTagRef(t.Name)
+				m.runGitTagOp(sessionID, locales.GitTreeTagPushed(ref.Name), func() error {
+					return m.core.PushTag(sessionID, ref)
 				})
 			}
 		} else if !t.Local && t.Remote {
 			if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).
 				Label(locales.GitTreeFetch() + " " + t.Name).Disabled(m.gitTree.busy).Clicked() {
+				ref := m.remoteTagRef(t.Name)
 				m.runGitTagOp(sessionID, locales.GitTreeFetched(), func() error {
-					return m.core.FetchGit(sessionID)
+					return m.core.FetchTag(sessionID, ref)
 				})
 			}
 		}
@@ -398,7 +455,9 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 	items = append(items, overlay.MenuItem{
 		Key: "copy", Label: locales.GitTreeTagCopy(t.Name), Icon: lucide.Copy(),
 	})
-	canDeleteRemote := t.Remote || !m.gitTree.remoteTagsLoaded
+	// Deleting from the remote needs the remote's own listing: the dialog
+	// names that remote and the deletion is bound to the object it lists.
+	canDeleteRemote := t.Remote && m.gitTree.remoteTagsLoaded
 	if t.Local || canDeleteRemote {
 		items = append(items, overlay.MenuItem{Divider: true})
 	}
@@ -420,26 +479,37 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 
 	switch overlay.ContextMenu(c.Key(gitTagKey("ctx:"+t.Name)), wrapper, overlay.DropdownMenuProps{Items: items}) {
 	case "push":
-		name := t.Name
-		m.runGitTagOp(sessionID, locales.GitTreeTagPushed(name), func() error {
-			return m.core.PushTag(sessionID, name)
+		ref := m.localTagRef(t.Name)
+		m.runGitTagOp(sessionID, locales.GitTreeTagPushed(ref.Name), func() error {
+			return m.core.PushTag(sessionID, ref)
 		})
 	case "fetch":
+		ref := m.remoteTagRef(t.Name)
 		m.runGitTagOp(sessionID, locales.GitTreeFetched(), func() error {
-			return m.core.FetchGit(sessionID)
+			return m.core.FetchTag(sessionID, ref)
 		})
 	case "copy":
 		c.WriteClipboard(t.Name)
 	case "delete-local":
-		name := t.Name
-		m.runGitTagOp(sessionID, locales.GitTreeTagDeleted(name), func() error {
-			return m.core.DeleteTag(sessionID, name, false)
+		ref := m.localTagRef(t.Name)
+		m.runGitTagOp(sessionID, locales.GitTreeTagDeleted(ref.Name), func() error {
+			return m.core.DeleteTag(sessionID, ref, false)
 		})
 	case "delete-remote":
 		m.confirmDeleteRemoteTag(sessionID, t.Name, false)
 	case "delete-both":
 		m.confirmDeleteRemoteTag(sessionID, t.Name, true)
 	}
+}
+
+// tagRefs is tags as listed, for pushing them to the remote shown, each
+// pinned to the object it names.
+func (m *Model) tagRefs(tags []gitx.TagInfo) []gitx.TagRef {
+	refs := make([]gitx.TagRef, 0, len(tags))
+	for _, t := range tags {
+		refs = append(refs, gitx.TagRef{Remote: m.gitTree.remoteName, Name: t.Name, Object: t.Object})
+	}
+	return refs
 }
 
 func (m *Model) runGitTagOp(sessionID, successMsg string, op func() error) {

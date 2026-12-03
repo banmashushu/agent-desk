@@ -62,6 +62,8 @@ type fakeCore struct {
 	pushPreview gitx.PushPreview
 	remoteName  string
 	remoteTags  map[string]string
+	pushedPlans []gitx.PushPlan
+	tagRefs     []gitx.TagRef
 	commitInfo  map[string]gitx.CommitDetail
 	switched     []string
 	smartSw      []string
