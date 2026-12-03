@@ -63,4 +63,15 @@ type Controller interface {
 	PressKey(bundleID, combo string, allowForeground bool) error
 	// Scroll delivers a scroll wheel event via CGEvent.postToPid by default.
 	Scroll(bundleID string, x, y, dx, dy float64, allowForeground bool) error
+	// SetStopHandler registers the callback invoked when the user clicks Stop
+	// on the floating non-activating status HUD.
+	SetStopHandler(onStop func()) error
+	// ShowStatusHUD shows or updates a Codex-style floating non-activating status
+	// pill at the top of the screen without stealing focus.
+	ShowStatusHUD(title, subtitle string) error
+	// HideStatusHUD dismisses the floating status pill and virtual cursor overlay.
+	HideStatusHUD() error
+	// ShowVirtualCursor glides a click-through virtual pointer to screen point (x, y)
+	// with an optional tag and click ripple, never moving the user's real cursor.
+	ShowVirtualCursor(x, y float64, label string, ripple bool) error
 }

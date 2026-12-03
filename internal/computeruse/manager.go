@@ -106,6 +106,50 @@ func (m *Manager) RequestPermissions(screen, accessibility bool) (nativecu.Permi
 	return c.RequestPermissions(screen, accessibility)
 }
 
+// SetStopHandler registers the callback invoked when the user clicks Stop on
+// the floating macOS status HUD.
+func (m *Manager) SetStopHandler(onStop func()) {
+	c, err := m.controller()
+	if err != nil {
+		return
+	}
+	_ = c.SetStopHandler(onStop)
+}
+
+// ShowHUD shows or updates the non-activating floating top status pill.
+func (m *Manager) ShowHUD(title, subtitle string) {
+	c, err := m.controller()
+	if err != nil {
+		return
+	}
+	_ = c.ShowStatusHUD(title, subtitle)
+}
+
+// HideHUD dismisses the floating status pill and virtual pointer overlay.
+func (m *Manager) HideHUD() {
+	c, err := m.controller()
+	if err != nil {
+		return
+	}
+	_ = c.HideStatusHUD()
+}
+
+// ShowVirtualCursor glides the click-through virtual pointer to screen (x, y).
+func (m *Manager) ShowVirtualCursor(x, y float64, label string, ripple bool) {
+	c, err := m.controller()
+	if err != nil {
+		return
+	}
+	_ = c.ShowVirtualCursor(x, y, label, ripple)
+}
+
+// IsActive reports whether Computer Use currently holds the active indicator.
+func (m *Manager) IsActive() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active
+}
+
 // EmergencyStop trips the breaker immediately, clears the active banner, and
 // returns the sessionID that was last controlling the desktop (if any).
 func (m *Manager) EmergencyStop() string {
@@ -123,6 +167,7 @@ func (m *Manager) EmergencyStop() string {
 	cb := m.onStatus
 	m.mu.Unlock()
 
+	m.HideHUD()
 	if wasActive && cb != nil {
 		cb(StatusUpdate{Active: false})
 	}
@@ -136,7 +181,7 @@ func (m *Manager) ClearEmergencyStop() {
 	m.mu.Unlock()
 }
 
-func (m *Manager) beginAction(sessionID, bundleID string) (nativecu.Controller, config.ComputerUseSettings, error) {
+func (m *Manager) beginAction(sessionID, bundleID, actionDesc string) (nativecu.Controller, config.ComputerUseSettings, error) {
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return nil, cfg, err
@@ -152,11 +197,11 @@ func (m *Manager) beginAction(sessionID, bundleID string) (nativecu.Controller, 
 	if err != nil {
 		return nil, cfg, err
 	}
-	m.markActive(sessionID, bundleID)
+	m.markActive(sessionID, bundleID, actionDesc)
 	return c, cfg, nil
 }
 
-func (m *Manager) markActive(sessionID, bundleID string) {
+func (m *Manager) markActive(sessionID, bundleID, actionDesc string) {
 	m.mu.Lock()
 	m.active = true
 	m.activeSession = sessionID
@@ -176,15 +221,29 @@ func (m *Manager) markActive(sessionID, bundleID string) {
 		m.idleTimer = nil
 		cb := m.onStatus
 		m.mu.Unlock()
+		m.HideHUD()
 		if cb != nil {
 			cb(StatusUpdate{Active: false})
 		}
 	})
 	cb := m.onStatus
 	m.mu.Unlock()
+	m.ShowHUD("Agent 正在后台操作 "+shortBundleName(bundleID), actionDesc)
 	if cb != nil {
 		cb(StatusUpdate{Active: true, SessionID: sessionID, BundleID: bundleID})
 	}
+}
+
+func shortBundleName(bundleID string) string {
+	if bundleID == "" {
+		return "桌面应用"
+	}
+	for i := len(bundleID) - 1; i >= 0; i-- {
+		if bundleID[i] == '.' && i+1 < len(bundleID) {
+			return bundleID[i+1:]
+		}
+	}
+	return bundleID
 }
 
 func (m *Manager) ListApps(_ context.Context, _ string) ([]mcpserver.DesktopApp, error) {
@@ -247,7 +306,7 @@ func (m *Manager) ListWindows(_ context.Context, _ string, bundleID string) ([]m
 	return out, nil
 }
 
-func (m *Manager) UITree(_ context.Context, _ string, bundleID string, maxDepth int) (string, error) {
+func (m *Manager) UITree(_ context.Context, sessionID string, bundleID string, maxDepth int) (string, error) {
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return "", err
@@ -256,10 +315,11 @@ func (m *Manager) UITree(_ context.Context, _ string, bundleID string, maxDepth 
 	if err != nil {
 		return "", err
 	}
+	m.markActive(sessionID, bundleID, "读取界面结构")
 	return c.UITree(bundleID, maxDepth)
 }
 
-func (m *Manager) Screenshot(_ context.Context, _ string, bundleID string, windowID int) ([]byte, string, error) {
+func (m *Manager) Screenshot(_ context.Context, sessionID string, bundleID string, windowID int) ([]byte, string, error) {
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return nil, "", err
@@ -268,6 +328,7 @@ func (m *Manager) Screenshot(_ context.Context, _ string, bundleID string, windo
 	if err != nil {
 		return nil, "", err
 	}
+	m.markActive(sessionID, bundleID, "后台截屏查看")
 	pngBytes, err := c.Screenshot(bundleID, windowID, 1280)
 	if err != nil {
 		return nil, "", err
@@ -276,21 +337,21 @@ func (m *Manager) Screenshot(_ context.Context, _ string, bundleID string, windo
 }
 
 func (m *Manager) PerformAction(_ context.Context, sessionID, bundleID, ref, action string) (string, error) {
-	c, _, err := m.beginAction(sessionID, bundleID)
+	if action == "" {
+		action = "AXPress"
+	}
+	c, _, err := m.beginAction(sessionID, bundleID, action+" · "+ref)
 	if err != nil {
 		return "", err
 	}
 	if err := c.PerformAction(bundleID, ref, action); err != nil {
 		return "", err
 	}
-	if action == "" {
-		action = "AXPress"
-	}
 	return fmt.Sprintf("Performed background %s on %s in %s (zero focus steal).", action, ref, bundleID), nil
 }
 
 func (m *Manager) SetValue(_ context.Context, sessionID, bundleID, ref, value string) (string, error) {
-	c, _, err := m.beginAction(sessionID, bundleID)
+	c, _, err := m.beginAction(sessionID, bundleID, "写入内容 · "+ref)
 	if err != nil {
 		return "", err
 	}
@@ -301,7 +362,7 @@ func (m *Manager) SetValue(_ context.Context, sessionID, bundleID, ref, value st
 }
 
 func (m *Manager) Click(_ context.Context, sessionID, bundleID string, windowID int, x, y float64, button string, clicks int, allowForeground bool) (string, error) {
-	c, cfg, err := m.beginAction(sessionID, bundleID)
+	c, cfg, err := m.beginAction(sessionID, bundleID, fmt.Sprintf("后台点击 (%.0f, %.0f)", x, y))
 	if err != nil {
 		return "", err
 	}
@@ -317,7 +378,7 @@ func (m *Manager) Click(_ context.Context, sessionID, bundleID string, windowID 
 }
 
 func (m *Manager) TypeText(_ context.Context, sessionID, bundleID, text string, allowForeground bool) (string, error) {
-	c, cfg, err := m.beginAction(sessionID, bundleID)
+	c, cfg, err := m.beginAction(sessionID, bundleID, "后台输入文本")
 	if err != nil {
 		return "", err
 	}
@@ -329,7 +390,7 @@ func (m *Manager) TypeText(_ context.Context, sessionID, bundleID, text string, 
 }
 
 func (m *Manager) PressKey(_ context.Context, sessionID, bundleID, combo string, allowForeground bool) (string, error) {
-	c, cfg, err := m.beginAction(sessionID, bundleID)
+	c, cfg, err := m.beginAction(sessionID, bundleID, "按键 · "+combo)
 	if err != nil {
 		return "", err
 	}
@@ -341,7 +402,7 @@ func (m *Manager) PressKey(_ context.Context, sessionID, bundleID, combo string,
 }
 
 func (m *Manager) Scroll(_ context.Context, sessionID, bundleID string, x, y, dx, dy float64, allowForeground bool) (string, error) {
-	c, cfg, err := m.beginAction(sessionID, bundleID)
+	c, cfg, err := m.beginAction(sessionID, bundleID, "后台滚动")
 	if err != nil {
 		return "", err
 	}

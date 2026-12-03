@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -22,7 +23,16 @@ const (
 	maxLogEntries   = 100
 	cdpCallTimeout  = 20 * time.Second
 	launchReadyWait = 8 * time.Second
+	chromeHUDHold   = 6 * time.Second
 )
+
+// StatusUpdate reports live Chrome Use activity for the floating HUD and titlebar.
+type StatusUpdate struct {
+	Active    bool
+	SessionID string
+	Action    string
+	Host      string
+}
 
 type tabState struct {
 	targetID     string
@@ -47,11 +57,16 @@ type Manager struct {
 	profileDir string
 	logger     *slog.Logger
 
-	mu       sync.Mutex
-	conn     *cdpConn
-	cmd      *exec.Cmd // auto-launched Chrome process, if owned by Manager
-	sessions map[string]*tabState
-	byCDP    map[string]*tabState
+	mu            sync.Mutex
+	conn          *cdpConn
+	cmd           *exec.Cmd // auto-launched Chrome process, if owned by Manager
+	sessions      map[string]*tabState
+	byCDP         map[string]*tabState
+	onStatus      func(StatusUpdate)
+	stopped       bool
+	active        bool
+	activeSession string
+	idleTimer     *time.Timer
 }
 
 // NewManager creates a Chrome Use manager reading live settings via settings().
@@ -65,6 +80,84 @@ func NewManager(settings func() config.BrowserUseSettings, logger *slog.Logger) 
 		logger:     logger,
 		sessions:   map[string]*tabState{},
 		byCDP:      map[string]*tabState{},
+	}
+}
+
+// SetOnStatus registers a listener notified whenever an agent actively drives Chrome.
+func (m *Manager) SetOnStatus(fn func(StatusUpdate)) {
+	m.mu.Lock()
+	m.onStatus = fn
+	m.mu.Unlock()
+}
+
+// EmergencyStop halts further Chrome Use calls until ClearEmergencyStop is called
+// and returns the sessionID that was last driving Chrome.
+func (m *Manager) EmergencyStop() string {
+	m.mu.Lock()
+	m.stopped = true
+	sid := m.activeSession
+	wasActive := m.active
+	m.active = false
+	m.activeSession = ""
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	cb := m.onStatus
+	m.mu.Unlock()
+	if wasActive && cb != nil {
+		cb(StatusUpdate{Active: false})
+	}
+	return sid
+}
+
+// ClearEmergencyStop resets the Chrome Use emergency stop breaker.
+func (m *Manager) ClearEmergencyStop() {
+	m.mu.Lock()
+	m.stopped = false
+	m.mu.Unlock()
+}
+
+func (m *Manager) checkNotStopped() error {
+	m.mu.Lock()
+	stopped := m.stopped
+	m.mu.Unlock()
+	if stopped {
+		return errors.New("chromeuse: halted by user emergency stop; wait for the user's next instruction")
+	}
+	return nil
+}
+
+func (m *Manager) markActive(sessionID, action, rawURL string) {
+	host := ""
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	m.mu.Lock()
+	m.active = true
+	m.activeSession = sessionID
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+	}
+	m.idleTimer = time.AfterFunc(chromeHUDHold, func() {
+		m.mu.Lock()
+		if !m.active {
+			m.mu.Unlock()
+			return
+		}
+		m.active = false
+		m.activeSession = ""
+		m.idleTimer = nil
+		cb := m.onStatus
+		m.mu.Unlock()
+		if cb != nil {
+			cb(StatusUpdate{Active: false})
+		}
+	})
+	cb := m.onStatus
+	m.mu.Unlock()
+	if cb != nil {
+		cb(StatusUpdate{Active: true, SessionID: sessionID, Action: action, Host: host})
 	}
 }
 
@@ -377,6 +470,9 @@ func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.B
 }
 
 func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return mcpserver.BrowserTab{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	conn, cfg, err := m.ensureConn(ctx)
@@ -389,6 +485,7 @@ func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserv
 	if err := CheckURL(rawURL, cfg); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
+	m.markActive(sessionID, "新建标签页", rawURL)
 	raw, err := conn.Call(ctx, "", "Target.createTarget", map[string]any{
 		"url":        rawURL,
 		"background": true,
@@ -433,6 +530,9 @@ func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mc
 }
 
 func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return mcpserver.BrowserTab{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	conn, cfg, err := m.ensureConn(ctx)
@@ -442,6 +542,7 @@ func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpse
 	if err := CheckURL(rawURL, cfg); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
+	m.markActive(sessionID, "打开网页", rawURL)
 	st, err := m.ensureTab(ctx, conn, sessionID)
 	if err != nil {
 		return mcpserver.BrowserTab{}, err
@@ -511,6 +612,7 @@ func (m *Manager) Snapshot(ctx context.Context, sessionID string) (mcpserver.Bro
 	st.refs = refs
 	m.mu.Unlock()
 	title, curURL := m.tabMeta(ctx, conn, st)
+	m.markActive(sessionID, "读取页面", curURL)
 	return mcpserver.BrowserSnapshot{TargetID: st.targetID, Title: title, URL: curURL, Tree: tree}, nil
 }
 
@@ -547,6 +649,7 @@ func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage boo
 		return nil, "", err
 	}
 	title, curURL := m.tabMeta(ctx, conn, st)
+	m.markActive(sessionID, "后台截屏", curURL)
 	return pngBytes, fmt.Sprintf("Background Chrome screenshot of %q (%s)", title, curURL), nil
 }
 
@@ -581,6 +684,9 @@ func (m *Manager) elementCenter(ctx context.Context, conn *cdpConn, st *tabState
 }
 
 func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	conn, cfg, err := m.ensureConn(ctx)
@@ -594,6 +700,8 @@ func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, err
 	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
 		return "", err
 	}
+	_, curURL := m.tabMeta(ctx, conn, st)
+	m.markActive(sessionID, "点击 "+ref, curURL)
 	nodeID, err := m.resolveRef(st, ref)
 	if err != nil {
 		return "", err
@@ -615,6 +723,9 @@ func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, err
 }
 
 func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit bool) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	conn, cfg, err := m.ensureConn(ctx)
@@ -628,6 +739,8 @@ func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit 
 	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
 		return "", err
 	}
+	_, curURL := m.tabMeta(ctx, conn, st)
+	m.markActive(sessionID, "输入 "+ref, curURL)
 	nodeID, err := m.resolveRef(st, ref)
 	if err != nil {
 		return "", err
@@ -711,6 +824,9 @@ func sendCDPKey(ctx context.Context, conn *cdpConn, cdpSessionID, key string) er
 }
 
 func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	conn, cfg, err := m.ensureConn(ctx)
@@ -724,6 +840,8 @@ func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) 
 	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
 		return "", err
 	}
+	_, curURL := m.tabMeta(ctx, conn, st)
+	m.markActive(sessionID, "滚动页面", curURL)
 	// Use window.scrollBy via Runtime.evaluate rather than Input.dispatchMouseEvent(mouseWheel),
 	// which can stall waiting for a compositor frame ack in --headless=new background tabs.
 	expr := fmt.Sprintf(`(() => { window.scrollBy({left: %g, top: %g, behavior: "instant"}); return JSON.stringify({x: Math.round(window.scrollX), y: Math.round(window.scrollY), h: document.documentElement.scrollHeight}); })()`, dx, dy)

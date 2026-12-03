@@ -260,6 +260,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
 		OnSend: func(id string) {
 			e.computer.ClearEmergencyStop()
+			e.chrome.ClearEmergencyStop()
 			e.agents.userSent(id)
 		}, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived, OnUnarchive: e.agents.unarchived,
 		SaveCheckpoint:  saveCheckpoint,
@@ -462,6 +463,9 @@ func (e *engine) shutdown() {
 	run(func() { e.agents.close(e.logger) })
 	if e.chrome != nil {
 		run(e.chrome.Close)
+	}
+	if e.computer != nil {
+		run(e.computer.HideHUD)
 	}
 	if srv != nil {
 		run(srv.Stop)

@@ -13,6 +13,8 @@ type fakeNativeController struct {
 	lastForeground bool
 	lastAction     string
 	lastValue      string
+	hudShown       int
+	hudHidden      int
 }
 
 func (f *fakeNativeController) CheckPermissions() (nativecu.PermissionStatus, error) {
@@ -60,6 +62,16 @@ func (f *fakeNativeController) Scroll(_ string, _, _, _, _ float64, fg bool) err
 	f.lastForeground = fg
 	return nil
 }
+func (f *fakeNativeController) SetStopHandler(func()) error { return nil }
+func (f *fakeNativeController) ShowStatusHUD(string, string) error {
+	f.hudShown++
+	return nil
+}
+func (f *fakeNativeController) HideStatusHUD() error {
+	f.hudHidden++
+	return nil
+}
+func (f *fakeNativeController) ShowVirtualCursor(float64, float64, string, bool) error { return nil }
 
 func TestPolicyAndBackgroundFirstEnforcement(t *testing.T) {
 	fake := &fakeNativeController{}
@@ -113,5 +125,8 @@ func TestPolicyAndBackgroundFirstEnforcement(t *testing.T) {
 	}
 	if len(updates) < 2 || !updates[0].Active || updates[len(updates)-1].Active != true {
 		t.Fatalf("expected status updates, got %+v", updates)
+	}
+	if fake.hudShown == 0 || fake.hudHidden == 0 {
+		t.Fatalf("expected floating HUD shown and hidden on emergency stop, got shown=%d hidden=%d", fake.hudShown, fake.hudHidden)
 	}
 }

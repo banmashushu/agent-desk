@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/view"
@@ -93,21 +94,74 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				return view.ComputerPerms{Supported: true, ScreenRecording: st.ScreenRecording, Accessibility: st.Accessibility}
 			},
 			EmergencyStop: func() {
-				if eng.computer == nil {
-					return
+				var sid string
+				if eng.computer != nil {
+					if s := eng.computer.EmergencyStop(); s != "" {
+						sid = s
+					}
 				}
-				if sid := eng.computer.EmergencyStop(); sid != "" {
+				if eng.chrome != nil {
+					if s := eng.chrome.EmergencyStop(); s != "" {
+						sid = s
+					}
+				}
+				if sid != "" {
 					_ = eng.desk.Interrupt(sid)
 				}
 			},
 		},
 	})
+	emergencyStopAll := func() {
+		var sid string
+		if eng.computer != nil {
+			if id := eng.computer.EmergencyStop(); id != "" {
+				sid = id
+			}
+		}
+		if eng.chrome != nil {
+			if id := eng.chrome.EmergencyStop(); id != "" {
+				sid = id
+			}
+		}
+		if sid != "" {
+			_ = eng.desk.Interrupt(sid)
+		}
+		if s.win != nil {
+			s.win.Update(func() { s.model.SetComputerControlActive(false, "") })
+		}
+	}
+	if eng.computer != nil {
+		eng.computer.SetStopHandler(emergencyStopAll)
+	}
 	compHandler := func(u computeruse.StatusUpdate) {
 		if s.win != nil {
 			s.win.Update(func() { s.model.SetComputerControlActive(u.Active, u.BundleID) })
 		}
 	}
 	eng.onCompUse.Store(&compHandler)
+	if eng.chrome != nil {
+		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
+			if u.Active {
+				sub := u.Action
+				if u.Host != "" {
+					sub = u.Host + " · " + u.Action
+				}
+				if eng.computer != nil {
+					eng.computer.ShowHUD("Agent 正在后台操作 Chrome", sub)
+				}
+				if s.win != nil {
+					s.win.Update(func() { s.model.SetComputerControlActive(true, "Chrome") })
+				}
+				return
+			}
+			if eng.computer != nil && !eng.computer.IsActive() {
+				eng.computer.HideHUD()
+			}
+			if s.win != nil {
+				s.win.Update(func() { s.model.SetComputerControlActive(false, "") })
+			}
+		})
+	}
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.model.SetVoiceRecognizer(newNativeVoice())

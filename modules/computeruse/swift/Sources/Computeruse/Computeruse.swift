@@ -225,10 +225,18 @@ private final class MacComputerController: Controller {
         }
         let el = try lookupRef(bundleID: bundleID, ref: ref)
         let act = action.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cfAction = (act.isEmpty ? (kAXPressAction as String) : act) as CFString
-        let err = AXUIElementPerformAction(el, cfAction)
+        let actionName = act.isEmpty ? (kAXPressAction as String) : act
+        if let rect = axRect(el), rect.width > 0 && rect.height > 0 {
+            OverlayHUD.shared.showVirtualCursor(
+                cgX: Double(rect.midX),
+                cgY: Double(rect.midY),
+                label: "Agent · \(actionName)",
+                ripple: true
+            )
+        }
+        let err = AXUIElementPerformAction(el, actionName as CFString)
         if err != .success {
-            throw CUError.message("AXUIElementPerformAction(\(cfAction)) failed on \(ref): code \(err.rawValue)")
+            throw CUError.message("AXUIElementPerformAction(\(actionName)) failed on \(ref): code \(err.rawValue)")
         }
     }
 
@@ -237,6 +245,14 @@ private final class MacComputerController: Controller {
             throw CUError.message("macOS Accessibility permission is not granted for Agent Desk")
         }
         let el = try lookupRef(bundleID: bundleID, ref: ref)
+        if let rect = axRect(el), rect.width > 0 && rect.height > 0 {
+            OverlayHUD.shared.showVirtualCursor(
+                cgX: Double(rect.midX),
+                cgY: Double(rect.midY),
+                label: "Agent · 输入",
+                ripple: true
+            )
+        }
         let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, value as CFTypeRef)
         if err != .success {
             throw CUError.message("AXUIElementSetAttributeValue(AXValue) failed on \(ref): code \(err.rawValue)")
@@ -249,6 +265,7 @@ private final class MacComputerController: Controller {
         }
         let app = try findRunningApp(bundleID: bundleID)
         let point = CGPoint(x: x, y: y)
+        OverlayHUD.shared.showVirtualCursor(cgX: x, cgY: y, label: "Agent · 点击", ripple: true)
         let btnLower = button.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let (downType, upType, cgButton): (CGEventType, CGEventType, CGMouseButton) = {
             switch btnLower {
@@ -370,6 +387,7 @@ private final class MacComputerController: Controller {
         }
         let app = try findRunningApp(bundleID: bundleID)
         let point = CGPoint(x: x, y: y)
+        OverlayHUD.shared.showVirtualCursor(cgX: x, cgY: y, label: "Agent · 滚动", ripple: false)
 
         let postScroll: (_ toHID: Bool) throws -> Void = { toHID in
             guard let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0) else {
@@ -391,6 +409,22 @@ private final class MacComputerController: Controller {
         } else {
             try postScroll(false)
         }
+    }
+
+    func setStopHandler(onStop: @escaping @Sendable () -> Void) throws {
+        OverlayHUD.shared.setStopHandler(onStop)
+    }
+
+    func showStatusHUD(title: String, subtitle: String) throws {
+        OverlayHUD.shared.showBanner(title: title, subtitle: subtitle)
+    }
+
+    func hideStatusHUD() throws {
+        OverlayHUD.shared.hide()
+    }
+
+    func showVirtualCursor(x: Double, y: Double, label: String, ripple: Bool) throws {
+        OverlayHUD.shared.showVirtualCursor(cgX: x, cgY: y, label: label, ripple: ripple)
     }
 
     // MARK: - Helpers
