@@ -114,6 +114,9 @@ type Worktrees interface {
 	StashDrop(ctx context.Context, dir, ref string) error
 	ListIssues(ctx context.Context, dir string, limit int) ([]gitx.GitHubIssue, error)
 	CurrentPRReview(ctx context.Context, dir string) (gitx.PRContext, error)
+	ListCIRuns(ctx context.Context, dir, branch string, limit int) ([]gitx.CIRun, error)
+	FailedCILogs(ctx context.Context, dir string, runID int64) (string, error)
+	AutoDraftPR(ctx context.Context, dir string) (string, string, error)
 }
 
 // worktreeTimeout bounds cutting a worktree for a new session.

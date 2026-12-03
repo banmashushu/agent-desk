@@ -72,6 +72,10 @@ type fakeCore struct {
 	gitOps       []string
 	ghIssues     []gitx.GitHubIssue
 	ghPR         gitx.PRContext
+	ghCIRuns     []gitx.CIRun
+	ghCILogs     string
+	prDraftTitle string
+	prDraftBody  string
 	switchErr    error
 	smartRes     gitx.SmartSwitchResult
 	gitErr       error

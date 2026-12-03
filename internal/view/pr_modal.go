@@ -25,6 +25,7 @@ type prDialogState struct {
 	base      string
 	draft     bool
 	creating  bool
+	drafting  bool
 	problem   string
 	url       string
 }
@@ -96,6 +97,38 @@ func (m *Model) askAgentCreatePR() {
 	m.Refresh()
 }
 
+func (m *Model) autoFillPRFromDiff() {
+	if m.prDlg.drafting || m.prDlg.sessionID == "" {
+		return
+	}
+	sid := m.prDlg.sessionID
+	apply := func(title, body string, err error) {
+		m.prDlg.drafting = false
+		if err != nil {
+			m.prDlg.problem = locales.PrAutoFillFailed()
+			return
+		}
+		if title != "" {
+			m.prDlg.title = title
+		}
+		if body != "" {
+			m.prDlg.body = body
+		}
+		m.prDlg.problem = ""
+	}
+	if m.post == nil {
+		title, body, err := m.core.AutoDraftPR(sid)
+		apply(title, body, err)
+		return
+	}
+	m.prDlg.drafting = true
+	core, post := m.core, m.post
+	m.background(func() {
+		title, body, err := core.AutoDraftPR(sid)
+		post(func() { apply(title, body, err) })
+	})
+}
+
 func (m *Model) prModal(c *ui.Context, tk *theme.Tokens) {
 	feedback.Modal(c, &m.prDlg.open, feedback.ModalProps{
 		Title:    locales.PrCreateTitle(),
@@ -115,7 +148,14 @@ func (m *Model) prModal(c *ui.Context, tk *theme.Tokens) {
 				return
 			}
 			ui.Column(c).Gap(4).Children(func() {
-				formLabel(c, tk, locales.PrTitleLabel())
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					formLabel(c, tk, locales.PrTitleLabel())
+					ui.Spacer(c)
+					if action.Button(c, locales.PrAutoFill(), action.ButtonProps{Size: theme.Small}).
+						Disabled(m.prDlg.drafting || m.prDlg.creating).Clicked() {
+						m.autoFillPRFromDiff()
+					}
+				})
 				field.Input(c, &m.prDlg.title, field.InputProps{Placeholder: locales.PrTitlePlaceholder()}).Label(locales.PrTitleLabel())
 			})
 			ui.Column(c).Gap(4).Children(func() {

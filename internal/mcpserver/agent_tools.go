@@ -29,7 +29,7 @@ type sendPromptOutput struct {
 type agentInfo struct {
 	AgentID   string `json:"agent_id"`
 	Title     string `json:"title"`
-	Agent     string `json:"agent" jsonschema:"codex, claude, or antigravity"`
+	Agent     string `json:"agent" jsonschema:"provider slug such as codex, claude, antigravity, or a discovered agent"`
 	Status    string `json:"status" jsonschema:"idle, working, waiting for the user's approval, done, failed or stopped"`
 	StartedBy string `json:"started_by" jsonschema:"the session that started it"`
 	Worktree  string `json:"worktree,omitempty" jsonschema:"its own git worktree, if it has one"`
@@ -56,14 +56,16 @@ type cancelOutput struct {
 }
 
 const (
-	sendPromptDescription = "Give an agent session you started another task, such as a follow-up or a correction. " +
+	sendPromptDescription = "PREFERRED for follow-ups, corrections, or related tasks: reuse an existing agent session you already started " +
+		"(check list_agents for idle/done sessions before creating a new one with create_agent). " +
 		"This call returns at once; its result is sent to you as a message when it finishes, so do not wait or poll for it. " +
 		"Write the whole task into prompt: the agent sees nothing else from this conversation."
 	statusDescription = "Show what an agent session you started, or one it started, is doing: " +
 		"idle, working, waiting for the user's approval, done, failed or stopped."
 	resultDescription = "Read the latest reply of an agent session you started, or one it started, in full. " +
 		"Results sent to you on their own are cut at about 8 KB; use this to read the rest."
-	listDescription   = "List the agent sessions you started, and the ones they started, with what each is doing."
+	listDescription = "List the agent sessions you started, and the ones they started, with what each is doing. " +
+		"Check this before calling create_agent to decide whether existing child sessions can be reused via send_agent_prompt."
 	cancelDescription = "Stop an agent session you started, or one it started, and every session under it. " +
 		"No result comes back from it; the files it changed stay as they are."
 )

@@ -241,6 +241,15 @@ func (f fakeWorktrees) ListIssues(_ context.Context, _ string, _ int) ([]gitx.Gi
 func (f fakeWorktrees) CurrentPRReview(_ context.Context, _ string) (gitx.PRContext, error) {
 	return gitx.PRContext{}, f.err
 }
+func (f fakeWorktrees) ListCIRuns(_ context.Context, _, _ string, _ int) ([]gitx.CIRun, error) {
+	return nil, f.err
+}
+func (f fakeWorktrees) FailedCILogs(_ context.Context, _ string, _ int64) (string, error) {
+	return "", f.err
+}
+func (f fakeWorktrees) AutoDraftPR(_ context.Context, _ string) (string, string, error) {
+	return "", "", f.err
+}
 
 func (f fakeWorktrees) Restore(_ context.Context, wt gitx.Worktree) error {
 	if wt.Repo == "" {

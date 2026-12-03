@@ -1,0 +1,1172 @@
+package workflow
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
+)
+
+// AgentRunner is the session backend used by Engine to drive Agent nodes
+// (implemented by *app.Desk).
+type AgentRunner interface {
+	Providers() []agent.Provider
+	NewSession(req app.NewSessionRequest) (string, error)
+	Rename(sessionID, title string) error
+	Send(sessionID, text string) error
+	Interrupt(sessionID string) error
+	Sessions() []agent.Snapshot
+	Subscribe(fn func()) (cancel func())
+}
+
+// WorktreeCreator creates isolated git worktrees for workflow runs
+// (implemented by *gitx.Worktrees).
+type WorktreeCreator interface {
+	Create(ctx context.Context, dir, title string) (gitx.Worktree, error)
+}
+
+// EngineOptions configures a headless workflow Engine.
+type EngineOptions struct {
+	Agents            AgentRunner
+	Worktrees         WorktreeCreator
+	Store             *RunStore
+	Shell             ShellRunner
+	DefaultPermission func(agent.Provider) agent.Permission
+	Logger            *slog.Logger
+	Now               func() time.Time
+}
+
+// Engine orchestrates concurrent headless and interactive workflow runs.
+type Engine struct {
+	agents    AgentRunner
+	worktrees WorktreeCreator
+	store     *RunStore
+	shell     ShellRunner
+	permFn    func(agent.Provider) agent.Permission
+	logger    *slog.Logger
+	now       func() time.Time
+
+	mu     sync.Mutex
+	runs   map[string]*activeRun
+	subs   map[int]func(RunRecord)
+	nextID int
+	unsub  func()
+}
+
+// NewEngine creates a headless workflow Engine.
+func NewEngine(opts EngineOptions) *Engine {
+	shell := opts.Shell
+	if shell == nil {
+		shell = DefaultShellRunner
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	e := &Engine{
+		agents:    opts.Agents,
+		worktrees: opts.Worktrees,
+		store:     opts.Store,
+		shell:     shell,
+		permFn:    opts.DefaultPermission,
+		logger:    logger,
+		now:       now,
+		runs:      map[string]*activeRun{},
+		subs:      map[int]func(RunRecord){},
+	}
+	if e.agents != nil {
+		e.unsub = e.agents.Subscribe(e.onSessionsChanged)
+	}
+	return e
+}
+
+// Close stops all active runs and unsubscribes from the session backend.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	if e.unsub != nil {
+		e.unsub()
+		e.unsub = nil
+	}
+	e.mu.Lock()
+	active := make([]*activeRun, 0, len(e.runs))
+	for _, r := range e.runs {
+		active = append(active, r)
+	}
+	e.mu.Unlock()
+	for _, r := range active {
+		e.Stop(r.id)
+	}
+}
+
+// Subscribe registers fn to be invoked on every workflow run state transition.
+func (e *Engine) Subscribe(fn func(RunRecord)) (cancel func()) {
+	e.mu.Lock()
+	e.nextID++
+	id := e.nextID
+	e.subs[id] = fn
+	e.mu.Unlock()
+	return func() {
+		e.mu.Lock()
+		delete(e.subs, id)
+		e.mu.Unlock()
+	}
+}
+
+// Start validates req, optionally creates a run-level git worktree, and begins
+// executing the workflow graph asynchronously.
+func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
+	graph := req.Graph.Clone()
+	if len(graph.Nodes) == 0 {
+		return RunRecord{}, errors.New("workflow: graph has no nodes")
+	}
+	if config.WorkflowHasCycle(graph) {
+		return RunRecord{}, config.ErrBadWorkflow
+	}
+	cwd := strings.TrimSpace(req.Cwd)
+	if cwd == "" {
+		return RunRecord{}, errors.New("workflow: working directory is required")
+	}
+
+	workCwd := cwd
+	var wtDir, wtRef string
+	wantRunWT := req.Worktree || graph.Worktree
+	if wantRunWT && e.worktrees != nil {
+		title := graph.Name
+		if title == "" {
+			title = "workflow"
+		}
+		wt, err := e.worktrees.Create(ctx, cwd, title)
+		if err != nil {
+			return RunRecord{}, fmt.Errorf("workflow: create worktree: %w", err)
+		}
+		wtDir = wt.Cwd
+		if wtDir == "" {
+			wtDir = wt.Path
+		}
+		wtRef = wt.Branch
+		workCwd = wtDir
+	}
+
+	runID := newRunID()
+	now := e.now().UTC()
+	nodes := make(map[string]*NodeState, len(graph.Nodes))
+	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		nodes[n.ID] = &NodeState{
+			NodeID: n.ID,
+			Status: NodeIdle,
+		}
+		nodeByID[n.ID] = n
+	}
+
+	rec := RunRecord{
+		ID:           runID,
+		WorkflowID:   graph.ID,
+		WorkflowName: graph.Name,
+		Task:         req.Task,
+		Cwd:          cwd,
+		WorktreeDir:  wtDir,
+		WorktreeRef:  wtRef,
+		Trigger:      req.Trigger,
+		Status:       RunRunning,
+		StartedAt:    now,
+		Nodes:        nodes,
+		LoopCounts:   map[string]int{},
+		Graph:        graph,
+	}
+
+	ar := &activeRun{
+		id:               runID,
+		eng:              e,
+		rec:              rec,
+		workCwd:          workCwd,
+		runHasWorktree:   wtDir != "",
+		env:              cloneStrings(req.Env),
+		autoApproveGates: req.AutoApproveGates,
+		nodeByID:         nodeByID,
+		nodeGen:          map[string]int{},
+		pendingGen:       map[string]int{},
+		loopFeedback:     map[string]string{},
+		agentWatch:       map[string]*agentWatchState{},
+		cancels:          map[string]context.CancelFunc{},
+		doneCh:           make(chan struct{}),
+	}
+
+	e.mu.Lock()
+	e.runs[runID] = ar
+	e.mu.Unlock()
+
+	ar.step()
+	return ar.snapshot(), nil
+}
+
+// Get returns the live or persisted RunRecord for runID.
+func (e *Engine) Get(runID string) (RunRecord, bool) {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar != nil {
+		return ar.snapshot(), true
+	}
+	return e.store.Get(runID)
+}
+
+// List returns recent runs, merging live active runs with persisted history.
+func (e *Engine) List(limit int) []RunRecord {
+	byID := map[string]RunRecord{}
+	var order []string
+	if e.store != nil {
+		for _, r := range e.store.List(limit) {
+			byID[r.ID] = r
+			order = append(order, r.ID)
+		}
+	}
+	e.mu.Lock()
+	for id, ar := range e.runs {
+		snap := ar.snapshot()
+		if _, ok := byID[id]; !ok {
+			order = append([]string{id}, order...)
+		}
+		byID[id] = snap
+	}
+	e.mu.Unlock()
+	out := make([]RunRecord, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// ApproveGate unpauses a waiting Human Gate node with optional guidance note.
+func (e *Engine) ApproveGate(runID, nodeID, note string) error {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		return fmt.Errorf("workflow: run %q is not active", runID)
+	}
+	return ar.approveGate(nodeID, note)
+}
+
+// Stop cancels all running shells and interrupts active agent sessions in runID.
+func (e *Engine) Stop(runID string) {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		return
+	}
+	ar.stop()
+}
+
+// Wait blocks until runID reaches a terminal state or ctx is canceled.
+func (e *Engine) Wait(ctx context.Context, runID string) (RunRecord, error) {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		if rec, ok := e.store.Get(runID); ok {
+			return rec, nil
+		}
+		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	select {
+	case <-ar.doneCh:
+		return ar.snapshot(), nil
+	case <-ctx.Done():
+		return ar.snapshot(), ctx.Err()
+	}
+}
+
+func (e *Engine) publish(rec RunRecord) {
+	if e.store != nil {
+		if err := e.store.Save(rec); err != nil {
+			e.logger.Warn("workflow: persist run failed", "run", rec.ID, "error", err)
+		}
+	}
+	e.mu.Lock()
+	subs := make([]func(RunRecord), 0, len(e.subs))
+	for _, fn := range e.subs {
+		subs = append(subs, fn)
+	}
+	e.mu.Unlock()
+	for _, fn := range subs {
+		fn(rec)
+	}
+}
+
+func (e *Engine) onSessionsChanged() {
+	e.mu.Lock()
+	active := make([]*activeRun, 0, len(e.runs))
+	for _, r := range e.runs {
+		active = append(active, r)
+	}
+	e.mu.Unlock()
+	if len(active) == 0 || e.agents == nil {
+		return
+	}
+	snaps := e.agents.Sessions()
+	byID := make(map[string]agent.Snapshot, len(snaps))
+	for _, s := range snaps {
+		byID[s.ID] = s
+	}
+	for _, ar := range active {
+		ar.syncAgents(byID)
+	}
+}
+
+type agentWatchState struct {
+	sessionID   string
+	beforeItems int
+	sawWorking  bool
+}
+
+type dispatchOp struct {
+	node      config.WorkflowNode
+	prompt    string
+	sessionID string
+	attempt   int
+	gen       int
+}
+
+type activeRun struct {
+	id               string
+	eng              *Engine
+	workCwd          string
+	runHasWorktree   bool
+	env              []string
+	autoApproveGates bool
+	nodeByID         map[string]config.WorkflowNode
+
+	mu           sync.Mutex
+	rec          RunRecord
+	stopped      bool
+	loopCycle    int
+	nodeGen      map[string]int
+	pendingGen   map[string]int
+	loopFeedback map[string]string
+	agentWatch   map[string]*agentWatchState
+	cancels      map[string]context.CancelFunc
+	doneOnce     sync.Once
+	doneCh       chan struct{}
+}
+
+func (r *activeRun) snapshot() RunRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rec.Clone()
+}
+
+func (r *activeRun) approveGate(nodeID, note string) error {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return errors.New("workflow: run already finished")
+	}
+	st := r.rec.Nodes[nodeID]
+	if st == nil || st.Status != NodeWaitingGate {
+		r.mu.Unlock()
+		return fmt.Errorf("workflow: node %q is not waiting at gate", nodeID)
+	}
+	st.GateNote = strings.TrimSpace(note)
+	st.Output = formatGateOutput(r.upstreamSummaryLocked(nodeID), st.GateNote)
+	st.Status = NodeDone
+	st.FinishedAt = r.eng.now().UTC()
+	r.rec.Status = RunRunning
+	ops, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(ops)
+	return nil
+}
+
+func (r *activeRun) stop() {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return
+	}
+	r.stopped = true
+	cancels := make([]context.CancelFunc, 0, len(r.cancels))
+	for id, cancel := range r.cancels {
+		cancels = append(cancels, cancel)
+		delete(r.cancels, id)
+	}
+	var sessions []string
+	for _, st := range r.rec.Nodes {
+		if st.Status == NodeRunning && st.SessionID != "" {
+			sessions = append(sessions, st.SessionID)
+		}
+		if st.Status == NodeRunning || st.Status == NodeWaitingGate || st.Status == NodeIdle {
+			st.Status = NodeSkipped
+		}
+	}
+	r.rec.Status = RunStopped
+	r.rec.FinishedAt = r.eng.now().UTC()
+	snap := r.rec.Clone()
+	r.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	if r.eng.agents != nil {
+		for _, sid := range sessions {
+			_ = r.eng.agents.Interrupt(sid)
+		}
+	}
+	r.publishAndMaybeClose(snap)
+}
+
+func (r *activeRun) publishAndMaybeClose(snap RunRecord) {
+	r.eng.publish(snap)
+	if snap.Status.Terminal() {
+		r.doneOnce.Do(func() { close(r.doneCh) })
+	}
+}
+
+func (r *activeRun) step() {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return
+	}
+	ops, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(ops)
+}
+
+func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return
+	}
+	progressed := false
+	outputChanged := false
+	for nodeID, w := range r.agentWatch {
+		st := r.rec.Nodes[nodeID]
+		if st == nil || st.Status != NodeRunning || w.sessionID == "" {
+			delete(r.agentWatch, nodeID)
+			continue
+		}
+		s, ok := byID[w.sessionID]
+		if !ok {
+			continue
+		}
+		if s.Cwd != "" && st.WorktreeDir == "" {
+			st.WorktreeDir = s.Cwd
+		}
+		if txt := latestAgentText(s); txt != "" && txt != st.Output {
+			st.Output = txt
+			outputChanged = true
+		}
+		if s.AtWork() {
+			w.sawWorking = true
+			continue
+		}
+		switch s.Status {
+		case agent.StatusDone:
+			if w.sawWorking || countAgentItems(s) > w.beforeItems {
+				st.Status = NodeDone
+				st.FinishedAt = r.eng.now().UTC()
+				delete(r.agentWatch, nodeID)
+				r.onNodeCompletedLocked(nodeID)
+				progressed = true
+			}
+		case agent.StatusIdle:
+			if countAgentItems(s) > w.beforeItems {
+				st.Status = NodeDone
+				st.FinishedAt = r.eng.now().UTC()
+				delete(r.agentWatch, nodeID)
+				r.onNodeCompletedLocked(nodeID)
+				progressed = true
+			}
+		case agent.StatusFailed, agent.StatusInterrupted:
+			if w.sawWorking || s.Status == agent.StatusFailed {
+				st.Status = NodeFailed
+				if s.Status == agent.StatusInterrupted {
+					st.ErrText = "interrupted"
+				} else {
+					st.ErrText = "failed"
+				}
+				st.FinishedAt = r.eng.now().UTC()
+				delete(r.agentWatch, nodeID)
+				r.onNodeCompletedLocked(nodeID)
+				progressed = true
+			}
+		}
+	}
+	if !progressed && !outputChanged {
+		r.mu.Unlock()
+		return
+	}
+	var ops []dispatchOp
+	var snap RunRecord
+	if progressed {
+		ops, snap = r.advanceLocked()
+	} else {
+		snap = r.rec.Clone()
+	}
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(ops)
+}
+
+// onNodeCompletedLocked evaluates bounded loop back-edges AND re-triggerable
+// downstream nodes inside an active loop cycle whenever nodeID finishes.
+func (r *activeRun) onNodeCompletedLocked(nodeID string) {
+	srcNode := r.nodeByID[nodeID]
+	srcState := r.rec.Nodes[nodeID]
+	if srcState == nil {
+		return
+	}
+
+	// 1. Check outgoing bounded loop back-edges first.
+	for _, e := range r.rec.Graph.Edges {
+		if !e.Loop || e.From != nodeID {
+			continue
+		}
+		if !r.edgeMatchesLocked(e, srcNode.Kind, srcState) {
+			continue
+		}
+		key := edgeIDKey(e)
+		if r.rec.LoopCounts[key] >= e.EffectiveMaxIterations() {
+			continue
+		}
+		r.rec.LoopCounts[key]++
+		r.loopCycle++
+		gen := r.loopCycle
+
+		r.loopFeedback[e.To] = formatNodeSection(srcNode, srcState)
+		loopSet := nodesInLoop(r.rec.Graph, e.To, e.From)
+		for nid := range loopSet {
+			r.pendingGen[nid] = gen
+		}
+		// Reset the loop target back to NodeIdle so it dispatches immediately.
+		if target := r.rec.Nodes[e.To]; target != nil {
+			target.Status = NodeIdle
+			target.ErrText = ""
+		}
+		return
+	}
+
+	// 2. If nodeID ran in a newer loop generation, re-queue matching downstream
+	// forward nodes that belong to this loop generation and haven't run yet.
+	srcGen := r.nodeGen[nodeID]
+	for _, e := range r.rec.Graph.Edges {
+		if e.Loop || e.From != nodeID {
+			continue
+		}
+		target := r.rec.Nodes[e.To]
+		if target == nil || !target.Status.Terminal() {
+			continue
+		}
+		if r.pendingGen[e.To] > r.nodeGen[e.To] && srcGen >= r.pendingGen[e.To] {
+			if r.edgeMatchesLocked(e, srcNode.Kind, srcState) {
+				target.Status = NodeIdle
+				target.ErrText = ""
+			}
+		}
+	}
+}
+
+func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
+	var ops []dispatchOp
+
+	// Loop to convergence so instantaneous nodes (Input, auto-approved Gate,
+	// empty Shell) unlock their successors in the same scheduling pass.
+	for {
+		changed := false
+		for _, n := range r.rec.Graph.Nodes {
+			st := r.rec.Nodes[n.ID]
+			if st == nil || st.Status != NodeIdle {
+				continue
+			}
+			ready, skip := r.evaluateReadinessLocked(n.ID)
+			if skip {
+				// Only mark skipped if no currently running/idle loop path can still feed this node.
+				if !r.canBeReachedByActiveWorkLocked(n.ID) {
+					st.Status = NodeSkipped
+					changed = true
+				}
+				continue
+			}
+			if !ready {
+				continue
+			}
+
+			gen := max(r.pendingGen[n.ID], r.loopCycle)
+			r.nodeGen[n.ID] = gen
+			st.Attempts++
+			st.StartedAt = r.eng.now().UTC()
+			st.ErrText = ""
+
+			switch n.Kind {
+			case config.NodeInput:
+				st.Output = r.rec.Task
+				st.Status = NodeDone
+				st.FinishedAt = r.eng.now().UTC()
+				r.onNodeCompletedLocked(n.ID)
+				changed = true
+
+			case config.NodeGate:
+				up := r.upstreamSummaryLocked(n.ID)
+				if r.autoApproveGates {
+					st.Output = up
+					st.Status = NodeDone
+					st.FinishedAt = r.eng.now().UTC()
+					r.onNodeCompletedLocked(n.ID)
+					changed = true
+				} else {
+					st.Output = up
+					st.Status = NodeWaitingGate
+					changed = true
+				}
+
+			case config.NodeShell:
+				if strings.TrimSpace(n.Command) == "" {
+					st.ExitCode = 0
+					st.HasExit = true
+					st.Status = NodeDone
+					st.FinishedAt = r.eng.now().UTC()
+					r.onNodeCompletedLocked(n.ID)
+					changed = true
+				} else {
+					st.Status = NodeRunning
+					ops = append(ops, dispatchOp{node: n, attempt: st.Attempts, gen: gen})
+					changed = true
+				}
+
+			case config.NodeAgent:
+				st.Status = NodeRunning
+				prompt := r.renderPromptLocked(n, st.Attempts)
+				ops = append(ops, dispatchOp{
+					node:      n,
+					prompt:    prompt,
+					sessionID: st.SessionID,
+					attempt:   st.Attempts,
+					gen:       gen,
+				})
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	// Second pass: if nothing is running or waiting, any remaining Idle nodes
+	// whose incoming branches never fired become Skipped.
+	hasActive := false
+	hasGate := false
+	for _, st := range r.rec.Nodes {
+		if st.Status == NodeRunning {
+			hasActive = true
+		}
+		if st.Status == NodeWaitingGate {
+			hasGate = true
+		}
+	}
+	if !hasActive && !hasGate {
+		for _, st := range r.rec.Nodes {
+			if st.Status == NodeIdle {
+				st.Status = NodeSkipped
+			}
+		}
+		r.finalizeRunLocked()
+	} else if !hasActive && hasGate {
+		r.rec.Status = RunWaitingGate
+	} else {
+		r.rec.Status = RunRunning
+	}
+
+	return ops, r.rec.Clone()
+}
+
+func (r *activeRun) finalizeRunLocked() {
+	anyFailed := false
+	for _, n := range r.rec.Graph.Nodes {
+		st := r.rec.Nodes[n.ID]
+		if st == nil || st.Status != NodeFailed {
+			continue
+		}
+		// If a failed node's failure was explicitly handled by a downstream
+		// on_failure branch that succeeded, don't mark the whole run failed
+		// unless the failure remained unresolved (e.g. loop exhausted).
+		handled := false
+		for _, e := range r.rec.Graph.Edges {
+			if e.From == n.ID && !e.Loop && e.Condition == config.EdgeOnFailure {
+				if dst := r.rec.Nodes[e.To]; dst != nil && dst.Status == NodeDone {
+					handled = true
+					break
+				}
+			}
+		}
+		if !handled {
+			anyFailed = true
+			if r.rec.Error == "" {
+				if st.ErrText != "" {
+					r.rec.Error = fmt.Sprintf("%s: %s", n.Title, st.ErrText)
+				} else if st.HasExit && st.ExitCode != 0 {
+					r.rec.Error = fmt.Sprintf("%s exited with code %d", n.Title, st.ExitCode)
+				} else {
+					r.rec.Error = fmt.Sprintf("%s failed", n.Title)
+				}
+			}
+		}
+	}
+	if anyFailed {
+		r.rec.Status = RunFailed
+	} else {
+		r.rec.Status = RunDone
+	}
+	r.rec.FinishedAt = r.eng.now().UTC()
+}
+
+func (r *activeRun) evaluateReadinessLocked(nodeID string) (ready bool, skip bool) {
+	var inEdges []config.WorkflowEdge
+	hasCond := false
+	for _, e := range r.rec.Graph.Edges {
+		if e.Loop || e.To != nodeID {
+			continue
+		}
+		inEdges = append(inEdges, e)
+		if e.Condition != config.EdgeAlways {
+			hasCond = true
+		}
+	}
+	if len(inEdges) == 0 {
+		return true, false
+	}
+
+	allTerminal := true
+	matchedCount := 0
+	allMatched := true
+	for _, e := range inEdges {
+		prt := r.rec.Nodes[e.From]
+		if prt == nil || !prt.Status.Terminal() {
+			allTerminal = false
+			allMatched = false
+			continue
+		}
+		// If predecessor belongs to an older generation than our pending loop
+		// cycle AND predecessor itself is scheduled to re-run, wait for it!
+		if r.pendingGen[e.From] > r.nodeGen[e.From] {
+			allTerminal = false
+			allMatched = false
+			continue
+		}
+		if r.edgeMatchesLocked(e, r.nodeByID[e.From].Kind, prt) {
+			matchedCount++
+		} else {
+			allMatched = false
+		}
+	}
+	if !allTerminal {
+		return false, false
+	}
+	if hasCond {
+		if matchedCount > 0 {
+			return true, false
+		}
+		return false, true
+	}
+	if allMatched {
+		return true, false
+	}
+	return false, true
+}
+
+func (r *activeRun) edgeMatchesLocked(e config.WorkflowEdge, srcKind string, src *NodeState) bool {
+	if src == nil || src.Status == NodeSkipped {
+		return false
+	}
+	switch e.Condition {
+	case config.EdgeOnSuccess:
+		return src.Status == NodeDone && (!src.HasExit || src.ExitCode == 0)
+	case config.EdgeOnFailure:
+		return src.Status == NodeFailed || (src.HasExit && src.ExitCode != 0)
+	default: // EdgeAlways
+		if src.Status == NodeDone {
+			return true
+		}
+		if src.Status == NodeFailed && srcKind == config.NodeShell && !r.hasConditionalOutgoingLocked(e.From) {
+			return true
+		}
+		return false
+	}
+}
+
+func (r *activeRun) hasConditionalOutgoingLocked(nodeID string) bool {
+	for _, e := range r.rec.Graph.Edges {
+		if e.From == nodeID && e.Condition != config.EdgeAlways {
+			return true
+		}
+	}
+	return false
+}
+
+// canBeReachedByActiveWorkLocked returns true if any Running/WaitingGate node
+// can still reach nodeID through forward edges or unexhausted loop back-edges.
+func (r *activeRun) canBeReachedByActiveWorkLocked(nodeID string) bool {
+	var queue []string
+	visited := map[string]bool{}
+	for id, st := range r.rec.Nodes {
+		if st.Status == NodeRunning || st.Status == NodeWaitingGate {
+			queue = append(queue, id)
+			visited[id] = true
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range r.rec.Graph.Edges {
+			if e.From != cur {
+				continue
+			}
+			if e.Loop && r.rec.LoopCounts[edgeIDKey(e)] >= e.EffectiveMaxIterations() {
+				continue
+			}
+			if e.To == nodeID {
+				return true
+			}
+			if !visited[e.To] {
+				visited[e.To] = true
+				queue = append(queue, e.To)
+			}
+		}
+	}
+	return false
+}
+
+func (r *activeRun) executeOps(ops []dispatchOp) {
+	for _, op := range ops {
+		switch op.node.Kind {
+		case config.NodeShell:
+			go r.runShellOp(op)
+		case config.NodeAgent:
+			go r.runAgentOp(op)
+		}
+	}
+}
+
+func (r *activeRun) runShellOp(op dispatchOp) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		cancel()
+		return
+	}
+	r.cancels[op.node.ID] = cancel
+	r.mu.Unlock()
+
+	var buf strings.Builder
+	code := r.eng.shell(ctx, r.workCwd, strings.TrimSpace(op.node.Command), r.env, func(line string) {
+		if buf.Len() > 0 {
+			buf.WriteByte('\n')
+		}
+		buf.WriteString(line)
+	})
+
+	r.mu.Lock()
+	delete(r.cancels, op.node.ID)
+	canceled := r.stopped || ctx.Err() != nil
+	cancel()
+	if canceled {
+		r.mu.Unlock()
+		return
+	}
+	st := r.rec.Nodes[op.node.ID]
+	if st == nil {
+		r.mu.Unlock()
+		return
+	}
+	st.ExitCode = code
+	st.HasExit = true
+	st.FinishedAt = r.eng.now().UTC()
+	out := strings.TrimSpace(buf.String())
+	if code != 0 {
+		st.Output = fmt.Sprintf("$ %s\n[exit code %d]\n%s", op.node.Command, code, out)
+		st.Status = NodeFailed
+		st.ErrText = fmt.Sprintf("exit code %d", code)
+	} else {
+		st.Output = fmt.Sprintf("$ %s\n%s", op.node.Command, out)
+		st.Status = NodeDone
+	}
+	r.onNodeCompletedLocked(op.node.ID)
+	nextOps, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(nextOps)
+}
+
+func (r *activeRun) runAgentOp(op dispatchOp) {
+	if r.eng.agents == nil {
+		r.failNode(op.node.ID, "agent backend unavailable")
+		return
+	}
+
+	sid := op.sessionID
+	beforeItems := 0
+	if sid != "" {
+		// Reusing an existing agent session on loop retry keeps context intact!
+		for _, s := range r.eng.agents.Sessions() {
+			if s.ID == sid {
+				beforeItems = countAgentItems(s)
+				break
+			}
+		}
+	} else {
+		p := agent.Provider(op.node.Provider)
+		if !p.Valid() {
+			if ps := r.eng.agents.Providers(); len(ps) > 0 {
+				p = ps[0]
+			} else {
+				p = agent.Claude
+			}
+		}
+		perm := agent.FitPermission(p, agent.Permission(op.node.Permission))
+		if !perm.Valid() {
+			if r.eng.permFn != nil {
+				perm = r.eng.permFn(p)
+			} else {
+				perm = agent.DefaultPermission(p)
+			}
+		}
+		req := app.NewSessionRequest{
+			Provider:   p,
+			Cwd:        r.workCwd,
+			Worktree:   op.node.Worktree && !r.runHasWorktree,
+			Permission: perm,
+			Env:        r.env,
+		}
+		newID, err := r.eng.agents.NewSession(req)
+		if err != nil {
+			r.failNode(op.node.ID, err.Error())
+			return
+		}
+		sid = newID
+		if title := strings.TrimSpace(op.node.Title); title != "" {
+			_ = r.eng.agents.Rename(sid, "[WF] "+title)
+		}
+	}
+
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return
+	}
+	st := r.rec.Nodes[op.node.ID]
+	if st != nil {
+		st.SessionID = sid
+	}
+	r.agentWatch[op.node.ID] = &agentWatchState{
+		sessionID:   sid,
+		beforeItems: beforeItems,
+	}
+	snap := r.rec.Clone()
+	r.mu.Unlock()
+	r.eng.publish(snap)
+
+	if err := r.eng.agents.Send(sid, op.prompt); err != nil {
+		r.failNode(op.node.ID, err.Error())
+		return
+	}
+
+	// Sync once immediately in case the agent runner completed synchronously (e.g. demo/tests).
+	snaps := r.eng.agents.Sessions()
+	byID := make(map[string]agent.Snapshot, len(snaps))
+	for _, s := range snaps {
+		byID[s.ID] = s
+	}
+	r.syncAgents(byID)
+}
+
+func (r *activeRun) failNode(nodeID, reason string) {
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.agentWatch, nodeID)
+	if st := r.rec.Nodes[nodeID]; st != nil {
+		st.Status = NodeFailed
+		st.ErrText = reason
+		st.Output = reason
+		st.FinishedAt = r.eng.now().UTC()
+		r.onNodeCompletedLocked(nodeID)
+	}
+	ops, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(ops)
+}
+
+func (r *activeRun) renderPromptLocked(n config.WorkflowNode, attempt int) string {
+	up := r.upstreamSummaryLocked(n.ID)
+	exitCode := r.lastUpstreamExitCodeLocked(n.ID)
+	tmpl := strings.TrimSpace(n.Prompt)
+	if tmpl == "" {
+		if up != "" {
+			return up
+		}
+		return r.rec.Task
+	}
+	replacer := strings.NewReplacer(
+		"{{task}}", r.rec.Task,
+		"{{upstream}}", up,
+		"{{iteration}}", strconv.Itoa(attempt),
+		"{{exit_code}}", strconv.Itoa(exitCode),
+	)
+	out := replacer.Replace(tmpl)
+	if !strings.Contains(tmpl, "{{upstream}}") && up != "" {
+		out += "\n\n---\n上游节点输出：\n" + up
+	}
+	return out
+}
+
+func (r *activeRun) upstreamSummaryLocked(nodeID string) string {
+	var parts []string
+	seen := map[string]bool{}
+	for _, e := range r.rec.Graph.Edges {
+		if e.Loop || e.To != nodeID || seen[e.From] {
+			continue
+		}
+		seen[e.From] = true
+		if st := r.rec.Nodes[e.From]; st != nil && strings.TrimSpace(st.Output) != "" {
+			parts = append(parts, formatNodeSection(r.nodeByID[e.From], st))
+		}
+	}
+	if fb := strings.TrimSpace(r.loopFeedback[nodeID]); fb != "" {
+		parts = append(parts, "### Loop Feedback\n"+fb)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func (r *activeRun) lastUpstreamExitCodeLocked(nodeID string) int {
+	for _, e := range r.rec.Graph.Edges {
+		if e.To != nodeID {
+			continue
+		}
+		if st := r.rec.Nodes[e.From]; st != nil && st.HasExit {
+			return st.ExitCode
+		}
+	}
+	return 0
+}
+
+func formatNodeSection(n config.WorkflowNode, st *NodeState) string {
+	title := strings.TrimSpace(n.Title)
+	if title == "" {
+		title = n.ID
+	}
+	return fmt.Sprintf("### %s\n%s", title, strings.TrimSpace(st.Output))
+}
+
+func formatGateOutput(up, note string) string {
+	switch {
+	case up != "" && note != "":
+		return up + "\n\n### Human Gate Guidance\n" + note
+	case note != "":
+		return note
+	default:
+		return up
+	}
+}
+
+func nodesInLoop(g config.WorkflowGraph, loopStart, loopEnd string) map[string]bool {
+	// Forward adjacency ignoring loop edges.
+	fwd := map[string][]string{}
+	rev := map[string][]string{}
+	for _, e := range g.Edges {
+		if e.Loop {
+			continue
+		}
+		fwd[e.From] = append(fwd[e.From], e.To)
+		rev[e.To] = append(rev[e.To], e.From)
+	}
+	fromStart := bfsReach(fwd, loopStart)
+	toEnd := bfsReach(rev, loopEnd)
+	res := map[string]bool{loopStart: true, loopEnd: true}
+	for id := range fromStart {
+		if toEnd[id] {
+			res[id] = true
+		}
+	}
+	return res
+}
+
+func bfsReach(adj map[string][]string, root string) map[string]bool {
+	vis := map[string]bool{root: true}
+	q := []string{root}
+	for len(q) > 0 {
+		cur := q[0]
+		q = q[1:]
+		for _, nxt := range adj[cur] {
+			if !vis[nxt] {
+				vis[nxt] = true
+				q = append(q, nxt)
+			}
+		}
+	}
+	return vis
+}
+
+func edgeIDKey(e config.WorkflowEdge) string {
+	if e.ID != "" {
+		return e.ID
+	}
+	return e.From + "->" + e.To
+}
+
+func latestAgentText(s agent.Snapshot) string {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		if s.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(s.Items[i].Text) != "" {
+			return strings.TrimSpace(s.Items[i].Text)
+		}
+	}
+	return ""
+}
+
+func countAgentItems(s agent.Snapshot) int {
+	n := 0
+	for _, it := range s.Items {
+		if it.Kind == agent.ItemAgent {
+			n++
+		}
+	}
+	return n
+}
+
+func newRunID() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return "run-" + hex.EncodeToString(b[:])
+}

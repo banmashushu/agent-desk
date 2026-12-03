@@ -62,6 +62,35 @@ func TestWorkflowsStoreSaveLoadDeleteAndCycleCheck(t *testing.T) {
 		t.Fatal("expected cyclic workflow save to fail")
 	}
 
+	// Explicit bounded loop back-edge with condition is valid.
+	boundedLoop := WorkflowGraph{
+		Name:     "Test Fix Loop",
+		Worktree: true,
+		Nodes: []WorkflowNode{
+			{ID: "start", Kind: NodeInput, Title: "Task"},
+			{ID: "fix", Kind: NodeAgent, Title: "Fix", Provider: "claude", Worktree: true},
+			{ID: "test", Kind: NodeShell, Title: "Test", Command: "go test ./..."},
+		},
+		Edges: []WorkflowEdge{
+			{ID: "e1", From: "start", To: "fix"},
+			{ID: "e2", From: "fix", To: "test"},
+			{ID: "e3", From: "test", To: "fix", Condition: EdgeOnFailure, Loop: true, MaxIterations: 3},
+		},
+	}
+	if WorkflowHasCycle(boundedLoop) {
+		t.Fatal("expected bounded loop edge not to count as an invalid DAG cycle")
+	}
+	savedLoop, err := store.Save(boundedLoop)
+	if err != nil {
+		t.Fatalf("Save bounded loop failed: %v", err)
+	}
+	if !savedLoop.Worktree || !savedLoop.Edges[2].Loop || savedLoop.Edges[2].Condition != EdgeOnFailure {
+		t.Fatalf("saved loop metadata lost: %+v", savedLoop)
+	}
+	if err := store.Delete(savedLoop.ID); err != nil {
+		t.Fatalf("Delete saved loop: %v", err)
+	}
+
 	// Delete custom workflow.
 	if err := store.Delete(saved.ID); err != nil {
 		t.Fatalf("Delete: %v", err)

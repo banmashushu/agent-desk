@@ -172,3 +172,42 @@ func (d *Desk) CurrentPRReview(sessionID string) (gitx.PRContext, error) {
 	defer cancel()
 	return d.worktrees.CurrentPRReview(ctx, s.Cwd)
 }
+
+func (d *Desk) ListCIRuns(sessionID string) ([]gitx.CIRun, error) {
+	if d.worktrees == nil {
+		return nil, errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.ListCIRuns(ctx, s.Cwd, "", 20)
+}
+
+func (d *Desk) FailedCILogs(sessionID string, runID int64) (string, error) {
+	if d.worktrees == nil {
+		return "", errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.FailedCILogs(ctx, s.Cwd, runID)
+}
+
+func (d *Desk) AutoDraftPR(sessionID string) (string, string, error) {
+	if d.worktrees == nil {
+		return "", "", errors.New("app: git is not available")
+	}
+	s, ok := d.findSession(sessionID)
+	if !ok {
+		return "", "", fmt.Errorf("%w: %q", ErrUnknownSession, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeTimeout)
+	defer cancel()
+	return d.worktrees.AutoDraftPR(ctx, s.Cwd)
+}

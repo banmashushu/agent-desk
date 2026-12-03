@@ -5,6 +5,7 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"os"
 
 	"agent-desk/internal/buildinfo"
 	"agent-desk/internal/desktop"
@@ -24,5 +25,8 @@ func main() {
 		buildinfo.SetAppVersion(m.Version)
 	}
 	buildinfo.SetChangelog(embeddedChangelog)
+	if code, handled := desktop.RunCLI(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	desktop.Run()
 }

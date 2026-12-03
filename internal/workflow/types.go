@@ -1,0 +1,122 @@
+// Package workflow implements Agent Desk's headless, GUI-independent
+// multi-agent workflow engine supporting parallel fan-out, conditional edges
+// (on_success / on_failure), bounded retry loops, human gates, persistent run
+// history, and git worktree isolation (both run-level and per-node).
+package workflow
+
+import (
+	"slices"
+	"time"
+
+	"agent-desk/internal/config"
+)
+
+// RunStatus reports the lifecycle state of a workflow execution.
+type RunStatus string
+
+const (
+	RunPending     RunStatus = "pending"
+	RunRunning     RunStatus = "running"
+	RunWaitingGate RunStatus = "waiting_gate"
+	RunDone        RunStatus = "done"
+	RunFailed      RunStatus = "failed"
+	RunStopped     RunStatus = "stopped"
+)
+
+// Terminal reports whether s is a finished run state.
+func (s RunStatus) Terminal() bool {
+	return s == RunDone || s == RunFailed || s == RunStopped
+}
+
+// NodeStatus reports the lifecycle state of one workflow node during a run.
+type NodeStatus string
+
+const (
+	NodeIdle        NodeStatus = "idle"
+	NodeRunning     NodeStatus = "running"
+	NodeWaitingGate NodeStatus = "waiting_gate"
+	NodeDone        NodeStatus = "done"
+	NodeFailed      NodeStatus = "failed"
+	NodeSkipped     NodeStatus = "skipped"
+)
+
+// Terminal reports whether s is a terminal state for the current iteration.
+func (s NodeStatus) Terminal() bool {
+	return s == NodeDone || s == NodeFailed || s == NodeSkipped
+}
+
+// NodeState captures the live and persisted execution state of one node.
+type NodeState struct {
+	NodeID      string     `json:"nodeId"`
+	Status      NodeStatus `json:"status"`
+	Attempts    int        `json:"attempts,omitempty"`
+	SessionID   string     `json:"sessionId,omitempty"`
+	WorktreeDir string     `json:"worktreeDir,omitempty"`
+	Output      string     `json:"output,omitempty"`
+	ExitCode    int        `json:"exitCode,omitempty"`
+	HasExit     bool       `json:"hasExit,omitempty"`
+	GateNote    string     `json:"gateNote,omitempty"`
+	ErrText     string     `json:"errText,omitempty"`
+	StartedAt   time.Time  `json:"startedAt,omitempty"`
+	FinishedAt  time.Time  `json:"finishedAt,omitempty"`
+}
+
+// Clone returns a copy of n.
+func (n NodeState) Clone() *NodeState {
+	c := n
+	return &c
+}
+
+// RunRecord is a complete immutable snapshot of a workflow run, persisted to
+// ~/.agent-desk/workflow-runs.json and broadcast to UI / CLI subscribers.
+type RunRecord struct {
+	ID           string                `json:"id"`
+	WorkflowID   string                `json:"workflowId"`
+	WorkflowName string                `json:"workflowName"`
+	Task         string                `json:"task"`
+	Cwd          string                `json:"cwd"`
+	WorktreeDir  string                `json:"worktreeDir,omitempty"`
+	WorktreeRef  string                `json:"worktreeRef,omitempty"`
+	Trigger      string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
+	Status       RunStatus             `json:"status"`
+	Error        string                `json:"error,omitempty"`
+	StartedAt    time.Time             `json:"startedAt"`
+	FinishedAt   time.Time             `json:"finishedAt,omitempty"`
+	Nodes        map[string]*NodeState `json:"nodes"`
+	LoopCounts   map[string]int        `json:"loopCounts,omitempty"`
+	Graph        config.WorkflowGraph  `json:"graph"`
+}
+
+// Clone returns a deep copy of r safe to read outside locks.
+func (r RunRecord) Clone() RunRecord {
+	out := r
+	out.Graph = r.Graph.Clone()
+	out.Nodes = make(map[string]*NodeState, len(r.Nodes))
+	for k, v := range r.Nodes {
+		if v != nil {
+			out.Nodes[k] = v.Clone()
+		}
+	}
+	if len(r.LoopCounts) > 0 {
+		out.LoopCounts = make(map[string]int, len(r.LoopCounts))
+		for k, v := range r.LoopCounts {
+			out.LoopCounts[k] = v
+		}
+	}
+	return out
+}
+
+// RunRequest configures a new headless or interactive workflow execution.
+type RunRequest struct {
+	Graph            config.WorkflowGraph
+	Task             string
+	Cwd              string
+	Worktree         bool
+	Env              []string
+	Trigger          string
+	AutoApproveGates bool
+}
+
+func cloneStrings(in []string) []string {
+	return slices.Clone(in)
+}

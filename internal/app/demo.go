@@ -595,6 +595,15 @@ func (d *Demo) ListGitHubIssues(sessionID string) ([]gitx.GitHubIssue, error) {
 func (d *Demo) CurrentPRReview(sessionID string) (gitx.PRContext, error) {
 	return gitx.PRContext{}, d.known(sessionID)
 }
+func (d *Demo) ListCIRuns(sessionID string) ([]gitx.CIRun, error) {
+	return nil, d.known(sessionID)
+}
+func (d *Demo) FailedCILogs(sessionID string, _ int64) (string, error) {
+	return "", d.known(sessionID)
+}
+func (d *Demo) AutoDraftPR(sessionID string) (string, string, error) {
+	return "", "", d.known(sessionID)
+}
 
 // SetBranch records the branch a demo session's worktree is on.
 func (d *Demo) SetBranch(sessionID, branch string) error {

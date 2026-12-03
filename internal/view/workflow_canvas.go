@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -122,6 +123,8 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 				Size:        theme.Small,
 				Placeholder: locales.WfCanvasTitle(),
 			}).Width(200).Shrink(1).Label(locales.WfCanvasTitle())
+
+			choice.Checkbox(c, &m.wfCanvas.graph.Worktree, locales.WfCanvasWorktree(), choice.CheckboxProps{}).Shrink(0)
 
 			if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
 				if action.ActionIcon(c, lucide.Save(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Clicked() {
@@ -362,7 +365,13 @@ func drawWorkflowEdges(
 		}
 
 		var path ui.Path
-		path.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+		if e.Loop {
+			// Draw bounded loop back-edge as a curved arc beneath the nodes.
+			arcY := max(y1, y2) + 86
+			path.MoveTo(x1, y1).CubeTo(x1+44, arcY, x2-44, arcY, x2, y2)
+		} else {
+			path.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+		}
 
 		fromSt, toSt := statuses[e.From], statuses[e.To]
 		color := tk.Border
@@ -380,6 +389,15 @@ func drawWorkflowEdges(
 			color = tk.WarningText
 			width = 2.2
 			animated = true
+		case e.Condition == config.EdgeOnFailure:
+			color = tk.ErrorText
+			width = 2.0
+		case e.Condition == config.EdgeOnSuccess:
+			color = tk.SuccessText
+			width = 2.0
+		case e.Loop:
+			color = tk.Primary
+			width = 2.0
 		case fromSt == wfNodeDone && toSt == wfNodeDone:
 			color = tk.SuccessText
 			width = 2.0
@@ -393,8 +411,19 @@ func drawWorkflowEdges(
 			// Base translucent line + animated flowing dashes.
 			p.StrokePath(&path, width, tk.BorderSecondary)
 			var dashPath ui.Path
-			dashPath.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+			if e.Loop {
+				arcY := max(y1, y2) + 86
+				dashPath.MoveTo(x1, y1).CubeTo(x1+44, arcY, x2-44, arcY, x2, y2)
+			} else {
+				dashPath.MoveTo(x1, y1).CubeTo(x1+dx, y1, x2-dx, y2, x2, y2)
+			}
 			dashPath.Dash(-nowSec*36, 8, 6)
+			p.StrokePath(&dashPath, width, color)
+		} else if e.Loop {
+			var dashPath ui.Path
+			arcY := max(y1, y2) + 86
+			dashPath.MoveTo(x1, y1).CubeTo(x1+44, arcY, x2-44, arcY, x2, y2)
+			dashPath.Dash(0, 6, 4)
 			p.StrokePath(&dashPath, width, color)
 		} else {
 			p.StrokePath(&path, width, color)
@@ -636,6 +665,7 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 	key := wfCanvasKey("insp:" + strconv.Itoa(m.wfCanvas.loads) + ":" + m.wfCanvas.selectedNode)
 	ui.Scroll(c.Key(key)).Width(wfInspectorWidth).Shrink(0).Padding(12).Gap(12).Background(tk.BgContainer).Children(func() {
 		m.wfRemovedGateCards(c, tk)
+		m.wfEdgeInspectorCard(c, tk)
 		n, _ := m.wfNodeByID(m.wfCanvas.selectedNode)
 		if n == nil {
 			ui.Text(c, locales.WfCanvasNoEdges()).FontSize(12).TextColor(tk.TextDescription)
@@ -725,6 +755,9 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 					}
 				})
 			})
+
+			// Per-node Worktree isolation toggle.
+			choice.Checkbox(c.Key(wfCanvasKey("wt:"+n.ID)), &n.Worktree, locales.WfCanvasNodeWorktree(), choice.CheckboxProps{})
 
 			// Prompt template editor.
 			ui.Column(c).Gap(4).Children(func() {
@@ -822,6 +855,75 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 						Background(tk.FillQuaternary).Children(func() {
 						ui.Text(c, rt.output).FontSize(12).TextColor(tk.Text).Selectable()
 					})
+				}
+			})
+		}
+	})
+}
+
+func (m *Model) wfEdgeInspectorCard(c *ui.Context, tk *theme.Tokens) {
+	from, to, ok := splitWfEdgeKey(m.wfCanvas.selectedEdge)
+	if !ok {
+		return
+	}
+	edgeIdx := -1
+	for i := range m.wfCanvas.graph.Edges {
+		if m.wfCanvas.graph.Edges[i].From == from && m.wfCanvas.graph.Edges[i].To == to {
+			edgeIdx = i
+			break
+		}
+	}
+	if edgeIdx < 0 {
+		return
+	}
+	e := &m.wfCanvas.graph.Edges[edgeIdx]
+	fromTitle, toTitle := from, to
+	if fn, _ := m.wfNodeByID(from); fn != nil {
+		fromTitle = fn.Title
+	}
+	if tn, _ := m.wfNodeByID(to); tn != nil {
+		toTitle = tn.Title
+	}
+
+	ui.Column(c.Key(wfCanvasKey("edge-insp:"+from+":"+to))).Padding(10).Gap(8).
+		Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, locales.WfCanvasEdgeTitle()).FontSize(12).FontWeight(600).TextColor(tk.Text).Grow(1)
+			if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDeleteSelected())).Clicked() {
+				m.disconnectWorkflowEdge(from, to)
+				m.wfCanvas.selectedEdge = ""
+				return
+			}
+		})
+		ui.Text(c, fromTitle+" → "+toTitle).FontSize(11.5).TextColor(tk.TextSecondary).SingleLine()
+
+		ui.Column(c).Gap(4).Children(func() {
+			formLabel(c, tk, locales.WfCanvasEdgeCondition())
+			field.Select(c, &e.Condition, field.SelectProps{
+				Size: theme.Small,
+				Options: []field.SelectOption{
+					{Value: config.EdgeAlways, Label: locales.WfCanvasEdgeAlways()},
+					{Value: config.EdgeOnSuccess, Label: locales.WfCanvasEdgeOnSuccess()},
+					{Value: config.EdgeOnFailure, Label: locales.WfCanvasEdgeOnFailure()},
+				},
+			}).Label(locales.WfCanvasEdgeCondition())
+		})
+
+		choice.Checkbox(c, &e.Loop, locales.WfCanvasEdgeLoop(), choice.CheckboxProps{})
+		if e.Loop {
+			if e.MaxIterations <= 0 {
+				e.MaxIterations = config.DefaultLoopMaxIterations
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.WfCanvasEdgeMaxLoops()).FontSize(12).TextColor(tk.TextSecondary).Grow(1)
+				if action.Button(c.Key(wfCanvasKey("loop-dec")), "-", action.ButtonProps{Size: theme.Small}).
+					Disabled(e.MaxIterations <= 1).Clicked() {
+					e.MaxIterations--
+				}
+				ui.Text(c, strconv.Itoa(e.MaxIterations)).Font("monospace").FontWeight(600).TextColor(tk.Text)
+				if action.Button(c.Key(wfCanvasKey("loop-inc")), "+", action.ButtonProps{Size: theme.Small}).
+					Disabled(e.MaxIterations >= config.MaxLoopIterations).Clicked() {
+					e.MaxIterations++
 				}
 			})
 		}

@@ -12699,3 +12699,273 @@ func OnboardingExtraAgents() string { return In(i18n.Locale()).OnboardingExtraAg
 func (msgs Messages) OnboardingExtraAgents() string {
 	return Catalog.Format(msgs.locale, "onboardingExtraAgents", nil)
 }
+
+// WfCanvasWorktree says "Isolated Worktree"
+// in the language the app shows.
+func WfCanvasWorktree() string { return In(i18n.Locale()).WfCanvasWorktree() }
+
+// WfCanvasWorktree says "Isolated Worktree"
+// in the language of msgs.
+func (msgs Messages) WfCanvasWorktree() string {
+	return Catalog.Format(msgs.locale, "wfCanvasWorktree", nil)
+}
+
+// WfCanvasNodeWorktree says "Run node in isolated Worktree"
+// in the language the app shows.
+func WfCanvasNodeWorktree() string { return In(i18n.Locale()).WfCanvasNodeWorktree() }
+
+// WfCanvasNodeWorktree says "Run node in isolated Worktree"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeWorktree() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeWorktree", nil)
+}
+
+// WfCanvasEdgeTitle says "Connection Rules"
+// in the language the app shows.
+func WfCanvasEdgeTitle() string { return In(i18n.Locale()).WfCanvasEdgeTitle() }
+
+// WfCanvasEdgeTitle says "Connection Rules"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeTitle() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeTitle", nil)
+}
+
+// WfCanvasEdgeCondition says "Condition"
+// in the language the app shows.
+func WfCanvasEdgeCondition() string { return In(i18n.Locale()).WfCanvasEdgeCondition() }
+
+// WfCanvasEdgeCondition says "Condition"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeCondition() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeCondition", nil)
+}
+
+// WfCanvasEdgeAlways says "Always"
+// in the language the app shows.
+func WfCanvasEdgeAlways() string { return In(i18n.Locale()).WfCanvasEdgeAlways() }
+
+// WfCanvasEdgeAlways says "Always"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeAlways() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeAlways", nil)
+}
+
+// WfCanvasEdgeOnSuccess says "On Success"
+// in the language the app shows.
+func WfCanvasEdgeOnSuccess() string { return In(i18n.Locale()).WfCanvasEdgeOnSuccess() }
+
+// WfCanvasEdgeOnSuccess says "On Success"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeOnSuccess() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeOnSuccess", nil)
+}
+
+// WfCanvasEdgeOnFailure says "On Failure"
+// in the language the app shows.
+func WfCanvasEdgeOnFailure() string { return In(i18n.Locale()).WfCanvasEdgeOnFailure() }
+
+// WfCanvasEdgeOnFailure says "On Failure"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeOnFailure() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeOnFailure", nil)
+}
+
+// WfCanvasEdgeLoop says "Bounded retry loop"
+// in the language the app shows.
+func WfCanvasEdgeLoop() string { return In(i18n.Locale()).WfCanvasEdgeLoop() }
+
+// WfCanvasEdgeLoop says "Bounded retry loop"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeLoop() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeLoop", nil)
+}
+
+// WfCanvasEdgeMaxLoops says "Max loop retries"
+// in the language the app shows.
+func WfCanvasEdgeMaxLoops() string { return In(i18n.Locale()).WfCanvasEdgeMaxLoops() }
+
+// WfCanvasEdgeMaxLoops says "Max loop retries"
+// in the language of msgs.
+func (msgs Messages) WfCanvasEdgeMaxLoops() string {
+	return Catalog.Format(msgs.locale, "wfCanvasEdgeMaxLoops", nil)
+}
+
+// WfCanvasLoopCreated says "Created bounded loop edge (max {count} retries)"
+// in the language the app shows.
+func WfCanvasLoopCreated(count string) string { return In(i18n.Locale()).WfCanvasLoopCreated(count) }
+
+// WfCanvasLoopCreated says "Created bounded loop edge (max {count} retries)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasLoopCreated(count string) string {
+	return Catalog.Format(msgs.locale, "wfCanvasLoopCreated", map[string]any{"count": count})
+}
+
+// GhTabCI says "CI Runs"
+// in the language the app shows.
+func GhTabCI() string { return In(i18n.Locale()).GhTabCI() }
+
+// GhTabCI says "CI Runs"
+// in the language of msgs.
+func (msgs Messages) GhTabCI() string {
+	return Catalog.Format(msgs.locale, "ghTabCI", nil)
+}
+
+// GhNoCIRuns says "No GitHub Actions runs found for this repository."
+// in the language the app shows.
+func GhNoCIRuns() string { return In(i18n.Locale()).GhNoCIRuns() }
+
+// GhNoCIRuns says "No GitHub Actions runs found for this repository."
+// in the language of msgs.
+func (msgs Messages) GhNoCIRuns() string {
+	return Catalog.Format(msgs.locale, "ghNoCIRuns", nil)
+}
+
+// GhCIAutoFix says "Auto-Fix CI"
+// in the language the app shows.
+func GhCIAutoFix() string { return In(i18n.Locale()).GhCIAutoFix() }
+
+// GhCIAutoFix says "Auto-Fix CI"
+// in the language of msgs.
+func (msgs Messages) GhCIAutoFix() string {
+	return Catalog.Format(msgs.locale, "ghCIAutoFix", nil)
+}
+
+// GhCIAutoFixing says "Starting CI Auto-Fix…"
+// in the language the app shows.
+func GhCIAutoFixing() string { return In(i18n.Locale()).GhCIAutoFixing() }
+
+// GhCIAutoFixing says "Starting CI Auto-Fix…"
+// in the language of msgs.
+func (msgs Messages) GhCIAutoFixing() string {
+	return Catalog.Format(msgs.locale, "ghCIAutoFixing", nil)
+}
+
+// GhCIAutoFixStarted says "Started CI Auto-Fix loop in isolated worktree ({id})"
+// in the language the app shows.
+func GhCIAutoFixStarted(id string) string { return In(i18n.Locale()).GhCIAutoFixStarted(id) }
+
+// GhCIAutoFixStarted says "Started CI Auto-Fix loop in isolated worktree ({id})"
+// in the language of msgs.
+func (msgs Messages) GhCIAutoFixStarted(id string) string {
+	return Catalog.Format(msgs.locale, "ghCIAutoFixStarted", map[string]any{"id": id})
+}
+
+// GhCIPassed says "Passed"
+// in the language the app shows.
+func GhCIPassed() string { return In(i18n.Locale()).GhCIPassed() }
+
+// GhCIPassed says "Passed"
+// in the language of msgs.
+func (msgs Messages) GhCIPassed() string {
+	return Catalog.Format(msgs.locale, "ghCIPassed", nil)
+}
+
+// GhCIFailed says "Failed"
+// in the language the app shows.
+func GhCIFailed() string { return In(i18n.Locale()).GhCIFailed() }
+
+// GhCIFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) GhCIFailed() string {
+	return Catalog.Format(msgs.locale, "ghCIFailed", nil)
+}
+
+// GhCIRunning says "Running"
+// in the language the app shows.
+func GhCIRunning() string { return In(i18n.Locale()).GhCIRunning() }
+
+// GhCIRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) GhCIRunning() string {
+	return Catalog.Format(msgs.locale, "ghCIRunning", nil)
+}
+
+// PrAutoFill says "Auto-fill from Diff"
+// in the language the app shows.
+func PrAutoFill() string { return In(i18n.Locale()).PrAutoFill() }
+
+// PrAutoFill says "Auto-fill from Diff"
+// in the language of msgs.
+func (msgs Messages) PrAutoFill() string {
+	return Catalog.Format(msgs.locale, "prAutoFill", nil)
+}
+
+// PrAutoFillFailed says "Could not draft PR from git history."
+// in the language the app shows.
+func PrAutoFillFailed() string { return In(i18n.Locale()).PrAutoFillFailed() }
+
+// PrAutoFillFailed says "Could not draft PR from git history."
+// in the language of msgs.
+func (msgs Messages) PrAutoFillFailed() string {
+	return Catalog.Format(msgs.locale, "prAutoFillFailed", nil)
+}
+
+// AutomationsTriggerLabel says "Trigger"
+// in the language the app shows.
+func AutomationsTriggerLabel() string { return In(i18n.Locale()).AutomationsTriggerLabel() }
+
+// AutomationsTriggerLabel says "Trigger"
+// in the language of msgs.
+func (msgs Messages) AutomationsTriggerLabel() string {
+	return Catalog.Format(msgs.locale, "automationsTriggerLabel", nil)
+}
+
+// AutomationsTriggerCron says "Cron Schedule"
+// in the language the app shows.
+func AutomationsTriggerCron() string { return In(i18n.Locale()).AutomationsTriggerCron() }
+
+// AutomationsTriggerCron says "Cron Schedule"
+// in the language of msgs.
+func (msgs Messages) AutomationsTriggerCron() string {
+	return Catalog.Format(msgs.locale, "automationsTriggerCron", nil)
+}
+
+// AutomationsTriggerCI says "GitHub CI Failure"
+// in the language the app shows.
+func AutomationsTriggerCI() string { return In(i18n.Locale()).AutomationsTriggerCI() }
+
+// AutomationsTriggerCI says "GitHub CI Failure"
+// in the language of msgs.
+func (msgs Messages) AutomationsTriggerCI() string {
+	return Catalog.Format(msgs.locale, "automationsTriggerCI", nil)
+}
+
+// AutomationsWorkflowLabel says "Execution target"
+// in the language the app shows.
+func AutomationsWorkflowLabel() string { return In(i18n.Locale()).AutomationsWorkflowLabel() }
+
+// AutomationsWorkflowLabel says "Execution target"
+// in the language of msgs.
+func (msgs Messages) AutomationsWorkflowLabel() string {
+	return Catalog.Format(msgs.locale, "automationsWorkflowLabel", nil)
+}
+
+// AutomationsWorkflowSingle says "Single Agent Prompt"
+// in the language the app shows.
+func AutomationsWorkflowSingle() string { return In(i18n.Locale()).AutomationsWorkflowSingle() }
+
+// AutomationsWorkflowSingle says "Single Agent Prompt"
+// in the language of msgs.
+func (msgs Messages) AutomationsWorkflowSingle() string {
+	return Catalog.Format(msgs.locale, "automationsWorkflowSingle", nil)
+}
+
+// AutomationsBranchPlaceholder says "Branch filter (optional, e.g. main)"
+// in the language the app shows.
+func AutomationsBranchPlaceholder() string { return In(i18n.Locale()).AutomationsBranchPlaceholder() }
+
+// AutomationsBranchPlaceholder says "Branch filter (optional, e.g. main)"
+// in the language of msgs.
+func (msgs Messages) AutomationsBranchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "automationsBranchPlaceholder", nil)
+}
+
+// AutomationsVerifyPlaceholder says "Verify command (optional, auto-detected)"
+// in the language the app shows.
+func AutomationsVerifyPlaceholder() string { return In(i18n.Locale()).AutomationsVerifyPlaceholder() }
+
+// AutomationsVerifyPlaceholder says "Verify command (optional, auto-detected)"
+// in the language of msgs.
+func (msgs Messages) AutomationsVerifyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "automationsVerifyPlaceholder", nil)
+}

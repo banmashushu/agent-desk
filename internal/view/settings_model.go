@@ -10,6 +10,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -51,6 +52,18 @@ type Settings struct {
 	Automation AutomationHooks
 	// Agents wires AI agent auto-discovery, hot-plugging, and custom CLI management.
 	Agents AgentsHooks
+	// WorkflowsRun wires the headless workflow execution engine and GitHub CI auto-fix loop.
+	WorkflowsRun WorkflowsHook
+}
+
+// WorkflowsHook connects Workflow Canvas and GitHub CI Auto-Fix UI to the
+// headless internal/workflow Engine.
+type WorkflowsHook struct {
+	Start        func(ctx context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error)
+	ApproveGate  func(runID, nodeID, note string) error
+	Stop         func(runID string)
+	TriggerCIFix func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (wfengine.RunRecord, error)
+	Subscribe    func(fn func(wfengine.RunRecord)) (cancel func())
 }
 
 // AgentsHooks connects Settings UI and Onboarding to the auto-discovery &

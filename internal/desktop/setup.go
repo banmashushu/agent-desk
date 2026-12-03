@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/proc"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/store"
+	"agent-desk/internal/workflow"
 )
 
 // dataDir is ~/.agent-desk, where agent-desk keeps its state.
@@ -107,6 +108,14 @@ func openCustomAgents(dir string, logger *slog.Logger) *config.CustomAgentsStore
 	s, err := config.OpenCustomAgents(filepath.Join(dir, "agents.json"))
 	if err != nil {
 		logger.Warn("custom agents unreadable", "error", err)
+	}
+	return s
+}
+
+func openWorkflowRuns(dir string, logger *slog.Logger) *workflow.RunStore {
+	s, err := workflow.OpenRunStore(filepath.Join(dir, "workflow-runs.json"))
+	if err != nil {
+		logger.Warn("workflow run history unreadable", "error", err)
 	}
 	return s
 }

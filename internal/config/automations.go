@@ -17,12 +17,21 @@ import (
 	"agent-desk/internal/store"
 )
 
-// Automation defines a scheduled background agent job (like Codex Automations)
-// that spawns an isolated worktree session on a 5-field cron schedule.
+const (
+	TriggerCron            = "cron"
+	TriggerGitHubCIFailure = "github_ci_failure"
+)
+
+// Automation defines a scheduled or event-driven background job that runs
+// either a single agent session or a full headless workflow in an isolated worktree.
 type Automation struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
-	Schedule      string         `json:"schedule"` // standard 5-field cron: min hour dom month dow
+	Trigger       string         `json:"trigger,omitempty"` // "" / "cron" or "github_ci_failure"
+	Schedule      string         `json:"schedule"`          // standard 5-field cron (when Trigger is cron)
+	WorkflowID    string         `json:"workflowId,omitempty"`
+	Branch        string         `json:"branch,omitempty"`        // optional branch filter for GitHub CI triggers
+	VerifyCommand string         `json:"verifyCommand,omitempty"` // optional local verify command for CI auto-fix
 	Provider      agent.Provider `json:"provider"`
 	Cwd           string         `json:"cwd"`
 	Prompt        string         `json:"prompt"`
@@ -30,7 +39,16 @@ type Automation struct {
 	Enabled       bool           `json:"enabled"`
 	LastRunAt     time.Time      `json:"lastRunAt,omitempty"`
 	LastSessionID string         `json:"lastSessionId,omitempty"`
+	LastCIRunID   int64          `json:"lastCiRunId,omitempty"`
 	LastError     string         `json:"lastError,omitempty"`
+}
+
+// EffectiveTrigger returns the normalized trigger kind for a.
+func (a Automation) EffectiveTrigger() string {
+	if strings.TrimSpace(a.Trigger) == TriggerGitHubCIFailure {
+		return TriggerGitHubCIFailure
+	}
+	return TriggerCron
 }
 
 // Automations persists scheduled automation definitions to disk.
@@ -69,17 +87,24 @@ func (a *Automations) List() []Automation {
 	return slices.Clone(a.list)
 }
 
-// Upsert creates or updates an automation after validating its cron schedule.
+// Upsert creates or updates an automation after validating its trigger & schedule.
 func (a *Automations) Upsert(item Automation) (Automation, error) {
 	item.Name = strings.TrimSpace(item.Name)
+	item.Trigger = item.EffectiveTrigger()
 	item.Schedule = strings.TrimSpace(item.Schedule)
+	item.WorkflowID = strings.TrimSpace(item.WorkflowID)
+	item.Branch = strings.TrimSpace(item.Branch)
+	item.VerifyCommand = strings.TrimSpace(item.VerifyCommand)
 	item.Cwd = strings.TrimSpace(item.Cwd)
 	item.Prompt = strings.TrimSpace(item.Prompt)
-	if item.Name == "" || item.Prompt == "" || item.Cwd == "" {
+	needPrompt := item.Trigger == TriggerCron && item.WorkflowID == ""
+	if item.Name == "" || item.Cwd == "" || (needPrompt && item.Prompt == "") {
 		return Automation{}, errors.New("automation: name, workspace and prompt are required")
 	}
-	if _, err := ParseCron(item.Schedule); err != nil {
-		return Automation{}, fmt.Errorf("automation: invalid cron %q: %w", item.Schedule, err)
+	if item.Trigger == TriggerCron {
+		if _, err := ParseCron(item.Schedule); err != nil {
+			return Automation{}, fmt.Errorf("automation: invalid cron %q: %w", item.Schedule, err)
+		}
 	}
 	if !item.Provider.Valid() {
 		item.Provider = agent.Claude
@@ -127,6 +152,30 @@ func (a *Automations) RecordRun(id string, at time.Time, sessionID string, runEr
 	next[idx].LastRunAt = at.UTC()
 	if sessionID != "" {
 		next[idx].LastSessionID = sessionID
+	}
+	if runErr != nil {
+		next[idx].LastError = runErr.Error()
+	} else {
+		next[idx].LastError = ""
+	}
+	return a.commitLocked(next)
+}
+
+// RecordCIRun updates the last processed GitHub Actions run ID alongside run status.
+func (a *Automations) RecordCIRun(id string, ciRunID int64, at time.Time, refID string, runErr error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == id })
+	if idx < 0 {
+		return nil
+	}
+	next := slices.Clone(a.list)
+	next[idx].LastRunAt = at.UTC()
+	if ciRunID > 0 {
+		next[idx].LastCIRunID = ciRunID
+	}
+	if refID != "" {
+		next[idx].LastSessionID = refID
 	}
 	if runErr != nil {
 		next[idx].LastError = runErr.Error()

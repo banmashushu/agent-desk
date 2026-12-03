@@ -27,18 +27,22 @@ type autoModalKey string
 type AutomationRunner func(ctx context.Context, job config.Automation) (string, error)
 
 type automationsModalState struct {
-	open     bool
-	adding   bool
-	name     string
-	schedule string
-	provider agent.Provider
-	cwd      string
-	prompt   string
-	worktree bool
-	problem  string
-	running  map[string]bool
-	runner   AutomationRunner
-	box      modalBoxSize
+	open       bool
+	adding     bool
+	name       string
+	trigger    string // config.TriggerCron or config.TriggerGitHubCIFailure
+	schedule   string
+	workflowID string
+	branch     string
+	verifyCmd  string
+	provider   agent.Provider
+	cwd        string
+	prompt     string
+	worktree   bool
+	problem    string
+	running    map[string]bool
+	runner     AutomationRunner
+	box        modalBoxSize
 }
 
 // SetAutomationRunner installs the immediate-run callback used by the
@@ -64,6 +68,9 @@ func (m *Model) OpenAutomations() {
 	}
 	if m.autoDlg.schedule == "" {
 		m.autoDlg.schedule = "0 9 * * 1-5"
+	}
+	if m.autoDlg.trigger == "" {
+		m.autoDlg.trigger = config.TriggerCron
 	}
 	if m.autoDlg.provider == "" {
 		m.autoDlg.provider = agent.Claude
@@ -157,22 +164,60 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 			}
 		})
 
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(200).Gap(4).Children(func() {
+				formLabel(c, tk, locales.AutomationsTriggerLabel())
+				field.Select(c, &m.autoDlg.trigger, field.SelectProps{
+					Size: theme.Small,
+					Options: []field.SelectOption{
+						{Value: config.TriggerCron, Label: locales.AutomationsTriggerCron()},
+						{Value: config.TriggerGitHubCIFailure, Label: locales.AutomationsTriggerCI()},
+					},
+				}).Label(locales.AutomationsTriggerLabel())
+			})
+			if m.autoDlg.trigger != config.TriggerGitHubCIFailure {
+				wfOpts := []field.SelectOption{{Value: "", Label: locales.AutomationsWorkflowSingle()}}
+				for _, g := range m.builtInWorkflowGraphs() {
+					wfOpts = append(wfOpts, field.SelectOption{Value: g.ID, Label: g.Name})
+				}
+				for _, g := range m.savedWorkflowGraphs() {
+					wfOpts = append(wfOpts, field.SelectOption{Value: g.ID, Label: g.Name})
+				}
+				ui.Column(c).Grow(1).Gap(4).Children(func() {
+					formLabel(c, tk, locales.AutomationsWorkflowLabel())
+					field.Select(c, &m.autoDlg.workflowID, field.SelectProps{
+						Size:    theme.Small,
+						Options: wfOpts,
+					}).Label(locales.AutomationsWorkflowLabel())
+				})
+			}
+		})
+
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.WorkflowName())
 				field.Input(c, &m.autoDlg.name, field.InputProps{Size: theme.Small, Placeholder: locales.AutomationsNamePlaceholder()}).Label(locales.WorkflowName())
 			})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				formLabel(c, tk, locales.AutomationsCronLabel())
-				field.Input(c, &m.autoDlg.schedule, field.InputProps{Size: theme.Small, Placeholder: "0 9 * * 1-5"}).Label(locales.AutomationsCronLabel())
-			})
+			if m.autoDlg.trigger == config.TriggerGitHubCIFailure {
+				ui.Column(c).Grow(1).Gap(4).Children(func() {
+					formLabel(c, tk, locales.AutomationsBranchPlaceholder())
+					field.Input(c, &m.autoDlg.branch, field.InputProps{Size: theme.Small, Placeholder: "main"}).Label(locales.AutomationsBranchPlaceholder())
+				})
+			} else {
+				ui.Column(c).Grow(1).Gap(4).Children(func() {
+					formLabel(c, tk, locales.AutomationsCronLabel())
+					field.Input(c, &m.autoDlg.schedule, field.InputProps{Size: theme.Small, Placeholder: "0 9 * * 1-5"}).Label(locales.AutomationsCronLabel())
+				})
+			}
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				formLabel(c, tk, locales.NewSessionFolder())
 				field.Input(c, &m.autoDlg.cwd, field.InputProps{Size: theme.Small, Placeholder: "/path/to/repo"}).Label(locales.NewSessionFolder())
 			})
 		})
 
-		if cs, err := config.ParseCron(m.autoDlg.schedule); err == nil {
+		if m.autoDlg.trigger == config.TriggerGitHubCIFailure {
+			field.Input(c, &m.autoDlg.verifyCmd, field.InputProps{Size: theme.Small, Placeholder: locales.AutomationsVerifyPlaceholder()}).Label(locales.AutomationsVerifyPlaceholder())
+		} else if cs, err := config.ParseCron(m.autoDlg.schedule); err == nil {
 			if next, ok := cs.NextAfter(m.now()); ok {
 				ui.Text(c, locales.AutomationsNextRun(next.Format("2006-01-02 15:04"))).FontSize(11).TextColor(tk.TextDescription)
 			}
@@ -227,13 +272,17 @@ func (m *Model) saveAutomation() {
 		return
 	}
 	_, err := st.Upsert(config.Automation{
-		Name:     m.autoDlg.name,
-		Schedule: m.autoDlg.schedule,
-		Provider: m.autoDlg.provider,
-		Cwd:      m.autoDlg.cwd,
-		Prompt:   m.autoDlg.prompt,
-		Worktree: m.autoDlg.worktree,
-		Enabled:  true,
+		Name:          m.autoDlg.name,
+		Trigger:       m.autoDlg.trigger,
+		Schedule:      m.autoDlg.schedule,
+		WorkflowID:    m.autoDlg.workflowID,
+		Branch:        m.autoDlg.branch,
+		VerifyCommand: m.autoDlg.verifyCmd,
+		Provider:      m.autoDlg.provider,
+		Cwd:           m.autoDlg.cwd,
+		Prompt:        m.autoDlg.prompt,
+		Worktree:      m.autoDlg.worktree,
+		Enabled:       true,
 	})
 	if err != nil {
 		m.autoDlg.problem = err.Error()
@@ -241,6 +290,9 @@ func (m *Model) saveAutomation() {
 	}
 	m.autoDlg.name = ""
 	m.autoDlg.prompt = ""
+	m.autoDlg.branch = ""
+	m.autoDlg.verifyCmd = ""
+	m.autoDlg.workflowID = ""
 	m.autoDlg.problem = ""
 	m.autoDlg.adding = false
 	m.toast(feedback.ToastProps{Title: locales.AutomationsSaved(), Type: feedback.ToastSuccess})
@@ -252,7 +304,18 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			providerAvatar(c, tk, job.Provider, agent.StatusIdle, 18)
 			ui.Text(c, job.Name).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
-			display.Tag(c, job.Schedule, display.TagProps{Size: theme.Small}).Shrink(0)
+			if job.EffectiveTrigger() == config.TriggerGitHubCIFailure {
+				lbl := locales.AutomationsTriggerCI()
+				if job.Branch != "" {
+					lbl += " · " + job.Branch
+				}
+				display.Tag(c, lbl, display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+			} else {
+				display.Tag(c, job.Schedule, display.TagProps{Size: theme.Small}).Shrink(0)
+			}
+			if job.WorkflowID != "" {
+				display.Tag(c, "workflow", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+			}
 			if job.Worktree {
 				display.Tag(c, "worktree", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 			}

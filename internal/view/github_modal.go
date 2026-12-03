@@ -1,11 +1,13 @@
 package view
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -26,14 +28,16 @@ import (
 type (
 	ghIssueKey   int
 	ghCommentKey int64
+	ghCIRunKey   int64
 )
 
 type githubDialogState struct {
 	open      bool
 	sessionID string
-	tab       int // 0 = Issues, 1 = PR Review Comments
+	tab       int // 0 = Issues, 1 = PR Review Comments, 2 = CI Runs
 	loading   bool
 	creating  bool
+	fixingCI  int64
 	noGH      bool
 	problem   string
 	// prFailed is set when the pull request could not be read, though the
@@ -42,6 +46,7 @@ type githubDialogState struct {
 	query    string
 	issues   []gitx.GitHubIssue
 	pr       gitx.PRContext
+	ciRuns   []gitx.CIRun
 	selected map[int64]bool
 }
 
@@ -65,16 +70,16 @@ func (m *Model) reloadGitHub(sessionID string) {
 	m.github.loading = true
 	m.github.problem = ""
 	m.github.noGH = false
-	apply := func(issues []gitx.GitHubIssue, iErr error, pr gitx.PRContext, pErr error) {
+	apply := func(issues []gitx.GitHubIssue, iErr error, pr gitx.PRContext, pErr error, ciRuns []gitx.CIRun, cErr error) {
 		if !m.github.open || m.github.sessionID != sessionID {
 			return
 		}
 		m.github.loading = false
-		if errors.Is(iErr, gitx.ErrNoGH) || errors.Is(pErr, gitx.ErrNoGH) {
+		if errors.Is(iErr, gitx.ErrNoGH) || errors.Is(pErr, gitx.ErrNoGH) || errors.Is(cErr, gitx.ErrNoGH) {
 			m.github.noGH = true
 			return
 		}
-		if iErr != nil && pErr != nil {
+		if iErr != nil && pErr != nil && cErr != nil {
 			m.github.problem = iErr.Error()
 			return
 		}
@@ -84,6 +89,7 @@ func (m *Model) reloadGitHub(sessionID string) {
 		m.github.prFailed = pErr != nil
 		m.github.issues = issues
 		m.github.pr = pr
+		m.github.ciRuns = ciRuns
 		m.github.selected = map[int64]bool{}
 		for _, cm := range pr.ReviewComments {
 			m.github.selected[cm.ID] = true
@@ -96,14 +102,16 @@ func (m *Model) reloadGitHub(sessionID string) {
 	if m.post == nil {
 		issues, iErr := m.core.ListGitHubIssues(sessionID)
 		pr, pErr := m.core.CurrentPRReview(sessionID)
-		apply(issues, iErr, pr, pErr)
+		ciRuns, cErr := m.core.ListCIRuns(sessionID)
+		apply(issues, iErr, pr, pErr, ciRuns, cErr)
 		return
 	}
 	core, post := m.core, m.post
 	m.background(func() {
 		issues, iErr := core.ListGitHubIssues(sessionID)
 		pr, pErr := core.CurrentPRReview(sessionID)
-		post(func() { apply(issues, iErr, pr, pErr) })
+		ciRuns, cErr := core.ListCIRuns(sessionID)
+		post(func() { apply(issues, iErr, pr, pErr, ciRuns, cErr) })
 	})
 }
 
@@ -127,6 +135,7 @@ func (m *Model) githubModal(c *ui.Context, tk *theme.Tokens) {
 				action.Segmented(c, &m.github.tab, []string{
 					fmt.Sprintf("%s (%d)", locales.GhTabIssues(), len(m.github.issues)),
 					fmt.Sprintf("%s (%d)", locales.GhTabPRComments(), len(m.github.pr.ReviewComments)),
+					fmt.Sprintf("%s (%d)", locales.GhTabCI(), len(m.github.ciRuns)),
 				}, action.SegmentedProps{Size: theme.Small})
 				ui.Spacer(c)
 				if action.ActionIcon(c, lucide.RefreshCw(), small(locales.ChangesRefresh())).Disabled(m.github.loading).Clicked() {
@@ -146,10 +155,13 @@ func (m *Model) githubModal(c *ui.Context, tk *theme.Tokens) {
 				return
 			}
 
-			if m.github.tab == 0 {
+			switch m.github.tab {
+			case 0:
 				m.githubIssuesTab(c, tk, s)
-			} else {
+			case 1:
 				m.githubPRCommentsTab(c, tk, s)
+			default:
+				m.githubCIRunsTab(c, tk, s)
 			}
 		})
 	})
@@ -423,5 +435,141 @@ func (m *Model) githubRetry(c *ui.Context, tk *theme.Tokens, problem string) {
 		if action.Button(c, locales.GhRetry(), action.ButtonProps{Size: theme.Small}).Disabled(m.github.loading).Clicked() {
 			m.reloadGitHub(m.github.sessionID)
 		}
+	})
+}
+
+func (m *Model) githubCIRunsTab(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	if len(m.github.ciRuns) == 0 {
+		ui.Text(c, locales.GhNoCIRuns()).TextColor(tk.TextDescription)
+		return
+	}
+	ui.Scroll(c).Grow(1).Basis(0).Gap(8).Children(func() {
+		for _, r := range m.github.ciRuns {
+			run := r
+			ui.Column(c.Key(ghCIRunKey(run.DatabaseID))).Padding(10, 12).Gap(6).
+				Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					var tagLabel string
+					var tagColor display.TagColor
+					switch {
+					case run.Failed():
+						tagLabel = locales.GhCIFailed()
+						tagColor = display.TagError
+					case strings.EqualFold(run.Conclusion, "success"):
+						tagLabel = locales.GhCIPassed()
+						tagColor = display.TagSuccess
+					default:
+						tagLabel = locales.GhCIRunning()
+						tagColor = display.TagProcessing
+					}
+					display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+					title := run.WorkflowName
+					if title == "" {
+						title = run.Name
+					}
+					ui.Text(c, title).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
+					if run.HeadBranch != "" {
+						display.Tag(c, run.HeadBranch, display.TagProps{Size: theme.Small}).Shrink(0)
+					}
+					if sha := run.ShortSHA(); sha != "" {
+						ui.Text(c, sha).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+					}
+					if run.URL != "" {
+						if action.ActionIcon(c, lucide.ExternalLink(), small(run.URL)).Clicked() {
+							_ = mygo.Shell.OpenExternal(run.URL)
+						}
+					}
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("#%d · %s", run.DatabaseID, run.Event)).FontSize(11).TextColor(tk.TextDescription)
+					ui.Spacer(c)
+					if run.Failed() {
+						busy := m.github.fixingCI == run.DatabaseID
+						lbl := locales.GhCIAutoFix()
+						if busy {
+							lbl = locales.GhCIAutoFixing()
+						}
+						if action.Button(c, lbl, action.ButtonProps{Variant: action.Primary, Size: theme.Small}).
+							Label(locales.GhCIAutoFix() + " #" + strconv.FormatInt(run.DatabaseID, 10)).Disabled(busy || m.github.creating).Clicked() {
+							m.startCIAutoFix(s, run)
+						}
+					}
+				})
+			})
+		}
+	})
+}
+
+func (m *Model) startCIAutoFix(src agent.Snapshot, run gitx.CIRun) {
+	if m.github.fixingCI != 0 {
+		return
+	}
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.TriggerCIFix != nil {
+		trigger := m.settings.hooks.WorkflowsRun.TriggerCIFix
+		m.github.fixingCI = run.DatabaseID
+		dir := projectOf(src)
+		finish := func(id string, err error) {
+			m.github.fixingCI = 0
+			if err != nil {
+				m.github.problem = err.Error()
+				return
+			}
+			m.github.open = false
+			m.toast(feedback.ToastProps{Title: locales.GhCIAutoFixStarted(id), Type: feedback.ToastSuccess})
+		}
+		if m.post == nil {
+			rec, err := trigger(context.Background(), dir, run.HeadBranch, run.DatabaseID, src.Provider)
+			finish(rec.ID, err)
+			return
+		}
+		post := m.post
+		m.background(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			rec, err := trigger(ctx, dir, run.HeadBranch, run.DatabaseID, src.Provider)
+			post(func() { finish(rec.ID, err) })
+		})
+		return
+	}
+
+	// Fallback when headless workflow hook is unavailable (e.g. standalone view tests):
+	// fetch failed CI logs and launch an isolated worktree fix session.
+	m.github.fixingCI = run.DatabaseID
+	finishFallback := func(logs string, err error) {
+		m.github.fixingCI = 0
+		if err != nil {
+			m.github.problem = err.Error()
+			return
+		}
+		req := app.NewSessionRequest{
+			Provider:   src.Provider,
+			Cwd:        projectOf(src),
+			Permission: src.Permission,
+			Worktree:   true,
+		}
+		id, err := m.core.NewSession(req)
+		if err != nil {
+			m.github.problem = createProblem(err)
+			return
+		}
+		_ = m.core.Rename(id, fmt.Sprintf("CI Fix #%d", run.DatabaseID))
+		prompt := fmt.Sprintf("Fix failing GitHub Actions CI run #%d (%s on %s).\n\nFailed logs:\n```\n%s\n```",
+			run.DatabaseID, run.WorkflowName, run.HeadBranch, logs)
+		_ = m.core.Send(id, prompt)
+		m.github.open = false
+		m.Refresh()
+		m.Select(id)
+		m.showSession()
+		m.toast(feedback.ToastProps{Title: locales.GhCIAutoFixStarted(id), Type: feedback.ToastSuccess})
+	}
+	if m.post == nil {
+		logs, err := m.core.FailedCILogs(src.ID, run.DatabaseID)
+		finishFallback(logs, err)
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		logs, err := core.FailedCILogs(src.ID, run.DatabaseID)
+		post(func() { finishFallback(logs, err) })
 	})
 }

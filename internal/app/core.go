@@ -225,6 +225,12 @@ type Core interface {
 	ListGitHubIssues(sessionID string) ([]gitx.GitHubIssue, error)
 	// CurrentPRReview fetches the current branch's PR and inline review comments via gh.
 	CurrentPRReview(sessionID string) (gitx.PRContext, error)
+	// ListCIRuns lists recent GitHub Actions workflow runs for sessionID's repo via gh.
+	ListCIRuns(sessionID string) ([]gitx.CIRun, error)
+	// FailedCILogs fetches the failed step logs for runID via gh.
+	FailedCILogs(sessionID string, runID int64) (string, error)
+	// AutoDraftPR builds a starter PR title and body from recent branch commits & diff stat.
+	AutoDraftPR(sessionID string) (title, body string, err error)
 	// Send sends the user's text to a session.
 	Send(sessionID, text string) error
 	// SendFiles sends the user's text with the files they attached, by

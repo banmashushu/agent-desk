@@ -21,9 +21,16 @@ const (
 	NodeShell = "shell"
 	NodeGate  = "gate"
 
+	EdgeAlways    = ""        // default: fire when source completes
+	EdgeOnSuccess = "success" // fire only when source succeeds (exit 0 / agent done)
+	EdgeOnFailure = "failure" // fire only when source fails (non-zero exit / agent failed)
+
+	DefaultLoopMaxIterations = 3
+	MaxLoopIterations        = 20
+
 	maxWorkflowGraphs = 60
 	maxWorkflowNodes  = 40
-	workflowsVersion  = 1
+	workflowsVersion  = 2
 )
 
 // WorkflowNode is one node on the 2D multi-agent workflow canvas.
@@ -31,27 +38,44 @@ type WorkflowNode struct {
 	ID         string  `json:"id"`
 	Kind       string  `json:"kind"` // "input", "agent", "shell", "gate"
 	Title      string  `json:"title"`
-	Provider   string  `json:"provider,omitempty"`   // "claude", "codex", "antigravity"
+	Provider   string  `json:"provider,omitempty"`   // any registered provider slug
 	Permission string  `json:"permission,omitempty"` // "plan", "ask", "edit", "auto"
-	Prompt     string  `json:"prompt,omitempty"`     // supports {{task}} and {{upstream}}
+	Prompt     string  `json:"prompt,omitempty"`     // supports {{task}}, {{upstream}}, {{iteration}}, {{exit_code}}
 	Command    string  `json:"command,omitempty"`    // for "shell" nodes
+	Worktree   bool    `json:"worktree,omitempty"`   // isolate this node in its own git worktree
+	MaxRetries int     `json:"maxRetries,omitempty"` // optional bounded node retry count
 	X          float32 `json:"x"`
 	Y          float32 `json:"y"`
 }
 
 // WorkflowEdge directs output from one node into a downstream node.
 type WorkflowEdge struct {
-	ID   string `json:"id"`
-	From string `json:"from"`
-	To   string `json:"to"`
+	ID            string `json:"id"`
+	From          string `json:"from"`
+	To            string `json:"to"`
+	Condition     string `json:"condition,omitempty"`     // "", "success", "failure"
+	Loop          bool   `json:"loop,omitempty"`          // explicit bounded retry/feedback back-edge
+	MaxIterations int    `json:"maxIterations,omitempty"` // bounded loop limit (default 3)
 }
 
-// WorkflowGraph is a complete DAG workflow that can be visually edited, saved,
-// and executed across Claude, Codex, Antigravity, Shell, and Human Gate nodes.
+// EffectiveMaxIterations returns the bounded iteration cap for a loop edge.
+func (e WorkflowEdge) EffectiveMaxIterations() int {
+	if e.MaxIterations <= 0 {
+		return DefaultLoopMaxIterations
+	}
+	if e.MaxIterations > MaxLoopIterations {
+		return MaxLoopIterations
+	}
+	return e.MaxIterations
+}
+
+// WorkflowGraph is a complete workflow graph supporting parallel fan-out,
+// conditional branches, bounded retry loops, and git worktree isolation.
 type WorkflowGraph struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
+	Worktree    bool           `json:"worktree,omitempty"` // run entire workflow inside an isolated git worktree
 	BuiltIn     bool           `json:"-"`
 	Nodes       []WorkflowNode `json:"nodes"`
 	Edges       []WorkflowEdge `json:"edges"`
@@ -209,11 +233,20 @@ func validWorkflowGraph(g WorkflowGraph) bool {
 		if e.From == "" || e.To == "" || e.From == e.To || !seen[e.From] || !seen[e.To] {
 			return false
 		}
+		switch e.Condition {
+		case EdgeAlways, EdgeOnSuccess, EdgeOnFailure:
+		default:
+			return false
+		}
+		if e.MaxIterations < 0 || e.MaxIterations > MaxLoopIterations {
+			return false
+		}
 	}
 	return !WorkflowHasCycle(g)
 }
 
-// WorkflowHasCycle reports whether g contains a directed cycle.
+// WorkflowHasCycle reports whether g's non-loop forward edges contain a
+// directed cycle. Explicit bounded Loop edges are allowed as feedback arcs.
 func WorkflowHasCycle(g WorkflowGraph) bool {
 	inDeg := make(map[string]int, len(g.Nodes))
 	adj := make(map[string][]string, len(g.Nodes))
@@ -221,6 +254,9 @@ func WorkflowHasCycle(g WorkflowGraph) bool {
 		inDeg[n.ID] = 0
 	}
 	for _, e := range g.Edges {
+		if e.Loop {
+			continue
+		}
 		if _, ok1 := inDeg[e.From]; !ok1 {
 			continue
 		}
@@ -257,10 +293,13 @@ func AutoLayoutWorkflow(g *WorkflowGraph) {
 		return
 	}
 	rank := make(map[string]int, len(g.Nodes))
-	// Longest-path layering across DAG edges.
+	// Longest-path layering across forward DAG edges (ignoring loop back-edges).
 	for range len(g.Nodes) {
 		changed := false
 		for _, e := range g.Edges {
+			if e.Loop {
+				continue
+			}
 			if rank[e.To] <= rank[e.From] {
 				rank[e.To] = rank[e.From] + 1
 				changed = true
@@ -429,11 +468,12 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 	}
 	AutoLayoutWorkflow(&debate)
 
-	// 3. Implement -> Cross-Engine Code Review -> Shell Test -> Auto-Fix.
+	// 3. Implement -> Test -> Bounded Auto-Fix Loop -> Cross-Engine Code Review.
 	devLoop := WorkflowGraph{
 		ID:          "builtin:dev-loop",
-		Name:        "编码 → 跨引擎 Review → 跑测 → 自动修复",
-		Description: "一个引擎写代码，另一个引擎做严格 Code Review，Shell 跑测试，最后自动收敛修复",
+		Name:        "编码 → 跑测 → 自动循环修复 → 跨引擎 Review",
+		Description: "在独立 Worktree 中编码并跑测试；失败自动循环修复（最多 3 轮），通过后由另一引擎做严格 Code Review",
+		Worktree:    true,
 		BuiltIn:     true,
 		Nodes: []WorkflowNode{
 			{ID: "start", Kind: NodeInput, Title: "开发需求"},
@@ -443,31 +483,64 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 				Prompt: "请完成以下开发任务，保持改动聚焦清晰：\n\n{{task}}",
 			},
 			{
-				ID: "review", Kind: NodeAgent, Title: displayName(p2) + " Code Review",
-				Provider: p2, Permission: "plan",
-				Prompt: "请作为严格的代码评审者（严禁修改文件），检查当前仓库中围绕以下需求的全部改动，列出 Bug、竞态、边界条件和可维护性问题：\n\n{{task}}\n\n实现说明：\n{{upstream}}",
-			},
-			{
-				ID: "test", Kind: NodeShell, Title: "运行测试",
+				ID: "test", Kind: NodeShell, Title: "运行测试验证",
 				Command: "go test ./...",
 			},
 			{
-				ID: "fix", Kind: NodeAgent, Title: displayName(p1) + " 修复评审与测试问题",
+				ID: "fix", Kind: NodeAgent, Title: displayName(p1) + " 自动修复失败测试",
 				Provider: p1, Permission: "edit",
-				Prompt: "请结合下游 Code Review 意见与测试结果，逐一修复所有问题并确保构建测试全绿：\n\n{{upstream}}",
+				Prompt: "第 {{iteration}} 轮自动修复：测试命令返回退出码 {{exit_code}}。请结合报错日志精准修复代码与测试，确保全部通过：\n\n原始需求：\n{{task}}\n\n失败日志：\n{{upstream}}",
+			},
+			{
+				ID: "review", Kind: NodeAgent, Title: displayName(p2) + " 跨引擎 Code Review",
+				Provider: p2, Permission: "plan",
+				Prompt: "测试已全部通过。请作为严格的代码评审者（严禁修改文件），检查当前仓库中围绕以下需求的全部改动，列出潜在 Bug、竞态、边界条件与改进建议：\n\n{{task}}\n\n上游输出：\n{{upstream}}",
 			},
 		},
 		Edges: []WorkflowEdge{
 			{ID: "l1", From: "start", To: "impl"},
-			{ID: "l2", From: "impl", To: "review"},
-			{ID: "l3", From: "impl", To: "test"},
-			{ID: "l4", From: "review", To: "fix"},
-			{ID: "l5", From: "test", To: "fix"},
+			{ID: "l2", From: "impl", To: "test"},
+			{ID: "l3", From: "test", To: "fix", Condition: EdgeOnFailure},
+			{ID: "l4", From: "fix", To: "test", Loop: true, MaxIterations: 3},
+			{ID: "l5", From: "test", To: "review", Condition: EdgeOnSuccess},
 		},
 	}
 	AutoLayoutWorkflow(&devLoop)
 
-	// 4. Blank starter canvas.
+	// 4. GitHub CI Failure Auto-Fix Closed Loop (Worktree + Bounded Retry).
+	ciAutoFix := WorkflowGraph{
+		ID:          "builtin:ci-autofix",
+		Name:        "GitHub CI 失败自动修复闭环",
+		Description: "隔离 Worktree 分析 CI 失败日志 → 修复代码 → 本地验证（失败最多循环 3 次）→ 汇总修复报告",
+		Worktree:    true,
+		BuiltIn:     true,
+		Nodes: []WorkflowNode{
+			{ID: "start", Kind: NodeInput, Title: "CI 失败日志与上下文"},
+			{
+				ID: "fix", Kind: NodeAgent, Title: displayName(p1) + " 定位并修复 CI",
+				Provider: p1, Permission: "edit",
+				Prompt: "请根据以下 GitHub Actions CI 失败日志（第 {{iteration}} 轮）定位根因并修复代码，保持改动最小且清晰：\n\n{{task}}\n\n最近一次验证反馈：\n{{upstream}}",
+			},
+			{
+				ID: "verify", Kind: NodeShell, Title: "本地复现与验证",
+				Command: "go test ./...",
+			},
+			{
+				ID: "summary", Kind: NodeAgent, Title: displayName(p2) + " 生成修复总结",
+				Provider: p2, Permission: "plan",
+				Prompt: "本地验证已通过（严禁修改文件）。请整理本次 CI 修复的根因、修改文件列表和验证结果，供提交 Commit 或更新 PR 使用：\n\n原始 CI 问题：\n{{task}}\n\n修复与验证记录：\n{{upstream}}",
+			},
+		},
+		Edges: []WorkflowEdge{
+			{ID: "c1", From: "start", To: "fix"},
+			{ID: "c2", From: "fix", To: "verify"},
+			{ID: "c3", From: "verify", To: "fix", Condition: EdgeOnFailure, Loop: true, MaxIterations: 3},
+			{ID: "c4", From: "verify", To: "summary", Condition: EdgeOnSuccess},
+		},
+	}
+	AutoLayoutWorkflow(&ciAutoFix)
+
+	// 5. Blank starter canvas.
 	blank := WorkflowGraph{
 		ID:          "builtin:blank",
 		Name:        "空白工作流",
@@ -487,7 +560,7 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 	}
 	AutoLayoutWorkflow(&blank)
 
-	return []WorkflowGraph{rt, debate, devLoop, blank}
+	return []WorkflowGraph{rt, debate, devLoop, ciAutoFix, blank}
 }
 
 func newWorkflowID() string {

@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -71,8 +72,11 @@ type wfCanvasState struct {
 	// loads counts the graphs loaded: templates share node IDs, so the
 	// inspector's fields are keyed by both to keep each graph's history.
 	loads int
-	nextSeq   int
-	runtime   map[string]*wfNodeRuntime
+	nextSeq     int
+	runtime     map[string]*wfNodeRuntime
+	engineRunID string
+	engineUnsub func()
+	worktreeDir string
 }
 
 func wfEdgeKey(from, to string) string { return from + "\x00" + to }
@@ -183,6 +187,38 @@ func (m *Model) OpenWorkflowCanvas() {
 			m.loadWorkflowGraph(builtIns[0])
 		}
 		m.wfCanvas.initialized = true
+	}
+}
+
+// OpenWorkflowByID opens the Workflow Canvas pre-loaded with the workflow
+// matching id (by exact ID, stripped builtin: prefix, or name), optionally
+// setting cwd and task (used by agentdesk://workflow/<id> deep links).
+func (m *Model) OpenWorkflowByID(id, pathArg, task string) {
+	m.OpenWorkflowCanvas()
+	id = strings.TrimSpace(id)
+	if id != "" {
+		found := false
+		for _, g := range m.savedWorkflowGraphs() {
+			if g.ID == id || strings.EqualFold(g.Name, id) {
+				m.loadWorkflowGraph(g)
+				found = true
+				break
+			}
+		}
+		if !found {
+			for _, g := range m.builtInWorkflowGraphs() {
+				if g.ID == id || strings.TrimPrefix(g.ID, "builtin:") == id || strings.EqualFold(g.Name, id) {
+					m.loadWorkflowGraph(g)
+					break
+				}
+			}
+		}
+	}
+	if dir := m.resolveExistingDir(pathArg); dir != "" {
+		m.wfCanvas.cwd = dir
+	}
+	if strings.TrimSpace(task) != "" {
+		m.wfCanvas.task = task
 	}
 }
 
@@ -434,6 +470,7 @@ func (m *Model) startWorkflowCanvas() {
 	m.stopWorkflowCanvas()
 	m.wfCanvas.running = true
 	m.wfCanvas.run = m.newWorkflowRun(task)
+	m.wfCanvas.worktreeDir = ""
 	m.wfCanvas.runtime = make(map[string]*wfNodeRuntime, len(m.wfCanvas.run.graph.Nodes))
 	for _, n := range m.wfCanvas.run.graph.Nodes {
 		rt := &wfNodeRuntime{status: wfNodeIdle}
@@ -443,10 +480,121 @@ func (m *Model) startWorkflowCanvas() {
 		}
 		m.wfCanvas.runtime[n.ID] = rt
 	}
+
+	// Prefer the headless workflow.Engine when wired so conditional branches,
+	// bounded retry loops, worktree isolation, and persistent history all run
+	// through one unified engine.
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Start != nil {
+		var envVars []string
+		if env, ok := m.environmentFor(filepath.Clean(m.wfCanvas.run.cwd)); ok {
+			envVars = env.EnvList()
+		}
+		req := wfengine.RunRequest{
+			Graph:    m.wfCanvas.run.graph.Clone(),
+			Task:     task,
+			Cwd:      m.wfCanvas.run.cwd,
+			Worktree: m.wfCanvas.run.graph.Worktree,
+			Env:      envVars,
+			Trigger:  "canvas",
+		}
+		startFn := m.settings.hooks.WorkflowsRun.Start
+		subFn := m.settings.hooks.WorkflowsRun.Subscribe
+		if subFn != nil {
+			post := m.post
+			m.wfCanvas.engineUnsub = subFn(func(rec wfengine.RunRecord) {
+				apply := func() {
+					if m.wfCanvas.engineRunID != "" && rec.ID != m.wfCanvas.engineRunID {
+						return
+					}
+					m.applyEngineWorkflowRun(rec)
+				}
+				if post != nil {
+					post(apply)
+				} else {
+					apply()
+				}
+			})
+		}
+		rec, err := startFn(context.Background(), req)
+		if err != nil {
+			if m.wfCanvas.engineUnsub != nil {
+				m.wfCanvas.engineUnsub()
+				m.wfCanvas.engineUnsub = nil
+			}
+			m.wfCanvas.running = false
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.wfCanvas.engineRunID = rec.ID
+		m.applyEngineWorkflowRun(rec)
+		return
+	}
+
 	m.stepWorkflowCanvas()
 }
 
+func (m *Model) applyEngineWorkflowRun(rec wfengine.RunRecord) {
+	if rec.WorktreeDir != "" {
+		m.wfCanvas.worktreeDir = rec.WorktreeDir
+	}
+	if m.wfCanvas.runtime == nil {
+		m.wfCanvas.runtime = map[string]*wfNodeRuntime{}
+	}
+	for id, st := range rec.Nodes {
+		if st == nil {
+			continue
+		}
+		rt := m.wfCanvas.runtime[id]
+		if rt == nil {
+			rt = &wfNodeRuntime{}
+			m.wfCanvas.runtime[id] = rt
+		}
+		rt.status = mapEngineNodeStatus(st.Status)
+		rt.sessionID = st.SessionID
+		rt.output = st.Output
+		rt.exitCode = st.ExitCode
+		rt.hasExit = st.HasExit
+		rt.errText = st.ErrText
+		if st.GateNote != "" {
+			rt.gateNote = st.GateNote
+		}
+	}
+	if rec.Status.Terminal() {
+		m.wfCanvas.running = false
+	} else {
+		m.wfCanvas.running = true
+	}
+}
+
+func mapEngineNodeStatus(st wfengine.NodeStatus) wfNodeStatus {
+	switch st {
+	case wfengine.NodeRunning:
+		return wfNodeRunning
+	case wfengine.NodeWaitingGate:
+		return wfNodeWaitingGate
+	case wfengine.NodeDone:
+		return wfNodeDone
+	case wfengine.NodeFailed:
+		return wfNodeFailed
+	case wfengine.NodeSkipped:
+		return wfNodeSkipped
+	default:
+		return wfNodeIdle
+	}
+}
+
 func (m *Model) stopWorkflowCanvas() {
+	if m.wfCanvas.engineUnsub != nil {
+		m.wfCanvas.engineUnsub()
+		m.wfCanvas.engineUnsub = nil
+	}
+	if m.wfCanvas.engineRunID != "" {
+		runID := m.wfCanvas.engineRunID
+		m.wfCanvas.engineRunID = ""
+		if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Stop != nil {
+			m.settings.hooks.WorkflowsRun.Stop(runID)
+		}
+	}
 	for _, rt := range m.wfCanvas.runtime {
 		if rt.cancel != nil {
 			rt.cancel()
@@ -472,6 +620,12 @@ func (m *Model) resetWorkflowRun() {
 func (m *Model) approveWorkflowGate(nodeID string) {
 	rt := m.wfRuntimeOf(nodeID)
 	if rt == nil || rt.status != wfNodeWaitingGate {
+		return
+	}
+	if m.wfCanvas.engineRunID != "" && m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.ApproveGate != nil {
+		if err := m.settings.hooks.WorkflowsRun.ApproveGate(m.wfCanvas.engineRunID, nodeID, strings.TrimSpace(rt.gateNote)); err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		}
 		return
 	}
 	up := m.upstreamSummary(nodeID)
@@ -620,7 +774,7 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		envVars = env.EnvList()
 	}
-	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: perm, Env: envVars}
+	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Worktree: n.Worktree, Permission: perm, Env: envVars}
 	m.startWorkflowAgent(n.ID, n.Title, rt, req, m.renderWorkflowPrompt(n))
 }
 

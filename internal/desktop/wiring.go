@@ -23,6 +23,7 @@ import (
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/session"
+	"agent-desk/internal/workflow"
 )
 
 const (
@@ -180,6 +181,7 @@ type engine struct {
 	sessions  *session.Manager
 	agents    *orchestration
 	desk      *app.Desk
+	workflows *workflow.Engine
 	settings  *config.Store
 	// tools are the programs found at start, which the settings page shows.
 	tools     config.Tools
@@ -282,6 +284,21 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	} else {
 		e.agents.attach(e.sessions, logger, nil, childModel)
 	}
+	var wfRuns *workflow.RunStore
+	if dir, err := dataDir(); err == nil {
+		wfRuns = openWorkflowRuns(dir, logger)
+	}
+	var wfWT workflow.WorktreeCreator
+	if e.worktrees != nil {
+		wfWT = e.worktrees
+	}
+	e.workflows = workflow.NewEngine(workflow.EngineOptions{
+		Agents:            e.desk,
+		Worktrees:         wfWT,
+		Store:             wfRuns,
+		DefaultPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
+		Logger:            logger,
+	})
 	return e, nil
 }
 
@@ -468,6 +485,11 @@ func (e *engine) shutdown() {
 			fn()
 		}()
 	}
+	run(func() {
+		if e.workflows != nil {
+			e.workflows.Close()
+		}
+	})
 	run(func() { e.sessions.Close() })
 	run(func() { e.agents.close(e.logger) })
 	if e.chrome != nil {

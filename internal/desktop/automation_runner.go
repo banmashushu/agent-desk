@@ -11,7 +11,16 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
+	"agent-desk/internal/workflow"
 )
+
+type ciRunSource interface {
+	ListCIRuns(ctx context.Context, dir, branch string, limit int) ([]gitx.CIRun, error)
+	FailedCILogs(ctx context.Context, dir string, runID int64) (string, error)
+}
+
+const ciPollInterval = 2 * time.Minute
 
 type automationCore interface {
 	NewSession(req app.NewSessionRequest) (string, error)
@@ -28,15 +37,19 @@ type companionReporter interface {
 // automationScheduler periodically evaluates saved cron automations and runs
 // due jobs in isolated worktree sessions without blocking the UI thread.
 type automationScheduler struct {
-	store    *config.Automations
-	core     automationCore
-	logger   *slog.Logger
-	now      func() time.Time
-	settings *config.Store        // the user's per-agent default permissions
-	envs     *config.Environments // saved projects, which may set their own
+	store     *config.Automations
+	core      automationCore
+	logger    *slog.Logger
+	now       func() time.Time
+	settings  *config.Store        // the user's per-agent default permissions
+	envs      *config.Environments // saved projects, which may set their own
+	wfStore   *config.Workflows
+	wfEngine  *workflow.Engine
+	ciSource  ciRunSource
 
 	mu        sync.Mutex
 	lastFired map[string]time.Time // automation ID -> minute truncated timestamp
+	lastCIPoll map[string]time.Time
 	watchCtx  context.Context      // app/scheduler lifecycle context for Dot watchers
 }
 
@@ -45,14 +58,22 @@ func newAutomationScheduler(store *config.Automations, core automationCore, logg
 		logger = slog.Default()
 	}
 	return &automationScheduler{
-		store:     store,
-		core:      core,
-		logger:    logger,
-		now:       time.Now,
-		settings:  settings,
-		envs:      envs,
-		lastFired: map[string]time.Time{},
+		store:      store,
+		core:       core,
+		logger:     logger,
+		now:        time.Now,
+		settings:   settings,
+		envs:       envs,
+		lastFired:  map[string]time.Time{},
+		lastCIPoll: map[string]time.Time{},
 	}
+}
+
+func (s *automationScheduler) withWorkflows(wfStore *config.Workflows, wfEngine *workflow.Engine, ci ciRunSource) *automationScheduler {
+	s.wfStore = wfStore
+	s.wfEngine = wfEngine
+	s.ciSource = ci
+	return s
 }
 
 // permission is how freely job's session works: exactly what a session the
@@ -91,6 +112,13 @@ func (s *automationScheduler) tick(ctx context.Context, t time.Time) {
 		if !item.Enabled {
 			continue
 		}
+		if item.EffectiveTrigger() == config.TriggerGitHubCIFailure {
+			if !s.claimCIPoll(item.ID, t) {
+				continue
+			}
+			go s.pollGitHubCI(ctx, item)
+			continue
+		}
 		cs, err := config.ParseCron(item.Schedule)
 		if err != nil || !cs.Matches(minute) {
 			continue
@@ -104,6 +132,74 @@ func (s *automationScheduler) tick(ctx context.Context, t time.Time) {
 			}
 		}(item)
 	}
+}
+
+func (s *automationScheduler) claimCIPoll(id string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if prev, ok := s.lastCIPoll[id]; ok && now.Sub(prev) < ciPollInterval {
+		return false
+	}
+	s.lastCIPoll[id] = now
+	return true
+}
+
+func (s *automationScheduler) pollGitHubCI(ctx context.Context, job config.Automation) {
+	if s.ciSource == nil || s.wfEngine == nil {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	runs, err := s.ciSource.ListCIRuns(pctx, job.Cwd, job.Branch, 10)
+	if err != nil || len(runs) == 0 {
+		return
+	}
+	latest := runs[0]
+	if !latest.Failed() || latest.DatabaseID <= 0 || latest.DatabaseID == job.LastCIRunID {
+		return
+	}
+	if _, err := s.runCIFixJob(ctx, job, latest); err != nil {
+		s.logger.Warn("GitHub CI auto-fix failed", "id", job.ID, "runId", latest.DatabaseID, "error", err)
+	}
+}
+
+func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automation, target gitx.CIRun) (string, error) {
+	now := s.now()
+	logs, err := s.ciSource.FailedCILogs(ctx, job.Cwd, target.DatabaseID)
+	if err != nil {
+		if s.store != nil {
+			_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
+		}
+		return "", err
+	}
+	verifyCmd := strings.TrimSpace(job.VerifyCommand)
+	if verifyCmd == "" {
+		verifyCmd = DetectVerifyCommand(job.Cwd)
+	}
+	graph := BuildCIAutoFixGraph(job.Provider, verifyCmd, config.DefaultLoopMaxIterations)
+	task := FormatCIFixTask(target, logs)
+	if extra := strings.TrimSpace(job.Prompt); extra != "" {
+		task += "\n\n### Additional Instructions\n" + extra
+	}
+	rec, err := s.wfEngine.Start(ctx, workflow.RunRequest{
+		Graph:            graph,
+		Task:             task,
+		Cwd:              job.Cwd,
+		Worktree:         true,
+		Trigger:          config.TriggerGitHubCIFailure,
+		AutoApproveGates: true,
+	})
+	if err != nil {
+		if s.store != nil {
+			_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
+		}
+		return "", err
+	}
+	if s.store != nil {
+		_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, rec.ID, nil)
+	}
+	s.watchWorkflowForCompanion(job, rec.ID)
+	return rec.ID, nil
 }
 
 func (s *automationScheduler) claimMinute(id string, minute time.Time) bool {
@@ -123,6 +219,54 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 		return "", fmt.Errorf("automation runner unavailable")
 	}
 	now := s.now()
+	if job.EffectiveTrigger() == config.TriggerGitHubCIFailure && s.ciSource != nil && s.wfEngine != nil {
+		runs, err := s.ciSource.ListCIRuns(ctx, job.Cwd, job.Branch, 10)
+		if err != nil {
+			if s.store != nil {
+				_ = s.store.RecordRun(job.ID, now, "", err)
+			}
+			return "", err
+		}
+		for _, r := range runs {
+			if r.Failed() {
+				return s.runCIFixJob(ctx, job, r)
+			}
+		}
+		err = fmt.Errorf("no failed GitHub Actions CI run found")
+		if s.store != nil {
+			_ = s.store.RecordRun(job.ID, now, "", err)
+		}
+		return "", err
+	}
+	if job.WorkflowID != "" && s.wfEngine != nil {
+		graph, ok := s.resolveWorkflowGraph(job.WorkflowID)
+		if !ok {
+			err := fmt.Errorf("workflow %q not found", job.WorkflowID)
+			if s.store != nil {
+				_ = s.store.RecordRun(job.ID, now, "", err)
+			}
+			return "", err
+		}
+		rec, err := s.wfEngine.Start(ctx, workflow.RunRequest{
+			Graph:            graph,
+			Task:             job.Prompt,
+			Cwd:              job.Cwd,
+			Worktree:         job.Worktree || graph.Worktree,
+			Trigger:          config.TriggerCron,
+			AutoApproveGates: true,
+		})
+		if err != nil {
+			if s.store != nil {
+				_ = s.store.RecordRun(job.ID, now, "", err)
+			}
+			return "", err
+		}
+		if s.store != nil {
+			_ = s.store.RecordRun(job.ID, now, rec.ID, nil)
+		}
+		s.watchWorkflowForCompanion(job, rec.ID)
+		return rec.ID, nil
+	}
 	sessionID, err := s.core.NewSession(app.NewSessionRequest{
 		Provider:   job.Provider,
 		Cwd:        job.Cwd,
@@ -289,4 +433,68 @@ func lastAgentSummary(s agent.Snapshot) string {
 		}
 	}
 	return ""
+}
+
+func (s *automationScheduler) resolveWorkflowGraph(id string) (config.WorkflowGraph, bool) {
+	if s.wfStore != nil {
+		for _, g := range s.wfStore.List() {
+			if g.ID == id {
+				return g, true
+			}
+		}
+	}
+	var provs []string
+	if rep, ok := s.core.(interface{ Providers() []agent.Provider }); ok {
+		for _, p := range rep.Providers() {
+			provs = append(provs, string(p))
+		}
+	}
+	for _, g := range config.BuiltInWorkflowGraphs(provs) {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return config.WorkflowGraph{}, false
+}
+
+func (s *automationScheduler) watchWorkflowForCompanion(job config.Automation, runID string) {
+	if s.settings == nil || s.wfEngine == nil {
+		return
+	}
+	comp := s.settings.Get().Companion
+	if !comp.DeliverAutomations || comp.SessionID == "" {
+		return
+	}
+	rep, ok := s.core.(companionReporter)
+	if !ok {
+		return
+	}
+	ctx := s.watcherContext()
+	go func() {
+		rec, err := s.wfEngine.Wait(ctx, runID)
+		if err != nil {
+			return
+		}
+		summary := fmt.Sprintf("Workflow %s finished with status: %s", rec.WorkflowName, rec.Status)
+		if rec.WorktreeDir != "" {
+			summary += "\nWorktree: " + rec.WorktreeDir
+		}
+		if rec.Error != "" {
+			summary += "\nError: " + rec.Error
+		}
+		title := job.Name
+		if title == "" {
+			title = rec.WorkflowName
+		}
+		note := agent.Item{
+			Kind:  agent.ItemNote,
+			Code:  agent.NoteChildResult,
+			Title: "[WF] " + title,
+			Text:  summary,
+			Ref:   runID,
+		}
+		if err := rep.Record(comp.SessionID, []agent.Item{note}); err != nil {
+			s.logger.Debug("companion workflow briefing failed", "error", err)
+		}
+	}()
 }

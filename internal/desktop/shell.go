@@ -15,6 +15,7 @@ import (
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/view"
+	"agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -136,6 +137,42 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			Delete: eng.deleteCustomAgent,
 			Test:   eng.testDiscoveredAgent,
 		},
+		WorkflowsRun: view.WorkflowsHook{
+			Start: func(ctx context.Context, req workflow.RunRequest) (workflow.RunRecord, error) {
+				if eng.workflows == nil {
+					return workflow.RunRecord{}, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.Start(ctx, req)
+			},
+			ApproveGate: func(runID, nodeID, note string) error {
+				if eng.workflows == nil {
+					return errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.ApproveGate(runID, nodeID, note)
+			},
+			Stop: func(runID string) {
+				if eng.workflows != nil {
+					eng.workflows.Stop(runID)
+				}
+			},
+			TriggerCIFix: func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (workflow.RunRecord, error) {
+				rec, _, err := eng.triggerCIFix(ctx, CIFixRequest{
+					Dir:      dir,
+					Branch:   branch,
+					RunID:    runID,
+					Provider: provider,
+					Worktree: true,
+					Trigger:  "github_ci_failure",
+				})
+				return rec, err
+			},
+			Subscribe: func(fn func(workflow.RunRecord)) func() {
+				if eng.workflows == nil {
+					return func() {}
+				}
+				return eng.workflows.Subscribe(fn)
+			},
+		},
 	})
 	emergencyStopAll := func() {
 		var sid string
@@ -217,6 +254,11 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 		})
 	}
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
+	if eng.worktrees != nil {
+		s.automations.withWorkflows(workflows, eng.workflows, eng.worktrees)
+	} else {
+		s.automations.withWorkflows(workflows, eng.workflows, nil)
+	}
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.model.SetVoiceRecognizer(newNativeVoice())
 	s.model.SetWebPreviewFactory(newNativeWebPreview)
@@ -252,15 +294,22 @@ func (s *shell) install() {
 		slog.Debug("URL scheme registration skipped", "scheme", deepLinkScheme, "error", err)
 	}
 	mygo.App.OnOpenURL(func(rawURL string) {
-		link, ok := parseNewSessionLink(rawURL)
-		if !ok {
+		if link, ok := parseNewSessionLink(rawURL); ok {
+			mygo.App.WhenReady(func() {
+				s.do(func() {
+					s.model.OpenNewSessionDraft(link.Path, link.Prompt)
+				})
+			})
 			return
 		}
-		mygo.App.WhenReady(func() {
-			s.do(func() {
-				s.model.OpenNewSessionDraft(link.Path, link.Prompt)
+		if wfLink, ok := parseWorkflowLink(rawURL); ok {
+			mygo.App.WhenReady(func() {
+				s.do(func() {
+					s.model.OpenWorkflowByID(wfLink.ID, wfLink.Path, wfLink.Task)
+				})
 			})
-		})
+			return
+		}
 	})
 	mygo.App.WhenReady(func() {
 		s.tray.start()

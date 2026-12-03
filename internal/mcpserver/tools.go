@@ -10,7 +10,7 @@ import (
 )
 
 type createAgentInput struct {
-	Agent  string `json:"agent" jsonschema:"which agent works on the task: codex, claude, or antigravity"`
+	Agent  string `json:"agent" jsonschema:"which agent works on the task (e.g. codex, claude, antigravity, or any enabled discovered agent)"`
 	Prompt string `json:"prompt" jsonschema:"the whole task; the agent sees nothing else from this conversation"`
 	Title  string `json:"title,omitempty" jsonschema:"a short name for the task"`
 }
@@ -27,9 +27,12 @@ type createAgentOutput struct {
 
 const nextStep = "Its result will be sent to you as a message when it finishes; do not wait or poll for it."
 
-const createAgentDescription = "Start another coding agent (codex, claude, or antigravity) on a task. When this session works in a git " +
-	"repository with commits, the agent gets its own git worktree on a new branch, cut from this session's current commit " +
-	"(your uncommitted changes are not in it); otherwise it works in this session's working directory. " +
+const createAgentDescription = "Start a new coding agent session on a task. " +
+	"Prefer reusing an existing agent session via send_agent_prompt first: check list_agents to see whether your existing child sessions " +
+	"(especially idle or done ones) are already sufficient to handle the work, and only call create_agent when actual needs require another session " +
+	"(such as genuinely independent parallel tasks, a different agent provider, or a fresh git worktree). " +
+	"When this session works in a git repository with commits, the new agent gets its own git worktree on a new branch, cut from this session's " +
+	"current commit (your uncommitted changes are not in it); otherwise it works in this session's working directory. " +
 	"It works in its own session in the background, and this call returns at once. When it finishes, " +
 	"agent-desk sends you its result as a message, so do not wait or poll for it. " +
 	"Write the whole task into prompt: the agent sees nothing else from this conversation."

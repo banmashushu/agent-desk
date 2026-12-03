@@ -548,3 +548,30 @@ func (f *fakeCore) CurrentPRReview(_ string) (gitx.PRContext, error) {
 	}
 	return f.ghPR, nil
 }
+
+func (f *fakeCore) ListCIRuns(_ string) ([]gitx.CIRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return nil, f.gitErr
+	}
+	return f.ghCIRuns, nil
+}
+
+func (f *fakeCore) FailedCILogs(_ string, _ int64) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return "", f.gitErr
+	}
+	return f.ghCILogs, nil
+}
+
+func (f *fakeCore) AutoDraftPR(_ string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gitErr != nil {
+		return "", "", f.gitErr
+	}
+	return f.prDraftTitle, f.prDraftBody, nil
+}
