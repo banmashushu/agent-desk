@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.0 (2026-12-03)
+
+### Highlights
+- **Background-First Chrome Use Across Codex, Claude Code & Antigravity (MCP)**:
+  - Exposed unified `chrome_*` browser automation tools (`chrome_list_tabs`, `chrome_new_tab`, `chrome_select_tab`, `chrome_navigate`, `chrome_snapshot`, `chrome_screenshot`, `chrome_click`, `chrome_type`, `chrome_press_key`, `chrome_scroll`, `chrome_console_network`, and opt-in `chrome_eval_js`) through Agent Desk's built-in local MCP server with bounded `1280px` PNG `ImageContent` returns, origin allow/deny rules, and automatic read-only enforcement during Plan Mode.
+  - **Main Chrome Takeover Without Focus Stealing**: Connects automatically in priority order via (1) the bundled Manifest V3 **`extensions/chrome-bridge`** extension (`127.0.0.1:19222`, showing Chrome's native `"Agent Desk" started debugging this browser [Cancel]` bar with cancel-as-kill-switch), (2) native Chrome 144+ **`DevToolsActivePort`** (`chrome://inspect/#remote-debugging`, zero extension required), (3) explicit loopback CDP port, or (4) an isolated `--headless=new` persistent profile (`~/.agent-desk/chrome-profile`), reusing already-open SSO/Okta tabs and preserving existing login cookies.
+  - **In-Page Glowing Virtual Cursor & In-App Live Browser Preview PiP**: Renders a click-through glowing virtual pointer + click ripple inside controlled pages and streams a live browser preview PiP card right inside Agent Desk with expand/collapse, one-click **Show tab in Chrome**, and emergency **Stop**.
+- **Background-First macOS Computer Use & Floating Status HUD**:
+  - Added the `modules/computeruse` Swift native module (`ScreenCaptureKit` background/occluded window screenshots, `AXUIElement` semantic tree with stable refs `ax1..axN`, zero-focus-steal Tier 1 `AXPress`/`AXSetValue`, Tier 2 PID-targeted `CGEvent.postToPid`, and opt-in Tier 3 foreground fallback with automatic cursor & active-app restore—disabled by default).
+  - Protected sensitive macOS apps (1Password, Keychain Access, SecurityAgent, System Settings, Bitwarden, KeePassXC) via built-in denylist, added a non-activating macOS top **Floating Status HUD** + click-through **Virtual Pointer Overlay**, and wired a titlebar emergency stop pill alongside Settings TCC permission checks.
+- **Smoother Antigravity MCP Approvals**:
+  - Auto-approves enabled read-only Agent Desk observation tools outside strict Ask mode, and adds per-session group approval memory (`Allow for session`) for `chrome_*` and `computer_*` tool groups even when ACP only supplies `allow_once`.
+
+
 ## v0.4.3 (2026-12-03)
 
 ### Highlights
@@ -15,7 +29,6 @@
   - Replaced single-line truncated placeholder suggestions with a full-width wrapped suggestion bar (clickable, `Tab` to accept, `×`/`Esc` to dismiss) persisted across restarts (`~/.agent-desk/suggestions.json`) with a 60s predictor timeout for reliable cold starts.
 - **Windows & Cross-Platform Fixes**:
   - Fixed Windows `gitx` worktree path handling, `file:///C:/...` artifact URLs, Windows ConPTY quick-script carriage-return (`\r`) submission, and portable CI unit tests across macOS, Linux, and Windows.
-
 
 ## v0.4.2 (2026-12-02)
 
