@@ -56,27 +56,66 @@ jobs:
 
           # release_complete TAG: true when TAG's GitHub Release is published
           # (not a draft) with SHA256SUMS.txt and every asset it lists; false
-          # when the release is missing or incomplete. Any other gh failure
-          # stops the job rather than guess.
+          # only when the release is definitely missing, a draft, or lacks an
+          # asset. gh's machine output (stdout) is parsed apart from its
+          # diagnostics (stderr); any other failure (a 5xx, a permission
+          # error, output that cannot be read) stops the job rather than be
+          # taken for a missing release and republished.
           release_complete() {
-            local tag="$1" view dir
-            if ! view="$(gh release view "$tag" --json isDraft,assets 2>&1)"; then
-              if grep -qi 'not found' <<<"$view"; then return 1; fi
-              die "cannot read the GitHub Release of $tag: $view"
+            local tag="$1" view err dir rc
+            err="$(mktemp)"
+            if ! view="$(gh release view "$tag" --json isDraft,assets 2>"$err")"; then
+              if grep -qi 'release not found' "$err"; then rm -f "$err"; return 1; fi
+              die "cannot read the GitHub Release of $tag: $(cat "$err")"
             fi
-            dir="$(mktemp -d)"
-            if ! gh release download "$tag" --pattern SHA256SUMS.txt --dir "$dir" >/dev/null 2>&1; then
-              rm -rf "$dir"; return 1
-            fi
-            VIEW="$view" python3 - "$dir/SHA256SUMS.txt" <<'PY' || { rm -rf "$dir"; return 1; }
+            rc=0
+            VIEW="$view" python3 - <<'PY' || rc=$?
           import json, os, sys
-          view = json.loads(os.environ["VIEW"])
-          names = {a["name"] for a in view.get("assets", [])}
-          listed = [l.split()[-1].lstrip("*") for l in open(sys.argv[1]) if l.strip()]
-          ok = not view.get("isDraft") and "SHA256SUMS.txt" in names and listed and all(n in names for n in listed)
-          sys.exit(0 if ok else 1)
+          try:
+              view = json.loads(os.environ["VIEW"])
+              names = {a["name"] for a in view["assets"]}
+              draft = view["isDraft"]
+          except Exception as e:
+              print(f"unreadable release view: {e}", file=sys.stderr); sys.exit(2)
+          if draft:
+              print("the release is a draft", file=sys.stderr); sys.exit(1)
+          if "SHA256SUMS.txt" not in names:
+              print("SHA256SUMS.txt is missing", file=sys.stderr); sys.exit(1)
           PY
-            rm -rf "$dir"
+            case "$rc" in
+              0) ;;
+              1) rm -f "$err"; return 1 ;;
+              *) die "cannot read the GitHub Release of $tag" ;;
+            esac
+            dir="$(mktemp -d)"
+            # The checksum list is there: failing to download it is no sign
+            # of a missing asset.
+            gh release download "$tag" --pattern SHA256SUMS.txt --dir "$dir" 2>"$err" >/dev/null \
+              || die "cannot download SHA256SUMS.txt of $tag: $(cat "$err")"
+            rc=0
+            VIEW="$view" python3 - "$dir/SHA256SUMS.txt" <<'PY' || rc=$?
+          import json, os, re, sys
+          names = {a["name"] for a in json.loads(os.environ["VIEW"])["assets"]}
+          listed = []
+          for line in open(sys.argv[1], encoding="utf-8", errors="strict"):
+              if not line.strip():
+                  continue
+              m = re.fullmatch(r"[0-9a-f]{64} [ *](\S.*)", line.rstrip("\n"))
+              if not m:
+                  print(f"unreadable SHA256SUMS.txt line: {line!r}", file=sys.stderr); sys.exit(2)
+              listed.append(m.group(1))
+          if not listed:
+              print("SHA256SUMS.txt lists nothing", file=sys.stderr); sys.exit(2)
+          missing = [n for n in listed if n not in names]
+          if missing:
+              print("missing assets: " + ", ".join(missing), file=sys.stderr); sys.exit(1)
+          PY
+            rm -rf "$dir" "$err"
+            case "$rc" in
+              0) return 0 ;;
+              1) return 1 ;;
+              *) die "cannot read SHA256SUMS.txt of $tag" ;;
+            esac
           }
 
           # A rerun of this workflow for the same PR reuses the tag its first

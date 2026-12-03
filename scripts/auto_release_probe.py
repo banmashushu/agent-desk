@@ -57,11 +57,17 @@ st = json.loads(Path({str(state_file)!r}).read_text())
 if st.get("error"):
     print(st["error"], file=sys.stderr); sys.exit(1)
 if a[:2] == ["release", "view"]:
+    if st.get("view_noise"):
+        print("warning: fixture notice on stderr", file=sys.stderr)
+    if st.get("view_garbage"):
+        print("<html>not json</html>"); sys.exit(0)
     r = st["releases"].get(a[2])
     if r is None:
         print("release not found", file=sys.stderr); sys.exit(1)
     print(json.dumps({{"isDraft": r["draft"], "assets": [{{"name": n}} for n in r["assets"]]}})); sys.exit(0)
 if a[:2] == ["release", "download"]:
+    if st.get("download_error"):
+        print("HTTP 503: Service Unavailable", file=sys.stderr); sys.exit(1)
     r = st["releases"].get(a[2])
     if r is None or "SHA256SUMS.txt" not in r["assets"]:
         print("no assets to download", file=sys.stderr); sys.exit(1)
@@ -81,8 +87,8 @@ ENV = {
 (scratch / "home").mkdir()
 
 
-def set_releases(releases, error=None):
-    state_file.write_text(json.dumps({"releases": releases, "error": error}))
+def set_releases(releases, error=None, **flags):
+    state_file.write_text(json.dumps(dict({"releases": releases, "error": error}, **flags)))
 
 
 def git(cwd, *args):
@@ -229,6 +235,28 @@ rc, o, log = prepare(10, "Update documentation", m10)
 record("an unexpected gh failure stops the rerun", rc != 0 and "released" not in o, log)
 set_releases({})
 
+# --- Only a definite gap is republished; transport trouble stops the job. ---
+set_releases({tag11: complete(tag11)}, download_error=True)
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("a 503 downloading SHA256SUMS.txt of a complete release stops the job", rc != 0 and "released" not in o, log)
+set_releases({tag11: complete(tag11)}, view_garbage=True)
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("an unreadable release view stops the job", rc != 0 and "released" not in o, log)
+set_releases({tag11: complete(tag11)}, view_noise=True)
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("diagnostics on stderr do not spoil gh's JSON", rc == 0 and o.get("released") == "false", log)
+set_releases({}, error="HTTP 403: Resource not accessible by integration")
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("a permission error stops the job", rc != 0 and "released" not in o, log)
+c = complete(tag11)
+set_releases({tag11: dict(c, assets=[n for n in c["assets"] if n != "SHA256SUMS.txt"])})
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("a release without SHA256SUMS.txt is republished", rc == 0 and o.get("released") == "true" and o.get("tag") == tag11, log)
+set_releases({tag11: dict(c, assets=c["assets"][1:])}, download_error=False)
+rc, o, log = prepare(11, "Fix a typo", m11)
+record("a release missing a listed asset is republished", rc == 0 and o.get("released") == "true", log)
+set_releases({})
+
 # --- A PR whose merge commit is not on main is refused. ---
 rc, o, log = prepare(12, "Not merged", "0" * 40)
 record("a merge commit missing from main is refused", rc != 0, log)
@@ -236,6 +264,74 @@ record("a merge commit missing from main is refused", rc != 0, log)
 calls = gh_log.read_text().splitlines() if gh_log.exists() else []
 record("prepare only reads releases (view/download), never creates or edits",
        all(c.split()[:2] in (["release", "view"], ["release", "download"]) for c in calls), "; ".join(calls))
+
+# --- The publish step itself, against a stateful stand-in gh. ---
+publish = next(s["run"] for s in rel["jobs"]["publish"]["steps"] if s.get("name") == "Publish GitHub Release")
+pub = scratch / "publish"
+(pub / "bin").mkdir(parents=True)
+(pub / "artifacts").mkdir()
+for f in ["agent-desk-0.5.5-darwin-arm64.dmg", "SHA256SUMS.txt"]:
+    (pub / "artifacts" / f).write_text("fixture")
+(pub / "release-notes.md").write_text("notes")
+pub_state = pub / "state.json"
+(pub / "bin" / "gh").write_text(f"""#!/usr/bin/python3
+import json, sys
+from pathlib import Path
+p = Path({str(pub_state)!r}); s = json.loads(p.read_text()); a = sys.argv[1:]
+s["calls"].append(" ".join(a[:2]))
+def save(): p.write_text(json.dumps(s))
+if a[:2] == ["release", "view"]:
+    save()
+    if s.get("view_error"):
+        print("HTTP 502: Bad gateway", file=sys.stderr); sys.exit(1)
+    if s["release"] is None:
+        print("release not found", file=sys.stderr); sys.exit(1)
+    print("notice: fixture stderr", file=sys.stderr)
+    print(json.dumps({{"isDraft": s["release"]["draft"], "assets": [{{"name": n}} for n in s["release"]["assets"]]}})); sys.exit(0)
+if a[:2] == ["release", "upload"]:
+    if s.get("upload_fail"):
+        save(); sys.exit(16)
+    s["release"]["assets"] = sorted(set(s["release"]["assets"]) | {{Path(f).name for f in a[3:] if not f.startswith("-")}}); save(); sys.exit(0)
+if a[:2] == ["release", "edit"]:
+    r = s["release"]
+    for x in a[3:]:
+        if x.startswith("--draft="): r["draft"] = x.split("=", 1)[1] == "true"
+        if x.startswith("--prerelease="): r["prerelease"] = x.split("=", 1)[1] == "true"
+        if x.startswith("--latest="): r["latest"] = x.split("=", 1)[1] == "true"
+    save(); sys.exit(0)
+if a[:2] == ["release", "create"]:
+    s["release"] = {{"draft": False, "assets": [Path(f).name for f in a[3:] if f.startswith("artifacts/")], "prerelease": "--prerelease=true" in a}}
+    s["created"] = s.get("created", 0) + 1; save(); sys.exit(0)
+print("unexpected gh call", a, file=sys.stderr); sys.exit(2)
+""")
+(pub / "bin" / "gh").chmod(0o755)
+
+
+def run_publish(tag, release, **flags):
+    pub_state.write_text(json.dumps(dict({"release": release, "calls": []}, **flags)))
+    p = subprocess.run(["/bin/bash", "-eo", "pipefail", "-c", publish], cwd=pub, text=True, capture_output=True,
+                       env=dict(ENV, PATH=f"{pub / 'bin'}:/usr/bin:/bin", RELEASE_TAG=tag, RELEASE_VERSION=tag[1:]))
+    return p.returncode, json.loads(pub_state.read_text()), (p.stdout + p.stderr).strip()
+
+
+want = ["SHA256SUMS.txt", "agent-desk-0.5.5-darwin-arm64.dmg"]
+rc, st, log = run_publish("v0.5.5", {"draft": True, "assets": [], "prerelease": False})
+record("publish completes a draft and only then publishes it", rc == 0 and st["release"]["draft"] is False
+       and st["release"]["assets"] == want and st["calls"].index("release upload") < st["calls"].index("release edit"), log)
+rc, st, log = run_publish("v0.5.5", {"draft": True, "assets": []}, upload_fail=True)
+record("a failed upload leaves the draft a draft", rc != 0 and st["release"]["draft"] is True and "release edit" not in st["calls"], log)
+rc, st2, log = run_publish("v0.5.5", st["release"])
+record("retrying the failed draft publishes the same release, creating none", rc == 0 and st2["release"]["draft"] is False and "created" not in st2, log)
+rc, st, log = run_publish("v0.5.5", {"draft": False, "assets": want, "prerelease": False})
+record("a published stable release keeps its channel (no draft or latest flags)", rc == 0 and st["release"]["draft"] is False
+       and st["release"]["prerelease"] is False and "latest" not in st["release"], log)
+rc, st, log = run_publish("v0.6.0-rc.1", {"draft": True, "assets": [], "prerelease": True})
+record("a release candidate draft is published as a prerelease, never latest", rc == 0 and st["release"]["draft"] is False
+       and st["release"]["prerelease"] is True and st["release"].get("latest") is False, log)
+rc, st, log = run_publish("v0.5.5", None)
+record("a missing release is created once", rc == 0 and st.get("created") == 1 and st["release"]["assets"] == want, log)
+rc, st, log = run_publish("v0.5.5", {"draft": True, "assets": []}, view_error=True)
+record("a failing release lookup stops publish instead of creating a duplicate", rc != 0 and "created" not in st and "release upload" not in st["calls"], log)
 
 shutil.rmtree(scratch, ignore_errors=True)
 print(f"{sum(results)}/{len(results)} checks passed; local bare origin and stand-in gh only, no Go, no network")

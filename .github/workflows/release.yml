@@ -430,15 +430,44 @@ jobs:
           else
             MARKS=(--prerelease=false)
           fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --verify-tag "${MARKS[@]}" --notes-file release-notes.md
+          die() { echo "::error::release: $*" >&2; exit 1; }
+          # Machine output (stdout) and diagnostics (stderr) are kept apart:
+          # only a definite "release not found" means there is none yet.
+          VIEW_ERR="$(mktemp)"
+          if VIEW="$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>"$VIEW_ERR")"; then
+            WAS_DRAFT="$(VIEW="$VIEW" python3 -c 'import json,os; print("true" if json.loads(os.environ["VIEW"])["isDraft"] else "false")')" \
+              || die "cannot parse the existing release of $RELEASE_TAG"
+            # Assets first: a draft stays a draft until every artifact is
+            # uploaded, so a failed upload leaves nothing half-published and
+            # the next attempt edits this same release instead of making one.
             gh release upload "$RELEASE_TAG" artifacts/* --clobber
-          else
+            NAMES="$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>"$VIEW_ERR")" \
+              || die "cannot read $RELEASE_TAG back after uploading: $(cat "$VIEW_ERR")"
+            NAMES="$NAMES" python3 - artifacts/* <<'PY' || die "$RELEASE_TAG is missing uploaded artifacts; left as it was"
+          import json, os, sys
+          from pathlib import Path
+          have = {a["name"] for a in json.loads(os.environ["NAMES"])["assets"]}
+          missing = [Path(f).name for f in sys.argv[1:] if Path(f).name not in have]
+          if missing:
+              print("missing: " + ", ".join(missing), file=sys.stderr)
+          sys.exit(1 if missing else 0)
+          PY
+            EDIT=(--verify-tag "${MARKS[@]}" --notes-file release-notes.md)
+            if [[ "$WAS_DRAFT" == "true" ]]; then
+              # Published only now, with every artifact in place.
+              EDIT+=(--draft=false)
+            fi
+            gh release edit "$RELEASE_TAG" "${EDIT[@]}"
+          elif grep -qi 'release not found' "$VIEW_ERR"; then
             # --verify-tag: never let gh create a missing tag from the
-            # default branch.
+            # default branch. gh uploads the assets to a draft and
+            # publishes it last, so a failed upload leaves a draft the next
+            # attempt completes above.
             gh release create "$RELEASE_TAG" artifacts/* \
               --verify-tag \
               "${MARKS[@]}" \
               --title "Agent Desk ${RELEASE_TAG}" \
               --notes-file release-notes.md
+          else
+            die "cannot read the GitHub Release of $RELEASE_TAG: $(cat "$VIEW_ERR")"
           fi
