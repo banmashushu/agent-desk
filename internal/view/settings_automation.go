@@ -109,11 +109,20 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 			switchRow(c, tk, &next.BrowserUse.AutoLaunch, locales.SettingsChromeAutoLaunch(), locales.SettingsChromeAutoLaunchDesc())
 			switchRow(c, tk, &next.BrowserUse.AllowEvalJS, locales.SettingsChromeEvalJS(), locales.SettingsChromeEvalJSDesc())
 
-			ui.Row(c).Gap(12).AlignItems(ui.End).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
 				ui.Column(c).Width(140).Gap(4).Children(func() {
 					formLabel(c, tk, locales.SettingsChromePort())
 					field.Input(c, &m.settings.chromePortText, field.InputProps{Placeholder: "9222"}).Label(locales.SettingsChromePort())
 				})
+				if h.Automation.OpenChromeRemoteDebug != nil {
+					if action.Button(c, locales.SettingsChromeOpenRemoteDebug(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+						if err := h.Automation.OpenChromeRemoteDebug(); err != nil {
+							m.settings.failure = err.Error()
+						} else {
+							m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsChromeRemoteDebugOpened(), Type: feedback.ToastInfo})
+						}
+					}
+				}
 				if h.Automation.CheckChrome != nil {
 					if action.Button(c, locales.SettingsChromeTest(), action.ButtonProps{Size: theme.Small}).Disabled(m.settings.chromeChecking).Clicked() {
 						m.probeChromeCDP()

@@ -73,6 +73,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				}
 				return eng.chrome.OpenVisibleForLogin()
 			},
+			OpenChromeRemoteDebug: chromeuse.OpenRemoteDebuggingPage,
 			BridgeStatus: func() (bool, int) {
 				if eng.chrome == nil {
 					return false, chromeuse.DefaultBridgePort

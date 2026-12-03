@@ -242,6 +242,31 @@ func waitForCDP(ctx context.Context, port int, timeout time.Duration) (VersionIn
 	}
 }
 
+// OpenRemoteDebuggingPage opens Chrome's built-in remote debugging settings
+// page (chrome://inspect/#remote-debugging) directly in the user's main browser
+// so they can enable native remote debugging with a single checkbox click.
+func OpenRemoteDebuggingPage() error {
+	bin, err := FindChromeBinary()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, "chrome://inspect/#remote-debugging")
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("chromeuse: open remote debugging page: %w", err)
+	}
+	// On macOS, bring the browser to the foreground so the user immediately sees
+	// the remote-debugging checkbox.
+	if runtime.GOOS == "darwin" {
+		if idx := strings.Index(bin, ".app/"); idx > 0 {
+			appBundle := bin[:idx+4]
+			_ = exec.Command("open", "-a", appBundle).Start()
+		}
+	}
+	return nil
+}
+
 func isLoopbackWS(wsURL string) bool {
 	return strings.HasPrefix(wsURL, "ws://127.0.0.1:") || strings.HasPrefix(wsURL, "ws://localhost:") || strings.HasPrefix(wsURL, "ws://[::1]:")
 }

@@ -61,9 +61,10 @@ type ComputerPerms struct {
 // AutomationHooks connects Settings UI and titlebar emergency stop to the
 // desktop Chrome Use and Computer Use controllers without importing native packages.
 type AutomationHooks struct {
-	CheckChrome        func(ctx context.Context) (string, error)
-	OpenChromeLogin    func() error
-	BridgeStatus       func() (connected bool, port int)
+	CheckChrome           func(ctx context.Context) (string, error)
+	OpenChromeLogin       func() error
+	OpenChromeRemoteDebug func() error
+	BridgeStatus          func() (connected bool, port int)
 	OpenExtensionDir   func() error
 	FocusChromeTab     func() error
 	CheckPermissions   func() ComputerPerms

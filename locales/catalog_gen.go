@@ -11417,3 +11417,25 @@ func ChromePreviewFocus() string { return In(i18n.Locale()).ChromePreviewFocus()
 func (msgs Messages) ChromePreviewFocus() string {
 	return Catalog.Format(msgs.locale, "chromePreviewFocus", nil)
 }
+
+// SettingsChromeOpenRemoteDebug says "Open Remote Debugging"
+// in the language the app shows.
+func SettingsChromeOpenRemoteDebug() string { return In(i18n.Locale()).SettingsChromeOpenRemoteDebug() }
+
+// SettingsChromeOpenRemoteDebug says "Open Remote Debugging"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeOpenRemoteDebug() string {
+	return Catalog.Format(msgs.locale, "settingsChromeOpenRemoteDebug", nil)
+}
+
+// SettingsChromeRemoteDebugOpened says "Opened chrome://inspect/#remote-debugging — check \"Allow remote debugging\"."
+// in the language the app shows.
+func SettingsChromeRemoteDebugOpened() string {
+	return In(i18n.Locale()).SettingsChromeRemoteDebugOpened()
+}
+
+// SettingsChromeRemoteDebugOpened says "Opened chrome://inspect/#remote-debugging — check \"Allow remote debugging\"."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeRemoteDebugOpened() string {
+	return Catalog.Format(msgs.locale, "settingsChromeRemoteDebugOpened", nil)
+}
