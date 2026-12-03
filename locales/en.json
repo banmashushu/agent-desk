@@ -1335,5 +1335,8 @@
   "settingsRemoteSave": "Apply Remote Settings",
   "settingsRemoteSaved": "Remote bridge settings applied",
   "settingsRemoteRunning": "Running · {url}",
-  "settingsRemoteStopped": "Stopped"
+  "settingsRemoteStopped": "Stopped",
+  "settingsRemoteQRTitle": "Scan to take over or start tasks on your phone",
+  "settingsRemoteQRLANHint": "Scan with your phone camera on the same Wi-Fi or Tailscale network to view live chats, diffs, and launch new worktree tasks.",
+  "settingsRemoteQRLocalHint": "Currently bound to localhost (127.0.0.1) only. Turn on \"Allow LAN access\" above so your phone can connect by scanning this QR code."
 }

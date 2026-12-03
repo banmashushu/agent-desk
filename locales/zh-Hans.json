@@ -1294,5 +1294,8 @@
   "settingsRemoteSave": "应用远程配置",
   "settingsRemoteSaved": "远程审批配置已生效",
   "settingsRemoteRunning": "运行中 · {url}",
-  "settingsRemoteStopped": "未启动"
+  "settingsRemoteStopped": "未启动",
+  "settingsRemoteQRTitle": "手机扫码直接接管或发起任务",
+  "settingsRemoteQRLANHint": "在同一 Wi-Fi 或 Tailscale 网络下用手机相机扫码即可直连，随时查看完整对话与 Diff、审批/回答问题或新开 Worktree 任务。",
+  "settingsRemoteQRLocalHint": "当前仅监听本机（127.0.0.1）。请开启上方「允许局域网访问」开关后再用手机扫码连接。"
 }

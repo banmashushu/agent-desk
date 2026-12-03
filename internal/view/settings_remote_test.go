@@ -65,4 +65,17 @@ func TestSettingsRemoteBridgeControls(t *testing.T) {
 	if webhookTested != "https://open.feishu.cn/open-apis/bot/v2/hook/test" {
 		t.Fatalf("webhookTested = %q", webhookTested)
 	}
+
+	// Enable the remote bridge and verify the offline QR code card renders
+	// and caches the encoded matrix.
+	next := store.Get()
+	next.Remote.Enabled = true
+	m.applyRemoteSettings(next)
+	tt.Frame()
+	if _, ok := tt.Find(locales.SettingsRemoteQRTitle()); !ok {
+		t.Fatal("expected QR code card when remote bridge is running")
+	}
+	if m.settings.remoteQRCode == nil || m.settings.remoteQRCode.Size <= 0 {
+		t.Fatalf("expected cached QR code matrix, got %v", m.settings.remoteQRCode)
+	}
 }

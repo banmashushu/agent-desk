@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
+	"rsc.io/qr"
 
 	"agent-desk/internal/config"
 	"agent-desk/locales"
@@ -35,6 +37,54 @@ func (m *Model) applyRemoteSettings(next config.Settings) {
 	m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsRemoteSaved(), Type: feedback.ToastSuccess})
 }
 
+func (m *Model) cachedRemoteQR(url string) *qr.Code {
+	if url == "" {
+		return nil
+	}
+	if m.settings.remoteQRURL == url && m.settings.remoteQRCode != nil {
+		return m.settings.remoteQRCode
+	}
+	code, err := qr.Encode(url, qr.M)
+	if err != nil {
+		return nil
+	}
+	m.settings.remoteQRURL = url
+	m.settings.remoteQRCode = code
+	return code
+}
+
+func drawQRCodeCanvas(c *ui.Context, code *qr.Code, size float32) {
+	ui.Box(c).Size(size, size).Shrink(0).Radius(8).Background(ui.RGB(255, 255, 255)).Clip().Draw(func(p *ui.Painter, r ui.Rect) {
+		white := ui.RGB(255, 255, 255)
+		black := ui.RGB(16, 16, 16)
+		p.Fill(r, white, 0)
+		if code == nil || code.Size <= 0 {
+			return
+		}
+		const quiet = 3
+		totalModules := code.Size + quiet*2
+		cell := float32(math.Floor(float64(min(r.W, r.H)) / float64(totalModules)))
+		if cell < 1 {
+			cell = min(r.W, r.H) / float32(totalModules)
+		}
+		gridPx := cell * float32(totalModules)
+		ox := r.X + (r.W-gridPx)/2 + float32(quiet)*cell
+		oy := r.Y + (r.H-gridPx)/2 + float32(quiet)*cell
+		for y := 0; y < code.Size; y++ {
+			for x := 0; x < code.Size; x++ {
+				if code.Black(x, y) {
+					p.Fill(ui.Rect{
+						X: ox + float32(x)*cell,
+						Y: oy + float32(y)*cell,
+						W: cell,
+						H: cell,
+					}, black, 0)
+				}
+			}
+		}
+	})
+}
+
 func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 	h := m.settings.hooks
 	if h == nil || h.Remote.Apply == nil {
@@ -56,28 +106,53 @@ func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 			cur = next
 		}
 
-		// Live bridge status pill + quick copy / rotate token actions.
+		// Live bridge status & offline scannable QR code card.
 		if h.Remote.Status != nil {
 			running, bridgeURL := h.Remote.Status()
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if running {
-					display.Tag(c, locales.SettingsRemoteRunning(bridgeURL), display.TagProps{
-						Size:  theme.Small,
-						Color: display.TagSuccess,
-					}).Shrink(1)
-					if action.Button(c, locales.SettingsRemoteCopyURL(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-						c.WriteClipboard(bridgeURL)
-						m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsRemoteURLCopied(), Type: feedback.ToastSuccess})
+			if running && bridgeURL != "" {
+				qrCode := m.cachedRemoteQR(bridgeURL)
+				ui.Row(c).Padding(12).Gap(14).AlignItems(ui.Center).Radius(tk.BorderRadius).
+					Background(tk.BgElevated).Border(1, tk.BorderSecondary).Children(func() {
+					if qrCode != nil {
+						drawQRCodeCanvas(c, qrCode, 148)
 					}
-				} else {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, locales.SettingsRemoteQRTitle()).FontSize(13).FontWeight(600).TextColor(tk.Text)
+							display.Tag(c, locales.ConnectorsEnabled(), display.TagProps{
+								Size:  theme.Small,
+								Color: display.TagSuccess,
+							}).Shrink(0)
+						})
+						if cur.Remote.BindLAN {
+							ui.Text(c, locales.SettingsRemoteQRLANHint()).FontSize(12).TextColor(tk.TextSecondary)
+						} else {
+							ui.Text(c, locales.SettingsRemoteQRLocalHint()).FontSize(12).TextColor(tk.WarningText)
+						}
+						ui.Text(c, bridgeURL).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Selectable()
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							if action.Button(c, locales.SettingsRemoteCopyURL(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+								c.WriteClipboard(bridgeURL)
+								m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsRemoteURLCopied(), Type: feedback.ToastSuccess})
+							}
+							if action.Button(c, locales.SettingsRemoteRegenToken(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+								updated := h.Store.Get()
+								updated.Remote.Token = config.GenerateRemoteToken()
+								m.applyRemoteSettings(updated)
+							}
+						})
+					})
+				})
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					display.Tag(c, locales.SettingsRemoteStopped(), display.TagProps{Size: theme.Small}).Shrink(0)
-				}
-				if action.Button(c, locales.SettingsRemoteRegenToken(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-					updated := h.Store.Get()
-					updated.Remote.Token = config.GenerateRemoteToken()
-					m.applyRemoteSettings(updated)
-				}
-			})
+					if action.Button(c, locales.SettingsRemoteRegenToken(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						updated := h.Store.Get()
+						updated.Remote.Token = config.GenerateRemoteToken()
+						m.applyRemoteSettings(updated)
+					}
+				})
+			}
 		}
 
 		ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {

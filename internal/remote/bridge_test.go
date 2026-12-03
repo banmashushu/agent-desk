@@ -11,28 +11,79 @@ import (
 	"testing"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/internal/changes"
 	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
 )
 
 type fakeBackend struct {
 	mu       sync.Mutex
 	sessions []agent.Snapshot
 	approved []string
+	answered []string
 	sent     []string
+	created  []app.NewSessionRequest
+	planSet  map[string]bool
 	subs     []func()
 }
 
+func (f *fakeBackend) Providers() []agent.Provider {
+	return []agent.Provider{agent.Claude, agent.Codex, "zcode"}
+}
 func (f *fakeBackend) Sessions() []agent.Snapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]agent.Snapshot(nil), f.sessions...)
 }
+func (f *fakeBackend) NewSession(req app.NewSessionRequest) (string, error) {
+	f.mu.Lock()
+	f.created = append(f.created, req)
+	id := "new-s1"
+	f.sessions = append(f.sessions, agent.Snapshot{
+		ID:       id,
+		Title:    "Remote Task",
+		Provider: req.Provider,
+		Cwd:      req.Cwd,
+		Status:   agent.StatusIdle,
+	})
+	f.mu.Unlock()
+	return id, nil
+}
+func (f *fakeBackend) Rename(string, string) error { return nil }
 func (f *fakeBackend) Respond(sid, aid string, d agent.Decision) error {
 	f.mu.Lock()
 	f.approved = append(f.approved, sid+":"+aid+":"+string(d))
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeBackend) Answer(sid, aid string, answers map[string][]string) error {
+	f.mu.Lock()
+	f.answered = append(f.answered, sid+":"+aid+":"+strings.Join(answers["q1"], ","))
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeBackend) SetPlanMode(sid string, on bool) error {
+	f.mu.Lock()
+	if f.planSet == nil {
+		f.planSet = map[string]bool{}
+	}
+	f.planSet[sid] = on
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeBackend) SetPermission(string, agent.Permission) error { return nil }
+func (f *fakeBackend) Changes(agent.Snapshot) changes.Result {
+	return changes.Result{
+		State: changes.Ready,
+		Changes: gitx.Changes{
+			Branch: "feat/mobile",
+			Files:  []gitx.FileChange{{Path: "main.go", Status: "modified", Added: 5, Deleted: 1}},
+			Patch:  "diff --git a/main.go b/main.go\n+hello\n",
+		},
+	}
+}
+func (f *fakeBackend) RefreshChanges(agent.Snapshot) {}
 func (f *fakeBackend) Send(sid, text string) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, sid+":"+text)
@@ -47,7 +98,7 @@ func (f *fakeBackend) Subscribe(fn func()) func() {
 	return func() {}
 }
 
-func TestBridgeAuthApproveSendAndWebhook(t *testing.T) {
+func TestBridgeFullTakeoverCreateAnswerAndWebhook(t *testing.T) {
 	var webhookBody string
 	var whMu sync.Mutex
 	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,15 +111,22 @@ func TestBridgeAuthApproveSendAndWebhook(t *testing.T) {
 	}))
 	defer whSrv.Close()
 
+	workDir := t.TempDir()
 	fb := &fakeBackend{
 		sessions: []agent.Snapshot{
 			{
 				ID:       "s1",
 				Title:    "Fix Auth",
 				Provider: "zcode",
+				Cwd:      workDir,
 				Status:   agent.StatusWaiting,
+				Items: []agent.Item{
+					{ID: "u1", Kind: agent.ItemUser, Text: "Fix login bug"},
+					{ID: "a1", Kind: agent.ItemAgent, Text: "Found the issue in auth.go"},
+				},
 				Approvals: []agent.Approval{
 					{ID: "ap1", Title: "go test ./...", Detail: "Run unit tests", Options: []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny}},
+					{ID: "ap2", Kind: agent.ApprovalQuestion, Title: "Choose strategy", Questions: []agent.Question{{ID: "q1", Text: "Use JWT?", Options: []agent.QuestionOption{{Label: "Yes"}}}}},
 				},
 			},
 		},
@@ -79,13 +137,11 @@ func TestBridgeAuthApproveSendAndWebhook(t *testing.T) {
 
 	cfg := config.RemoteSettings{
 		Enabled:    true,
-		Port:       0, // ephemeral test port? EffectivePort defaults 0 -> 19333; pick high test port
+		Port:       19457,
 		Token:      "test-secret-token-1234",
 		WebhookURL: whSrv.URL,
 		NotifyAsk:  true,
 	}
-	// Use a dedicated test port so we never collide with a running app instance.
-	cfg.Port = 19457
 	if err := b.Apply(cfg); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -94,6 +150,22 @@ func TestBridgeAuthApproveSendAndWebhook(t *testing.T) {
 		t.Fatalf("Status = (%v, %q)", running, fullURL)
 	}
 	baseURL := strings.Split(fullURL, "/?")[0]
+	doReq := func(method, path, body string) *http.Response {
+		t.Helper()
+		var reader *strings.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		} else {
+			reader = strings.NewReader("")
+		}
+		req, _ := http.NewRequest(method, baseURL+path, reader)
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
 
 	// Unauthorized request rejected.
 	resp, err := http.Get(baseURL + "/api/sessions")
@@ -105,36 +177,79 @@ func TestBridgeAuthApproveSendAndWebhook(t *testing.T) {
 		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
 	}
 
-	// Authorized GET /api/sessions returns ZCode session & pending approval.
-	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	// GET /api/meta returns available engines and workspace paths.
+	resp = doReq(http.MethodGet, "/api/meta", "")
+	var meta struct {
+		CanCreate  bool           `json:"canCreate"`
+		Providers  []apiProvider  `json:"providers"`
+		Workspaces []apiWorkspace `json:"workspaces"`
 	}
-	var payload struct {
-		Sessions []apiSession `json:"sessions"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	_ = json.NewDecoder(resp.Body).Decode(&meta)
 	_ = resp.Body.Close()
-	if len(payload.Sessions) != 1 || len(payload.Sessions[0].Approvals) != 1 {
-		t.Fatalf("unexpected sessions payload: %+v", payload)
+	if !meta.CanCreate || len(meta.Providers) != 3 || len(meta.Workspaces) == 0 {
+		t.Fatalf("unexpected /api/meta: %+v", meta)
 	}
 
-	// Authorized POST /api/approve works.
-	apReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/approve",
-		strings.NewReader(`{"sessionId":"s1","approvalId":"ap1","decision":"allow"}`))
-	apReq.Header.Set("Authorization", "Bearer "+cfg.Token)
-	resp, err = http.DefaultClient.Do(apReq)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("approve = (%v, %v)", resp, err)
+	// GET /api/session?id=s1 returns full transcript, approvals, questions, and changes.
+	resp = doReq(http.MethodGet, "/api/session?id=s1", "")
+	var detail struct {
+		Session apiSession `json:"session"`
+		Items   []apiItem  `json:"items"`
+		Changes apiChanges `json:"changes"`
 	}
+	_ = json.NewDecoder(resp.Body).Decode(&detail)
 	_ = resp.Body.Close()
-	if len(fb.approved) != 1 {
-		t.Fatalf("expected 1 approval recorded, got %v", fb.approved)
+	if len(detail.Items) != 2 || len(detail.Session.Approvals) != 2 || len(detail.Changes.Files) != 1 {
+		t.Fatalf("unexpected /api/session detail: %+v", detail)
 	}
 
-	// Test webhook delivery & Feishu/DingTalk payload formatting.
+	// POST /api/approve works.
+	resp = doReq(http.MethodPost, "/api/approve", `{"sessionId":"s1","approvalId":"ap1","decision":"allow"}`)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(fb.approved) != 1 {
+		t.Fatalf("approve failed: status=%d approved=%v", resp.StatusCode, fb.approved)
+	}
+
+	// POST /api/answer answers structured questions.
+	resp = doReq(http.MethodPost, "/api/answer", `{"sessionId":"s1","approvalId":"ap2","answers":{"q1":["Yes"]}}`)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(fb.answered) != 1 || !strings.Contains(fb.answered[0], "Yes") {
+		t.Fatalf("answer failed: status=%d answered=%v", resp.StatusCode, fb.answered)
+	}
+
+	// POST /api/mode toggles Plan mode.
+	resp = doReq(http.MethodPost, "/api/mode", `{"sessionId":"s1","planMode":true}`)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !fb.planSet["s1"] {
+		t.Fatalf("mode toggle failed: status=%d planSet=%v", resp.StatusCode, fb.planSet)
+	}
+
+	// POST /api/session/new creates a worktree session and sends initial prompt.
+	newBody, _ := json.Marshal(map[string]any{
+		"provider": "zcode",
+		"cwd":      workDir,
+		"prompt":   "Refactor cache layer",
+		"worktree": true,
+		"planMode": true,
+	})
+	resp = doReq(http.MethodPost, "/api/session/new", string(newBody))
+	var createdRes struct {
+		OK        bool   `json:"ok"`
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&createdRes)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !createdRes.OK || createdRes.SessionID != "new-s1" {
+		t.Fatalf("new session failed: status=%d res=%+v", resp.StatusCode, createdRes)
+	}
+	if len(fb.created) != 1 || !fb.created[0].Worktree || fb.created[0].Provider != "zcode" {
+		t.Fatalf("unexpected created req: %+v", fb.created)
+	}
+	if len(fb.sent) != 1 || !strings.Contains(fb.sent[0], "Refactor cache layer") {
+		t.Fatalf("initial prompt not sent: %v", fb.sent)
+	}
+
+	// Webhook delivery still works.
 	if err := SendWebhook(context.Background(), whSrv.URL, "hello from agent desk"); err != nil {
 		t.Fatalf("SendWebhook: %v", err)
 	}

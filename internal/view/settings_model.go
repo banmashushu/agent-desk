@@ -12,6 +12,8 @@ import (
 	"agent-desk/internal/config"
 	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
+
+	"rsc.io/qr"
 )
 
 // worktreesTimeout bounds reading or cleaning the worktrees.
@@ -169,6 +171,8 @@ type settingsState struct {
 	remoteTesting    bool
 	remoteStatusMsg  string
 	remoteStatusErr  bool
+	remoteQRURL      string
+	remoteQRCode     *qr.Code
 }
 
 // UseSettings gives the window a settings page.

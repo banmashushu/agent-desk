@@ -13159,3 +13159,33 @@ func SettingsRemoteStopped() string { return In(i18n.Locale()).SettingsRemoteSto
 func (msgs Messages) SettingsRemoteStopped() string {
 	return Catalog.Format(msgs.locale, "settingsRemoteStopped", nil)
 }
+
+// SettingsRemoteQRTitle says "Scan to take over or start tasks on your phone"
+// in the language the app shows.
+func SettingsRemoteQRTitle() string { return In(i18n.Locale()).SettingsRemoteQRTitle() }
+
+// SettingsRemoteQRTitle says "Scan to take over or start tasks on your phone"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteQRTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteQRTitle", nil)
+}
+
+// SettingsRemoteQRLANHint says "Scan with your phone camera on the same Wi-Fi or Tailscale network to view live chats, diffs, and launch new worktree…"
+// in the language the app shows.
+func SettingsRemoteQRLANHint() string { return In(i18n.Locale()).SettingsRemoteQRLANHint() }
+
+// SettingsRemoteQRLANHint says "Scan with your phone camera on the same Wi-Fi or Tailscale network to view live chats, diffs, and launch new worktree…"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteQRLANHint() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteQRLANHint", nil)
+}
+
+// SettingsRemoteQRLocalHint says "Currently bound to localhost (127.0.0.1) only. Turn on \"Allow LAN access\" above so your phone can connect by scanning…"
+// in the language the app shows.
+func SettingsRemoteQRLocalHint() string { return In(i18n.Locale()).SettingsRemoteQRLocalHint() }
+
+// SettingsRemoteQRLocalHint says "Currently bound to localhost (127.0.0.1) only. Turn on \"Allow LAN access\" above so your phone can connect by scanning…"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteQRLocalHint() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteQRLocalHint", nil)
+}
