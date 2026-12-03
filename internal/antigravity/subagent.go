@@ -1,0 +1,195 @@
+package antigravity
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"agent-desk/internal/agent"
+)
+
+var _ agent.BackgroundTaskLoader = (*Driver)(nil)
+
+const maxSubagentItems = 400
+
+// LoadBackgroundTask reads the live or completed transcript.jsonl of an
+// Antigravity subagent so clicking its row opens the full inspector modal.
+func (d *Driver) LoadBackgroundTask(_ context.Context, _ string, _ string, task agent.BackgroundTask) (agent.BackgroundTaskDetail, error) {
+	detail := agent.BackgroundTaskDetail{
+		TaskID: task.ID,
+		Prompt: task.Prompt,
+	}
+	path := resolveAntigravitySubagentPath(task)
+	if path == "" {
+		return detail, nil
+	}
+	detail.Path = path
+	parsed := loadAntigravitySubagentTranscript(path)
+	parsed.TaskID = task.ID
+	parsed.Path = path
+	if parsed.Prompt == "" {
+		parsed.Prompt = task.Prompt
+	}
+	return parsed, nil
+}
+
+func resolveAntigravitySubagentPath(task agent.BackgroundTask) string {
+	if p := fileURIToPath(task.OutputFile); p != "" {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			return p
+		}
+	}
+	if task.ID == "" || strings.ContainsAny(task.ID, `/\`) {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	cand := filepath.Join(home, ".gemini", "antigravity-cli", "brain", task.ID, ".system_generated", "logs", "transcript.jsonl")
+	if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
+		return cand
+	}
+	return ""
+}
+
+func loadAntigravitySubagentTranscript(path string) agent.BackgroundTaskDetail {
+	var detail agent.BackgroundTaskDetail
+	f, err := os.Open(path)
+	if err != nil {
+		return detail
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 16<<10), maxTranscriptLineLen)
+
+	var (
+		items          []agent.Item
+		pendingToolIdx []int
+		seq            int
+		usage          agent.Usage
+	)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var rec agyTranscriptRecord
+		if json.Unmarshal(line, &rec) != nil {
+			continue
+		}
+		switch rec.Type {
+		case "SYSTEM_MESSAGE":
+			if detail.Prompt == "" {
+				if p := extractSubagentPrompt(rec.Content); p != "" {
+					detail.Prompt = p
+				}
+			}
+		case "PLANNER_RESPONSE":
+			if rec.Model != "" && detail.Model == "" {
+				detail.Model = rec.Model
+			}
+			if rec.InputTokens > 0 || rec.CacheReadTokens > 0 || rec.OutputTokens > 0 {
+				used := rec.InputTokens + rec.CacheReadTokens
+				if used > 0 {
+					usage.ContextUsed = used
+				}
+				usage.Input += used
+				usage.Cached += rec.CacheReadTokens
+				usage.Output += rec.OutputTokens
+			}
+			if t := strings.TrimSpace(rec.Thinking); t != "" {
+				seq++
+				items = append(items, agent.Item{
+					ID:   fmt.Sprintf("agy-sub-t-%d", seq),
+					Kind: agent.ItemThinking,
+					Text: t,
+				})
+			}
+			pendingToolIdx = pendingToolIdx[:0]
+			for _, tc := range rec.ToolCalls {
+				if tc.Name == "send_message" {
+					if msg := unquoteTranscriptArg(tc.Args["Message"]); msg != "" {
+						seq++
+						items = append(items, agent.Item{
+							ID:   fmt.Sprintf("agy-sub-msg-%d", seq),
+							Kind: agent.ItemAgent,
+							Text: msg,
+						})
+						pendingToolIdx = append(pendingToolIdx, -1)
+						continue
+					}
+				}
+				seq++
+				title := formatSubagentToolCall(tc.Name, tc.Args)
+				pendingToolIdx = append(pendingToolIdx, len(items))
+				items = append(items, agent.Item{
+					ID:    fmt.Sprintf("agy-sub-tl-%d", seq),
+					Kind:  agent.ItemTool,
+					Title: title,
+				})
+			}
+			if t := strings.TrimSpace(rec.Content); t != "" {
+				seq++
+				items = append(items, agent.Item{
+					ID:   fmt.Sprintf("agy-sub-a-%d", seq),
+					Kind: agent.ItemAgent,
+					Text: t,
+				})
+			}
+		case "GENERIC":
+			// Tool outputs follow their PLANNER_RESPONSE tool_calls in order.
+			if len(pendingToolIdx) > 0 {
+				idx := pendingToolIdx[0]
+				pendingToolIdx = pendingToolIdx[1:]
+				if idx >= 0 && idx < len(items) {
+					out := strings.TrimSpace(rec.Content)
+					if len(out) > 16<<10 {
+						out = out[:16<<10] + "\n…"
+					}
+					items[idx].Text = out
+					if strings.EqualFold(rec.Status, "FAILED") || strings.EqualFold(rec.Status, "ERROR") {
+						items[idx].Failed = true
+					}
+				}
+			}
+		}
+	}
+	if len(items) > maxSubagentItems {
+		items = items[len(items)-maxSubagentItems:]
+	}
+	detail.Items = items
+	detail.Usage = usage
+	return detail
+}
+
+func extractSubagentPrompt(content string) string {
+	if i := strings.Index(content, "content="); i >= 0 {
+		body := content[i+len("content="):]
+		if end := strings.Index(body, "\n</SYSTEM_MESSAGE>"); end >= 0 {
+			body = body[:end]
+		}
+		return strings.TrimSpace(body)
+	}
+	return strings.TrimSpace(content)
+}
+
+func formatSubagentToolCall(name string, args map[string]any) string {
+	for _, key := range []string{"toolSummary", "Path", "CommandLine", "query"} {
+		if v := unquoteTranscriptArg(args[key]); v != "" {
+			if name != "" && key != "toolSummary" {
+				return name + ": " + v
+			}
+			return v
+		}
+	}
+	if name == "" {
+		return "Tool"
+	}
+	return name
+}

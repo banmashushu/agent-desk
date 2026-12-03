@@ -54,6 +54,14 @@ type acpSession struct {
 	liveText strings.Builder
 	// tools tracks started tool call titles so updates keep their heading.
 	tools map[string]toolState
+	// subagents tracks invoke_subagent background tasks and live transcript polling.
+	subagents     map[string]subagentTask
+	subagentSeq   int
+	background    []agent.BackgroundTask
+	pendingEvents []agent.Event
+	pollStop      chan struct{}
+	pollRunning   bool
+	pollInterval  time.Duration
 
 	approvals map[string]chan agent.Decision
 }
@@ -77,6 +85,7 @@ func newACPSession(c *Client, id string, onEvent func(agent.Event)) *acpSession 
 		id:        id,
 		onEvent:   onEvent,
 		tools:     map[string]toolState{},
+		subagents: map[string]subagentTask{},
 		approvals: map[string]chan agent.Decision{},
 	}
 }
@@ -116,8 +125,13 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 	s.liveID = ""
 	s.liveText.Reset()
 	clear(s.tools)
+	s.forgetEndedTasksLocked()
+	bgEvs := s.drainPendingEventsLocked()
 	s.mu.Unlock()
 
+	for _, ev := range bgEvs {
+		s.emit(ev)
+	}
 	s.emit(agent.TurnStarted{TurnID: turnID})
 
 	go s.runTurn(turnCtx, blocks)
@@ -167,16 +181,20 @@ func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
 	switch {
 	case err != nil:
 		if errors.Is(err, context.Canceled) {
+			s.finishTurnTasks(agent.StatusInterrupted)
 			s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
 			return
 		}
 		if errors.Is(err, agent.ErrClosed) {
 			return
 		}
+		s.finishTurnTasks(agent.StatusFailed)
 		s.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: err.Error()})
 	case res.StopReason == "cancelled":
+		s.finishTurnTasks(agent.StatusInterrupted)
 		s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
 	default:
+		s.finishTurnTasks(agent.StatusDone)
 		s.emit(agent.TurnEnded{Status: agent.StatusDone})
 	}
 }
@@ -289,6 +307,7 @@ func (s *acpSession) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.stopTaskPollerLocked()
 	cancel := s.turnCancel
 	s.turnCancel = nil
 	pending := s.approvals
@@ -319,6 +338,7 @@ func (s *acpSession) disconnected(cause error) {
 		return
 	}
 	s.closed = true
+	s.stopTaskPollerLocked()
 	cancel := s.turnCancel
 	s.turnCancel = nil
 	pending := s.approvals
@@ -467,6 +487,8 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		}}
 		delete(s.tools, p.ToolCallID)
 	}
+	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, p.Name, p.Title, p.Status, p.RawInput, p.RawOutput)
+	bgEvs := s.drainPendingEventsLocked()
 	s.mu.Unlock()
 
 	if hasLive {
@@ -477,6 +499,12 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	}
 	if doneEv != nil {
 		s.emit(doneEv)
+	}
+	for _, ev := range bgEvs {
+		s.emit(ev)
+	}
+	if needPoll {
+		s.ensureTaskPoller()
 	}
 	if isStepsTool(p.Name, p.Title) && len(p.RawInput) > 0 {
 		s.emitStepsFromToolInput(p.RawInput)
@@ -762,6 +790,11 @@ func choosePermissionOption(opts []permissionOption, d agent.Decision) string {
 }
 
 func formatToolTitle(name, title string, rawInput json.RawMessage) string {
+	if isInvokeSubagentTool(name, title) {
+		if role, _, _ := parseInvokeSubagentInput(rawInput); role != "" {
+			return "Subagent: " + role
+		}
+	}
 	title = strings.TrimSpace(title)
 	if title != "" {
 		return title
