@@ -265,3 +265,73 @@ func TestGitTreeTagsRemoteVisibilityAndPushTag(t *testing.T) {
 		t.Fatalf("expected push + tag-push-all, got %v", core.gitOps)
 	}
 }
+
+func TestGitTreeCreateTagOnCommitAndDeleteLocalAndRemote(t *testing.T) {
+	core := newFakeCore()
+	core.changes = map[string]changes.Result{
+		"s-claude": {
+			State:   changes.Ready,
+			Changes: gitx.Changes{Branch: "main"},
+		},
+	}
+	core.gitTree = gitx.GitTree{
+		Root:   "/src/app",
+		Branch: "main",
+		Branches: []gitx.BranchInfo{
+			{Name: "main", Current: true, Commit: "bbb2222", Subject: "release prep"},
+		},
+		Tags: []gitx.TagInfo{
+			{Name: "v0.5.1", Hash: "bbb2222", Subject: "v0.5.1"},
+		},
+		Graph: []gitx.GraphRow{
+			{Graph: "* ", Hash: "bbb2222", Refs: []string{"HEAD -> main", "tag: v0.5.1"}, Subject: "release prep"},
+		},
+	}
+	core.remoteName = "origin"
+	core.remoteTags = map[string]string{"v0.5.1": "bbb2222"}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+	tt := newTester(t, m)
+
+	if err := tt.Click(locales.GitTreeOpen()); err != nil {
+		t.Fatal(err)
+	}
+	m.loadRemoteTags("s-claude")
+	// Simulate choosing "Create tag here…" from commit bbb2222 context menu.
+	m.openCreateTag("bbb2222", "release prep")
+	tt.Frame()
+
+	if !tt.HasText(locales.GitTreeTagPushAfterCreate()) || !tt.HasText("bbb2222") {
+		t.Fatalf("create tag banner missing; texts=%q", tt.Texts())
+	}
+	// Fill tag name + annotation message and toggle push immediately.
+	m.gitTree.newTagName = "v0.5.2"
+	m.gitTree.newTagMsg = "Release v0.5.2"
+	if err := tt.Click(locales.GitTreeTagPushAfterCreate()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.GitTreeTagCreate()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) < 2 || core.gitOps[0] != "tag-create:s-claude:v0.5.2:bbb2222:Release v0.5.2" || core.gitOps[1] != "tag-push:s-claude:v0.5.2" {
+		t.Fatalf("expected tag-create + tag-push, got %v", core.gitOps)
+	}
+
+	// Trigger delete-both-tag danger banner and confirm -> deletes remote + local tag.
+	m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: "v0.5.1"}
+	tt.Frame()
+	if !tt.HasText(locales.GitTreeTagConfirmDeleteBoth("v0.5.1")) {
+		t.Fatalf("delete-both-tag confirmation missing; texts=%q", tt.Texts())
+	}
+	if err := tt.Click(locales.GitTreeConfirmRun()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) < 4 || core.gitOps[2] != "tag-delete-remote:s-claude:v0.5.1" || core.gitOps[3] != "tag-delete:s-claude:v0.5.1" {
+		t.Fatalf("expected remote+local tag deletion, got %v", core.gitOps)
+	}
+}

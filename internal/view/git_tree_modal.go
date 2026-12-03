@@ -91,7 +91,10 @@ type gitTreeState struct {
 	remoteTagsLoaded bool
 	newTagOpen       bool
 	newTagName       string
+	newTagMsg        string
 	newTagTarget     string
+	newTagSubject    string
+	newTagPush       bool
 	query            string
 	newBranch        string
 	branchBase       string // optional start point (branch or commit SHA) for new branch
@@ -592,6 +595,8 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			desc = locales.GitTreeConfirmForceDelete(m.gitTree.danger.target)
 		case "delete-remote-tag":
 			desc = locales.GitTreeTagConfirmDeleteRemote(m.gitTree.danger.target)
+		case "delete-both-tag":
+			desc = locales.GitTreeTagConfirmDeleteBoth(m.gitTree.danger.target)
 		}
 		ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(tk.BorderRadius).
 			Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
@@ -615,6 +620,13 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 				case "delete-remote-tag":
 					m.runGitTagOp(s.ID, locales.GitTreeTagDeleted(d.target), func() error {
 						return m.core.DeleteTag(s.ID, d.target, true)
+					})
+				case "delete-both-tag":
+					m.runGitTagOp(s.ID, locales.GitTreeTagDeletedBoth(d.target), func() error {
+						if err := m.core.DeleteTag(s.ID, d.target, true); err != nil {
+							return err
+						}
+						return m.core.DeleteTag(s.ID, d.target, false)
 					})
 				}
 			}
@@ -652,6 +664,10 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 				m.gitTree.conflictTarget = ""
 			}
 		})
+	}
+
+	if m.gitTree.newTagOpen {
+		m.gitTreeCreateTagCard(c, tk, s)
 	}
 
 	if m.gitTree.pushPreview.open {
@@ -1061,53 +1077,88 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 	}
 
 	// Right-click Context Menu on commit (IDEA / lazygit style).
+	var commitTags []string
+	for _, r := range row.Refs {
+		if tag, ok := strings.CutPrefix(r, "tag: "); ok && strings.TrimSpace(tag) != "" {
+			commitTags = append(commitTags, strings.TrimSpace(tag))
+		}
+	}
 	items := []overlay.MenuItem{
 		{Key: "cherry-pick", Label: locales.GitTreeCherryPick(), Icon: lucide.GitCommitHorizontal(), Disabled: m.gitTree.busy},
 		{Key: "revert", Label: locales.GitTreeRevertCommit(), Icon: lucide.Undo2(), Disabled: m.gitTree.busy},
 		{Key: "new-branch", Label: locales.GitTreeNewBranchFrom(), Icon: lucide.GitBranchPlus()},
 		{Key: "new-tag", Label: locales.GitTreeTagFromCommit(), Icon: lucide.Tag()},
-		{Divider: true},
-		{Key: "reset-soft", Label: locales.GitTreeResetSoft(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
-		{Key: "reset-mixed", Label: locales.GitTreeResetMixed(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
-		{Key: "reset-hard", Label: locales.GitTreeResetHard(), Icon: lucide.RotateCcw(), Danger: true, Disabled: m.gitTree.busy},
-		{Divider: true},
-		{Key: "copy-sha", Label: locales.GitTreeCopySha(), Icon: lucide.Copy()},
-		{Key: "copy-msg", Label: locales.GitTreeCopyMsg(), Icon: lucide.Copy()},
-		{Key: "ask-agent", Label: locales.GitTreeAskAgent(), Icon: lucide.Sparkles()},
 	}
-	switch overlay.ContextMenu(c.Key(gitCommitKey("ctx:"+row.Hash)), btn, overlay.DropdownMenuProps{Items: items}) {
-	case "cherry-pick":
+	if len(commitTags) > 0 {
+		items = append(items, overlay.MenuItem{Divider: true})
+		for _, tag := range commitTags {
+			items = append(items,
+				overlay.MenuItem{Key: "tag-push:" + tag, Label: locales.GitTreeTagPushNamed(tag), Icon: lucide.ArrowUp(), Disabled: m.gitTree.busy},
+				overlay.MenuItem{Key: "tag-del-local:" + tag, Label: locales.GitTreeTagDeleteLocalNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+				overlay.MenuItem{Key: "tag-del-remote:" + tag, Label: locales.GitTreeTagDeleteRemoteNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+				overlay.MenuItem{Key: "tag-del-both:" + tag, Label: locales.GitTreeTagDeleteBothNamed(tag), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy},
+			)
+		}
+	}
+	items = append(items,
+		overlay.MenuItem{Divider: true},
+		overlay.MenuItem{Key: "reset-soft", Label: locales.GitTreeResetSoft(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
+		overlay.MenuItem{Key: "reset-mixed", Label: locales.GitTreeResetMixed(), Icon: lucide.RotateCcw(), Disabled: m.gitTree.busy},
+		overlay.MenuItem{Key: "reset-hard", Label: locales.GitTreeResetHard(), Icon: lucide.RotateCcw(), Danger: true, Disabled: m.gitTree.busy},
+		overlay.MenuItem{Divider: true},
+		overlay.MenuItem{Key: "copy-sha", Label: locales.GitTreeCopySha(), Icon: lucide.Copy()},
+		overlay.MenuItem{Key: "copy-msg", Label: locales.GitTreeCopyMsg(), Icon: lucide.Copy()},
+		overlay.MenuItem{Key: "ask-agent", Label: locales.GitTreeAskAgent(), Icon: lucide.Sparkles()},
+	)
+	chosen := overlay.ContextMenu(c.Key(gitCommitKey("ctx:"+row.Hash)), btn, overlay.DropdownMenuProps{Items: items})
+	switch {
+	case chosen == "cherry-pick":
 		hash := row.Hash
 		m.runConflictCapableOp(sessionID, "cherry-pick", hash, locales.GitTreeCherryPicked(hash), func() error {
 			return m.core.CherryPick(sessionID, hash)
 		})
-	case "revert":
+	case chosen == "revert":
 		hash := row.Hash
 		m.runConflictCapableOp(sessionID, "revert", hash, locales.GitTreeRevertedCommit(hash), func() error {
 			return m.core.RevertCommit(sessionID, hash)
 		})
-	case "new-branch":
+	case chosen == "new-branch":
 		m.gitTree.branchBase = row.Hash
-	case "new-tag":
-		m.gitTree.newTagOpen = true
-		m.gitTree.newTagTarget = row.Hash
-	case "reset-soft":
+	case chosen == "new-tag":
+		m.openCreateTag(row.Hash, row.Subject)
+	case strings.HasPrefix(chosen, "tag-push:"):
+		tag := strings.TrimPrefix(chosen, "tag-push:")
+		m.runGitTagOp(sessionID, locales.GitTreeTagPushed(tag), func() error {
+			return m.core.PushTag(sessionID, tag)
+		})
+	case strings.HasPrefix(chosen, "tag-del-local:"):
+		tag := strings.TrimPrefix(chosen, "tag-del-local:")
+		m.runGitTagOp(sessionID, locales.GitTreeTagDeleted(tag), func() error {
+			return m.core.DeleteTag(sessionID, tag, false)
+		})
+	case strings.HasPrefix(chosen, "tag-del-remote:"):
+		tag := strings.TrimPrefix(chosen, "tag-del-remote:")
+		m.gitTree.danger = gitDangerConfirm{kind: "delete-remote-tag", target: tag}
+	case strings.HasPrefix(chosen, "tag-del-both:"):
+		tag := strings.TrimPrefix(chosen, "tag-del-both:")
+		m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: tag}
+	case chosen == "reset-soft":
 		hash := row.Hash
 		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "soft"), func() error {
 			return m.core.ResetToCommit(sessionID, hash, gitx.ResetSoft)
 		})
-	case "reset-mixed":
+	case chosen == "reset-mixed":
 		hash := row.Hash
 		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "mixed"), func() error {
 			return m.core.ResetToCommit(sessionID, hash, gitx.ResetMixed)
 		})
-	case "reset-hard":
+	case chosen == "reset-hard":
 		m.gitTree.danger = gitDangerConfirm{kind: "hard-reset", target: row.Hash}
-	case "copy-sha":
+	case chosen == "copy-sha":
 		c.WriteClipboard(row.Hash)
-	case "copy-msg":
+	case chosen == "copy-msg":
 		c.WriteClipboard(row.Subject)
-	case "ask-agent":
+	case chosen == "ask-agent":
 		draft := m.draft(sessionID)
 		*draft = fmt.Sprintf("Inspect commit `%s` (%s) and explain the key changes and any potential issues.", row.Hash, row.Subject)
 		m.gitTree.open = false

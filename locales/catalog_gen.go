@@ -12241,3 +12241,113 @@ func GitTreePushConfirmWithTags() string { return In(i18n.Locale()).GitTreePushC
 func (msgs Messages) GitTreePushConfirmWithTags() string {
 	return Catalog.Format(msgs.locale, "gitTreePushConfirmWithTags", nil)
 }
+
+// GitTreeTagMessage says "Annotation message (optional)…"
+// in the language the app shows.
+func GitTreeTagMessage() string { return In(i18n.Locale()).GitTreeTagMessage() }
+
+// GitTreeTagMessage says "Annotation message (optional)…"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagMessage() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagMessage", nil)
+}
+
+// GitTreeTagPushAfterCreate says "Push after creating"
+// in the language the app shows.
+func GitTreeTagPushAfterCreate() string { return In(i18n.Locale()).GitTreeTagPushAfterCreate() }
+
+// GitTreeTagPushAfterCreate says "Push after creating"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPushAfterCreate() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPushAfterCreate", nil)
+}
+
+// GitTreeTagCreatedAndPushed says "Created and pushed tag {tag}"
+// in the language the app shows.
+func GitTreeTagCreatedAndPushed(tag string) string {
+	return In(i18n.Locale()).GitTreeTagCreatedAndPushed(tag)
+}
+
+// GitTreeTagCreatedAndPushed says "Created and pushed tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagCreatedAndPushed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagCreatedAndPushed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeleteBoth says "Delete local & remote tag"
+// in the language the app shows.
+func GitTreeTagDeleteBoth() string { return In(i18n.Locale()).GitTreeTagDeleteBoth() }
+
+// GitTreeTagDeleteBoth says "Delete local & remote tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteBoth() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteBoth", nil)
+}
+
+// GitTreeTagConfirmDeleteBoth says "Delete tag {tag} locally and from the remote repository?"
+// in the language the app shows.
+func GitTreeTagConfirmDeleteBoth(tag string) string {
+	return In(i18n.Locale()).GitTreeTagConfirmDeleteBoth(tag)
+}
+
+// GitTreeTagConfirmDeleteBoth says "Delete tag {tag} locally and from the remote repository?"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagConfirmDeleteBoth(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagConfirmDeleteBoth", map[string]any{"tag": tag})
+}
+
+// GitTreeTagPushNamed says "Push tag {tag}"
+// in the language the app shows.
+func GitTreeTagPushNamed(tag string) string { return In(i18n.Locale()).GitTreeTagPushNamed(tag) }
+
+// GitTreeTagPushNamed says "Push tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagPushNamed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagPushNamed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeleteLocalNamed says "Delete local tag {tag}"
+// in the language the app shows.
+func GitTreeTagDeleteLocalNamed(tag string) string {
+	return In(i18n.Locale()).GitTreeTagDeleteLocalNamed(tag)
+}
+
+// GitTreeTagDeleteLocalNamed says "Delete local tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteLocalNamed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteLocalNamed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeleteRemoteNamed says "Delete remote tag {tag}"
+// in the language the app shows.
+func GitTreeTagDeleteRemoteNamed(tag string) string {
+	return In(i18n.Locale()).GitTreeTagDeleteRemoteNamed(tag)
+}
+
+// GitTreeTagDeleteRemoteNamed says "Delete remote tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteRemoteNamed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteRemoteNamed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeleteBothNamed says "Delete local & remote tag {tag}"
+// in the language the app shows.
+func GitTreeTagDeleteBothNamed(tag string) string {
+	return In(i18n.Locale()).GitTreeTagDeleteBothNamed(tag)
+}
+
+// GitTreeTagDeleteBothNamed says "Delete local & remote tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteBothNamed(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteBothNamed", map[string]any{"tag": tag})
+}
+
+// GitTreeTagDeletedBoth says "Deleted local & remote tag {tag}"
+// in the language the app shows.
+func GitTreeTagDeletedBoth(tag string) string { return In(i18n.Locale()).GitTreeTagDeletedBoth(tag) }
+
+// GitTreeTagDeletedBoth says "Deleted local & remote tag {tag}"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeletedBoth(tag string) string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeletedBoth", map[string]any{"tag": tag})
+}

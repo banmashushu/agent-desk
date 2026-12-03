@@ -108,6 +108,113 @@ func (m *Model) mergedGitTags() []gitMergedTag {
 	return out
 }
 
+func (m *Model) openCreateTag(targetHash, subject string) {
+	m.gitTree.newTagOpen = true
+	m.gitTree.newTagTarget = targetHash
+	m.gitTree.newTagSubject = subject
+	m.gitTree.newTagName = ""
+	m.gitTree.newTagMsg = ""
+}
+
+func (m *Model) closeCreateTag() {
+	m.gitTree.newTagOpen = false
+	m.gitTree.newTagTarget = ""
+	m.gitTree.newTagSubject = ""
+	m.gitTree.newTagName = ""
+	m.gitTree.newTagMsg = ""
+}
+
+// gitTreeCreateTagCard renders a prominent Create Tag form banner at the top of
+// the Git Tree modal (opened from right-clicking any commit or the Tags "+" button).
+func (m *Model) gitTreeCreateTagCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	targetLabel := "HEAD"
+	if m.gitTree.newTagTarget != "" {
+		targetLabel = m.gitTree.newTagTarget
+	}
+	namePlaceholder := locales.GitTreeTagNew()
+	if m.gitTree.newTagTarget != "" {
+		namePlaceholder = locales.GitTreeTagNewAt(m.gitTree.newTagTarget)
+	}
+
+	ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+		Background(tk.BgElevated).Border(1, tk.PrimaryBorder).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Tag()).FontSize(14).TextColor(tk.WarningText).Shrink(0)
+			ui.Text(c, locales.GitTreeTagCreate()+" · "+targetLabel).FontSize(12).FontWeight(600).TextColor(tk.Text).Shrink(0)
+			if m.gitTree.newTagSubject != "" {
+				ui.Text(c, m.gitTree.newTagSubject).Grow(1).MinWidth(0).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+			} else {
+				ui.Spacer(c)
+			}
+			// Optional toggle to push immediately after creating.
+			pushToggle := ui.ButtonBase(c).Label(locales.GitTreeTagPushAfterCreate()).
+				Row().Gap(4).Padding(2, 8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+			if m.gitTree.newTagPush {
+				pushToggle.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+			} else {
+				pushToggle.Background(tk.FillQuaternary).Border(1, tk.BorderSecondary)
+			}
+			pushToggle.Children(func() {
+				if m.gitTree.newTagPush {
+					ui.Icon(c, lucide.Check()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+				}
+				col := tk.TextSecondary
+				if m.gitTree.newTagPush {
+					col = tk.Primary
+				}
+				ui.Text(c, locales.GitTreeTagPushAfterCreate()).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+			})
+			if pushToggle.Clicked() {
+				m.gitTree.newTagPush = !m.gitTree.newTagPush
+			}
+			if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
+				m.closeCreateTag()
+			}
+		})
+
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Width(200).Shrink(0).Children(func() {
+				field.Input(c, &m.gitTree.newTagName, field.InputProps{
+					Placeholder: namePlaceholder,
+					Size:        theme.Small,
+					Variant:     field.InputFilled,
+				}).Label(locales.GitTreeTagNew())
+			})
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				field.Input(c, &m.gitTree.newTagMsg, field.InputProps{
+					Placeholder: locales.GitTreeTagMessage(),
+					Size:        theme.Small,
+					Variant:     field.InputFilled,
+				}).Label(locales.GitTreeTagMessage())
+			})
+			tagName := strings.TrimSpace(m.gitTree.newTagName)
+			canCreate := tagName != "" && !m.gitTree.busy
+			if action.Button(c, locales.GitTreeTagCreate(), action.ButtonProps{
+				Variant: action.Primary,
+				Size:    theme.Small,
+			}).Disabled(!canCreate).Shrink(0).Clicked() {
+				target := m.gitTree.newTagTarget
+				msg := strings.TrimSpace(m.gitTree.newTagMsg)
+				pushAfter := m.gitTree.newTagPush
+				m.closeCreateTag()
+				toastMsg := locales.GitTreeTagCreated(tagName)
+				if pushAfter {
+					toastMsg = locales.GitTreeTagCreatedAndPushed(tagName)
+				}
+				m.runGitTagOp(s.ID, toastMsg, func() error {
+					if err := m.core.CreateTag(s.ID, tagName, target, msg); err != nil {
+						return err
+					}
+					if pushAfter {
+						return m.core.PushTag(s.ID, tagName)
+					}
+					return nil
+				})
+			}
+		})
+	})
+}
+
 func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, subListMaxH float32) {
 	tags := m.mergedGitTags()
 	unpushed := m.unpushedLocalTags()
@@ -128,48 +235,15 @@ func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snap
 					})
 				}
 			}
-			if action.ActionIcon(c, lucide.Plus(), small(locales.GitTreeTagCreate())).
-				Label(locales.GitTreeTagCreate()).Disabled(m.gitTree.busy).Clicked() {
-				m.gitTree.newTagOpen = !m.gitTree.newTagOpen
-				if !m.gitTree.newTagOpen {
-					m.gitTree.newTagTarget = ""
+			if action.ActionIcon(c, lucide.Plus(), small(locales.GitTreeTagNew())).
+				Label(locales.GitTreeTagNew()).Disabled(m.gitTree.busy).Clicked() {
+				if m.gitTree.newTagOpen && m.gitTree.newTagTarget == "" {
+					m.closeCreateTag()
+				} else {
+					m.openCreateTag("", "")
 				}
 			}
 		})
-
-		if m.gitTree.newTagOpen {
-			placeholder := locales.GitTreeTagNew()
-			if m.gitTree.newTagTarget != "" {
-				placeholder = locales.GitTreeTagNewAt(m.gitTree.newTagTarget)
-			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-					field.Input(c, &m.gitTree.newTagName, field.InputProps{
-						Placeholder: placeholder,
-						Size:        theme.Small,
-						Variant:     field.InputFilled,
-					}).Label(locales.GitTreeTagCreate())
-				})
-				tagName := strings.TrimSpace(m.gitTree.newTagName)
-				canCreate := tagName != "" && !m.gitTree.busy
-				if action.Button(c, locales.GitTreeCreateBranch(), action.ButtonProps{
-					Variant: action.Primary,
-					Size:    theme.Small,
-				}).Label(locales.GitTreeTagCreate()).Disabled(!canCreate).Shrink(0).Clicked() {
-					target := m.gitTree.newTagTarget
-					m.gitTree.newTagName = ""
-					m.gitTree.newTagTarget = ""
-					m.gitTree.newTagOpen = false
-					m.runGitTagOp(s.ID, locales.GitTreeTagCreated(tagName), func() error {
-						return m.core.CreateTag(s.ID, tagName, target, "")
-					})
-				}
-				if action.ActionIcon(c, lucide.X(), small(locales.QuitCancel())).Clicked() {
-					m.gitTree.newTagOpen = false
-					m.gitTree.newTagTarget = ""
-				}
-			})
-		}
 
 		if len(tags) == 0 {
 			ui.Text(c, locales.GitTreeTagsEmpty()).FontSize(11).TextColor(tk.TextDescription)
@@ -248,7 +322,8 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 	items = append(items, overlay.MenuItem{
 		Key: "copy", Label: locales.GitTreeTagCopy(t.Name), Icon: lucide.Copy(),
 	})
-	if t.Local || t.Remote {
+	canDeleteRemote := t.Remote || !m.gitTree.remoteTagsLoaded
+	if t.Local || canDeleteRemote {
 		items = append(items, overlay.MenuItem{Divider: true})
 	}
 	if t.Local {
@@ -256,9 +331,14 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 			Key: "delete-local", Label: locales.GitTreeTagDeleteLocal(), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy,
 		})
 	}
-	if t.Remote {
+	if canDeleteRemote {
 		items = append(items, overlay.MenuItem{
 			Key: "delete-remote", Label: locales.GitTreeTagDeleteRemote(), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy,
+		})
+	}
+	if t.Local && canDeleteRemote {
+		items = append(items, overlay.MenuItem{
+			Key: "delete-both", Label: locales.GitTreeTagDeleteBoth(), Icon: lucide.Trash2(), Danger: true, Disabled: m.gitTree.busy,
 		})
 	}
 
@@ -281,6 +361,8 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 		})
 	case "delete-remote":
 		m.gitTree.danger = gitDangerConfirm{kind: "delete-remote-tag", target: t.Name}
+	case "delete-both":
+		m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: t.Name}
 	}
 }
 

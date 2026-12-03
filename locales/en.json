@@ -1245,5 +1245,15 @@
   "gitTreeTagConfirmDeleteRemote": "Delete tag {tag} from the remote repository? This cannot be undone easily.",
   "gitTreePushPreviewTags": "Unpushed local tags",
   "gitTreePushIncludeTags": "Push tags too ({count})",
-  "gitTreePushConfirmWithTags": "Confirm Push + Tags"
+  "gitTreePushConfirmWithTags": "Confirm Push + Tags",
+  "gitTreeTagMessage": "Annotation message (optional)…",
+  "gitTreeTagPushAfterCreate": "Push after creating",
+  "gitTreeTagCreatedAndPushed": "Created and pushed tag {tag}",
+  "gitTreeTagDeleteBoth": "Delete local & remote tag",
+  "gitTreeTagConfirmDeleteBoth": "Delete tag {tag} locally and from the remote repository?",
+  "gitTreeTagPushNamed": "Push tag {tag}",
+  "gitTreeTagDeleteLocalNamed": "Delete local tag {tag}",
+  "gitTreeTagDeleteRemoteNamed": "Delete remote tag {tag}",
+  "gitTreeTagDeleteBothNamed": "Delete local & remote tag {tag}",
+  "gitTreeTagDeletedBoth": "Deleted local & remote tag {tag}"
 }
