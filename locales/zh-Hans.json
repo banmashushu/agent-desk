@@ -1125,5 +1125,6 @@
   "chromePreviewExpand": "切换预览大小",
   "chromePreviewFocus": "在 Chrome 中查看此标签页",
   "settingsChromeOpenRemoteDebug": "一键打开 Chrome 远程调试",
-  "settingsChromeRemoteDebugOpened": "已在 Chrome 打开远程调试页，勾选「允许远程调试」即可直连主浏览器。"
+  "settingsChromeRemoteDebugOpened": "已在 Chrome 打开远程调试页，勾选「允许远程调试」即可直连主浏览器。",
+  "settingsChromeRemoteDebugCopied": "已复制 chrome://inspect/#remote-debugging 到剪贴板并切到 Chrome，直接粘贴回车即可。"
 }

@@ -116,11 +116,21 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 				})
 				if h.Automation.OpenChromeRemoteDebug != nil {
 					if action.Button(c, locales.SettingsChromeOpenRemoteDebug(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
-						if err := h.Automation.OpenChromeRemoteDebug(); err != nil {
-							m.settings.failure = err.Error()
-						} else {
-							m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsChromeRemoteDebugOpened(), Type: feedback.ToastInfo})
-						}
+						fn := h.Automation.OpenChromeRemoteDebug
+						go func() {
+							copied, err := fn()
+							m.relay.post(func() {
+								if err != nil {
+									m.settings.failure = err.Error()
+									return
+								}
+								msg := locales.SettingsChromeRemoteDebugOpened()
+								if copied {
+									msg = locales.SettingsChromeRemoteDebugCopied()
+								}
+								m.toasts = append(m.toasts, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+							})
+						}()
 					}
 				}
 				if h.Automation.CheckChrome != nil {

@@ -11439,3 +11439,15 @@ func SettingsChromeRemoteDebugOpened() string {
 func (msgs Messages) SettingsChromeRemoteDebugOpened() string {
 	return Catalog.Format(msgs.locale, "settingsChromeRemoteDebugOpened", nil)
 }
+
+// SettingsChromeRemoteDebugCopied says "Copied chrome://inspect/#remote-debugging to clipboard — paste it in Chrome's address bar."
+// in the language the app shows.
+func SettingsChromeRemoteDebugCopied() string {
+	return In(i18n.Locale()).SettingsChromeRemoteDebugCopied()
+}
+
+// SettingsChromeRemoteDebugCopied says "Copied chrome://inspect/#remote-debugging to clipboard — paste it in Chrome's address bar."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeRemoteDebugCopied() string {
+	return Catalog.Format(msgs.locale, "settingsChromeRemoteDebugCopied", nil)
+}

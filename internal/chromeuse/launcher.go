@@ -242,29 +242,82 @@ func waitForCDP(ctx context.Context, port int, timeout time.Duration) (VersionIn
 	}
 }
 
+const remoteDebuggingURL = "chrome://inspect/#remote-debugging"
+
 // OpenRemoteDebuggingPage opens Chrome's built-in remote debugging settings
-// page (chrome://inspect/#remote-debugging) directly in the user's main browser
-// so they can enable native remote debugging with a single checkbox click.
-func OpenRemoteDebuggingPage() error {
+// page (chrome://inspect/#remote-debugging) directly in the user's main browser.
+// On macOS, Chrome ignores external CLI chrome:// URLs, so we open a real tab
+// via AppleScript; if macOS Automation permission is declined, we copy the URL
+// to the clipboard and activate Chrome so the user can Cmd+L -> Cmd+V -> Enter.
+func OpenRemoteDebuggingPage() (copiedFallback bool, err error) {
 	bin, err := FindChromeBinary()
 	if err != nil {
-		return err
+		return false, err
 	}
-	cmd := exec.Command(bin, "chrome://inspect/#remote-debugging")
+	if runtime.GOOS == "darwin" {
+		appName := macChromeAppName(bin)
+		script := fmt.Sprintf(`tell application %q
+	activate
+	if (count of windows) = 0 then
+		make new window
+	end if
+	tell front window
+		repeat with i from 1 to (count of tabs)
+			if URL of tab i starts with "chrome://inspect" then
+				set active tab index to i
+				set URL of tab i to %q
+				return "reused"
+			end if
+		end repeat
+		make new tab with properties {URL:%q}
+	end tell
+end tell`, appName, remoteDebuggingURL, remoteDebuggingURL)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := exec.CommandContext(ctx, "osascript", "-e", script).Run(); err == nil {
+			return false, nil
+		}
+		// Fallback when Apple Events permission is denied: copy URL + bring Chrome forward.
+		copyToClipboard(remoteDebuggingURL)
+		_ = exec.Command("open", "-a", appName).Start()
+		return true, nil
+	}
+	cmd := exec.Command(bin, remoteDebuggingURL)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("chromeuse: open remote debugging page: %w", err)
+		copyToClipboard(remoteDebuggingURL)
+		return true, nil
 	}
-	// On macOS, bring the browser to the foreground so the user immediately sees
-	// the remote-debugging checkbox.
-	if runtime.GOOS == "darwin" {
-		if idx := strings.Index(bin, ".app/"); idx > 0 {
-			appBundle := bin[:idx+4]
-			_ = exec.Command("open", "-a", appBundle).Start()
+	return false, nil
+}
+
+func macChromeAppName(bin string) string {
+	if idx := strings.Index(bin, ".app/"); idx > 0 {
+		return strings.TrimSuffix(filepath.Base(bin[:idx+4]), ".app")
+	}
+	return "Google Chrome"
+}
+
+func copyToClipboard(text string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("pbcopy")
+	case "windows":
+		cmd = exec.Command("clip")
+	default:
+		if p, err := exec.LookPath("wl-copy"); err == nil {
+			cmd = exec.Command(p)
+		} else if p, err := exec.LookPath("xclip"); err == nil {
+			cmd = exec.Command(p, "-selection", "clipboard")
 		}
 	}
-	return nil
+	if cmd == nil {
+		return
+	}
+	cmd.Stdin = strings.NewReader(text)
+	_ = cmd.Run()
 }
 
 func isLoopbackWS(wsURL string) bool {

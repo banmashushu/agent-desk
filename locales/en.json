@@ -1166,5 +1166,6 @@
   "chromePreviewExpand": "Toggle preview size",
   "chromePreviewFocus": "Show tab in Chrome",
   "settingsChromeOpenRemoteDebug": "Open Remote Debugging",
-  "settingsChromeRemoteDebugOpened": "Opened chrome://inspect/#remote-debugging — check \"Allow remote debugging\"."
+  "settingsChromeRemoteDebugOpened": "Opened chrome://inspect/#remote-debugging — check \"Allow remote debugging\".",
+  "settingsChromeRemoteDebugCopied": "Copied chrome://inspect/#remote-debugging to clipboard — paste it in Chrome's address bar."
 }
