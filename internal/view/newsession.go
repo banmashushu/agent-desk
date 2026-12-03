@@ -82,6 +82,55 @@ func (m *Model) openNewSession() {
 	m.openNewSessionAt("")
 }
 
+// OpenNewSessionDraft opens a new-session draft for an external deep link
+// (agentdesk://new?path=...&prompt=...), optionally picking pathArg when it is
+// an existing directory and pre-filling prompt in the composer without sending
+// or creating a worktree. While a worktree session is already being created,
+// the in-progress draft is brought into focus without overwriting it.
+func (m *Model) OpenNewSessionDraft(pathArg, prompt string) {
+	if m.newSession.creating {
+		m.newSession.open = true
+		m.selected = draftSessionID
+		m.showSession()
+		return
+	}
+	dir := m.resolveExistingDir(pathArg)
+	m.openNewSessionAt(dir)
+	m.queueDraftReplace(draftSessionID, prompt)
+	m.palette.open = false
+	m.inboxOpen = false
+	if m.onboarding.open {
+		m.onboarding.open = false
+		m.onboarding.wasOpen = false
+	}
+}
+
+func (m *Model) resolveExistingDir(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		home := m.home
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home == "" {
+			return ""
+		}
+		if p == "~" {
+			p = home
+		} else {
+			p = filepath.Join(home, p[2:])
+		}
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) || !isDir(p) {
+		return ""
+	}
+	return p
+}
+
 // openNewSessionAt opens an inline draft chat pre-filled with dir (or the
 // active session's project / last used folder when dir is empty).
 func (m *Model) openNewSessionAt(dir string) {

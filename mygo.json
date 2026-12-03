@@ -3,6 +3,9 @@
   "identifier": "io.agentdesk.desktop",
   "version": "0.5.2",
   "out": "build",
+  "urlSchemes": [
+    "agentdesk"
+  ],
   "i18n": {
     "dir": "locales",
     "source": "en"

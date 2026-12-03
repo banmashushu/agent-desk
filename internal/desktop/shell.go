@@ -240,6 +240,20 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 // install sets the shell up before the app runs.
 func (s *shell) install() {
 	mygo.App.SetMenu(s.menu())
+	if err := mygo.App.RegisterURLScheme(deepLinkScheme); err != nil {
+		slog.Debug("URL scheme registration skipped", "scheme", deepLinkScheme, "error", err)
+	}
+	mygo.App.OnOpenURL(func(rawURL string) {
+		link, ok := parseNewSessionLink(rawURL)
+		if !ok {
+			return
+		}
+		mygo.App.WhenReady(func() {
+			s.do(func() {
+				s.model.OpenNewSessionDraft(link.Path, link.Prompt)
+			})
+		})
+	})
 	mygo.App.WhenReady(func() {
 		s.tray.start()
 		s.quickAsk.start()
@@ -261,7 +275,14 @@ func (s *shell) install() {
 	})
 	// A click on a notice can launch agent-desk: the window waits for the
 	// app to be ready.
-	mygo.App.OnSecondInstance(func([]string, string) { mygo.App.WhenReady(func() { s.do(func() {}) }) })
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		// Deep link launches forward their URL to OnOpenURL; let that handler
+		// decide whether to open/focus the window so unknown paths stay ignored.
+		if hasDeepLinkArg(args) {
+			return
+		}
+		mygo.App.WhenReady(func() { s.do(func() {}) })
+	})
 	mygo.App.OnNotificationClick(func(id string) {
 		mygo.App.WhenReady(func() { s.do(func() { s.model.OpenSession(noticeSession(id)) }) })
 	})
