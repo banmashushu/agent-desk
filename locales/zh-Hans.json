@@ -1248,5 +1248,10 @@
   "settingsAgentsDelete": "移除",
   "settingsAgentsDeleted": "已移除自定义 Agent {name}",
   "settingsAgentsValidation": "请填写合法的小写英文标识（如 zcode）以及可执行文件路径。",
-  "onboardingExtraAgents": "已自动发现的第三方 Agent"
+  "onboardingExtraAgents": "已自动发现的第三方 Agent",
+  "permissionUnsupported": "这个代理无法保证按此模式运行，选它会拒绝启动。",
+  "newSessionModeUnsupported": "{agent} 无法在「{mode}」模式下工作，不会启动。请改选：{modes}。",
+  "draftStashed": "{folder} 还有一份草稿：{preview}",
+  "draftStashSwitch": "切换",
+  "draftStashDiscard": "丢弃"
 }

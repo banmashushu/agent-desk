@@ -122,6 +122,12 @@ func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 		m.Refresh()
 		return
 	}
+	if m.refuseUnsupported(s.Provider, agent.PermissionPlan) {
+		if trimmed != "" {
+			*m.draft(s.ID) = "/plan " + trimmed
+		}
+		return
+	}
 	if isDraftSession(s.ID) {
 		m.newSession.planMode = true
 	} else if err := m.core.SetPlanMode(s.ID, true); err != nil {
@@ -150,6 +156,12 @@ func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 func (m *Model) slashPermission(p agent.Permission) func(agent.Snapshot, string) {
 	return func(s agent.Snapshot, arg string) {
 		trimmed := strings.TrimSpace(arg)
+		if m.refuseUnsupported(s.Provider, p) {
+			if trimmed != "" {
+				*m.draft(s.ID) = "/" + string(p) + " " + trimmed
+			}
+			return
+		}
 		if isDraftSession(s.ID) {
 			m.newSession.permission = string(agent.FitPermission(s.Provider, p))
 			m.newSession.permissionOf = s.Provider

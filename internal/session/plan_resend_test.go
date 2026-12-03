@@ -3,11 +3,15 @@ package session
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/store"
 )
 
 // recv waits for the next message an agent was sent.
@@ -195,14 +199,175 @@ func TestAnEditAndResendSurvivesARestart(t *testing.T) {
 	}
 	// Once it went, it is no longer kept for the next start.
 	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
-	waitUntil(t, func() bool {
-		for _, meta := range h.store.List() {
-			if meta.ID == id {
-				return meta.ResendJSON == ""
-			}
-		}
-		return false
-	})
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// kept is the messages the store keeps for session id.
+func kept(t *testing.T, h *harness, id string) []store.Resend {
+	t.Helper()
+	list, err := h.store.Resends(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// The message is on disk when InterruptAndSend returns, however long the
+// agent takes to stop: a restart meanwhile brings it back, once.
+func TestAnEditAndResendIsKeptBeforeASlowInterruptReturns(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "typo prompt")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	gate := make(chan struct{})
+	agentSide.mu.Lock()
+	agentSide.interruptGate = gate
+	agentSide.mu.Unlock()
+
+	if err := h.m.InterruptAndSend(id, "fixed prompt", []string{"/tmp/fixture.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept(t, h, id); len(got) != 1 || got[0].Text != "fixed prompt" || len(got[0].Files) != 1 {
+		t.Fatalf("kept before the interrupt returned = %+v", got)
+	}
+	waitUntil(t, func() bool { n, _, _ := agentSide.state(); return n == 1 })
+	close(gate)
+	h.m.Close()
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if s.Queued[0].Text != "fixed prompt" {
+		t.Fatalf("queued = %+v", s.Queued)
+	}
+	if got := kept(t, h, id); len(got) != 1 {
+		t.Fatalf("kept after restart = %+v", got)
+	}
+}
+
+// When the message cannot be written down it is not taken: the caller keeps
+// the text and files, and nothing reaches the agent.
+func TestAnEditAndResendThatCannotBeSavedIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are POSIX")
+	}
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "typo prompt")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	dir := filepath.Join(h.dir, "resend")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	if err := h.m.InterruptAndSend(id, "fixed prompt", nil); !errors.Is(err, ErrNotKept) {
+		t.Fatalf("unsaved InterruptAndSend = %v, want ErrNotKept", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n, _, _ := agentSide.state(); n != 0 {
+		t.Fatalf("an unsaved message interrupted the turn (%d)", n)
+	}
+	select {
+	case got := <-agentSide.sent:
+		t.Fatalf("an unsaved message was sent: %q", got)
+	default:
+	}
+}
+
+// Two messages accepted to go once the turn stops both go, one per turn,
+// even when the first one's turn fails; each is forgotten once it went.
+func TestEveryKeptMessageGoesThroughAFailedTurn(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "first try")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	if err := h.m.InterruptAndSend(id, "edit one", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.InterruptAndSend(id, "edit two", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { n, _, _ := agentSide.state(); return n == 2 })
+	if got := kept(t, h, id); len(got) != 2 {
+		t.Fatalf("kept = %+v", got)
+	}
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+	first := recv(t, agentSide)
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: "boom"})
+	second := recv(t, agentSide)
+	if first != "edit two" || second != "edit one" {
+		t.Fatalf("sent %q then %q", first, second)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// Stop drops what the user had asked to send once the turn stopped, kept or
+// not, as it always did; taking one off the queue forgets it too.
+func TestStopAndRemovingDropKeptMessages(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "first try")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	if err := h.m.InterruptAndSend(id, "edit", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { n, _, _ := agentSide.state(); return n == 1 })
+	if err := h.m.Interrupt(id); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+	h.session(id, status(agent.StatusInterrupted))
+	select {
+	case got := <-agentSide.sent:
+		t.Fatalf("a stopped message was sent: %q", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// A kept message brought back queued, then taken off.
+	if err := h.store.AddResend(id, store.Resend{ID: "r1", Text: "left over"}); err != nil {
+		t.Fatal(err)
+	}
+	h.m.Close()
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if err := h.m.CancelQueued(id, s.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// A kept message whose item the transcript already holds went out before
+// agent-desk stopped: it does not come back to be sent twice.
+func TestAKeptMessageAlreadySentIsNotQueuedAgain(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "first try")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	if err := h.m.InterruptAndSend(id, "edit", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { n, _, _ := agentSide.state(); return n == 1 })
+	rec := kept(t, h, id)
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+	if got := recv(t, agentSide); got != "edit" {
+		t.Fatalf("sent %q", got)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	// As if agent-desk stopped between the transcript write and forgetting.
+	if err := h.store.AddResend(id, rec[0]); err != nil {
+		t.Fatal(err)
+	}
+	h.m.Close()
+	h.open()
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
 }
 
 // An agent that cannot work in the mode chosen refuses to start, and the

@@ -214,13 +214,19 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	} else if status != agent.StatusDone {
 		// Persist any held child-result deliveries as notes before discarding
 		// user follow-ups on a failed/interrupted parent turn so child reports
-		// are neither lost nor left orphaned with permanent debt.
+		// are neither lost nor left orphaned with permanent debt. Messages the
+		// user accepted to send once a turn stopped stay: only Stop, or
+		// taking them off the queue, drops them.
+		var kept []queuedEntry
 		for _, q := range a.pendingQueue {
-			if q.onPersisted != nil {
+			switch {
+			case q.onPersisted != nil:
 				a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
+			case q.resendID != "":
+				kept = append(kept, q)
 			}
 		}
-		a.pendingQueue = nil
+		a.pendingQueue = kept
 	}
 	if a.releaseHeld(ctx) {
 		return
@@ -294,7 +300,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	// the agent going away stopped it. Other follow-ups are dropped.
 	var keep []queuedEntry
 	if q := a.sendAfterInterrupt; q != nil {
-		if q.durable {
+		if q.resendID != "" {
 			keep = append(keep, *q)
 		} else if q.onPersisted != nil {
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
@@ -303,7 +309,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	a.sendAfterInterrupt = nil
 	for _, q := range a.pendingQueue {
 		switch {
-		case q.durable:
+		case q.resendID != "":
 			keep = append(keep, q)
 		case q.onPersisted != nil:
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)

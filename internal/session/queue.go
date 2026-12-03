@@ -43,6 +43,17 @@ func (a *actor) postOrHoldWithAck(ctx context.Context, items []agent.Item, out o
 	a.postWithAck(ctx, items, out, onPersisted)
 }
 
+// postOrHoldEntry is postOrHold for a queued entry, which keeps its record
+// until it goes.
+func (a *actor) postOrHoldEntry(ctx context.Context, e queuedEntry) {
+	if !e.out.empty() && (a.restartBlocked() || len(a.pendingQueue) > 0 && !a.meta.Status.Busy()) {
+		a.pendingQueue = append(a.pendingQueue, e)
+		a.releaseHeld(ctx)
+		return
+	}
+	a.postEntry(ctx, e)
+}
+
 // hold queues a message; items are what to record of it once it goes.
 func (a *actor) hold(items []agent.Item, out outgoing) {
 	a.holdWithAck(items, out, nil)
@@ -74,6 +85,6 @@ func (a *actor) releaseHeld(ctx context.Context) bool {
 	}
 	next := a.pendingQueue[0]
 	a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
-	a.postWithAck(ctx, next.items, next.out, next.onPersisted)
+	a.postEntry(ctx, next)
 	return true
 }

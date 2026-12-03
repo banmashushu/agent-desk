@@ -84,16 +84,7 @@ func (d *Driver) label() string {
 // Permissions are the permissions the CLI can be held to, most careful
 // first.
 func (d *Driver) Permissions() []agent.Permission {
-	if len(d.PermissionArgs) == 0 {
-		return []agent.Permission{agent.PermissionAuto}
-	}
-	var out []agent.Permission
-	for _, p := range agent.Permissions("") {
-		if _, ok := d.PermissionArgs[p]; ok {
-			out = append(out, p)
-		}
-	}
-	return out
+	return agent.CLIPermissions(d.PermissionArgs)
 }
 
 // argsFor is the extra arguments for the mode opts asks for, or an error

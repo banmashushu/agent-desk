@@ -17,6 +17,9 @@ const pickerMaxHeight = 280
 // means when that needs saying.
 type pickOption struct {
 	Value, Label, Detail string
+	// Disabled shows an option that does not apply, greyed: what it is
+	// picked for refuses it.
+	Disabled bool
 }
 
 // pickerProps style a picker's trigger.
@@ -88,6 +91,9 @@ func pickerItem(c *ui.Context, tk *theme.Tokens, sel ui.SelectParts[string], o p
 		Cursor(ui.CursorPointer).Transition(pickerTransition)
 	if item.Highlighted() {
 		item.Background(tk.FillTertiary)
+	}
+	if o.Disabled {
+		item.TextColor(tk.TextDisabled).Cursor(ui.CursorNotAllowed)
 	}
 	item.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

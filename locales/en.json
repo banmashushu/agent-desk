@@ -1289,5 +1289,10 @@
   "settingsAgentsDelete": "Remove",
   "settingsAgentsDeleted": "Removed custom agent {name}",
   "settingsAgentsValidation": "Please enter a valid lowercase ID (e.g. zcode) and executable path.",
-  "onboardingExtraAgents": "Auto-discovered third-party agents"
+  "onboardingExtraAgents": "Auto-discovered third-party agents",
+  "permissionUnsupported": "This agent cannot be held to this mode, so it would refuse to start in it.",
+  "newSessionModeUnsupported": "{agent} cannot work in {mode} mode, so it will not start. Choose {modes}.",
+  "draftStashed": "Another draft waits for {folder}: {preview}",
+  "draftStashSwitch": "Switch",
+  "draftStashDiscard": "Discard"
 }

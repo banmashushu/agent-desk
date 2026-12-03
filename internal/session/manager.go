@@ -439,10 +439,20 @@ func (m *Manager) InterruptAndSend(sessionID, text string, files []string) error
 	if _, err := m.actor(sessionID); err != nil {
 		return err
 	}
+	// Written down before it is taken: once this returns nil, the message
+	// survives the agent going away and agent-desk stopping.
+	rid, err := m.keepResend(sessionID, out)
+	if err != nil {
+		return err
+	}
 	if m.opts.OnSend != nil {
 		m.opts.OnSend(sessionID)
 	}
-	return m.queue(sessionID, cmdInterruptAndSend(out))
+	if err := m.queue(sessionID, cmdInterruptAndSend{out: out, resendID: rid}); err != nil {
+		_ = m.opts.Store.RemoveResend(sessionID, rid)
+		return err
+	}
+	return nil
 }
 
 // Deliver hands text to a session's agent as a message agent-desk sends,
@@ -484,8 +494,33 @@ func (m *Manager) CancelQueued(sessionID, queueID string) error {
 
 // SendQueuedNow interrupts the running turn (if any) and sends the queued
 // follow-up message immediately once the interrupted turn ends.
+// The message is written down before it is taken, as InterruptAndSend's.
 func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
-	return m.queue(sessionID, cmdSendQueuedNow{queueID: queueID})
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	rid := ""
+	for _, q := range a.published.Load().Queued {
+		if q.ID != queueID {
+			continue
+		}
+		out, err := newOutgoing(q.Text, q.Files)
+		if err != nil {
+			break // nothing a user could send: the actor sorts it out
+		}
+		if rid, err = m.keepResend(sessionID, out); err != nil {
+			return err
+		}
+		break
+	}
+	if err := m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid}); err != nil {
+		if rid != "" {
+			_ = m.opts.Store.RemoveResend(sessionID, rid)
+		}
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) stopping(sessionID string) {

@@ -12699,3 +12699,57 @@ func OnboardingExtraAgents() string { return In(i18n.Locale()).OnboardingExtraAg
 func (msgs Messages) OnboardingExtraAgents() string {
 	return Catalog.Format(msgs.locale, "onboardingExtraAgents", nil)
 }
+
+// PermissionUnsupported says "This agent cannot be held to this mode, so it would refuse to start in it."
+// in the language the app shows.
+func PermissionUnsupported() string { return In(i18n.Locale()).PermissionUnsupported() }
+
+// PermissionUnsupported says "This agent cannot be held to this mode, so it would refuse to start in it."
+// in the language of msgs.
+func (msgs Messages) PermissionUnsupported() string {
+	return Catalog.Format(msgs.locale, "permissionUnsupported", nil)
+}
+
+// NewSessionModeUnsupported says "{agent} cannot work in {mode} mode, so it will not start. Choose {modes}."
+// in the language the app shows.
+func NewSessionModeUnsupported(agent, mode, modes string) string {
+	return In(i18n.Locale()).NewSessionModeUnsupported(agent, mode, modes)
+}
+
+// NewSessionModeUnsupported says "{agent} cannot work in {mode} mode, so it will not start. Choose {modes}."
+// in the language of msgs.
+func (msgs Messages) NewSessionModeUnsupported(agent, mode, modes string) string {
+	return Catalog.Format(msgs.locale, "newSessionModeUnsupported", map[string]any{"agent": agent, "mode": mode, "modes": modes})
+}
+
+// DraftStashed says "Another draft waits for {folder}: {preview}"
+// in the language the app shows.
+func DraftStashed(folder, preview string) string {
+	return In(i18n.Locale()).DraftStashed(folder, preview)
+}
+
+// DraftStashed says "Another draft waits for {folder}: {preview}"
+// in the language of msgs.
+func (msgs Messages) DraftStashed(folder, preview string) string {
+	return Catalog.Format(msgs.locale, "draftStashed", map[string]any{"folder": folder, "preview": preview})
+}
+
+// DraftStashSwitch says "Switch"
+// in the language the app shows.
+func DraftStashSwitch() string { return In(i18n.Locale()).DraftStashSwitch() }
+
+// DraftStashSwitch says "Switch"
+// in the language of msgs.
+func (msgs Messages) DraftStashSwitch() string {
+	return Catalog.Format(msgs.locale, "draftStashSwitch", nil)
+}
+
+// DraftStashDiscard says "Discard"
+// in the language the app shows.
+func DraftStashDiscard() string { return In(i18n.Locale()).DraftStashDiscard() }
+
+// DraftStashDiscard says "Discard"
+// in the language of msgs.
+func (msgs Messages) DraftStashDiscard() string {
+	return Catalog.Format(msgs.locale, "draftStashDiscard", nil)
+}

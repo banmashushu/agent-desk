@@ -120,9 +120,12 @@ func TestAFailedWorktreeGivesTheMessageBackBeforeTheNewDraft(t *testing.T) {
 	}
 }
 
-// A second external new-session link keeps the draft the user wrote.
-func TestALinkKeepsAHandWrittenDraft(t *testing.T) {
+// An external link never touches a draft the user is writing: its folder,
+// agent, text and files stay, and the link's draft waits aside, in the
+// link's own folder, for the user to switch to. Nothing is put together.
+func TestALinkKeepsAHandWrittenDraftAndWaitsAside(t *testing.T) {
 	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Codex, agent.Claude}
 	m := NewModel(core)
 	home := t.TempDir()
 	first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
@@ -135,17 +138,96 @@ func TestALinkKeepsAHandWrittenDraft(t *testing.T) {
 	m.OpenNewSessionDraft(first, "from link one")
 	// Untouched link text may be replaced by the next link.
 	m.OpenNewSessionDraft(first, "from link two")
-	if got := *m.draft(draftSessionID); got != "from link two" {
-		t.Fatalf("draft = %q", got)
+	if got := *m.draft(draftSessionID); got != "from link two" || len(m.draftStash) != 0 {
+		t.Fatalf("draft = %q stash = %d", got, len(m.draftStash))
 	}
+
+	// The user writes their own draft, for Claude, with a file.
 	*m.draft(draftSessionID) = "my own words"
 	file := filepath.Join(home, "spec.md")
 	m.attach(draftSessionID, []string{file})
-	m.OpenNewSessionDraft(second, "from link three")
-	if got := *m.draft(draftSessionID); got != "my own words\n\nfrom link three" {
-		t.Fatalf("draft = %q", got)
+	m.setDraftProvider(1)
+	own := func() {
+		t.Helper()
+		if got := *m.draft(draftSessionID); got != "my own words" {
+			t.Fatalf("own text = %q", got)
+		}
+		if len(m.attached[draftSessionID]) != 1 || m.attached[draftSessionID][0] != file {
+			t.Fatalf("own files = %v", m.attached[draftSessionID])
+		}
+		if m.newSession.cwd != first || m.draftProvider() != agent.Claude {
+			t.Fatalf("own cwd = %q agent = %q", m.newSession.cwd, m.draftProvider())
+		}
 	}
-	if len(m.attached[draftSessionID]) != 1 || m.attached[draftSessionID][0] != file || m.newSession.cwd != second {
-		t.Fatalf("files = %v cwd = %q", m.attached[draftSessionID], m.newSession.cwd)
+
+	// A link to another project.
+	m.OpenNewSessionDraft(second, "from link three")
+	own()
+	// A link to the same project, and a bare one, which brings nothing.
+	m.OpenNewSessionDraft(first, "from link four")
+	m.OpenNewSessionDraft("", "")
+	own()
+	if len(m.draftStash) != 2 {
+		t.Fatalf("stash = %+v", m.draftStash)
+	}
+	if d := m.draftStash[0]; d.form.cwd != second || d.content.text != "from link three" || len(d.content.files) != 0 {
+		t.Fatalf("cross-project link draft = %+v", d)
+	}
+	if d := m.draftStash[1]; d.form.cwd != first || d.content.text != "from link four" || len(d.content.files) != 0 {
+		t.Fatalf("same-project link draft = %+v", d)
+	}
+	// Sending now sends only the user's own draft, to its own folder.
+	if req, ok := m.sessionRequest(); !ok || req.Cwd != filepath.Clean(first) || req.Provider != agent.Claude {
+		t.Fatalf("request = %+v %v", req, ok)
+	}
+
+	// Switching shows the link's draft alone, and keeps the user's aside.
+	m.switchDraft(0)
+	if got := *m.draft(draftSessionID); got != "from link three" || len(m.attached[draftSessionID]) != 0 || m.newSession.cwd != second {
+		t.Fatalf("switched to %q files=%v cwd=%q", got, m.attached[draftSessionID], m.newSession.cwd)
+	}
+	back := -1
+	for i, d := range m.draftStash {
+		if d.content.text == "my own words" {
+			back = i
+		}
+	}
+	if back < 0 || len(m.draftStash) != 2 {
+		t.Fatalf("the user's draft was not kept aside: %+v", m.draftStash)
+	}
+	m.switchDraft(back)
+	own()
+
+	// Dropping one is the user's call.
+	m.discardStashedDraft(0)
+	if len(m.draftStash) != 1 {
+		t.Fatalf("stash after discard = %+v", m.draftStash)
+	}
+}
+
+// While a worktree session is being made, a link's draft waits aside and
+// the draft being made stays as it was.
+func TestALinkWhileCreatingWaitsAside(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	home := t.TempDir()
+	other := filepath.Join(home, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.home = home
+	m.openNewSessionAt(home)
+	*m.draft(draftSessionID) = "being made"
+	m.newSession.creating = true
+	m.OpenNewSessionDraft(other, "later task")
+	if *m.draft(draftSessionID) != "being made" || m.newSession.cwd != home || !m.newSession.creating {
+		t.Fatalf("creating draft changed: %q %q", *m.draft(draftSessionID), m.newSession.cwd)
+	}
+	if len(m.draftStash) != 1 || m.draftStash[0].form.cwd != other || m.draftStash[0].form.creating {
+		t.Fatalf("stash = %+v", m.draftStash)
+	}
+	m.switchDraft(0) // not while creating
+	if *m.draft(draftSessionID) != "being made" || len(m.draftStash) != 1 {
+		t.Fatal("switched away from a draft being made")
 	}
 }

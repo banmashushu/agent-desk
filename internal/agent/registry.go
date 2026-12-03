@@ -108,3 +108,43 @@ func defaultProviderTitle(p Provider) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+// CLIPermissions are the permissions a prompt-per-turn CLI agent with
+// these permission arguments can be held to, most careful first: those
+// listed, or PermissionAuto alone when none are, as it then runs
+// unattended.
+func CLIPermissions(args map[Permission][]string) []Permission {
+	if len(args) == 0 {
+		return []Permission{PermissionAuto}
+	}
+	var out []Permission
+	for _, p := range Permissions("") {
+		if _, ok := args[p]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SupportedPermissions are the permissions agent p can really be held to,
+// most careful first: every one Permissions offers, except for an agent
+// registered as a prompt-per-turn CLI, which has no way to ask the user or
+// stay read-only beyond what its permission arguments give it. An agent
+// started in another one refuses to start (ErrPermissionUnsupported); it
+// is never moved to a freer one in its place.
+func SupportedPermissions(p Provider) []Permission {
+	if info, ok := LookupProviderInfo(p); ok && info.Protocol == ProtocolCLI {
+		return CLIPermissions(info.PermissionArgs)
+	}
+	return Permissions(p)
+}
+
+// Supports reports whether agent p can be held to permission perm.
+func Supports(p Provider, perm Permission) bool {
+	for _, q := range SupportedPermissions(p) {
+		if q == perm {
+			return true
+		}
+	}
+	return false
+}

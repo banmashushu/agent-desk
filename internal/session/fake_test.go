@@ -115,11 +115,13 @@ type fakeSession struct {
 	mu         sync.Mutex
 	sent       chan string
 	interrupts int
-	responses  map[string]agent.Decision
-	closed     bool
-	sendErr    error
-	respondErr error
-	models     []string // model:effort, as set
+	// interruptGate, when set, holds Interrupt until it is closed.
+	interruptGate chan struct{}
+	responses     map[string]agent.Decision
+	closed        bool
+	sendErr       error
+	respondErr    error
+	models        []string // model:effort, as set
 	// rejected is a model the fake agent refuses; modelErr what every
 	// switch answers.
 	rejected string
@@ -194,8 +196,12 @@ func (s *fakeSession) SendFiles(ctx context.Context, text string, files []string
 
 func (s *fakeSession) Interrupt(context.Context) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	gate := s.interruptGate
 	s.interrupts++
+	s.mu.Unlock()
+	if gate != nil {
+		<-gate // a slow agent: the interrupt takes until the gate opens
+	}
 	return nil
 }
 

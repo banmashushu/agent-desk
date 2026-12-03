@@ -75,7 +75,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 // session as owing a report.
 func startsWork(msg any) bool {
 	switch m := msg.(type) {
-	case cmdSend, cmdSendQueuedNow, cmdAssigned:
+	case cmdSend, cmdInterruptAndSend, cmdSendQueuedNow, cmdAssigned:
 		return true
 	case cmdDeliver:
 		return m.text != ""

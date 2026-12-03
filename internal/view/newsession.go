@@ -102,27 +102,22 @@ func (m *Model) openNewSession() {
 // or creating a worktree. While a worktree session is already being created,
 // the in-progress draft is brought into focus without overwriting it.
 func (m *Model) OpenNewSessionDraft(pathArg, prompt string) {
+	dir := m.resolveExistingDir(pathArg)
 	if m.newSession.creating {
+		// The draft being made stays as it is; the link's draft waits
+		// aside for the user.
+		m.stashLinkDraft(dir, prompt)
 		m.newSession.open = true
 		m.selected = draftSessionID
 		m.showSession()
 		return
 	}
-	dir := m.resolveExistingDir(pathArg)
 	if m.newSession.open && m.draftHandWritten() {
-		// The user is writing a draft of their own: a link never wipes
-		// it. The link's folder applies, and its prompt goes after the
-		// text, both for the user to look at before anything is sent.
-		if dir != "" {
-			m.setDraftCwd(dir)
-		}
-		if p := strings.TrimSpace(prompt); p != "" && !strings.Contains(*m.draft(draftSessionID), p) {
-			cur := strings.TrimRight(*m.draft(draftSessionID), " \t\r\n")
-			if cur != "" {
-				cur += "\n\n"
-			}
-			m.queueDraftReplace(draftSessionID, cur+prompt)
-		}
+		// The user is writing a draft of their own: a link never touches
+		// it, its folder, settings, text, pastes or files. The link's
+		// draft waits aside, for the user to switch to or drop: the two
+		// are never put together nor sent to the other's folder.
+		m.stashLinkDraft(dir, prompt)
 		m.selected = draftSessionID
 		m.showSession()
 		m.focusComposer = true
@@ -547,6 +542,20 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	if p != agent.Codex {
 		tier = ""
 	}
+	// An agent that cannot be held to the mode chosen is not started in a
+	// freer one: the user chooses one it supports.
+	mode := m.newSessionPermission(p)
+	if m.newSession.planMode {
+		mode = agent.PermissionPlan
+	}
+	if !agent.Supports(p, mode) {
+		names := make([]string, 0, 4)
+		for _, q := range agent.SupportedPermissions(p) {
+			names = append(names, permissionName(q))
+		}
+		m.newSession.problem = locales.NewSessionModeUnsupported(providerName(p), permissionName(mode), strings.Join(names, " / "))
+		return app.NewSessionRequest{}, false
+	}
 	req := app.NewSessionRequest{
 		Provider:    p,
 		Cwd:         clean,
@@ -788,6 +797,7 @@ func (m *Model) draftCanvas(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				ui.Text(c, m.newSession.problem).FontSize(12).TextColor(tk.ErrorText).MaxLines(3)
 			})
 		}
+		m.draftStashRows(c, tk)
 	})
 }
 
