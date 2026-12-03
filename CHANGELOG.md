@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.0 (2026-12-03)
+
+### Highlights
+- **Headless Workflow Engine v2 (Conditional Branches, Bounded Retry Loops & Worktree Isolation)**:
+  - Extracted an independent GUI-free workflow engine (`internal/workflow`) with conditional edges (`Always` / `On Success` / `On Failure`), explicit bounded retry back-edges (`Loop`, configurable `MaxIterations`, default 3), run-level & per-node Git Worktree isolation, cross-platform Shell execution, `{{task}}` / `{{upstream}}` / `{{iteration}}` / `{{exit_code}}` templates, session reuse across loop retries, and persistent run history (`~/.agent-desk/workflow-runs.json`).
+  - Added zero-GUI CLI subcommands (`agent-desk run`, `agent-desk ci-fix`, `agent-desk agents`, `agent-desk workflows`, `agent-desk version`) and `agentdesk://workflow/<id>?path=<dir>&task=<prompt>` deep links.
+  - Upgraded the 2D Workflow Canvas to run directly on the headless engine with toolbar & per-node Worktree toggles, color-coded conditional/loop arcs, an inline **Connection Rules** edge inspector, and updated built-in loop templates (`builtin:dev-loop` and `builtin:ci-autofix`).
+- **GitHub Actions CI Failure Auto-Fix Loop & PR Auto-Drafting**:
+  - Added `gh run list` / `gh run view --log-failed` (trimmed 16 KB tail), automatic local verify command detection (`go.mod`, `Cargo.toml`, `package.json`, `pytest`, `Makefile`), and `AutoDraftPR` (generates PR title & summary from branch commits + diff stats).
+  - Added a **CI Runs** tab in the GitHub modal with 1-click **Auto-Fix CI**, an **Auto-fill from Diff** button in the Create PR dialog, and **GitHub CI Failure** event triggers + workflow execution targets in Scheduled Automations.
+- **Workspace Control Plane MCP & Smart Sub-Agent Reuse**:
+  - Upgraded Agent Desk's built-in MCP server into a full workspace control plane exposing `memory_search` / `memory_save`, per-session-tree multi-agent shared blackboard (`shared_kv_get` / `shared_kv_set` / `shared_kv_list`), `get_agent_diff`, `run_workflow` (blocked in Plan mode) / `get_workflow_status`, and `github_ci_runs` / `github_ci_logs`.
+  - Refined `create_agent` / `send_agent_prompt` / `list_agents` MCP descriptions to encourage models to check existing child sessions first and prefer reusing them via `send_agent_prompt` before spawning new worktrees.
+- **`.worktreeinclude` Automatic Local Config Copy**:
+  - Cutting a new Git Worktree now automatically reads `.worktreeinclude` at repo root and safely copies matching untracked/ignored local files (such as `.env.local` or local configs) into the new worktree without overwriting tracked files or following symlinks outside the repository.
+- **Opt-In Remote Approval Mobile Web & Webhook Bridge**:
+  - Added a bearer-token-protected local/LAN mobile web companion (`internal/remote`, disabled by default, loopback-only unless LAN access is explicitly opted in) to monitor all engines (Claude, Codex, Antigravity, ZCode, etc.), approve/deny pending tool requests, and send follow-ups from any phone or browser, plus automatic Webhook alerts for **Slack, Feishu/Lark, DingTalk, Discord**, and generic JSON endpoints under **Settings → Remote Approval & Mobile Bridge**.
+
+
 ## v0.5.4 (2026-12-03)
 
 ### Highlights
@@ -8,7 +27,6 @@
   - Added a 3-tier auto-discovery engine (`internal/discovery`) covering 14+ popular CLIs (including `zai-org/ZCode` via `zcode-acp-server` or `zcode`/`zcodex`, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Auggie, Copilot, AtomCode, Cursor Agent, Amp, Factory Droid, and Aider), wildcard `*-acp` / `*-acp-server` binaries on `PATH`, and user-defined agents persisted in `~/.agent-desk/agents.json`.
   - Added `LazyACPDriver` (zero idle memory until a session starts) and a universal streaming prompt-per-turn CLI driver (`internal/cliagent`) with automatic `--help` protocol probing (`ACP` → `Claude stream-json` → streaming `CLI`).
   - Added **Settings → Auto-Discovered & Custom AI Agents** with 1-click **Rescan Installed Agents**, **Test Connection**, per-agent **Enable/Disable** hot-plug switches, and an inline **Add Custom Agent** form—newly installed CLIs appear immediately without restarting Agent Desk.
-
 
 ## v0.5.3 (2026-12-03)
 
