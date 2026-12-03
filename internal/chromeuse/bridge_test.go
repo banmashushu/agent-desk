@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -228,4 +231,54 @@ func dialRawBridgeClient(port int) (*cdpConn, error) {
 	defer cancel()
 	c, err := dialCDPNoLoop(ctx, fmt.Sprintf("ws://127.0.0.1:%d/bridge", port))
 	return c, err
+}
+
+func TestDevToolsActivePortAutoDiscoveryAndTabReuse(t *testing.T) {
+	mock := startMockCDP(t)
+	mock.mu.Lock()
+	mock.currentURL = "https://klogs-insight.chowbus.com/app/discover"
+	mock.currentTitle = "Discover - Elastic"
+	mock.mu.Unlock()
+
+	tmp := t.TempDir()
+	// Put a stale/dead DevToolsActivePort first to ensure liveness probing skips it.
+	staleFile := filepath.Join(tmp, "stale")
+	if err := os.WriteFile(staleFile, []byte("59999\n/devtools/browser/dead\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveFile := filepath.Join(tmp, "DevToolsActivePort")
+	if err := os.WriteFile(liveFile, []byte(fmt.Sprintf("%d\n/devtools/browser/mock\n", mock.port)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.DefaultBrowserUse()
+	cfg.Enabled = true
+	cfg.AutoLaunch = false
+
+	mgr := NewManager(func() config.BrowserUseSettings { return cfg }, nil)
+	mgr.activePortPaths = []string{staleFile, liveFile}
+	t.Cleanup(mgr.Close)
+
+	ctx := context.Background()
+	info, err := mgr.CheckConnection(ctx)
+	if err != nil {
+		t.Fatalf("CheckConnection via DevToolsActivePort: %v", err)
+	}
+	if !strings.Contains(info.WebSocketDebuggerURL, "/devtools/browser/mock") {
+		t.Fatalf("unexpected wsURL %q", info.WebSocketDebuggerURL)
+	}
+
+	tab, err := mgr.Navigate(ctx, "s-native", "https://klogs-insight.chowbus.com/app/discover")
+	if err != nil {
+		t.Fatalf("Navigate via DevToolsActivePort: %v", err)
+	}
+	if tab.TargetID != "target-bg-1" {
+		t.Fatalf("expected reuse of existing target-bg-1, got %q", tab.TargetID)
+	}
+	mock.mu.Lock()
+	activated := mock.activatedAny
+	mock.mu.Unlock()
+	if activated {
+		t.Fatalf("DevToolsActivePort connection must never call Target.activateTarget")
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -47,6 +48,96 @@ func Probe(ctx context.Context, port int) (VersionInfo, error) {
 		return VersionInfo{}, errors.New("chromeuse: /json/version missing webSocketDebuggerUrl")
 	}
 	return info, nil
+}
+
+// DefaultDevToolsActivePortPaths returns the standard Chromium user-data
+// DevToolsActivePort file locations populated when the user enables native
+// remote debugging (chrome://inspect/#remote-debugging) in their main browser.
+func DefaultDevToolsActivePortPaths() []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		base := filepath.Join(home, "Library", "Application Support")
+		return []string{
+			filepath.Join(base, "Google", "Chrome", "DevToolsActivePort"),
+			filepath.Join(base, "Google", "Chrome Canary", "DevToolsActivePort"),
+			filepath.Join(base, "Chromium", "DevToolsActivePort"),
+			filepath.Join(base, "Microsoft Edge", "DevToolsActivePort"),
+			filepath.Join(base, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"),
+		}
+	case "windows":
+		local := os.Getenv("LocalAppData")
+		if local == "" {
+			return nil
+		}
+		return []string{
+			filepath.Join(local, "Google", "Chrome", "User Data", "DevToolsActivePort"),
+			filepath.Join(local, "Microsoft", "Edge", "User Data", "DevToolsActivePort"),
+			filepath.Join(local, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"),
+		}
+	default:
+		cfgDir := filepath.Join(home, ".config")
+		return []string{
+			filepath.Join(cfgDir, "google-chrome", "DevToolsActivePort"),
+			filepath.Join(cfgDir, "chromium", "DevToolsActivePort"),
+			filepath.Join(cfgDir, "microsoft-edge", "DevToolsActivePort"),
+			filepath.Join(cfgDir, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"),
+		}
+	}
+}
+
+// ParseDevToolsActivePort reads a Chrome DevToolsActivePort file and returns
+// its loopback WebSocket debugger endpoint (without verifying TCP liveness).
+func ParseDevToolsActivePort(path string) (port int, wsURL string, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	if len(lines) < 2 {
+		return 0, "", errors.New("chromeuse: DevToolsActivePort missing lines")
+	}
+	p, err := strconv.Atoi(strings.TrimSpace(lines[0]))
+	if err != nil || p < 1024 || p > 65535 {
+		return 0, "", fmt.Errorf("chromeuse: invalid DevToolsActivePort port %q", lines[0])
+	}
+	wsPath := strings.TrimSpace(lines[1])
+	if !strings.HasPrefix(wsPath, "/devtools/browser/") {
+		return 0, "", fmt.Errorf("chromeuse: unexpected DevToolsActivePort ws path %q", wsPath)
+	}
+	return p, fmt.Sprintf("ws://127.0.0.1:%d%s", p, wsPath), nil
+}
+
+// ProbeDevToolsActivePort checks the candidate DevToolsActivePort files and
+// returns the first live loopback Chrome browser endpoint.
+func ProbeDevToolsActivePort(ctx context.Context, paths []string) (VersionInfo, error) {
+	for _, p := range paths {
+		port, wsURL, err := ParseDevToolsActivePort(p)
+		if err != nil {
+			continue
+		}
+		// Verify the port is actually accepting connections (ignore stale files left by crashed Chrome).
+		dialer := net.Dialer{Timeout: 250 * time.Millisecond}
+		conn, derr := dialer.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if derr != nil {
+			continue
+		}
+		_ = conn.Close()
+		// Try /json/version for a friendly browser label if exposed, but don't require it
+		// because Chrome 144+ native remote debugging serves WS directly.
+		label := fmt.Sprintf("Chrome Native Remote Debugging (127.0.0.1:%d)", port)
+		if info, perr := Probe(ctx, port); perr == nil && info.Browser != "" {
+			label = info.Browser + " (DevToolsActivePort)"
+		}
+		return VersionInfo{
+			Browser:              label,
+			WebSocketDebuggerURL: wsURL,
+		}, nil
+	}
+	return VersionInfo{}, errors.New("chromeuse: no live DevToolsActivePort found")
 }
 
 // DefaultProfileDir returns the persistent Chrome profile directory used by

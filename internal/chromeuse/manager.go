@@ -62,9 +62,10 @@ func (t *tabState) appendLog(entry string) {
 
 // Manager implements mcpserver.BrowserController.
 type Manager struct {
-	settings   func() config.BrowserUseSettings
-	profileDir string
-	logger     *slog.Logger
+	settings        func() config.BrowserUseSettings
+	profileDir      string
+	activePortPaths []string
+	logger          *slog.Logger
 
 	mu            sync.Mutex
 	bridge        *bridgeServer
@@ -88,12 +89,13 @@ func NewManager(settings func() config.BrowserUseSettings, logger *slog.Logger) 
 		logger = slog.Default()
 	}
 	m := &Manager{
-		settings:    settings,
-		profileDir:  DefaultProfileDir(),
-		logger:      logger,
-		sessions:    map[string]*tabState{},
-		byCDP:       map[string]*tabState{},
-		byBridgeTab: map[string]*tabState{},
+		settings:        settings,
+		profileDir:      DefaultProfileDir(),
+		activePortPaths: DefaultDevToolsActivePortPaths(),
+		logger:          logger,
+		sessions:        map[string]*tabState{},
+		byCDP:           map[string]*tabState{},
+		byBridgeTab:     map[string]*tabState{},
 	}
 	if srv, err := startBridgeServer(DefaultBridgePort, logger, m.handleBridgeEvent, m.handleBridgeDetach); err == nil {
 		m.bridge = srv
@@ -244,12 +246,18 @@ func (m *Manager) markActive(sessionID, action, title, rawURL string, viaBridge 
 	}
 }
 
-// CheckConnection probes either the connected Chrome Extension or the configured CDP port.
+// CheckConnection probes the Chrome Extension bridge, native main Chrome
+// DevToolsActivePort, or the configured CDP port without launching Chrome.
 func (m *Manager) CheckConnection(ctx context.Context) (VersionInfo, error) {
 	if m.BridgeConnected() {
 		return VersionInfo{Browser: fmt.Sprintf("Chrome Extension Bridge (127.0.0.1:%d)", m.BridgePort())}, nil
 	}
 	cfg := m.settings()
+	if cfg.CDPPort == 0 || cfg.CDPPort == config.DefaultChromeCDPPort {
+		if info, err := ProbeDevToolsActivePort(ctx, m.activePortPaths); err == nil {
+			return info, nil
+		}
+	}
 	return Probe(ctx, cfg.EffectiveCDPPort())
 }
 
@@ -369,10 +377,23 @@ func (m *Manager) ensureConn(ctx context.Context) (*cdpConn, config.BrowserUseSe
 	m.mu.Unlock()
 
 	port := cfg.EffectiveCDPPort()
-	info, err := Probe(ctx, port)
+	var info VersionInfo
+	var err error
+	// Priority #2 (after Chrome Extension): native main Chrome DevToolsActivePort
+	// (enabled via chrome://inspect/#remote-debugging, zero extension install needed).
+	if cfg.CDPPort == 0 || cfg.CDPPort == config.DefaultChromeCDPPort {
+		info, err = ProbeDevToolsActivePort(ctx, m.activePortPaths)
+	} else {
+		err = errors.New("custom CDP port configured")
+	}
 	if err != nil {
+		// Priority #3: explicit loopback CDP port.
+		info, err = Probe(ctx, port)
+	}
+	if err != nil {
+		// Priority #4: auto-launch isolated --headless=new Chrome profile.
 		if !cfg.AutoLaunch {
-			return nil, cfg, fmt.Errorf("chromeuse: no Chrome extension connected on 127.0.0.1:%d and no CDP on 127.0.0.1:%d", m.BridgePort(), port)
+			return nil, cfg, fmt.Errorf("chromeuse: no Chrome extension (127.0.0.1:%d), DevToolsActivePort, or CDP on 127.0.0.1:%d", m.BridgePort(), port)
 		}
 		cmd, lerr := launchChrome(cfg, m.profileDir, false)
 		if lerr != nil {
@@ -489,20 +510,25 @@ func (m *Manager) callTab(ctx context.Context, st *tabState, method string, para
 }
 
 func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float64, label string, ripple bool) {
-	if !st.viaBridge {
+	if st.viaBridge {
+		bc := m.activeBridge()
+		if bc == nil {
+			return
+		}
+		_, _ = bc.Call(ctx, "show_cursor", map[string]any{
+			"tabId":  st.targetID,
+			"x":      x,
+			"y":      y,
+			"label":  label,
+			"ripple": ripple,
+		})
 		return
 	}
-	bc := m.activeBridge()
-	if bc == nil {
-		return
-	}
-	_, _ = bc.Call(ctx, "show_cursor", map[string]any{
-		"tabId":  st.targetID,
-		"x":      x,
-		"y":      y,
-		"label":  label,
-		"ripple": ripple,
-	})
+	// Over native CDP (e.g. DevToolsActivePort connected to main Chrome), render
+	// the exact same non-intrusive Shadow-DOM glowing virtual cursor via Runtime.evaluate.
+	lblJSON, _ := json.Marshal(label)
+	expr := fmt.Sprintf(`((x,y,label,ripple)=>{const ID="__agent_desk_virtual_cursor_root";let r=document.getElementById(ID);if(!r){r=document.createElement("div");r.id=ID;r.style.cssText="position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";const s=r.attachShadow({mode:"open"});s.innerHTML='<style>.p{position:fixed;top:0;left:0;pointer-events:none;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease;filter:drop-shadow(0 0 8px rgba(56,189,248,.78)) drop-shadow(0 2px 6px rgba(0,0,0,.35))}.b{position:absolute;left:18px;top:18px;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,.9);color:#f8fafc;font:600 11px/16px -apple-system,sans-serif;white-space:nowrap;border:1px solid rgba(56,189,248,.45)}.c{position:fixed;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%%;border:2px solid rgba(56,189,248,.95);background:rgba(56,189,248,.18);pointer-events:none;animation:r 520ms cubic-bezier(.16,1,.3,1) forwards}@keyframes r{0%%{transform:scale(.25);opacity:.95}100%%{transform:scale(2.1);opacity:0}}</style><div class="p" id="p" style="opacity:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 2L4 19L8.6 14.8L12.1 21.5L14.8 20.1L11.4 13.6L18.2 13.6L4 2Z" fill="#0f172a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div class="b" id="b" style="display:none"></div></div>';(document.documentElement||document.body).appendChild(r);}const s=r.shadowRoot,p=s.getElementById("p"),b=s.getElementById("b");p.style.opacity="1";p.style.transform="translate3d("+Math.round(x-4)+"px,"+Math.round(y-2)+"px,0)";if(label){b.textContent=label;b.style.display="block";}else{b.style.display="none";}if(ripple){const c=document.createElement("div");c.className="c";c.style.left=Math.round(x)+"px";c.style.top=Math.round(y)+"px";s.appendChild(c);setTimeout(()=>c.remove(),560);}clearTimeout(window.__adCT);window.__adCT=setTimeout(()=>{p.style.opacity="0";},5000);})(%g,%g,%s,%t)`, x, y, string(lblJSON), ripple)
+	_, _ = m.callTab(ctx, st, "Runtime.evaluate", map[string]any{"expression": expr})
 }
 
 func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID, tabID string) (*tabState, error) {
@@ -854,6 +880,27 @@ func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpse
 			m.markActive(sessionID, "接管已打开网页", title, curURL, true, m.capturePreviewThumb(ctx, st))
 			return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
 		}
+	} else if conn, _, cerr := m.ensureConn(ctx); cerr == nil {
+		// Over native CDP (e.g. DevToolsActivePort), also reuse an already-open matching
+		// tab in the user's main Chrome rather than creating a duplicate tab.
+		if matched, exact := m.findMatchingCDPTarget(ctx, conn, rawURL); matched != "" {
+			st, err := m.attachTarget(ctx, conn, sessionID, matched)
+			if err != nil {
+				return mcpserver.BrowserTab{}, err
+			}
+			if !exact {
+				if _, err := m.callTab(ctx, st, "Page.navigate", map[string]any{"url": rawURL}); err != nil {
+					return mcpserver.BrowserTab{}, err
+				}
+				m.waitPageReady(ctx, st)
+			}
+			title, curURL := m.tabMeta(ctx, st)
+			if curURL == "" {
+				curURL = rawURL
+			}
+			m.markActive(sessionID, "接管已打开网页", title, curURL, false, m.capturePreviewThumb(ctx, st))
+			return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
+		}
 	}
 
 	st, _, err := m.ensureTab(ctx, sessionID)
@@ -888,6 +935,42 @@ func (m *Manager) findMatchingBridgeTab(ctx context.Context, bc *bridgeConn, tar
 	}
 	var hostMatch string
 	for _, t := range tabs {
+		if t.URL == targetURL {
+			return t.TargetID, true
+		}
+		if u, err := url.Parse(t.URL); err == nil && strings.EqualFold(u.Host, want.Host) {
+			if strings.HasPrefix(u.Path, want.Path) && hostMatch == "" {
+				hostMatch = t.TargetID
+			}
+		}
+	}
+	return hostMatch, false
+}
+
+func (m *Manager) findMatchingCDPTarget(ctx context.Context, conn *cdpConn, targetURL string) (targetID string, exact bool) {
+	want, err := url.Parse(targetURL)
+	if err != nil || want.Host == "" {
+		return "", false
+	}
+	raw, err := conn.Call(ctx, "", "Target.getTargets", nil)
+	if err != nil {
+		return "", false
+	}
+	var out struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+			URL      string `json:"url"`
+		} `json:"targetInfos"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return "", false
+	}
+	var hostMatch string
+	for _, t := range out.TargetInfos {
+		if t.Type != "page" {
+			continue
+		}
 		if t.URL == targetURL {
 			return t.TargetID, true
 		}
