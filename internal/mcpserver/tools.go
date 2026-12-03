@@ -38,15 +38,27 @@ const createAgentDescription = "Start another coding agent (codex, claude, or an
 // session and no other.
 func (s *Server) newServer(sessionID string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: Name, Title: "agent-desk", Version: s.opts.Version}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "create_agent", Description: createAgentDescription},
-		func(_ context.Context, _ *mcp.CallToolRequest, in createAgentInput) (*mcp.CallToolResult, createAgentOutput, error) {
-			out, err := s.createAgent(sessionID, in)
-			if err != nil {
-				return nil, createAgentOutput{}, err
-			}
-			return textResult(fmt.Sprintf("Started agent session %s. %s", out.AgentID, out.Next)), out, nil
-		})
-	s.addAgentTools(srv, sessionID)
+	if s.opts.Agents != nil {
+		mcp.AddTool(srv, &mcp.Tool{Name: "create_agent", Description: createAgentDescription},
+			func(_ context.Context, _ *mcp.CallToolRequest, in createAgentInput) (*mcp.CallToolResult, createAgentOutput, error) {
+				out, err := s.createAgent(sessionID, in)
+				if err != nil {
+					return nil, createAgentOutput{}, err
+				}
+				return textResult(fmt.Sprintf("Started agent session %s. %s", out.AgentID, out.Next)), out, nil
+			})
+		s.addAgentTools(srv, sessionID)
+	}
+	var policy SessionPolicy
+	if s.opts.SessionPolicy != nil {
+		policy = s.opts.SessionPolicy(sessionID)
+	}
+	if s.opts.Browser != nil && policy.BrowserEnabled {
+		s.addBrowserTools(srv, sessionID, policy)
+	}
+	if s.opts.Computer != nil && policy.ComputerEnabled {
+		s.addComputerTools(srv, sessionID, policy)
+	}
 	return srv
 }
 

@@ -49,6 +49,10 @@ type Settings struct {
 	Companion Companion `json:"companion"`
 	// NavCollapsed collapses the sidebar hub navigation rail into a compact icon bar.
 	NavCollapsed bool `json:"navCollapsed,omitempty"`
+	// BrowserUse configures background Chrome automation exposed via MCP.
+	BrowserUse BrowserUseSettings `json:"browserUse"`
+	// ComputerUse configures background-first desktop automation exposed via MCP.
+	ComputerUse ComputerUseSettings `json:"computerUse"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.
@@ -77,6 +81,8 @@ func Defaults() Settings {
 		ClaudePermission:      agent.DefaultPermission(agent.Claude),
 		AntigravityPermission: agent.DefaultPermission(agent.Antigravity),
 		Companion:             DefaultCompanion(),
+		BrowserUse:            DefaultBrowserUse(),
+		ComputerUse:           DefaultComputerUse(),
 	}
 }
 

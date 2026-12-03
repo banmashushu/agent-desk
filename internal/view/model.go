@@ -62,6 +62,10 @@ type Model struct {
 	// newBuildReady lights up a subtle 1-click Relaunch pill in the title bar
 	// when the running agent-desk binary has been rebuilt on disk.
 	newBuildReady bool
+	// computerActive lights up an emergency stop pill in the title bar while an
+	// agent is actively executing macOS Computer Use actions.
+	computerActive    bool
+	computerActiveApp string
 	// fileOver is set while files are dragged over the session.
 	fileOver bool
 	// sendFailure is shown as a toast on the next frame, then cleared.

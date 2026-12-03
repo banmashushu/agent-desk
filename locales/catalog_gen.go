@@ -10977,3 +10977,349 @@ func DraftClose() string { return In(i18n.Locale()).DraftClose() }
 func (msgs Messages) DraftClose() string {
 	return Catalog.Format(msgs.locale, "draftClose", nil)
 }
+
+// SettingsAutomationTitle says "Browser & Desktop Control (MCP)"
+// in the language the app shows.
+func SettingsAutomationTitle() string { return In(i18n.Locale()).SettingsAutomationTitle() }
+
+// SettingsAutomationTitle says "Browser & Desktop Control (MCP)"
+// in the language of msgs.
+func (msgs Messages) SettingsAutomationTitle() string {
+	return Catalog.Format(msgs.locale, "settingsAutomationTitle", nil)
+}
+
+// SettingsAutomationDesc says "Expose background-first Chrome Use and macOS Computer Use tools to Codex, Claude, and Antigravity via the built-in MC…"
+// in the language the app shows.
+func SettingsAutomationDesc() string { return In(i18n.Locale()).SettingsAutomationDesc() }
+
+// SettingsAutomationDesc says "Expose background-first Chrome Use and macOS Computer Use tools to Codex, Claude, and Antigravity via the built-in MC…"
+// in the language of msgs.
+func (msgs Messages) SettingsAutomationDesc() string {
+	return Catalog.Format(msgs.locale, "settingsAutomationDesc", nil)
+}
+
+// SettingsChromeEnable says "Chrome Use (Background CDP)"
+// in the language the app shows.
+func SettingsChromeEnable() string { return In(i18n.Locale()).SettingsChromeEnable() }
+
+// SettingsChromeEnable says "Chrome Use (Background CDP)"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeEnable() string {
+	return Catalog.Format(msgs.locale, "settingsChromeEnable", nil)
+}
+
+// SettingsChromeEnableDesc says "Control Chrome in the background over CDP without stealing window focus or cursor. Read-only in Plan mode."
+// in the language the app shows.
+func SettingsChromeEnableDesc() string { return In(i18n.Locale()).SettingsChromeEnableDesc() }
+
+// SettingsChromeEnableDesc says "Control Chrome in the background over CDP without stealing window focus or cursor. Read-only in Plan mode."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeEnableDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChromeEnableDesc", nil)
+}
+
+// SettingsChromeHeadless says "Silent background mode (Headless)"
+// in the language the app shows.
+func SettingsChromeHeadless() string { return In(i18n.Locale()).SettingsChromeHeadless() }
+
+// SettingsChromeHeadless says "Silent background mode (Headless)"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeHeadless() string {
+	return Catalog.Format(msgs.locale, "settingsChromeHeadless", nil)
+}
+
+// SettingsChromeHeadlessDesc says "Run the isolated persistent Chrome profile invisibly so no browser window pops up."
+// in the language the app shows.
+func SettingsChromeHeadlessDesc() string { return In(i18n.Locale()).SettingsChromeHeadlessDesc() }
+
+// SettingsChromeHeadlessDesc says "Run the isolated persistent Chrome profile invisibly so no browser window pops up."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeHeadlessDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChromeHeadlessDesc", nil)
+}
+
+// SettingsChromeAutoLaunch says "Auto-launch isolated Chrome"
+// in the language the app shows.
+func SettingsChromeAutoLaunch() string { return In(i18n.Locale()).SettingsChromeAutoLaunch() }
+
+// SettingsChromeAutoLaunch says "Auto-launch isolated Chrome"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeAutoLaunch() string {
+	return Catalog.Format(msgs.locale, "settingsChromeAutoLaunch", nil)
+}
+
+// SettingsChromeAutoLaunchDesc says "Start an isolated Chrome profile (~/.agent-desk/chrome-profile) if nothing listens on the CDP port."
+// in the language the app shows.
+func SettingsChromeAutoLaunchDesc() string { return In(i18n.Locale()).SettingsChromeAutoLaunchDesc() }
+
+// SettingsChromeAutoLaunchDesc says "Start an isolated Chrome profile (~/.agent-desk/chrome-profile) if nothing listens on the CDP port."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeAutoLaunchDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChromeAutoLaunchDesc", nil)
+}
+
+// SettingsChromeEvalJS says "Allow JavaScript evaluation"
+// in the language the app shows.
+func SettingsChromeEvalJS() string { return In(i18n.Locale()).SettingsChromeEvalJS() }
+
+// SettingsChromeEvalJS says "Allow JavaScript evaluation"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeEvalJS() string {
+	return Catalog.Format(msgs.locale, "settingsChromeEvalJS", nil)
+}
+
+// SettingsChromeEvalJSDesc says "Expose chrome_eval_js for advanced debugging (always off in Plan mode)."
+// in the language the app shows.
+func SettingsChromeEvalJSDesc() string { return In(i18n.Locale()).SettingsChromeEvalJSDesc() }
+
+// SettingsChromeEvalJSDesc says "Expose chrome_eval_js for advanced debugging (always off in Plan mode)."
+// in the language of msgs.
+func (msgs Messages) SettingsChromeEvalJSDesc() string {
+	return Catalog.Format(msgs.locale, "settingsChromeEvalJSDesc", nil)
+}
+
+// SettingsChromePort says "CDP loopback port"
+// in the language the app shows.
+func SettingsChromePort() string { return In(i18n.Locale()).SettingsChromePort() }
+
+// SettingsChromePort says "CDP loopback port"
+// in the language of msgs.
+func (msgs Messages) SettingsChromePort() string {
+	return Catalog.Format(msgs.locale, "settingsChromePort", nil)
+}
+
+// SettingsChromeAllowedOrigins says "Allowed origins (optional, comma-separated)"
+// in the language the app shows.
+func SettingsChromeAllowedOrigins() string { return In(i18n.Locale()).SettingsChromeAllowedOrigins() }
+
+// SettingsChromeAllowedOrigins says "Allowed origins (optional, comma-separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeAllowedOrigins() string {
+	return Catalog.Format(msgs.locale, "settingsChromeAllowedOrigins", nil)
+}
+
+// SettingsChromeDeniedOrigins says "Blocked origins (comma-separated)"
+// in the language the app shows.
+func SettingsChromeDeniedOrigins() string { return In(i18n.Locale()).SettingsChromeDeniedOrigins() }
+
+// SettingsChromeDeniedOrigins says "Blocked origins (comma-separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeDeniedOrigins() string {
+	return Catalog.Format(msgs.locale, "settingsChromeDeniedOrigins", nil)
+}
+
+// SettingsChromeTest says "Test CDP"
+// in the language the app shows.
+func SettingsChromeTest() string { return In(i18n.Locale()).SettingsChromeTest() }
+
+// SettingsChromeTest says "Test CDP"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeTest() string {
+	return Catalog.Format(msgs.locale, "settingsChromeTest", nil)
+}
+
+// SettingsChromeOpenLogin says "Open Login Window"
+// in the language the app shows.
+func SettingsChromeOpenLogin() string { return In(i18n.Locale()).SettingsChromeOpenLogin() }
+
+// SettingsChromeOpenLogin says "Open Login Window"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeOpenLogin() string {
+	return Catalog.Format(msgs.locale, "settingsChromeOpenLogin", nil)
+}
+
+// SettingsChromeConnected says "Connected: {browser}"
+// in the language the app shows.
+func SettingsChromeConnected(browser string) string {
+	return In(i18n.Locale()).SettingsChromeConnected(browser)
+}
+
+// SettingsChromeConnected says "Connected: {browser}"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeConnected(browser string) string {
+	return Catalog.Format(msgs.locale, "settingsChromeConnected", map[string]any{"browser": browser})
+}
+
+// SettingsChromeNotConnected says "Not connected on port {port}"
+// in the language the app shows.
+func SettingsChromeNotConnected(port string) string {
+	return In(i18n.Locale()).SettingsChromeNotConnected(port)
+}
+
+// SettingsChromeNotConnected says "Not connected on port {port}"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeNotConnected(port string) string {
+	return Catalog.Format(msgs.locale, "settingsChromeNotConnected", map[string]any{"port": port})
+}
+
+// SettingsComputerEnable says "Computer Use (macOS Background-First)"
+// in the language the app shows.
+func SettingsComputerEnable() string { return In(i18n.Locale()).SettingsComputerEnable() }
+
+// SettingsComputerEnable says "Computer Use (macOS Background-First)"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerEnable() string {
+	return Catalog.Format(msgs.locale, "settingsComputerEnable", nil)
+}
+
+// SettingsComputerEnableDesc says "Prefer AXUIElement semantic actions and PID-targeted background events so agents work without stealing your mouse or …"
+// in the language the app shows.
+func SettingsComputerEnableDesc() string { return In(i18n.Locale()).SettingsComputerEnableDesc() }
+
+// SettingsComputerEnableDesc says "Prefer AXUIElement semantic actions and PID-targeted background events so agents work without stealing your mouse or …"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerEnableDesc() string {
+	return Catalog.Format(msgs.locale, "settingsComputerEnableDesc", nil)
+}
+
+// SettingsComputerForeground says "Allow foreground fallback (auto-restore)"
+// in the language the app shows.
+func SettingsComputerForeground() string { return In(i18n.Locale()).SettingsComputerForeground() }
+
+// SettingsComputerForeground says "Allow foreground fallback (auto-restore)"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerForeground() string {
+	return Catalog.Format(msgs.locale, "settingsComputerForeground", nil)
+}
+
+// SettingsComputerForegroundDesc says "Off by default. If enabled, apps that ignore background events may briefly activate and immediately restore your curs…"
+// in the language the app shows.
+func SettingsComputerForegroundDesc() string {
+	return In(i18n.Locale()).SettingsComputerForegroundDesc()
+}
+
+// SettingsComputerForegroundDesc says "Off by default. If enabled, apps that ignore background events may briefly activate and immediately restore your curs…"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerForegroundDesc() string {
+	return Catalog.Format(msgs.locale, "settingsComputerForegroundDesc", nil)
+}
+
+// SettingsComputerAllowedApps says "Allowed app Bundle IDs (optional, comma-separated)"
+// in the language the app shows.
+func SettingsComputerAllowedApps() string { return In(i18n.Locale()).SettingsComputerAllowedApps() }
+
+// SettingsComputerAllowedApps says "Allowed app Bundle IDs (optional, comma-separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerAllowedApps() string {
+	return Catalog.Format(msgs.locale, "settingsComputerAllowedApps", nil)
+}
+
+// SettingsComputerDeniedApps says "Extra blocked Bundle IDs (comma-separated)"
+// in the language the app shows.
+func SettingsComputerDeniedApps() string { return In(i18n.Locale()).SettingsComputerDeniedApps() }
+
+// SettingsComputerDeniedApps says "Extra blocked Bundle IDs (comma-separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerDeniedApps() string {
+	return Catalog.Format(msgs.locale, "settingsComputerDeniedApps", nil)
+}
+
+// SettingsComputerPerms says "macOS Permissions"
+// in the language the app shows.
+func SettingsComputerPerms() string { return In(i18n.Locale()).SettingsComputerPerms() }
+
+// SettingsComputerPerms says "macOS Permissions"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerPerms() string {
+	return Catalog.Format(msgs.locale, "settingsComputerPerms", nil)
+}
+
+// SettingsComputerScreenOK says "Screen Recording: Granted"
+// in the language the app shows.
+func SettingsComputerScreenOK() string { return In(i18n.Locale()).SettingsComputerScreenOK() }
+
+// SettingsComputerScreenOK says "Screen Recording: Granted"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerScreenOK() string {
+	return Catalog.Format(msgs.locale, "settingsComputerScreenOK", nil)
+}
+
+// SettingsComputerScreenMissing says "Screen Recording: Needed"
+// in the language the app shows.
+func SettingsComputerScreenMissing() string { return In(i18n.Locale()).SettingsComputerScreenMissing() }
+
+// SettingsComputerScreenMissing says "Screen Recording: Needed"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerScreenMissing() string {
+	return Catalog.Format(msgs.locale, "settingsComputerScreenMissing", nil)
+}
+
+// SettingsComputerAxOK says "Accessibility: Granted"
+// in the language the app shows.
+func SettingsComputerAxOK() string { return In(i18n.Locale()).SettingsComputerAxOK() }
+
+// SettingsComputerAxOK says "Accessibility: Granted"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerAxOK() string {
+	return Catalog.Format(msgs.locale, "settingsComputerAxOK", nil)
+}
+
+// SettingsComputerAxMissing says "Accessibility: Needed"
+// in the language the app shows.
+func SettingsComputerAxMissing() string { return In(i18n.Locale()).SettingsComputerAxMissing() }
+
+// SettingsComputerAxMissing says "Accessibility: Needed"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerAxMissing() string {
+	return Catalog.Format(msgs.locale, "settingsComputerAxMissing", nil)
+}
+
+// SettingsComputerGrant says "Grant Permissions"
+// in the language the app shows.
+func SettingsComputerGrant() string { return In(i18n.Locale()).SettingsComputerGrant() }
+
+// SettingsComputerGrant says "Grant Permissions"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerGrant() string {
+	return Catalog.Format(msgs.locale, "settingsComputerGrant", nil)
+}
+
+// SettingsComputerRefresh says "Refresh"
+// in the language the app shows.
+func SettingsComputerRefresh() string { return In(i18n.Locale()).SettingsComputerRefresh() }
+
+// SettingsComputerRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) SettingsComputerRefresh() string {
+	return Catalog.Format(msgs.locale, "settingsComputerRefresh", nil)
+}
+
+// SettingsAutomationSave says "Save rules"
+// in the language the app shows.
+func SettingsAutomationSave() string { return In(i18n.Locale()).SettingsAutomationSave() }
+
+// SettingsAutomationSave says "Save rules"
+// in the language of msgs.
+func (msgs Messages) SettingsAutomationSave() string {
+	return Catalog.Format(msgs.locale, "settingsAutomationSave", nil)
+}
+
+// SettingsAutomationSaved says "Automation rules saved"
+// in the language the app shows.
+func SettingsAutomationSaved() string { return In(i18n.Locale()).SettingsAutomationSaved() }
+
+// SettingsAutomationSaved says "Automation rules saved"
+// in the language of msgs.
+func (msgs Messages) SettingsAutomationSaved() string {
+	return Catalog.Format(msgs.locale, "settingsAutomationSaved", nil)
+}
+
+// ComputerControlActive says "Agent controlling {app} · Stop"
+// in the language the app shows.
+func ComputerControlActive(app string) string { return In(i18n.Locale()).ComputerControlActive(app) }
+
+// ComputerControlActive says "Agent controlling {app} · Stop"
+// in the language of msgs.
+func (msgs Messages) ComputerControlActive(app string) string {
+	return Catalog.Format(msgs.locale, "computerControlActive", map[string]any{"app": app})
+}
+
+// ComputerEmergencyStopped says "Desktop control halted"
+// in the language the app shows.
+func ComputerEmergencyStopped() string { return In(i18n.Locale()).ComputerEmergencyStopped() }
+
+// ComputerEmergencyStopped says "Desktop control halted"
+// in the language of msgs.
+func (msgs Messages) ComputerEmergencyStopped() string {
+	return Catalog.Format(msgs.locale, "computerEmergencyStopped", nil)
+}

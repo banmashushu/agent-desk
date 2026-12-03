@@ -48,9 +48,12 @@ type Agents interface {
 
 // Options configures a Server.
 type Options struct {
-	Agents  Agents
-	Version string
-	Logger  *slog.Logger
+	Agents        Agents
+	Browser       BrowserController
+	Computer      ComputerController
+	SessionPolicy func(sessionID string) SessionPolicy
+	Version       string
+	Logger        *slog.Logger
 }
 
 // Server is the running MCP server.

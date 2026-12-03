@@ -46,6 +46,26 @@ type Settings struct {
 	Memories *config.MemoryStore
 	// PreviewAuth holds per-origin external browser keys/cookies for Web Preview.
 	PreviewAuth *config.PreviewAuthStore
+	// Automation wires Chrome Use & Computer Use diagnostics and emergency stop.
+	Automation AutomationHooks
+}
+
+// ComputerPerms reports native macOS TCC permission states for Settings UI.
+type ComputerPerms struct {
+	Supported       bool
+	ScreenRecording bool
+	Accessibility   bool
+	Err             string
+}
+
+// AutomationHooks connects Settings UI and titlebar emergency stop to the
+// desktop Chrome Use and Computer Use controllers without importing native packages.
+type AutomationHooks struct {
+	CheckChrome        func(ctx context.Context) (string, error)
+	OpenChromeLogin    func() error
+	CheckPermissions   func() ComputerPerms
+	RequestPermissions func(screen, accessibility bool) ComputerPerms
+	EmergencyStop      func()
 }
 
 // settingsState is the settings page's own state.
@@ -72,6 +92,18 @@ type settingsState struct {
 	restoring string
 	// newTemplate is the workflow template being written.
 	newTemplate config.Template
+
+	// automation holds draft rule text inputs and live probe results.
+	chromePortText    string
+	chromeAllowedText string
+	chromeDeniedText  string
+	chromeStatus      string
+	chromeStatusOK    bool
+	chromeChecking    bool
+	compAllowedText   string
+	compDeniedText    string
+	compPerms         ComputerPerms
+	compPermsLoaded   bool
 }
 
 // UseSettings gives the window a settings page.
@@ -87,11 +119,19 @@ func (m *Model) OpenSettings() {
 		return
 	}
 	m.settings.language = h.Locale()
-	m.settings.tools = h.Store.Get().Tools
+	cur := h.Store.Get()
+	m.settings.tools = cur.Tools
 	m.settings.toolErr = nil
+	m.settings.chromePortText = strconv.Itoa(cur.BrowserUse.EffectiveCDPPort())
+	m.settings.chromeAllowedText = cur.BrowserUse.AllowedOrigins
+	m.settings.chromeDeniedText = cur.BrowserUse.DeniedOrigins
+	m.settings.compAllowedText = cur.ComputerUse.AllowedBundleIDs
+	m.settings.compDeniedText = cur.ComputerUse.DeniedBundleIDs
+	m.settings.chromeStatus = ""
 	m.settingsOpen, m.overviewOpen, m.inboxOpen = true, false, false
 	m.loadWorktrees()
 	m.probeToolVersions()
+	m.refreshComputerPerms()
 }
 
 // CloseSettings goes back to the session.

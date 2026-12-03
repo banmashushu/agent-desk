@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/view"
 	"agent-desk/locales"
@@ -57,7 +58,56 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			mygo.App.SetLocale(tag)
 			mygo.App.SetMenu(s.menu())
 		},
+		Automation: view.AutomationHooks{
+			CheckChrome: func(ctx context.Context) (string, error) {
+				if eng.chrome == nil {
+					return "", errors.New("chromeuse unavailable")
+				}
+				info, err := eng.chrome.CheckConnection(ctx)
+				return info.Browser, err
+			},
+			OpenChromeLogin: func() error {
+				if eng.chrome == nil {
+					return errors.New("chromeuse unavailable")
+				}
+				return eng.chrome.OpenVisibleForLogin()
+			},
+			CheckPermissions: func() view.ComputerPerms {
+				if eng.computer == nil {
+					return view.ComputerPerms{}
+				}
+				st, err := eng.computer.CheckPermissions()
+				if err != nil {
+					return view.ComputerPerms{Supported: false, Err: err.Error()}
+				}
+				return view.ComputerPerms{Supported: true, ScreenRecording: st.ScreenRecording, Accessibility: st.Accessibility}
+			},
+			RequestPermissions: func(screen, accessibility bool) view.ComputerPerms {
+				if eng.computer == nil {
+					return view.ComputerPerms{}
+				}
+				st, err := eng.computer.RequestPermissions(screen, accessibility)
+				if err != nil {
+					return view.ComputerPerms{Supported: false, Err: err.Error()}
+				}
+				return view.ComputerPerms{Supported: true, ScreenRecording: st.ScreenRecording, Accessibility: st.Accessibility}
+			},
+			EmergencyStop: func() {
+				if eng.computer == nil {
+					return
+				}
+				if sid := eng.computer.EmergencyStop(); sid != "" {
+					_ = eng.desk.Interrupt(sid)
+				}
+			},
+		},
 	})
+	compHandler := func(u computeruse.StatusUpdate) {
+		if s.win != nil {
+			s.win.Update(func() { s.model.SetComputerControlActive(u.Active, u.BundleID) })
+		}
+	}
+	eng.onCompUse.Store(&compHandler)
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	s.model.SetVoiceRecognizer(newNativeVoice())

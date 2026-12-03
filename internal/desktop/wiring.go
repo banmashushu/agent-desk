@@ -13,10 +13,13 @@ import (
 	"agent-desk/internal/antigravity"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
+	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/session"
 )
@@ -180,6 +183,9 @@ type engine struct {
 	// tools are the programs found at start, which the settings page shows.
 	tools     config.Tools
 	worktrees *gitx.Worktrees
+	chrome    *chromeuse.Manager
+	computer  *computeruse.Manager
+	onCompUse atomic.Pointer[func(computeruse.StatusUpdate)]
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -224,11 +230,38 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	if e.worktrees != nil {
 		saveCheckpoint = e.worktrees.SaveCheckpoint
 	}
-	e.agents = startOrchestration(logger)
+	e.chrome = chromeuse.NewManager(func() config.BrowserUseSettings { return settings.Get().BrowserUse }, logger)
+	e.computer = computeruse.NewManager(func() config.ComputerUseSettings { return settings.Get().ComputerUse }, logger, func(u computeruse.StatusUpdate) {
+		if fn := e.onCompUse.Load(); fn != nil && *fn != nil {
+			(*fn)(u)
+		}
+	})
+	policy := func(sessionID string) mcpserver.SessionPolicy {
+		cur := settings.Get()
+		var planMode bool
+		if e.sessions != nil {
+			for _, snap := range e.sessions.Sessions() {
+				if snap.ID == sessionID {
+					planMode = snap.PlanMode
+					break
+				}
+			}
+		}
+		return mcpserver.SessionPolicy{
+			PlanMode:           planMode,
+			BrowserEnabled:     cur.BrowserUse.Enabled,
+			BrowserAllowEvalJS: cur.BrowserUse.AllowEvalJS,
+			ComputerEnabled:    cur.ComputerUse.Enabled,
+		}
+	}
+	e.agents = startOrchestration(logger, e.chrome, e.computer, policy)
 	e.sessions = session.NewManager(session.Options{
 		Store: sessions, Drivers: drivers, Logger: logger,
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
-		OnSend: e.agents.userSent, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived, OnUnarchive: e.agents.unarchived,
+		OnSend: func(id string) {
+			e.computer.ClearEmergencyStop()
+			e.agents.userSent(id)
+		}, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived, OnUnarchive: e.agents.unarchived,
 		SaveCheckpoint:  saveCheckpoint,
 		StartPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
 	})
@@ -427,6 +460,9 @@ func (e *engine) shutdown() {
 	}
 	run(func() { e.sessions.Close() })
 	run(func() { e.agents.close(e.logger) })
+	if e.chrome != nil {
+		run(e.chrome.Close)
+	}
 	if srv != nil {
 		run(srv.Stop)
 	}

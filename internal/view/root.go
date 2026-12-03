@@ -159,10 +159,38 @@ func (m *Model) SetNewBuildReady(ready bool) {
 	m.newBuildReady = ready
 }
 
+// SetComputerControlActive toggles the title-bar emergency stop pill while an
+// agent is controlling a desktop application via Computer Use.
+func (m *Model) SetComputerControlActive(active bool, bundleID string) {
+	m.computerActive = active
+	m.computerActiveApp = bundleID
+}
+
 // pageButtons keep only essential window/workspace controls in the title bar
 // (Command Palette, Split View, Approvals Inbox); feature hubs live cleanly in
 // the left sidebar navigation rail like Codex Desktop.
 func (m *Model) pageButtons(c *ui.Context) {
+	if m.computerActive && m.settings.hooks != nil && m.settings.hooks.Automation.EmergencyStop != nil {
+		tk := theme.TokensOf(c)
+		appLabel := m.computerActiveApp
+		if appLabel == "" {
+			appLabel = "Desktop"
+		}
+		label := locales.ComputerControlActive(appLabel)
+		pill := ui.ButtonBase(c).Label(label).Row().Height(24).Padding(0, 8).Gap(5).
+			AlignItems(ui.Center).Radius(12).Background(tk.Error).TextColor(tk.BgContainer).
+			Cursor(ui.CursorPointer).Shrink(0)
+		pill.Children(func() {
+			ui.Icon(c, lucide.Square()).FontSize(10).Shrink(0)
+			ui.Text(c, label).FontSize(11).FontWeight(600).SingleLine()
+		})
+		if pill.Clicked() {
+			m.settings.hooks.Automation.EmergencyStop()
+			m.computerActive = false
+			m.computerActiveApp = ""
+			m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.ComputerEmergencyStopped(), Type: feedback.ToastWarning})
+		}
+	}
 	if m.newBuildReady && m.settings.hooks != nil && m.settings.hooks.Relaunch != nil {
 		tk := theme.TokensOf(c)
 		pill := ui.ButtonBase(c).Label(locales.AppNewBuildReady()).Row().Height(24).Padding(0, 8).Gap(5).

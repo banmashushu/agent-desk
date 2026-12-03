@@ -1,0 +1,186 @@
+package view
+
+import (
+	"context"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/locales"
+)
+
+func (m *Model) refreshComputerPerms() {
+	h := m.settings.hooks
+	if h == nil || h.Automation.CheckPermissions == nil {
+		return
+	}
+	m.settings.compPerms = h.Automation.CheckPermissions()
+	m.settings.compPermsLoaded = true
+}
+
+func (m *Model) probeChromeCDP() {
+	h := m.settings.hooks
+	if h == nil || h.Automation.CheckChrome == nil || m.settings.chromeChecking {
+		return
+	}
+	m.settings.chromeChecking = true
+	port := h.Store.Get().BrowserUse.EffectiveCDPPort()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		browser, err := h.Automation.CheckChrome(ctx)
+		m.relay.post(func() {
+			m.settings.chromeChecking = false
+			if err != nil {
+				m.settings.chromeStatusOK = false
+				m.settings.chromeStatus = locales.SettingsChromeNotConnected(strconv.Itoa(port))
+				return
+			}
+			m.settings.chromeStatusOK = true
+			m.settings.chromeStatus = locales.SettingsChromeConnected(browser)
+		})
+	}()
+}
+
+func (m *Model) saveAutomationRules() {
+	h := m.settings.hooks
+	if h == nil {
+		return
+	}
+	cur := h.Store.Get()
+	if p, err := strconv.Atoi(strings.TrimSpace(m.settings.chromePortText)); err == nil && p >= 1024 && p <= 65535 {
+		cur.BrowserUse.CDPPort = p
+	} else {
+		m.settings.chromePortText = strconv.Itoa(cur.BrowserUse.EffectiveCDPPort())
+	}
+	cur.BrowserUse.AllowedOrigins = strings.TrimSpace(m.settings.chromeAllowedText)
+	cur.BrowserUse.DeniedOrigins = strings.TrimSpace(m.settings.chromeDeniedText)
+	cur.ComputerUse.AllowedBundleIDs = strings.TrimSpace(m.settings.compAllowedText)
+	cur.ComputerUse.DeniedBundleIDs = strings.TrimSpace(m.settings.compDeniedText)
+	m.saveChoices(cur)
+	m.toasts = append(m.toasts, feedback.ToastProps{Title: locales.SettingsAutomationSaved(), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
+	h := m.settings.hooks
+	if h == nil {
+		return
+	}
+	cur := h.Store.Get()
+	next := cur
+
+	settingsSection(c, tk, locales.SettingsAutomationTitle(), func() {
+		ui.Text(c, locales.SettingsAutomationDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+
+		// Chrome Use controls
+		switchRow(c, tk, &next.BrowserUse.Enabled, locales.SettingsChromeEnable(), locales.SettingsChromeEnableDesc())
+		if next.BrowserUse.Enabled {
+			switchRow(c, tk, &next.BrowserUse.Headless, locales.SettingsChromeHeadless(), locales.SettingsChromeHeadlessDesc())
+			switchRow(c, tk, &next.BrowserUse.AutoLaunch, locales.SettingsChromeAutoLaunch(), locales.SettingsChromeAutoLaunchDesc())
+			switchRow(c, tk, &next.BrowserUse.AllowEvalJS, locales.SettingsChromeEvalJS(), locales.SettingsChromeEvalJSDesc())
+
+			ui.Row(c).Gap(12).AlignItems(ui.End).Children(func() {
+				ui.Column(c).Width(140).Gap(4).Children(func() {
+					formLabel(c, tk, locales.SettingsChromePort())
+					field.Input(c, &m.settings.chromePortText, field.InputProps{Placeholder: "9222"}).Label(locales.SettingsChromePort())
+				})
+				if h.Automation.CheckChrome != nil {
+					if action.Button(c, locales.SettingsChromeTest(), action.ButtonProps{Size: theme.Small}).Disabled(m.settings.chromeChecking).Clicked() {
+						m.probeChromeCDP()
+					}
+				}
+				if h.Automation.OpenChromeLogin != nil {
+					if action.Button(c, locales.SettingsChromeOpenLogin(), action.ButtonProps{Size: theme.Small}).Clicked() {
+						if err := h.Automation.OpenChromeLogin(); err != nil {
+							m.settings.failure = err.Error()
+						}
+					}
+				}
+			})
+			if m.settings.chromeStatus != "" {
+				col := tk.ErrorText
+				if m.settings.chromeStatusOK {
+					col = tk.SuccessText
+				}
+				ui.Text(c, m.settings.chromeStatus).FontSize(tk.FontSizeSM).TextColor(col)
+			}
+
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsChromeAllowedOrigins())
+				field.Input(c, &m.settings.chromeAllowedText, field.InputProps{Placeholder: "http://localhost:3000, *.example.com"}).Label(locales.SettingsChromeAllowedOrigins())
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsChromeDeniedOrigins())
+				field.Input(c, &m.settings.chromeDeniedText, field.InputProps{Placeholder: "bank.example.com, vault.internal"}).Label(locales.SettingsChromeDeniedOrigins())
+			})
+		}
+
+		// Computer Use controls (macOS native background-first)
+		if runtime.GOOS == "darwin" || m.settings.compPerms.Supported {
+			ui.Box(c).Height(1).Background(tk.BorderSecondary).Margin(4, 0, 4, 0)
+			switchRow(c, tk, &next.ComputerUse.Enabled, locales.SettingsComputerEnable(), locales.SettingsComputerEnableDesc())
+			if next.ComputerUse.Enabled {
+				switchRow(c, tk, &next.ComputerUse.AllowForegroundTakeover, locales.SettingsComputerForeground(), locales.SettingsComputerForegroundDesc())
+
+				if m.settings.compPermsLoaded && m.settings.compPerms.Supported {
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						screenLbl := locales.SettingsComputerScreenMissing()
+						screenCol := tk.WarningText
+						if m.settings.compPerms.ScreenRecording {
+							screenLbl = locales.SettingsComputerScreenOK()
+							screenCol = tk.SuccessText
+						}
+						axLbl := locales.SettingsComputerAxMissing()
+						axCol := tk.WarningText
+						if m.settings.compPerms.Accessibility {
+							axLbl = locales.SettingsComputerAxOK()
+							axCol = tk.SuccessText
+						}
+						ui.Text(c, screenLbl).FontSize(tk.FontSizeSM).TextColor(screenCol)
+						ui.Text(c, "·").FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+						ui.Text(c, axLbl).FontSize(tk.FontSizeSM).TextColor(axCol)
+						ui.Spacer(c)
+						if (!m.settings.compPerms.ScreenRecording || !m.settings.compPerms.Accessibility) && h.Automation.RequestPermissions != nil {
+							if action.Button(c, locales.SettingsComputerGrant(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
+								m.settings.compPerms = h.Automation.RequestPermissions(!m.settings.compPerms.ScreenRecording, !m.settings.compPerms.Accessibility)
+							}
+						}
+						if h.Automation.CheckPermissions != nil {
+							if action.Button(c, locales.SettingsComputerRefresh(), action.ButtonProps{Size: theme.Small}).Clicked() {
+								m.refreshComputerPerms()
+							}
+						}
+					})
+				}
+
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.SettingsComputerAllowedApps())
+					field.Input(c, &m.settings.compAllowedText, field.InputProps{Placeholder: "com.apple.Safari, com.apple.Notes"}).Label(locales.SettingsComputerAllowedApps())
+				})
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.SettingsComputerDeniedApps())
+					field.Input(c, &m.settings.compDeniedText, field.InputProps{Placeholder: "com.apple.mail"}).Label(locales.SettingsComputerDeniedApps())
+				})
+			}
+		}
+
+		if next.BrowserUse.Enabled || next.ComputerUse.Enabled {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if action.Button(c, locales.SettingsAutomationSave(), action.ButtonProps{Size: theme.Small}).Clicked() {
+					m.saveAutomationRules()
+				}
+			})
+		}
+	})
+
+	if next != cur {
+		m.saveChoices(next)
+	}
+}
