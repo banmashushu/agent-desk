@@ -69,8 +69,12 @@ type bridgePairing struct {
 	path string
 	now  func() time.Time
 
-	mu           sync.Mutex
-	rec          *bridgePairingRecord
+	mu  sync.Mutex
+	rec *bridgePairingRecord
+	// gen is the authorization generation: it changes whenever the paired
+	// identity is replaced or revoked. A connection is only valid while the
+	// generation it authenticated under is current and still paired.
+	gen          uint64
 	code         string
 	codeExpires  time.Time
 	codeAttempts int
@@ -99,6 +103,7 @@ func newBridgePairing(path string) *bridgePairing {
 		return p
 	}
 	p.rec = &rec
+	p.gen = 1
 	return p
 }
 
@@ -115,13 +120,12 @@ func (p *bridgePairing) Paired() bool {
 	return p.rec != nil
 }
 
-func (p *bridgePairing) pairedIdentity() (origin, instanceID string, ok bool) {
+// authorizes reports whether gen is the current generation and a pairing
+// exists, i.e. a connection authenticated under gen may be (or stay) active.
+func (p *bridgePairing) authorizes(gen uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.rec == nil {
-		return "", "", false
-	}
-	return p.rec.Origin, p.rec.InstanceID, true
+	return p.rec != nil && gen != 0 && gen == p.gen
 }
 
 // BeginPairing offers a fresh one-time code, replacing any earlier code.
@@ -138,17 +142,20 @@ func (p *bridgePairing) BeginPairing() (string, time.Time, error) {
 	return formatPairingCode(code), p.codeExpires, nil
 }
 
-// Unpair forgets the authorized instance and any pending code.
+// Unpair forgets the authorized instance and any pending code and starts a
+// new generation, so connections authenticated earlier stop being valid. The
+// file is removed under the same lock that persists new pairings, so memory
+// and disk always agree and a pairing that completes afterwards is kept.
 func (p *bridgePairing) Unpair() error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.rec = nil
 	p.code = ""
-	path := p.path
-	p.mu.Unlock()
-	if path == "" {
+	p.gen++
+	if p.path == "" {
 		return nil
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("chromeuse: remove bridge pairing: %w", err)
 	}
 	return nil
@@ -157,33 +164,56 @@ func (p *bridgePairing) Unpair() error {
 // verifyAuth checks a reconnecting extension's proof and returns the server's
 // counter-proof. The origin is the HTTP Origin of this connection.
 func (p *bridgePairing) verifyAuth(origin, instanceID, serverNonce, clientNonce, mac string) (string, error) {
+	smac, _, err := p.verifyAuthGen(origin, instanceID, serverNonce, clientNonce, mac)
+	return smac, err
+}
+
+// verifyAuthGen is verifyAuth that also returns the generation the proof was
+// checked against (read atomically with the record).
+func (p *bridgePairing) verifyAuthGen(origin, instanceID, serverNonce, clientNonce, mac string) (string, uint64, error) {
 	if !validExtensionOrigin(origin) || !validBridgeToken(instanceID) || !validBridgeToken(clientNonce) {
-		return "", errBridgeBadRequest
+		return "", 0, errBridgeBadRequest
 	}
 	p.mu.Lock()
-	rec := p.rec
+	rec, gen := p.rec, p.gen
 	p.mu.Unlock()
 	if rec == nil {
-		return "", errBridgeNotPaired
+		return "", 0, errBridgeNotPaired
 	}
 	if rec.Origin != origin || rec.InstanceID != instanceID {
-		return "", errBridgeNotPaired
+		return "", 0, errBridgeNotPaired
 	}
 	secret, err := base64.RawURLEncoding.DecodeString(rec.Secret)
 	if err != nil {
-		return "", errBridgeNotPaired
+		return "", 0, errBridgeNotPaired
 	}
 	want := bridgeMAC(secret, "client", origin, instanceID, serverNonce, clientNonce)
 	if !macEqual(want, mac) {
-		return "", errBridgeBadProof
+		return "", 0, errBridgeBadProof
 	}
-	return bridgeMAC(secret, "server", origin, instanceID, serverNonce, clientNonce), nil
+	return bridgeMAC(secret, "server", origin, instanceID, serverNonce, clientNonce), gen, nil
 }
 
 // completePairing checks a pairing proof made with the code on offer and, on
 // success, authorizes this origin+instance (replacing any earlier one). It
 // returns the wrapped secret and the server's counter-proof.
 func (p *bridgePairing) completePairing(origin, instanceID, serverNonce, clientNonce, mac string) (wrapped, serverMAC string, err error) {
+	wrapped, serverMAC, _, err = p.completePairingGen(origin, instanceID, serverNonce, clientNonce, mac)
+	return wrapped, serverMAC, err
+}
+
+// completePairingGen is completePairing that also returns the new generation.
+func (p *bridgePairing) completePairingGen(origin, instanceID, serverNonce, clientNonce, mac string) (wrapped, serverMAC string, gen uint64, err error) {
+	wrapped, serverMAC, err = p.completePairingCore(origin, instanceID, serverNonce, clientNonce, mac, &gen)
+	if err != nil {
+		return "", "", 0, err
+	}
+	return wrapped, serverMAC, gen, nil
+}
+
+// completePairingCore does the work under p.mu; on success it stores the new
+// generation in *outGen inside the same critical section that installs it.
+func (p *bridgePairing) completePairingCore(origin, instanceID, serverNonce, clientNonce, mac string, outGen *uint64) (wrapped, serverMAC string, err error) {
 	if !validExtensionOrigin(origin) || !validBridgeToken(instanceID) || !validBridgeToken(clientNonce) {
 		return "", "", errBridgeBadRequest
 	}
@@ -219,6 +249,8 @@ func (p *bridgePairing) completePairing(origin, instanceID, serverNonce, clientN
 	}
 	p.rec = rec
 	p.code = ""
+	p.gen++
+	*outGen = p.gen
 
 	pad, _ := hex.DecodeString(bridgeMAC(key, "pair-wrap", origin, instanceID, serverNonce, clientNonce))
 	wrappedBytes := make([]byte, bridgeSecretSize)

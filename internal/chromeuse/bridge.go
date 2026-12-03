@@ -65,6 +65,10 @@ type bridgeConn struct {
 	done     chan struct{}
 	onEvent  func(tabID, method string, params json.RawMessage)
 	onDetach func(tabID, reason string)
+
+	// gen is the pairing generation this connection authenticated under; it
+	// is set once before the connection is registered and never changes.
+	gen uint64
 }
 
 func (c *bridgeConn) Call(ctx context.Context, action string, params any) (json.RawMessage, error) {
@@ -363,27 +367,55 @@ func startBridgeServer(port int, logger *slog.Logger, pairing *bridgePairing, on
 func (b *bridgeServer) Port() int { return b.port }
 
 func (b *bridgeServer) Connected() bool {
-	b.mu.Lock()
-	c := b.conn
-	b.mu.Unlock()
-	return c != nil && c.Alive()
+	return b.activeConn() != nil
 }
 
+// activeConn returns the registered connection only while it is alive and
+// its pairing generation is still the authorized one, so a revoked
+// connection is unusable even before revokeStale closes it.
+// Lock order: b.mu, then pairing.mu.
 func (b *bridgeServer) activeConn() *bridgeConn {
 	b.mu.Lock()
 	c := b.conn
+	ok := c != nil && b.pairing.authorizes(c.gen)
 	b.mu.Unlock()
-	if c != nil && c.Alive() {
+	if ok && c.Alive() {
 		return c
 	}
 	return nil
 }
 
-// dropConn closes the active connection, e.g. after the user unpairs.
-func (b *bridgeServer) dropConn() {
+// register makes bc the active connection if, at this moment, the pairing
+// generation it authenticated under is still current. The check and the
+// swap happen under b.mu, and revokeStale also takes b.mu after the
+// generation changes, so a connection authorized before a revoke either is
+// refused here or is closed by that revokeStale.
+func (b *bridgeServer) register(bc *bridgeConn) bool {
+	b.mu.Lock()
+	if !b.pairing.authorizes(bc.gen) {
+		b.mu.Unlock()
+		return false
+	}
+	prev := b.conn
+	b.conn = bc
+	b.mu.Unlock()
+	if prev != nil && prev != bc {
+		_ = prev.Close()
+	}
+	return true
+}
+
+// revokeStale closes the active connection if its generation is no longer
+// authorized (after unpairing or pairing a different instance). A newer
+// connection registered under the current generation is left alone.
+func (b *bridgeServer) revokeStale() {
 	b.mu.Lock()
 	c := b.conn
-	b.conn = nil
+	if c != nil && !b.pairing.authorizes(c.gen) {
+		b.conn = nil
+	} else {
+		c = nil
+	}
 	b.mu.Unlock()
 	if c != nil {
 		_ = c.Close()
@@ -463,15 +495,20 @@ func (b *bridgeServer) handleWS(w http.ResponseWriter, r *http.Request) {
 			b.logger.Debug("chromeuse: Chrome extension authentication failed", "origin", origin, "reason", err.Error())
 		}
 		_ = bc.Close()
+		// A pairing may have completed before the reply failed; never leave a
+		// connection of a superseded generation registered.
+		b.revokeStale()
 		return
 	}
 
-	b.mu.Lock()
-	prev := b.conn
-	b.conn = bc
-	b.mu.Unlock()
-	if prev != nil {
-		_ = prev.Close()
+	if !b.register(bc) {
+		// Authorization was revoked or replaced while this handshake ran.
+		if b.logger != nil {
+			b.logger.Debug("chromeuse: Chrome extension authorization changed during handshake", "origin", origin)
+		}
+		_ = bc.Close()
+		b.revokeStale()
+		return
 	}
 	if b.logger != nil {
 		b.logger.Info("chromeuse: Chrome extension connected", "origin", origin, "newlyPaired", paired)
@@ -529,20 +566,22 @@ func (b *bridgeServer) authenticate(bc *bridgeConn, origin string) (bool, error)
 		switch {
 		case hello.Auth != nil:
 			p := hello.Auth
-			smac, err := b.pairing.verifyAuth(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
+			smac, gen, err := b.pairing.verifyAuthGen(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
 			if err != nil {
 				return false, b.rejectAuth(bc, err)
 			}
+			bc.gen = gen
 			if err := bc.writeJSON(map[string]any{"event": "auth_ok", "mac": smac}); err != nil {
 				return false, err
 			}
 			return false, nil
 		case hello.Pair != nil:
 			p := hello.Pair
-			wrapped, smac, err := b.pairing.completePairing(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
+			wrapped, smac, gen, err := b.pairing.completePairingGen(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
 			if err != nil {
 				return false, b.rejectAuth(bc, err)
 			}
+			bc.gen = gen
 			if err := bc.writeJSON(map[string]any{"event": "paired", "secret": wrapped, "mac": smac}); err != nil {
 				return false, err
 			}
