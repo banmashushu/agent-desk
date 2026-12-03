@@ -11555,3 +11555,465 @@ func GitTreeAutoFetchedAt(time_ string) string { return In(i18n.Locale()).GitTre
 func (msgs Messages) GitTreeAutoFetchedAt(time_ string) string {
 	return Catalog.Format(msgs.locale, "gitTreeAutoFetchedAt", map[string]any{"time": time_})
 }
+
+// OnboardingTitle says "Welcome to Agent Desk"
+// in the language the app shows.
+func OnboardingTitle() string { return In(i18n.Locale()).OnboardingTitle() }
+
+// OnboardingTitle says "Welcome to Agent Desk"
+// in the language of msgs.
+func (msgs Messages) OnboardingTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingTitle", nil)
+}
+
+// OnboardingOpen says "Getting Started"
+// in the language the app shows.
+func OnboardingOpen() string { return In(i18n.Locale()).OnboardingOpen() }
+
+// OnboardingOpen says "Getting Started"
+// in the language of msgs.
+func (msgs Messages) OnboardingOpen() string {
+	return Catalog.Format(msgs.locale, "onboardingOpen", nil)
+}
+
+// OnboardingMenu says "Getting Started Guide"
+// in the language the app shows.
+func OnboardingMenu() string { return In(i18n.Locale()).OnboardingMenu() }
+
+// OnboardingMenu says "Getting Started Guide"
+// in the language of msgs.
+func (msgs Messages) OnboardingMenu() string {
+	return Catalog.Format(msgs.locale, "onboardingMenu", nil)
+}
+
+// OnboardingStep1 says "1. Setup"
+// in the language the app shows.
+func OnboardingStep1() string { return In(i18n.Locale()).OnboardingStep1() }
+
+// OnboardingStep1 says "1. Setup"
+// in the language of msgs.
+func (msgs Messages) OnboardingStep1() string {
+	return Catalog.Format(msgs.locale, "onboardingStep1", nil)
+}
+
+// OnboardingStep2 says "2. First Session"
+// in the language the app shows.
+func OnboardingStep2() string { return In(i18n.Locale()).OnboardingStep2() }
+
+// OnboardingStep2 says "2. First Session"
+// in the language of msgs.
+func (msgs Messages) OnboardingStep2() string {
+	return Catalog.Format(msgs.locale, "onboardingStep2", nil)
+}
+
+// OnboardingStep3 says "3. Review & Git"
+// in the language the app shows.
+func OnboardingStep3() string { return In(i18n.Locale()).OnboardingStep3() }
+
+// OnboardingStep3 says "3. Review & Git"
+// in the language of msgs.
+func (msgs Messages) OnboardingStep3() string {
+	return Catalog.Format(msgs.locale, "onboardingStep3", nil)
+}
+
+// OnboardingStep4 says "4. Power Tools"
+// in the language the app shows.
+func OnboardingStep4() string { return In(i18n.Locale()).OnboardingStep4() }
+
+// OnboardingStep4 says "4. Power Tools"
+// in the language of msgs.
+func (msgs Messages) OnboardingStep4() string {
+	return Catalog.Format(msgs.locale, "onboardingStep4", nil)
+}
+
+// OnboardingStepCounter says "Step {current} of {total}"
+// in the language the app shows.
+func OnboardingStepCounter(current string, total string) string {
+	return In(i18n.Locale()).OnboardingStepCounter(current, total)
+}
+
+// OnboardingStepCounter says "Step {current} of {total}"
+// in the language of msgs.
+func (msgs Messages) OnboardingStepCounter(current string, total string) string {
+	return Catalog.Format(msgs.locale, "onboardingStepCounter", map[string]any{"current": current, "total": total})
+}
+
+// OnboardingWelcomeHeadline says "One desktop workbench for all your coding agents"
+// in the language the app shows.
+func OnboardingWelcomeHeadline() string { return In(i18n.Locale()).OnboardingWelcomeHeadline() }
+
+// OnboardingWelcomeHeadline says "One desktop workbench for all your coding agents"
+// in the language of msgs.
+func (msgs Messages) OnboardingWelcomeHeadline() string {
+	return Catalog.Format(msgs.locale, "onboardingWelcomeHeadline", nil)
+}
+
+// OnboardingWelcomeDesc says "Run Claude Code, Codex CLI, and Antigravity side by side with isolated Git worktrees, visual diff review, and safe to…"
+// in the language the app shows.
+func OnboardingWelcomeDesc() string { return In(i18n.Locale()).OnboardingWelcomeDesc() }
+
+// OnboardingWelcomeDesc says "Run Claude Code, Codex CLI, and Antigravity side by side with isolated Git worktrees, visual diff review, and safe to…"
+// in the language of msgs.
+func (msgs Messages) OnboardingWelcomeDesc() string {
+	return Catalog.Format(msgs.locale, "onboardingWelcomeDesc", nil)
+}
+
+// OnboardingCliTitle says "Detected CLI tools"
+// in the language the app shows.
+func OnboardingCliTitle() string { return In(i18n.Locale()).OnboardingCliTitle() }
+
+// OnboardingCliTitle says "Detected CLI tools"
+// in the language of msgs.
+func (msgs Messages) OnboardingCliTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingCliTitle", nil)
+}
+
+// OnboardingCliReady says "Ready"
+// in the language the app shows.
+func OnboardingCliReady() string { return In(i18n.Locale()).OnboardingCliReady() }
+
+// OnboardingCliReady says "Ready"
+// in the language of msgs.
+func (msgs Messages) OnboardingCliReady() string {
+	return Catalog.Format(msgs.locale, "onboardingCliReady", nil)
+}
+
+// OnboardingCliMissing says "Not found"
+// in the language the app shows.
+func OnboardingCliMissing() string { return In(i18n.Locale()).OnboardingCliMissing() }
+
+// OnboardingCliMissing says "Not found"
+// in the language of msgs.
+func (msgs Messages) OnboardingCliMissing() string {
+	return Catalog.Format(msgs.locale, "onboardingCliMissing", nil)
+}
+
+// OnboardingCliConfigure says "Configure paths in Settings"
+// in the language the app shows.
+func OnboardingCliConfigure() string { return In(i18n.Locale()).OnboardingCliConfigure() }
+
+// OnboardingCliConfigure says "Configure paths in Settings"
+// in the language of msgs.
+func (msgs Messages) OnboardingCliConfigure() string {
+	return Catalog.Format(msgs.locale, "onboardingCliConfigure", nil)
+}
+
+// OnboardingCliNoneWarning says "No coding agent CLI detected yet. Install Claude Code, Codex CLI, or Antigravity (agy), or set custom paths in Settings."
+// in the language the app shows.
+func OnboardingCliNoneWarning() string { return In(i18n.Locale()).OnboardingCliNoneWarning() }
+
+// OnboardingCliNoneWarning says "No coding agent CLI detected yet. Install Claude Code, Codex CLI, or Antigravity (agy), or set custom paths in Settings."
+// in the language of msgs.
+func (msgs Messages) OnboardingCliNoneWarning() string {
+	return Catalog.Format(msgs.locale, "onboardingCliNoneWarning", nil)
+}
+
+// OnboardingCliInstallCopied says "Install command copied"
+// in the language the app shows.
+func OnboardingCliInstallCopied() string { return In(i18n.Locale()).OnboardingCliInstallCopied() }
+
+// OnboardingCliInstallCopied says "Install command copied"
+// in the language of msgs.
+func (msgs Messages) OnboardingCliInstallCopied() string {
+	return Catalog.Format(msgs.locale, "onboardingCliInstallCopied", nil)
+}
+
+// OnboardingSessionHeadline says "Start or import your first coding session"
+// in the language the app shows.
+func OnboardingSessionHeadline() string { return In(i18n.Locale()).OnboardingSessionHeadline() }
+
+// OnboardingSessionHeadline says "Start or import your first coding session"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionHeadline() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionHeadline", nil)
+}
+
+// OnboardingSessionCard1Title says "Pick an engine & project folder (⌘N)"
+// in the language the app shows.
+func OnboardingSessionCard1Title() string { return In(i18n.Locale()).OnboardingSessionCard1Title() }
+
+// OnboardingSessionCard1Title says "Pick an engine & project folder (⌘N)"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard1Title() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard1Title", nil)
+}
+
+// OnboardingSessionCard1Desc says "Choose Claude, Codex, or Antigravity and pick any local repo. Already using CLI in a terminal? Click Import to contin…"
+// in the language the app shows.
+func OnboardingSessionCard1Desc() string { return In(i18n.Locale()).OnboardingSessionCard1Desc() }
+
+// OnboardingSessionCard1Desc says "Choose Claude, Codex, or Antigravity and pick any local repo. Already using CLI in a terminal? Click Import to contin…"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard1Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard1Desc", nil)
+}
+
+// OnboardingSessionCard2Title says "Isolate tasks with Git Worktrees"
+// in the language the app shows.
+func OnboardingSessionCard2Title() string { return In(i18n.Locale()).OnboardingSessionCard2Title() }
+
+// OnboardingSessionCard2Title says "Isolate tasks with Git Worktrees"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard2Title() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard2Title", nil)
+}
+
+// OnboardingSessionCard2Desc says "Turn on Worktree when creating a session so each agent gets its own branch and working folder — run multiple tasks …"
+// in the language the app shows.
+func OnboardingSessionCard2Desc() string { return In(i18n.Locale()).OnboardingSessionCard2Desc() }
+
+// OnboardingSessionCard2Desc says "Turn on Worktree when creating a session so each agent gets its own branch and working folder — run multiple tasks …"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard2Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard2Desc", nil)
+}
+
+// OnboardingSessionCard3Title says "Rich composer triggers: /  @  $"
+// in the language the app shows.
+func OnboardingSessionCard3Title() string { return In(i18n.Locale()).OnboardingSessionCard3Title() }
+
+// OnboardingSessionCard3Title says "Rich composer triggers: /  @  $"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard3Title() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard3Title", nil)
+}
+
+// OnboardingSessionCard3Desc says "Type / for slash commands, @ to attach project files, $ to invoke Skills, or paste/drag screenshots directly into the…"
+// in the language the app shows.
+func OnboardingSessionCard3Desc() string { return In(i18n.Locale()).OnboardingSessionCard3Desc() }
+
+// OnboardingSessionCard3Desc says "Type / for slash commands, @ to attach project files, $ to invoke Skills, or paste/drag screenshots directly into the…"
+// in the language of msgs.
+func (msgs Messages) OnboardingSessionCard3Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingSessionCard3Desc", nil)
+}
+
+// OnboardingQuickNewSession says "New Session"
+// in the language the app shows.
+func OnboardingQuickNewSession() string { return In(i18n.Locale()).OnboardingQuickNewSession() }
+
+// OnboardingQuickNewSession says "New Session"
+// in the language of msgs.
+func (msgs Messages) OnboardingQuickNewSession() string {
+	return Catalog.Format(msgs.locale, "onboardingQuickNewSession", nil)
+}
+
+// OnboardingQuickImport says "Import CLI Sessions"
+// in the language the app shows.
+func OnboardingQuickImport() string { return In(i18n.Locale()).OnboardingQuickImport() }
+
+// OnboardingQuickImport says "Import CLI Sessions"
+// in the language of msgs.
+func (msgs Messages) OnboardingQuickImport() string {
+	return Catalog.Format(msgs.locale, "onboardingQuickImport", nil)
+}
+
+// OnboardingReviewHeadline says "Stay in control: approvals, diffs & Git"
+// in the language the app shows.
+func OnboardingReviewHeadline() string { return In(i18n.Locale()).OnboardingReviewHeadline() }
+
+// OnboardingReviewHeadline says "Stay in control: approvals, diffs & Git"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewHeadline() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewHeadline", nil)
+}
+
+// OnboardingReviewCard1Title says "Permission modes & fast approvals"
+// in the language the app shows.
+func OnboardingReviewCard1Title() string { return In(i18n.Locale()).OnboardingReviewCard1Title() }
+
+// OnboardingReviewCard1Title says "Permission modes & fast approvals"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard1Title() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard1Title", nil)
+}
+
+// OnboardingReviewCard1Desc says "Switch between Plan (read-only), Ask, or Auto modes per session. Approve pending actions from cards or with ⇧⌘Y, …"
+// in the language the app shows.
+func OnboardingReviewCard1Desc() string { return In(i18n.Locale()).OnboardingReviewCard1Desc() }
+
+// OnboardingReviewCard1Desc says "Switch between Plan (read-only), Ask, or Auto modes per session. Approve pending actions from cards or with ⇧⌘Y, …"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard1Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard1Desc", nil)
+}
+
+// OnboardingReviewCard2Title says "Live Diff panel & Checkpoint rewind"
+// in the language the app shows.
+func OnboardingReviewCard2Title() string { return In(i18n.Locale()).OnboardingReviewCard2Title() }
+
+// OnboardingReviewCard2Title says "Live Diff panel & Checkpoint rewind"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard2Title() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard2Title", nil)
+}
+
+// OnboardingReviewCard2Desc says "Inspect every file change in the right panel, leave inline review comments to send back to the agent, or rewind clean…"
+// in the language the app shows.
+func OnboardingReviewCard2Desc() string { return In(i18n.Locale()).OnboardingReviewCard2Desc() }
+
+// OnboardingReviewCard2Desc says "Inspect every file change in the right panel, leave inline review comments to send back to the agent, or rewind clean…"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard2Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard2Desc", nil)
+}
+
+// OnboardingReviewCard3Title says "Visual Git Tree & Push Preview (⇧⌘G)"
+// in the language the app shows.
+func OnboardingReviewCard3Title() string { return In(i18n.Locale()).OnboardingReviewCard3Title() }
+
+// OnboardingReviewCard3Title says "Visual Git Tree & Push Preview (⇧⌘G)"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard3Title() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard3Title", nil)
+}
+
+// OnboardingReviewCard3Desc says "Browse branches and commit graphs, auto-fetch remote updates in the background, and preview outgoing commits and file…"
+// in the language the app shows.
+func OnboardingReviewCard3Desc() string { return In(i18n.Locale()).OnboardingReviewCard3Desc() }
+
+// OnboardingReviewCard3Desc says "Browse branches and commit graphs, auto-fetch remote updates in the background, and preview outgoing commits and file…"
+// in the language of msgs.
+func (msgs Messages) OnboardingReviewCard3Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingReviewCard3Desc", nil)
+}
+
+// OnboardingPowerHeadline says "Supercharge your workflow"
+// in the language the app shows.
+func OnboardingPowerHeadline() string { return In(i18n.Locale()).OnboardingPowerHeadline() }
+
+// OnboardingPowerHeadline says "Supercharge your workflow"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerHeadline() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerHeadline", nil)
+}
+
+// OnboardingPowerCard1Title says "Split View (⌘\\) & Dot Assistant"
+// in the language the app shows.
+func OnboardingPowerCard1Title() string { return In(i18n.Locale()).OnboardingPowerCard1Title() }
+
+// OnboardingPowerCard1Title says "Split View (⌘\\) & Dot Assistant"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard1Title() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard1Title", nil)
+}
+
+// OnboardingPowerCard1Desc says "Compare two sessions side by side or chat with your pinned personal assistant Dot at the top of the sidebar."
+// in the language the app shows.
+func OnboardingPowerCard1Desc() string { return In(i18n.Locale()).OnboardingPowerCard1Desc() }
+
+// OnboardingPowerCard1Desc says "Compare two sessions side by side or chat with your pinned personal assistant Dot at the top of the sidebar."
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard1Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard1Desc", nil)
+}
+
+// OnboardingPowerCard2Title says "Workflows, MCP, Skills & Shared Memory"
+// in the language the app shows.
+func OnboardingPowerCard2Title() string { return In(i18n.Locale()).OnboardingPowerCard2Title() }
+
+// OnboardingPowerCard2Title says "Workflows, MCP, Skills & Shared Memory"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard2Title() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard2Title", nil)
+}
+
+// OnboardingPowerCard2Desc says "Orchestrate multi-agent pipelines on the Workflow Canvas, manage MCP servers and Skills, and sync project rules acros…"
+// in the language the app shows.
+func OnboardingPowerCard2Desc() string { return In(i18n.Locale()).OnboardingPowerCard2Desc() }
+
+// OnboardingPowerCard2Desc says "Orchestrate multi-agent pipelines on the Workflow Canvas, manage MCP servers and Skills, and sync project rules acros…"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard2Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard2Desc", nil)
+}
+
+// OnboardingPowerCard3Title says "Background Chrome & Desktop Control"
+// in the language the app shows.
+func OnboardingPowerCard3Title() string { return In(i18n.Locale()).OnboardingPowerCard3Title() }
+
+// OnboardingPowerCard3Title says "Background Chrome & Desktop Control"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard3Title() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard3Title", nil)
+}
+
+// OnboardingPowerCard3Desc says "Enable Chrome Use or Computer Use in Settings so agents can inspect pages and automate apps quietly without stealing …"
+// in the language the app shows.
+func OnboardingPowerCard3Desc() string { return In(i18n.Locale()).OnboardingPowerCard3Desc() }
+
+// OnboardingPowerCard3Desc says "Enable Chrome Use or Computer Use in Settings so agents can inspect pages and automate apps quietly without stealing …"
+// in the language of msgs.
+func (msgs Messages) OnboardingPowerCard3Desc() string {
+	return Catalog.Format(msgs.locale, "onboardingPowerCard3Desc", nil)
+}
+
+// OnboardingShortcutsLabel says "Handy shortcuts"
+// in the language the app shows.
+func OnboardingShortcutsLabel() string { return In(i18n.Locale()).OnboardingShortcutsLabel() }
+
+// OnboardingShortcutsLabel says "Handy shortcuts"
+// in the language of msgs.
+func (msgs Messages) OnboardingShortcutsLabel() string {
+	return Catalog.Format(msgs.locale, "onboardingShortcutsLabel", nil)
+}
+
+// OnboardingSkip says "Skip"
+// in the language the app shows.
+func OnboardingSkip() string { return In(i18n.Locale()).OnboardingSkip() }
+
+// OnboardingSkip says "Skip"
+// in the language of msgs.
+func (msgs Messages) OnboardingSkip() string {
+	return Catalog.Format(msgs.locale, "onboardingSkip", nil)
+}
+
+// OnboardingBack says "Back"
+// in the language the app shows.
+func OnboardingBack() string { return In(i18n.Locale()).OnboardingBack() }
+
+// OnboardingBack says "Back"
+// in the language of msgs.
+func (msgs Messages) OnboardingBack() string {
+	return Catalog.Format(msgs.locale, "onboardingBack", nil)
+}
+
+// OnboardingNext says "Next"
+// in the language the app shows.
+func OnboardingNext() string { return In(i18n.Locale()).OnboardingNext() }
+
+// OnboardingNext says "Next"
+// in the language of msgs.
+func (msgs Messages) OnboardingNext() string {
+	return Catalog.Format(msgs.locale, "onboardingNext", nil)
+}
+
+// OnboardingFinishStart says "Start First Session"
+// in the language the app shows.
+func OnboardingFinishStart() string { return In(i18n.Locale()).OnboardingFinishStart() }
+
+// OnboardingFinishStart says "Start First Session"
+// in the language of msgs.
+func (msgs Messages) OnboardingFinishStart() string {
+	return Catalog.Format(msgs.locale, "onboardingFinishStart", nil)
+}
+
+// OnboardingFinishExplore says "Explore First"
+// in the language the app shows.
+func OnboardingFinishExplore() string { return In(i18n.Locale()).OnboardingFinishExplore() }
+
+// OnboardingFinishExplore says "Explore First"
+// in the language of msgs.
+func (msgs Messages) OnboardingFinishExplore() string {
+	return Catalog.Format(msgs.locale, "onboardingFinishExplore", nil)
+}
+
+// OnboardingDone says "Done"
+// in the language the app shows.
+func OnboardingDone() string { return In(i18n.Locale()).OnboardingDone() }
+
+// OnboardingDone says "Done"
+// in the language of msgs.
+func (msgs Messages) OnboardingDone() string {
+	return Catalog.Format(msgs.locale, "onboardingDone", nil)
+}

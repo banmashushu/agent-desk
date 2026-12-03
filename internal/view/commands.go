@@ -121,6 +121,7 @@ func (m *Model) Menu(h MenuHooks) []*mygo.MenuItem {
 		{Label: locales.GlobalSearchOpen(), Accelerator: "Alt+CmdOrCtrl+F", Click: run(m.OpenGlobalSearch)},
 		{Label: locales.CodeSearchOpen(), Accelerator: "Shift+CmdOrCtrl+F", Click: run(m.OpenCodeSearch)},
 		{Label: locales.MenuShortcuts(), Accelerator: "CmdOrCtrl+/", Click: run(m.OpenShortcuts)},
+		{Label: locales.OnboardingMenu(), Click: run(m.OpenOnboarding)},
 	}
 	if h.Dev {
 		view = append(view, &mygo.MenuItem{Role: mygo.RoleToggleDevTools})

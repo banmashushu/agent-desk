@@ -313,6 +313,7 @@ func (s *shell) openWindow() {
 	s.model.SetPredictors(newPromptPredictors(s.eng.tools, s.eng.env))
 	// What changed while no window followed shows at once.
 	s.model.Refresh()
+	s.model.MaybeOpenOnboarding()
 	s.model.ScheduleAutoUpdateCheck()
 	win.OnFileDrop(func(e *mygo.FileDropEvent) {
 		if e == nil || len(e.Paths) == 0 {

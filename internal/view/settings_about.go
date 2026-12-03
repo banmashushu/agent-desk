@@ -69,6 +69,9 @@ func (m *Model) aboutSettings(c *ui.Context, tk *theme.Tokens) {
 					m.changelogOpen = true
 				}
 			}
+			if action.Button(c, locales.OnboardingOpen(), action.ButtonProps{Size: theme.Small}).Clicked() {
+				m.OpenOnboarding()
+			}
 			checkLabel := locales.AboutCheckUpdates()
 			if m.updateCheck.checking {
 				checkLabel = locales.AboutCheckingUpdates()

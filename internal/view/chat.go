@@ -63,13 +63,18 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-// emptyContent invites the user to start a session.
+// emptyContent invites the user to start a session or open the getting started guide.
 func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
 	ui.Column(c).Margin(ui.Auto).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, locales.ChatEmpty()).TextColor(tk.TextDescription)
-		if action.Button(c, locales.NewSessionTitle(), action.ButtonProps{Variant: action.Primary}).Clicked() {
-			m.openNewSession()
-		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if action.Button(c, locales.NewSessionTitle(), action.ButtonProps{Variant: action.Primary}).Clicked() {
+				m.openNewSession()
+			}
+			if action.Button(c, locales.OnboardingOpen(), action.ButtonProps{}).Clicked() {
+				m.OpenOnboarding()
+			}
+		})
 	})
 }
 

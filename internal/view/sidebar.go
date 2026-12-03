@@ -180,21 +180,26 @@ func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
 			}
 		}
 		ver := buildinfo.Current().Label()
-		verBtn := ui.ButtonBase(c).Label(ver).Row().FillWidth().Gap(6).Padding(2, 8).AlignItems(ui.Center).
-			Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
-		if verBtn.Hovered() {
-			verBtn.Background(tk.FillQuaternary)
-		}
-		verBtn.Children(func() {
-			ui.Text(c, ver).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
-			if m.updateCheck.hasUpdate && m.updateCheck.latest != "" {
-				ui.Spacer(c)
-				ui.Text(c, "↑ "+m.updateCheck.latest).Font("monospace").FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine().Shrink(0)
+		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+			verBtn := ui.ButtonBase(c).Label(ver).Row().Grow(1).MinWidth(0).Gap(6).Padding(2, 8).AlignItems(ui.Center).
+				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if verBtn.Hovered() {
+				verBtn.Background(tk.FillQuaternary)
+			}
+			verBtn.Children(func() {
+				ui.Text(c, ver).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+				if m.updateCheck.hasUpdate && m.updateCheck.latest != "" {
+					ui.Spacer(c)
+					ui.Text(c, "↑ "+m.updateCheck.latest).Font("monospace").FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine().Shrink(0)
+				}
+			})
+			if verBtn.Clicked() && m.settings.hooks != nil {
+				m.OpenSettings()
+			}
+			if action.ActionIcon(c, lucide.BookOpen(), small(locales.OnboardingOpen())).Label(locales.OnboardingOpen()).Clicked() {
+				m.OpenOnboarding()
 			}
 		})
-		if verBtn.Clicked() && m.settings.hooks != nil {
-			m.OpenSettings()
-		}
 	})
 }
 

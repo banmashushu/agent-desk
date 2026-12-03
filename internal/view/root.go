@@ -97,6 +97,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.handoffModal(c, tk)
 		m.rulesModal(c, tk)
 		m.shortcutsModal(c, tk)
+		m.onboardingModal(c, tk)
 		m.snippetsModal(c, tk)
 		m.pastePreviewModal(c, tk)
 		m.imagePreviewModal(c, tk)

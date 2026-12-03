@@ -85,6 +85,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("analytics", locales.AnalyticsTitle(), "analytics usage tokens stats dashboard efficiency", lucide.BarChart3(), func(*ui.Context) {
 		m.OpenAnalytics()
 	})
+	addAction("onboarding", locales.OnboardingMenu(), "onboarding guide tutorial getting started help 新手 指引 引导 教程 帮助", lucide.BookOpen(), func(*ui.Context) {
+		m.OpenOnboarding()
+	})
 	if m.environments() != nil {
 		addAction("env", locales.EnvAddTitle(), "project environment workspace folder", lucide.FolderPlus(), func(*ui.Context) {
 			m.openNewEnvironment()

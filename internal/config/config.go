@@ -53,6 +53,8 @@ type Settings struct {
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
 	ComputerUse ComputerUseSettings `json:"computerUse"`
+	// OnboardingDone records that the first-run getting started guide was completed or dismissed.
+	OnboardingDone bool `json:"onboardingDone,omitempty"`
 }
 
 // Tools are the absolute paths of the programs agent-desk runs.

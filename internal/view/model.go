@@ -153,6 +153,7 @@ type Model struct {
 	runShell      func(ctx context.Context, dir, cmd string, extraEnv []string, onLine func(string)) int
 	rulesDlg      rulesDialogState
 	shortcutsOpen bool
+	onboarding    onboardingState
 	syncing       string
 	// home is where a new session works when no folder was used yet.
 	home string
