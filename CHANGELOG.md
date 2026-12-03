@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.1 (2026-12-03)
+
+### Highlights
+- **One-Click Open Chrome Remote Debugging (`chrome://inspect/#remote-debugging`)**:
+  - Added a prominent **Open Remote Debugging** (`一键打开 Chrome 远程调试`) button under **Settings → Browser & Desktop Control (MCP)** that launches your main Chrome/Chromium/Edge directly to `chrome://inspect/#remote-debugging` across macOS, Linux, and Windows with guided toast feedback so enabling native main-Chrome takeover takes one checkbox click.
+- **Stop Idle Task Progress Spinner on Imported & Finished Sessions**:
+  - Fixed the task checklist card (`任务进度`) continuously spinning at 60fps when an imported or idle session retained a stale `in_progress` step; spinners now animate strictly while the session is actively working (`StatusWorking`), rendering clean static indicators otherwise.
+
+
 ## v0.5.0 (2026-12-03)
 
 ### Highlights
@@ -12,7 +21,6 @@
   - Protected sensitive macOS apps (1Password, Keychain Access, SecurityAgent, System Settings, Bitwarden, KeePassXC) via built-in denylist, added a non-activating macOS top **Floating Status HUD** + click-through **Virtual Pointer Overlay**, and wired a titlebar emergency stop pill alongside Settings TCC permission checks.
 - **Smoother Antigravity MCP Approvals**:
   - Auto-approves enabled read-only Agent Desk observation tools outside strict Ask mode, and adds per-session group approval memory (`Allow for session`) for `chrome_*` and `computer_*` tool groups even when ACP only supplies `allow_once`.
-
 
 ## v0.4.3 (2026-12-03)
 
