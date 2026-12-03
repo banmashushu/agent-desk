@@ -1,5 +1,9 @@
-// Package chromeuse implements background-first Chrome automation over raw
-// Chrome DevTools Protocol (CDP) without stealing OS focus or cursor.
+// Package chromeuse implements background-first Chrome automation over either:
+//  1. The Agent Desk Chrome Extension WebSocket bridge (127.0.0.1:19222), which
+//     attaches to already-open tabs in the user's main Chrome browser with
+//     existing login cookies, Chrome's native debugger infobar, and an in-page
+//     glowing virtual cursor; or
+//  2. Direct loopback Chrome DevTools Protocol (CDP) / --headless=new fallback.
 package chromeuse
 
 import (
@@ -23,20 +27,26 @@ const (
 	maxLogEntries   = 100
 	cdpCallTimeout  = 20 * time.Second
 	launchReadyWait = 8 * time.Second
-	chromeHUDHold   = 6 * time.Second
+	chromeHUDHold   = 8 * time.Second
 )
 
-// StatusUpdate reports live Chrome Use activity for the floating HUD and titlebar.
+// StatusUpdate reports live Chrome Use activity and optional preview frame for
+// the floating HUD, titlebar stop pill, and in-app live preview PiP card.
 type StatusUpdate struct {
-	Active    bool
-	SessionID string
-	Action    string
-	Host      string
+	Active     bool
+	SessionID  string
+	Action     string
+	Host       string
+	Title      string
+	URL        string
+	ViaBridge  bool
+	PreviewPNG []byte
 }
 
 type tabState struct {
 	targetID     string
-	cdpSessionID string
+	cdpSessionID string // non-empty for raw CDP mode
+	viaBridge    bool   // true when driven via Chrome Extension bridge
 	refs         map[string]int
 	logs         []string
 }
@@ -50,37 +60,82 @@ func (t *tabState) appendLog(entry string) {
 	t.logs = append(t.logs, entry)
 }
 
-// Manager implements mcpserver.BrowserController and manages a persistent
-// loopback CDP connection plus per-session background tab isolation.
+// Manager implements mcpserver.BrowserController.
 type Manager struct {
 	settings   func() config.BrowserUseSettings
 	profileDir string
 	logger     *slog.Logger
 
 	mu            sync.Mutex
+	bridge        *bridgeServer
 	conn          *cdpConn
 	cmd           *exec.Cmd // auto-launched Chrome process, if owned by Manager
 	sessions      map[string]*tabState
 	byCDP         map[string]*tabState
+	byBridgeTab   map[string]*tabState
 	onStatus      func(StatusUpdate)
+	onUserCancel  func(sessionID string)
 	stopped       bool
 	active        bool
 	activeSession string
 	idleTimer     *time.Timer
 }
 
-// NewManager creates a Chrome Use manager reading live settings via settings().
+// NewManager creates a Chrome Use manager and starts the loopback Chrome
+// Extension bridge on DefaultBridgePort (best-effort; falls back to raw CDP).
 func NewManager(settings func() config.BrowserUseSettings, logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Manager{
-		settings:   settings,
-		profileDir: DefaultProfileDir(),
-		logger:     logger,
-		sessions:   map[string]*tabState{},
-		byCDP:      map[string]*tabState{},
+	m := &Manager{
+		settings:    settings,
+		profileDir:  DefaultProfileDir(),
+		logger:      logger,
+		sessions:    map[string]*tabState{},
+		byCDP:       map[string]*tabState{},
+		byBridgeTab: map[string]*tabState{},
 	}
+	if srv, err := startBridgeServer(DefaultBridgePort, logger, m.handleBridgeEvent, m.handleBridgeDetach); err == nil {
+		m.bridge = srv
+	} else {
+		logger.Debug("chromeuse: extension bridge did not bind default port", "port", DefaultBridgePort, "error", err)
+	}
+	return m
+}
+
+// StartBridgeOn starts (or restarts) the extension bridge on a custom port (0 for ephemeral, used in tests).
+func (m *Manager) StartBridgeOn(port int) (int, error) {
+	srv, err := startBridgeServer(port, m.logger, m.handleBridgeEvent, m.handleBridgeDetach)
+	if err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	old := m.bridge
+	m.bridge = srv
+	m.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	return srv.Port(), nil
+}
+
+// BridgeConnected reports whether the Agent Desk Chrome Extension is connected.
+func (m *Manager) BridgeConnected() bool {
+	m.mu.Lock()
+	b := m.bridge
+	m.mu.Unlock()
+	return b != nil && b.Connected()
+}
+
+// BridgePort returns the loopback port listening for the Chrome Extension, or 0.
+func (m *Manager) BridgePort() int {
+	m.mu.Lock()
+	b := m.bridge
+	m.mu.Unlock()
+	if b == nil {
+		return 0
+	}
+	return b.Port()
 }
 
 // SetOnStatus registers a listener notified whenever an agent actively drives Chrome.
@@ -90,8 +145,16 @@ func (m *Manager) SetOnStatus(fn func(StatusUpdate)) {
 	m.mu.Unlock()
 }
 
-// EmergencyStop halts further Chrome Use calls until ClearEmergencyStop is called
-// and returns the sessionID that was last driving Chrome.
+// SetOnUserCancel registers a callback invoked when the user clicks Cancel on
+// Chrome's native `"Agent Desk" started debugging this browser` infobar.
+func (m *Manager) SetOnUserCancel(fn func(sessionID string)) {
+	m.mu.Lock()
+	m.onUserCancel = fn
+	m.mu.Unlock()
+}
+
+// EmergencyStop halts further Chrome Use calls, detaches Chrome Extension
+// debugger sessions, and returns the sessionID that was last driving Chrome.
 func (m *Manager) EmergencyStop() string {
 	m.mu.Lock()
 	m.stopped = true
@@ -104,7 +167,18 @@ func (m *Manager) EmergencyStop() string {
 		m.idleTimer = nil
 	}
 	cb := m.onStatus
+	b := m.bridge
 	m.mu.Unlock()
+
+	if b != nil {
+		if bc := b.activeConn(); bc != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_, _ = bc.Call(ctx, "detach_all", nil)
+			}()
+		}
+	}
 	if wasActive && cb != nil {
 		cb(StatusUpdate{Active: false})
 	}
@@ -128,7 +202,7 @@ func (m *Manager) checkNotStopped() error {
 	return nil
 }
 
-func (m *Manager) markActive(sessionID, action, rawURL string) {
+func (m *Manager) markActive(sessionID, action, title, rawURL string, viaBridge bool, preview []byte) {
 	host := ""
 	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 		host = u.Host
@@ -157,12 +231,24 @@ func (m *Manager) markActive(sessionID, action, rawURL string) {
 	cb := m.onStatus
 	m.mu.Unlock()
 	if cb != nil {
-		cb(StatusUpdate{Active: true, SessionID: sessionID, Action: action, Host: host})
+		cb(StatusUpdate{
+			Active:     true,
+			SessionID:  sessionID,
+			Action:     action,
+			Host:       host,
+			Title:      title,
+			URL:        rawURL,
+			ViaBridge:  viaBridge,
+			PreviewPNG: preview,
+		})
 	}
 }
 
-// CheckConnection probes the configured CDP port without launching Chrome.
+// CheckConnection probes either the connected Chrome Extension or the configured CDP port.
 func (m *Manager) CheckConnection(ctx context.Context) (VersionInfo, error) {
+	if m.BridgeConnected() {
+		return VersionInfo{Browser: fmt.Sprintf("Chrome Extension Bridge (127.0.0.1:%d)", m.BridgePort())}, nil
+	}
 	cfg := m.settings()
 	return Probe(ctx, cfg.EffectiveCDPPort())
 }
@@ -189,23 +275,79 @@ func (m *Manager) OpenVisibleForLogin() error {
 	return err
 }
 
-// Close shuts down the CDP connection and any auto-launched headless Chrome.
+// Close shuts down the bridge server, CDP connection, and any auto-launched Chrome.
 func (m *Manager) Close() {
 	m.mu.Lock()
+	b := m.bridge
 	conn := m.conn
 	cmd := m.cmd
+	m.bridge = nil
 	m.conn = nil
 	m.cmd = nil
 	m.sessions = map[string]*tabState{}
 	m.byCDP = map[string]*tabState{}
+	m.byBridgeTab = map[string]*tabState{}
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
 	m.mu.Unlock()
 
+	if b != nil {
+		b.Close()
+	}
 	if conn != nil {
 		_ = conn.Close()
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
+	}
+}
+
+func (m *Manager) activeBridge() *bridgeConn {
+	m.mu.Lock()
+	b := m.bridge
+	m.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	return b.activeConn()
+}
+
+func (m *Manager) handleBridgeEvent(tabID, method string, params json.RawMessage) {
+	if tabID == "" {
+		return
+	}
+	m.mu.Lock()
+	st := m.byBridgeTab[tabID]
+	if st != nil {
+		recordCDPLog(st, method, params)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) handleBridgeDetach(tabID, reason string) {
+	m.mu.Lock()
+	var canceledSession string
+	for sid, st := range m.sessions {
+		if st.viaBridge && st.targetID == tabID {
+			delete(m.sessions, sid)
+			canceledSession = sid
+		}
+	}
+	delete(m.byBridgeTab, tabID)
+	onCancel := m.onUserCancel
+	m.mu.Unlock()
+
+	if reason == "canceled_by_user" || reason == "replaced_with_devtools" {
+		sid := m.EmergencyStop()
+		if sid == "" {
+			sid = canceledSession
+		}
+		if sid != "" && onCancel != nil {
+			onCancel(sid)
+		}
 	}
 }
 
@@ -218,7 +360,11 @@ func (m *Manager) ensureConn(ctx context.Context) (*cdpConn, config.BrowserUseSe
 		return conn, cfg, nil
 	}
 	m.conn = nil
-	m.sessions = map[string]*tabState{}
+	for sid, st := range m.sessions {
+		if !st.viaBridge {
+			delete(m.sessions, sid)
+		}
+	}
 	m.byCDP = map[string]*tabState{}
 	m.mu.Unlock()
 
@@ -226,7 +372,7 @@ func (m *Manager) ensureConn(ctx context.Context) (*cdpConn, config.BrowserUseSe
 	info, err := Probe(ctx, port)
 	if err != nil {
 		if !cfg.AutoLaunch {
-			return nil, cfg, fmt.Errorf("chromeuse: no Chrome CDP found on 127.0.0.1:%d (enable auto-launch or start Chrome with --remote-debugging-port=%d)", port, port)
+			return nil, cfg, fmt.Errorf("chromeuse: no Chrome extension connected on 127.0.0.1:%d and no CDP on 127.0.0.1:%d", m.BridgePort(), port)
 		}
 		cmd, lerr := launchChrome(cfg, m.profileDir, false)
 		if lerr != nil {
@@ -262,10 +408,13 @@ func (m *Manager) handleEvent(cdpSessionID, method string, params json.RawMessag
 	}
 	m.mu.Lock()
 	st := m.byCDP[cdpSessionID]
-	if st == nil {
-		m.mu.Unlock()
-		return
+	if st != nil {
+		recordCDPLog(st, method, params)
 	}
+	m.mu.Unlock()
+}
+
+func recordCDPLog(st *tabState, method string, params json.RawMessage) {
 	switch method {
 	case "Runtime.consoleAPICalled":
 		var ev struct {
@@ -316,42 +465,100 @@ func (m *Manager) handleEvent(cdpSessionID, method string, params json.RawMessag
 			st.appendLog(fmt.Sprintf("[net failed %s] %s", ev.Type, ev.ErrorText))
 		}
 	}
+}
+
+func (m *Manager) callTab(ctx context.Context, st *tabState, method string, params any) (json.RawMessage, error) {
+	if st.viaBridge {
+		bc := m.activeBridge()
+		if bc == nil {
+			return nil, errors.New("chromeuse: Chrome extension disconnected")
+		}
+		return bc.Call(ctx, "cdp_command", map[string]any{
+			"tabId":  st.targetID,
+			"method": method,
+			"params": params,
+		})
+	}
+	m.mu.Lock()
+	conn := m.conn
 	m.mu.Unlock()
+	if conn == nil || !conn.Alive() {
+		return nil, errors.New("chromeuse: CDP connection closed")
+	}
+	return conn.Call(ctx, st.cdpSessionID, method, params)
 }
 
-func (m *Manager) listTargets(ctx context.Context, conn *cdpConn) ([]struct {
-	TargetID string `json:"targetId"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	URL      string `json:"url"`
-}, error) {
-	raw, err := conn.Call(ctx, "", "Target.getTargets", nil)
+func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float64, label string, ripple bool) {
+	if !st.viaBridge {
+		return
+	}
+	bc := m.activeBridge()
+	if bc == nil {
+		return
+	}
+	_, _ = bc.Call(ctx, "show_cursor", map[string]any{
+		"tabId":  st.targetID,
+		"x":      x,
+		"y":      y,
+		"label":  label,
+		"ripple": ripple,
+	})
+}
+
+func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID, tabID string) (*tabState, error) {
+	if _, err := bc.Call(ctx, "attach_tab", map[string]any{"tabId": tabID}); err != nil {
+		return nil, fmt.Errorf("chromeuse: attach extension tab %s: %w", tabID, err)
+	}
+	st := &tabState{
+		targetID:  tabID,
+		viaBridge: true,
+		refs:      map[string]int{},
+	}
+	m.mu.Lock()
+	if prev := m.sessions[sessionID]; prev != nil && prev.viaBridge {
+		delete(m.byBridgeTab, prev.targetID)
+	}
+	m.sessions[sessionID] = st
+	m.byBridgeTab[tabID] = st
+	m.mu.Unlock()
+	return st, nil
+}
+
+func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, config.BrowserUseSettings, error) {
+	cfg := m.settings()
+	// Priority #1: Chrome Extension Bridge connected to user's main Chrome.
+	if bc := m.activeBridge(); bc != nil {
+		m.mu.Lock()
+		st := m.sessions[sessionID]
+		m.mu.Unlock()
+		if st != nil && st.viaBridge {
+			if _, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{"expression": "1"}); err == nil {
+				return st, cfg, nil
+			}
+		}
+		raw, err := bc.Call(ctx, "new_tab", map[string]any{"url": "about:blank"})
+		if err != nil {
+			return nil, cfg, err
+		}
+		var created bridgeTabInfo
+		if err := json.Unmarshal(raw, &created); err != nil || created.TargetID == "" {
+			return nil, cfg, errors.New("chromeuse: extension new_tab returned empty targetId")
+		}
+		st, err = m.attachBridgeTab(ctx, bc, sessionID, created.TargetID)
+		return st, cfg, err
+	}
+
+	// Priority #2: Direct loopback CDP / --headless=new fallback.
+	conn, cfg, err := m.ensureConn(ctx)
 	if err != nil {
-		return nil, err
+		return nil, cfg, err
 	}
-	var out struct {
-		TargetInfos []struct {
-			TargetID string `json:"targetId"`
-			Type     string `json:"type"`
-			Title    string `json:"title"`
-			URL      string `json:"url"`
-		} `json:"targetInfos"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return out.TargetInfos, nil
-}
-
-// ensureTab attaches sessionID to its own background tab without ever calling
-// Target.activateTarget so the user's window focus is untouched.
-func (m *Manager) ensureTab(ctx context.Context, conn *cdpConn, sessionID string) (*tabState, error) {
 	m.mu.Lock()
 	st := m.sessions[sessionID]
 	m.mu.Unlock()
-	if st != nil {
+	if st != nil && !st.viaBridge {
 		if _, err := conn.Call(ctx, st.cdpSessionID, "Runtime.evaluate", map[string]any{"expression": "1"}); err == nil {
-			return st, nil
+			return st, cfg, nil
 		}
 	}
 	raw, err := conn.Call(ctx, "", "Target.createTarget", map[string]any{
@@ -359,15 +566,16 @@ func (m *Manager) ensureTab(ctx context.Context, conn *cdpConn, sessionID string
 		"background": true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("chromeuse: create background tab: %w", err)
+		return nil, cfg, fmt.Errorf("chromeuse: create background tab: %w", err)
 	}
 	var created struct {
 		TargetID string `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &created); err != nil || created.TargetID == "" {
-		return nil, errors.New("chromeuse: Target.createTarget returned empty targetId")
+		return nil, cfg, errors.New("chromeuse: Target.createTarget returned empty targetId")
 	}
-	return m.attachTarget(ctx, conn, sessionID, created.TargetID)
+	st, err = m.attachTarget(ctx, conn, sessionID, created.TargetID)
+	return st, cfg, err
 }
 
 func (m *Manager) attachTarget(ctx context.Context, conn *cdpConn, sessionID, targetID string) (*tabState, error) {
@@ -390,7 +598,7 @@ func (m *Manager) attachTarget(ctx context.Context, conn *cdpConn, sessionID, ta
 		refs:         map[string]int{},
 	}
 	m.mu.Lock()
-	if prev := m.sessions[sessionID]; prev != nil {
+	if prev := m.sessions[sessionID]; prev != nil && !prev.viaBridge {
 		delete(m.byCDP, prev.cdpSessionID)
 	}
 	m.sessions[sessionID] = st
@@ -403,8 +611,8 @@ func (m *Manager) attachTarget(ctx context.Context, conn *cdpConn, sessionID, ta
 	return st, nil
 }
 
-func (m *Manager) tabMeta(ctx context.Context, conn *cdpConn, st *tabState) (title, curURL string) {
-	raw, err := conn.Call(ctx, st.cdpSessionID, "Runtime.evaluate", map[string]any{
+func (m *Manager) tabMeta(ctx context.Context, st *tabState) (title, curURL string) {
+	raw, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{
 		"expression":    "JSON.stringify({title: document.title || '', url: location.href || ''})",
 		"returnByValue": true,
 	})
@@ -428,25 +636,38 @@ func (m *Manager) tabMeta(ctx context.Context, conn *cdpConn, st *tabState) (tit
 	return "", ""
 }
 
-func (m *Manager) checkCurrentTabOrigin(ctx context.Context, conn *cdpConn, st *tabState, cfg config.BrowserUseSettings) error {
-	_, curURL := m.tabMeta(ctx, conn, st)
+func (m *Manager) checkCurrentTabOrigin(ctx context.Context, st *tabState, cfg config.BrowserUseSettings) error {
+	_, curURL := m.tabMeta(ctx, st)
 	if curURL == "" || curURL == "about:blank" {
 		return nil
 	}
 	return CheckURL(curURL, cfg)
 }
 
+func (m *Manager) capturePreviewThumb(ctx context.Context, st *tabState) []byte {
+	tctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, err := m.callTab(tctx, st, "Page.captureScreenshot", map[string]any{"format": "png"})
+	if err != nil {
+		return nil
+	}
+	var out struct {
+		Data string `json:"data"`
+	}
+	if json.Unmarshal(raw, &out) != nil || out.Data == "" {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(out.Data)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.BrowserTab, error) {
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, _, err := m.ensureConn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	targets, err := m.listTargets(ctx, conn)
-	if err != nil {
-		return nil, err
-	}
+
 	m.mu.Lock()
 	var currentID string
 	if st := m.sessions[sessionID]; st != nil {
@@ -454,8 +675,48 @@ func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.B
 	}
 	m.mu.Unlock()
 
-	tabs := make([]mcpserver.BrowserTab, 0, len(targets))
-	for _, t := range targets {
+	if bc := m.activeBridge(); bc != nil {
+		raw, err := bc.Call(ctx, "list_tabs", nil)
+		if err != nil {
+			return nil, err
+		}
+		var list []bridgeTabInfo
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, err
+		}
+		tabs := make([]mcpserver.BrowserTab, 0, len(list))
+		for _, t := range list {
+			tabs = append(tabs, mcpserver.BrowserTab{
+				TargetID: t.TargetID,
+				Title:    t.Title,
+				URL:      t.URL,
+				Current:  t.TargetID == currentID,
+			})
+		}
+		return tabs, nil
+	}
+
+	conn, _, err := m.ensureConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := conn.Call(ctx, "", "Target.getTargets", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+			Title    string `json:"title"`
+			URL      string `json:"url"`
+		} `json:"targetInfos"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	tabs := make([]mcpserver.BrowserTab, 0, len(out.TargetInfos))
+	for _, t := range out.TargetInfos {
 		if t.Type != "page" {
 			continue
 		}
@@ -475,57 +736,89 @@ func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserv
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
-	if err != nil {
-		return mcpserver.BrowserTab{}, err
-	}
+	cfg := m.settings()
 	if strings.TrimSpace(rawURL) == "" {
 		rawURL = "about:blank"
 	}
 	if err := CheckURL(rawURL, cfg); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
-	m.markActive(sessionID, "新建标签页", rawURL)
-	raw, err := conn.Call(ctx, "", "Target.createTarget", map[string]any{
-		"url":        rawURL,
-		"background": true,
-	})
-	if err != nil {
-		return mcpserver.BrowserTab{}, err
+
+	var st *tabState
+	var err error
+	if bc := m.activeBridge(); bc != nil {
+		raw, cerr := bc.Call(ctx, "new_tab", map[string]any{"url": rawURL})
+		if cerr != nil {
+			return mcpserver.BrowserTab{}, cerr
+		}
+		var created bridgeTabInfo
+		if err := json.Unmarshal(raw, &created); err != nil || created.TargetID == "" {
+			return mcpserver.BrowserTab{}, errors.New("chromeuse: extension failed to create tab")
+		}
+		st, err = m.attachBridgeTab(ctx, bc, sessionID, created.TargetID)
+		if err != nil {
+			return mcpserver.BrowserTab{}, err
+		}
+	} else {
+		conn, _, cerr := m.ensureConn(ctx)
+		if cerr != nil {
+			return mcpserver.BrowserTab{}, cerr
+		}
+		raw, cerr := conn.Call(ctx, "", "Target.createTarget", map[string]any{
+			"url":        rawURL,
+			"background": true,
+		})
+		if cerr != nil {
+			return mcpserver.BrowserTab{}, cerr
+		}
+		var created struct {
+			TargetID string `json:"targetId"`
+		}
+		if err := json.Unmarshal(raw, &created); err != nil || created.TargetID == "" {
+			return mcpserver.BrowserTab{}, errors.New("chromeuse: failed to create tab")
+		}
+		st, err = m.attachTarget(ctx, conn, sessionID, created.TargetID)
+		if err != nil {
+			return mcpserver.BrowserTab{}, err
+		}
 	}
-	var created struct {
-		TargetID string `json:"targetId"`
-	}
-	if err := json.Unmarshal(raw, &created); err != nil || created.TargetID == "" {
-		return mcpserver.BrowserTab{}, errors.New("chromeuse: failed to create tab")
-	}
-	st, err := m.attachTarget(ctx, conn, sessionID, created.TargetID)
-	if err != nil {
-		return mcpserver.BrowserTab{}, err
-	}
-	waitPageReady(ctx, conn, st.cdpSessionID)
-	title, curURL := m.tabMeta(ctx, conn, st)
+	m.waitPageReady(ctx, st)
+	title, curURL := m.tabMeta(ctx, st)
 	if curURL == "" {
 		curURL = rawURL
 	}
+	m.markActive(sessionID, "新建标签页", title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
 }
 
 func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mcpserver.BrowserTab, error) {
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
-	if err != nil {
+	cfg := m.settings()
+	tid := strings.TrimSpace(targetID)
+
+	var st *tabState
+	var err error
+	if bc := m.activeBridge(); bc != nil {
+		st, err = m.attachBridgeTab(ctx, bc, sessionID, tid)
+		if err != nil {
+			return mcpserver.BrowserTab{}, err
+		}
+	} else {
+		conn, _, cerr := m.ensureConn(ctx)
+		if cerr != nil {
+			return mcpserver.BrowserTab{}, cerr
+		}
+		st, err = m.attachTarget(ctx, conn, sessionID, tid)
+		if err != nil {
+			return mcpserver.BrowserTab{}, err
+		}
+	}
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
-	st, err := m.attachTarget(ctx, conn, sessionID, strings.TrimSpace(targetID))
-	if err != nil {
-		return mcpserver.BrowserTab{}, err
-	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return mcpserver.BrowserTab{}, err
-	}
-	title, curURL := m.tabMeta(ctx, conn, st)
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "接管标签页", title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
 }
 
@@ -535,33 +828,82 @@ func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpse
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
-	if err != nil {
-		return mcpserver.BrowserTab{}, err
-	}
+	cfg := m.settings()
 	if err := CheckURL(rawURL, cfg); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
-	m.markActive(sessionID, "打开网页", rawURL)
-	st, err := m.ensureTab(ctx, conn, sessionID)
+
+	// When the Chrome Extension is connected, prefer attaching to an already-open
+	// matching tab in the user's main Chrome so existing SSO/Okta state is preserved.
+	if bc := m.activeBridge(); bc != nil {
+		if matched, exact := m.findMatchingBridgeTab(ctx, bc, rawURL); matched != "" {
+			st, err := m.attachBridgeTab(ctx, bc, sessionID, matched)
+			if err != nil {
+				return mcpserver.BrowserTab{}, err
+			}
+			if !exact {
+				if _, err := m.callTab(ctx, st, "Page.navigate", map[string]any{"url": rawURL}); err != nil {
+					return mcpserver.BrowserTab{}, err
+				}
+				m.waitPageReady(ctx, st)
+			}
+			title, curURL := m.tabMeta(ctx, st)
+			if curURL == "" {
+				curURL = rawURL
+			}
+			m.markActive(sessionID, "接管已打开网页", title, curURL, true, m.capturePreviewThumb(ctx, st))
+			return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
+		}
+	}
+
+	st, _, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
-	if _, err := conn.Call(ctx, st.cdpSessionID, "Page.navigate", map[string]any{"url": rawURL}); err != nil {
+	m.markActive(sessionID, "打开网页", "", rawURL, st.viaBridge, nil)
+	if _, err := m.callTab(ctx, st, "Page.navigate", map[string]any{"url": rawURL}); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
-	waitPageReady(ctx, conn, st.cdpSessionID)
-	title, curURL := m.tabMeta(ctx, conn, st)
+	m.waitPageReady(ctx, st)
+	title, curURL := m.tabMeta(ctx, st)
 	if curURL == "" {
 		curURL = rawURL
 	}
+	m.markActive(sessionID, "打开网页", title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return mcpserver.BrowserTab{TargetID: st.targetID, Title: title, URL: curURL, Current: true}, nil
 }
 
-func waitPageReady(ctx context.Context, conn *cdpConn, cdpSessionID string) {
+func (m *Manager) findMatchingBridgeTab(ctx context.Context, bc *bridgeConn, targetURL string) (tabID string, exact bool) {
+	want, err := url.Parse(targetURL)
+	if err != nil || want.Host == "" {
+		return "", false
+	}
+	raw, err := bc.Call(ctx, "list_tabs", nil)
+	if err != nil {
+		return "", false
+	}
+	var tabs []bridgeTabInfo
+	if json.Unmarshal(raw, &tabs) != nil {
+		return "", false
+	}
+	var hostMatch string
+	for _, t := range tabs {
+		if t.URL == targetURL {
+			return t.TargetID, true
+		}
+		if u, err := url.Parse(t.URL); err == nil && strings.EqualFold(u.Host, want.Host) {
+			if strings.HasPrefix(u.Path, want.Path) && hostMatch == "" {
+				hostMatch = t.TargetID
+			}
+		}
+	}
+	return hostMatch, false
+}
+
+func (m *Manager) waitPageReady(ctx context.Context, st *tabState) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		raw, err := conn.Call(ctx, cdpSessionID, "Runtime.evaluate", map[string]any{
+		raw, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{
 			"expression":    "document.readyState",
 			"returnByValue": true,
 		})
@@ -586,18 +928,14 @@ func waitPageReady(ctx context.Context, conn *cdpConn, cdpSessionID string) {
 func (m *Manager) Snapshot(ctx context.Context, sessionID string) (mcpserver.BrowserSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return mcpserver.BrowserSnapshot{}, err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return mcpserver.BrowserSnapshot{}, err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return mcpserver.BrowserSnapshot{}, err
-	}
-	raw, err := conn.Call(ctx, st.cdpSessionID, "Accessibility.getFullAXTree", nil)
+	raw, err := m.callTab(ctx, st, "Accessibility.getFullAXTree", nil)
 	if err != nil {
 		return mcpserver.BrowserSnapshot{}, err
 	}
@@ -611,30 +949,26 @@ func (m *Manager) Snapshot(ctx context.Context, sessionID string) (mcpserver.Bro
 	m.mu.Lock()
 	st.refs = refs
 	m.mu.Unlock()
-	title, curURL := m.tabMeta(ctx, conn, st)
-	m.markActive(sessionID, "读取页面", curURL)
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "读取页面", title, curURL, st.viaBridge, nil)
 	return mcpserver.BrowserSnapshot{TargetID: st.targetID, Title: title, URL: curURL, Tree: tree}, nil
 }
 
 func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage bool) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return nil, "", err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return nil, "", err
 	}
 	params := map[string]any{"format": "png"}
 	if fullPage {
 		params["captureBeyondViewport"] = true
 	}
-	raw, err := conn.Call(ctx, st.cdpSessionID, "Page.captureScreenshot", params)
+	raw, err := m.callTab(ctx, st, "Page.captureScreenshot", params)
 	if err != nil {
 		return nil, "", err
 	}
@@ -648,8 +982,8 @@ func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage boo
 	if err != nil {
 		return nil, "", err
 	}
-	title, curURL := m.tabMeta(ctx, conn, st)
-	m.markActive(sessionID, "后台截屏", curURL)
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "后台截屏", title, curURL, st.viaBridge, pngBytes)
 	return pngBytes, fmt.Sprintf("Background Chrome screenshot of %q (%s)", title, curURL), nil
 }
 
@@ -663,9 +997,9 @@ func (m *Manager) resolveRef(st *tabState, ref string) (int, error) {
 	return id, nil
 }
 
-func (m *Manager) elementCenter(ctx context.Context, conn *cdpConn, st *tabState, backendNodeID int) (float64, float64, error) {
-	_, _ = conn.Call(ctx, st.cdpSessionID, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": backendNodeID})
-	raw, err := conn.Call(ctx, st.cdpSessionID, "DOM.getBoxModel", map[string]any{"backendNodeId": backendNodeID})
+func (m *Manager) elementCenter(ctx context.Context, st *tabState, backendNodeID int) (float64, float64, error) {
+	_, _ = m.callTab(ctx, st, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": backendNodeID})
+	raw, err := m.callTab(ctx, st, "DOM.getBoxModel", map[string]any{"backendNodeId": backendNodeID})
 	if err != nil {
 		return 0, 0, fmt.Errorf("chromeuse: element box model unavailable: %w", err)
 	}
@@ -689,36 +1023,33 @@ func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return "", err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return "", err
-	}
-	_, curURL := m.tabMeta(ctx, conn, st)
-	m.markActive(sessionID, "点击 "+ref, curURL)
 	nodeID, err := m.resolveRef(st, ref)
 	if err != nil {
 		return "", err
 	}
-	cx, cy, err := m.elementCenter(ctx, conn, st, nodeID)
+	cx, cy, err := m.elementCenter(ctx, st, nodeID)
 	if err != nil {
 		return "", err
 	}
+	m.showInPageCursor(ctx, st, cx, cy, "点击 "+ref, true)
 	for _, ev := range []map[string]any{
 		{"type": "mouseMoved", "x": cx, "y": cy},
 		{"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1},
 		{"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1},
 	} {
-		if _, err := conn.Call(ctx, st.cdpSessionID, "Input.dispatchMouseEvent", ev); err != nil {
+		if _, err := m.callTab(ctx, st, "Input.dispatchMouseEvent", ev); err != nil {
 			return "", err
 		}
 	}
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "点击 "+ref, title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return fmt.Sprintf("Clicked %s at (%.0f, %.0f) in background tab.", ref, cx, cy), nil
 }
 
@@ -728,62 +1059,61 @@ func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit 
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return "", err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return "", err
-	}
-	_, curURL := m.tabMeta(ctx, conn, st)
-	m.markActive(sessionID, "输入 "+ref, curURL)
 	nodeID, err := m.resolveRef(st, ref)
 	if err != nil {
 		return "", err
 	}
-	if _, err := conn.Call(ctx, st.cdpSessionID, "DOM.focus", map[string]any{"backendNodeId": nodeID}); err != nil {
-		// Fall back to clicking the box center if DOM.focus is rejected by a wrapper.
-		if cx, cy, cerr := m.elementCenter(ctx, conn, st, nodeID); cerr == nil {
-			_, _ = conn.Call(ctx, st.cdpSessionID, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1})
-			_, _ = conn.Call(ctx, st.cdpSessionID, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+	if cx, cy, cerr := m.elementCenter(ctx, st, nodeID); cerr == nil {
+		m.showInPageCursor(ctx, st, cx, cy, "输入 "+ref, true)
+	}
+	if _, err := m.callTab(ctx, st, "DOM.focus", map[string]any{"backendNodeId": nodeID}); err != nil {
+		if cx, cy, cerr := m.elementCenter(ctx, st, nodeID); cerr == nil {
+			_, _ = m.callTab(ctx, st, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+			_, _ = m.callTab(ctx, st, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1})
 		}
 	}
-	if _, err := conn.Call(ctx, st.cdpSessionID, "Input.insertText", map[string]any{"text": text}); err != nil {
+	if _, err := m.callTab(ctx, st, "Input.insertText", map[string]any{"text": text}); err != nil {
 		return "", err
 	}
 	if submit {
-		if err := sendCDPKey(ctx, conn, st.cdpSessionID, "Enter"); err != nil {
+		if err := m.sendCDPKey(ctx, st, "Enter"); err != nil {
 			return "", err
 		}
 	}
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "输入 "+ref, title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return fmt.Sprintf("Typed %d chars into %s in background tab.", len([]rune(text)), ref), nil
 }
 
 func (m *Manager) PressKey(ctx context.Context, sessionID, key string) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return "", err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
+	if err := m.sendCDPKey(ctx, st, key); err != nil {
 		return "", err
 	}
-	if err := sendCDPKey(ctx, conn, st.cdpSessionID, key); err != nil {
-		return "", err
-	}
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "按键 "+key, title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	return fmt.Sprintf("Pressed %q in background tab.", key), nil
 }
 
-func sendCDPKey(ctx context.Context, conn *cdpConn, cdpSessionID, key string) error {
+func (m *Manager) sendCDPKey(ctx context.Context, st *tabState, key string) error {
 	code := key
 	vk := 0
 	text := ""
@@ -816,10 +1146,10 @@ func sendCDPKey(ctx context.Context, conn *cdpConn, cdpSessionID, key string) er
 	if text != "" {
 		down["text"] = text
 	}
-	if _, err := conn.Call(ctx, cdpSessionID, "Input.dispatchKeyEvent", down); err != nil {
+	if _, err := m.callTab(ctx, st, "Input.dispatchKeyEvent", down); err != nil {
 		return err
 	}
-	_, err := conn.Call(ctx, cdpSessionID, "Input.dispatchKeyEvent", up)
+	_, err := m.callTab(ctx, st, "Input.dispatchKeyEvent", up)
 	return err
 }
 
@@ -829,29 +1159,23 @@ func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return "", err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return "", err
-	}
-	_, curURL := m.tabMeta(ctx, conn, st)
-	m.markActive(sessionID, "滚动页面", curURL)
-	// Use window.scrollBy via Runtime.evaluate rather than Input.dispatchMouseEvent(mouseWheel),
-	// which can stall waiting for a compositor frame ack in --headless=new background tabs.
 	expr := fmt.Sprintf(`(() => { window.scrollBy({left: %g, top: %g, behavior: "instant"}); return JSON.stringify({x: Math.round(window.scrollX), y: Math.round(window.scrollY), h: document.documentElement.scrollHeight}); })()`, dx, dy)
-	raw, err := conn.Call(ctx, st.cdpSessionID, "Runtime.evaluate", map[string]any{
+	raw, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{
 		"expression":    expr,
 		"returnByValue": true,
 	})
 	if err != nil {
 		return "", err
 	}
+	title, curURL := m.tabMeta(ctx, st)
+	m.markActive(sessionID, "滚动页面", title, curURL, st.viaBridge, m.capturePreviewThumb(ctx, st))
 	var resp struct {
 		Result struct {
 			Value string `json:"value"`
@@ -863,7 +1187,7 @@ func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) 
 	return fmt.Sprintf("Scrolled background tab by (%.0f, %.0f).", dx, dy), nil
 }
 
-func (m *Manager) ConsoleAndNetwork(ctx context.Context, sessionID string, limit int) (string, error) {
+func (m *Manager) ConsoleAndNetwork(_ context.Context, sessionID string, limit int) (string, error) {
 	if limit <= 0 {
 		limit = 40
 	}
@@ -885,23 +1209,22 @@ func (m *Manager) ConsoleAndNetwork(ctx context.Context, sessionID string, limit
 }
 
 func (m *Manager) EvalJS(ctx context.Context, sessionID, expression string) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
-	conn, cfg, err := m.ensureConn(ctx)
+	st, cfg, err := m.ensureTab(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
 	if !cfg.AllowEvalJS {
 		return "", errors.New("chromeuse: JavaScript evaluation is disabled in Settings")
 	}
-	st, err := m.ensureTab(ctx, conn, sessionID)
-	if err != nil {
+	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
 		return "", err
 	}
-	if err := m.checkCurrentTabOrigin(ctx, conn, st, cfg); err != nil {
-		return "", err
-	}
-	raw, err := conn.Call(ctx, st.cdpSessionID, "Runtime.evaluate", map[string]any{
+	raw, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{
 		"expression":    expression,
 		"awaitPromise":  true,
 		"returnByValue": true,

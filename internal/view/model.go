@@ -66,6 +66,8 @@ type Model struct {
 	// agent is actively executing macOS Computer Use actions.
 	computerActive    bool
 	computerActiveApp string
+	// chromePreview renders the floating live browser PiP card while Chrome Use runs.
+	chromePreview chromePreviewState
 	// fileOver is set while files are dragged over the session.
 	fileOver bool
 	// sendFailure is shown as a toast on the next frame, then cleared.

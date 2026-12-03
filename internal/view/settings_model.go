@@ -63,6 +63,8 @@ type ComputerPerms struct {
 type AutomationHooks struct {
 	CheckChrome        func(ctx context.Context) (string, error)
 	OpenChromeLogin    func() error
+	BridgeStatus       func() (connected bool, port int)
+	OpenExtensionDir   func() error
 	CheckPermissions   func() ComputerPerms
 	RequestPermissions func(screen, accessibility bool) ComputerPerms
 	EmergencyStop      func()

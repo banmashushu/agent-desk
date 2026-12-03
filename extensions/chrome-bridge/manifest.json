@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Desk",
+  "version": "1.0.0",
+  "description": "Connects your main Chrome tabs (with existing SSO/Okta login sessions) to Agent Desk in the background without stealing focus.",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Agent Desk Chrome Bridge"
+  }
+}

@@ -1,6 +1,10 @@
 package view
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"path/filepath"
 	"testing"
 
@@ -64,5 +68,24 @@ func TestAutomationSettingsAndEmergencyStopPill(t *testing.T) {
 	}
 	if got.ComputerUse.AllowForegroundTakeover {
 		t.Fatalf("expected ComputerUse.AllowForegroundTakeover to remain false by default")
+	}
+
+	// Verify the live Chrome preview PiP card renders when receiving a frame.
+	model.CloseSettings()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	img.Set(0, 0, color.RGBA{G: 200, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	model.UpdateChromePreview(ChromeLiveFrame{
+		Active: true,
+		Host:   "klogs-insight.chowbus.com",
+		Action: "点击 e1",
+		PNG:    buf.Bytes(),
+	})
+	tt.Frame()
+	if !tt.HasText("klogs-insight.chowbus.com") {
+		t.Fatalf("expected live browser preview PiP card header to show current host")
 	}
 }

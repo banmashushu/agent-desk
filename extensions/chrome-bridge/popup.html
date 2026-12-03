@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Agent Desk Chrome Bridge</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 260px;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; flex-shrink: 0; }
+    .dot.on { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); }
+    .title { font-weight: 600; font-size: 13.5px; }
+    .meta { color: #94a3b8; font-size: 11.5px; margin-bottom: 12px; }
+    .actions { display: flex; gap: 8px; }
+    button {
+      flex: 1;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.08);
+      color: #f8fafc;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { background: rgba(255,255,255,0.14); }
+    button.danger { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <div class="dot" id="dot"></div>
+    <div class="title" id="statusText">正在检测连接…</div>
+  </div>
+  <div class="meta" id="meta">127.0.0.1:19222</div>
+  <div class="actions">
+    <button id="reconnect">重新连接</button>
+    <button id="detach" class="danger">断开调试</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

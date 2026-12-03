@@ -1114,5 +1114,13 @@
   "settingsAutomationSave": "保存规则",
   "settingsAutomationSaved": "控制规则已保存",
   "computerControlActive": "Agent 正在控制 {app} · 急停",
-  "computerEmergencyStopped": "已紧急停止桌面控制"
+  "computerEmergencyStopped": "已紧急停止桌面控制",
+  "settingsChromeExtConnected": "主 Chrome 扩展已连接（127.0.0.1:{port}）",
+  "settingsChromeExtWaiting": "扩展桥接监听 127.0.0.1:{port}（等待连接主 Chrome）",
+  "settingsChromeExtOpenDir": "在访达中打开扩展目录",
+  "settingsChromeExtHint": "在主 Chrome 打开 chrome://extensions → 开启开发者模式 → 加载已解压的扩展程序 → 选择 extensions/chrome-bridge，即可直接接管已登录标签页。",
+  "chromePreviewTitle": "实时浏览器画面",
+  "chromePreviewStop": "停止",
+  "chromePreviewClose": "关闭实时画面",
+  "chromePreviewExpand": "切换预览大小"
 }

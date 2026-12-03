@@ -103,6 +103,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.artifactPreviewModal(c, tk)
 		m.backgroundTaskModal(c, tk)
 		m.companionModal(c, tk)
+		m.chromeLivePreviewOverlay(c, tk)
 	})
 }
 

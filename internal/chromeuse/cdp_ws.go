@@ -71,6 +71,16 @@ type cdpConn struct {
 }
 
 func dialCDP(ctx context.Context, wsURL string, onEvent func(sessionID, method string, params json.RawMessage)) (*cdpConn, error) {
+	c, err := dialCDPNoLoop(ctx, wsURL)
+	if err != nil {
+		return nil, err
+	}
+	c.onEvent = onEvent
+	go c.readLoop()
+	return c, nil
+}
+
+func dialCDPNoLoop(ctx context.Context, wsURL string) (*cdpConn, error) {
 	u, err := url.Parse(wsURL)
 	if err != nil {
 		return nil, fmt.Errorf("chromeuse: parse ws url: %w", err)
@@ -123,15 +133,12 @@ func dialCDP(ctx context.Context, wsURL string, onEvent func(sessionID, method s
 	}
 	_ = conn.SetDeadline(time.Time{})
 
-	c := &cdpConn{
+	return &cdpConn{
 		conn:    conn,
 		br:      br,
 		pending: map[int64]chan cdpResponse{},
-		onEvent: onEvent,
 		done:    make(chan struct{}),
-	}
-	go c.readLoop()
-	return c, nil
+	}, nil
 }
 
 func (c *cdpConn) Call(ctx context.Context, sessionID, method string, params any) (json.RawMessage, error) {

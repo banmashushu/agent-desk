@@ -73,6 +73,17 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				}
 				return eng.chrome.OpenVisibleForLogin()
 			},
+			BridgeStatus: func() (bool, int) {
+				if eng.chrome == nil {
+					return false, chromeuse.DefaultBridgePort
+				}
+				port := eng.chrome.BridgePort()
+				if port == 0 {
+					port = chromeuse.DefaultBridgePort
+				}
+				return eng.chrome.BridgeConnected(), port
+			},
+			OpenExtensionDir: openChromeExtensionDir,
 			CheckPermissions: func() view.ComputerPerms {
 				if eng.computer == nil {
 					return view.ComputerPerms{}
@@ -140,6 +151,20 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	}
 	eng.onCompUse.Store(&compHandler)
 	if eng.chrome != nil {
+		eng.chrome.SetOnUserCancel(func(sid string) {
+			if sid != "" {
+				_ = eng.desk.Interrupt(sid)
+			}
+			if eng.computer != nil && !eng.computer.IsActive() {
+				eng.computer.HideHUD()
+			}
+			if s.win != nil {
+				s.win.Update(func() {
+					s.model.SetComputerControlActive(false, "")
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false})
+				})
+			}
+		})
 		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
 			if u.Active {
 				sub := u.Action
@@ -150,7 +175,18 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 					eng.computer.ShowHUD("Agent 正在后台操作 Chrome", sub)
 				}
 				if s.win != nil {
-					s.win.Update(func() { s.model.SetComputerControlActive(true, "Chrome") })
+					frame := view.ChromeLiveFrame{
+						Active:    true,
+						Title:     u.Title,
+						Host:      u.Host,
+						Action:    u.Action,
+						ViaBridge: u.ViaBridge,
+						PNG:       u.PreviewPNG,
+					}
+					s.win.Update(func() {
+						s.model.SetComputerControlActive(true, "Chrome")
+						s.model.UpdateChromePreview(frame)
+					})
 				}
 				return
 			}
@@ -158,7 +194,10 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				eng.computer.HideHUD()
 			}
 			if s.win != nil {
-				s.win.Update(func() { s.model.SetComputerControlActive(false, "") })
+				s.win.Update(func() {
+					s.model.SetComputerControlActive(false, "")
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false})
+				})
 			}
 		})
 	}

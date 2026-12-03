@@ -1155,5 +1155,13 @@
   "settingsAutomationSave": "Save rules",
   "settingsAutomationSaved": "Automation rules saved",
   "computerControlActive": "Agent controlling {app} · Stop",
-  "computerEmergencyStopped": "Desktop control halted"
+  "computerEmergencyStopped": "Desktop control halted",
+  "settingsChromeExtConnected": "Chrome Extension connected (127.0.0.1:{port})",
+  "settingsChromeExtWaiting": "Chrome Extension listening on 127.0.0.1:{port} (not connected)",
+  "settingsChromeExtOpenDir": "Reveal Extension Folder",
+  "settingsChromeExtHint": "Load unpacked extensions/chrome-bridge in chrome://extensions to control your already-open main Chrome tabs with existing logins.",
+  "chromePreviewTitle": "Live Browser",
+  "chromePreviewStop": "Stop",
+  "chromePreviewClose": "Close live preview",
+  "chromePreviewExpand": "Toggle preview size"
 }

@@ -82,6 +82,29 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 		// Chrome Use controls
 		switchRow(c, tk, &next.BrowserUse.Enabled, locales.SettingsChromeEnable(), locales.SettingsChromeEnableDesc())
 		if next.BrowserUse.Enabled {
+			if h.Automation.BridgeStatus != nil {
+				connected, bport := h.Automation.BridgeStatus()
+				ui.Column(c).Gap(6).Padding(10, 12).Radius(tk.BorderRadius).
+					Background(tk.BgLayout).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						dotCol := tk.WarningText
+						statusText := locales.SettingsChromeExtWaiting(strconv.Itoa(bport))
+						if connected {
+							dotCol = tk.SuccessText
+							statusText = locales.SettingsChromeExtConnected(strconv.Itoa(bport))
+						}
+						ui.Text(c, statusText).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(dotCol).Grow(1)
+						if h.Automation.OpenExtensionDir != nil {
+							if action.Button(c, locales.SettingsChromeExtOpenDir(), action.ButtonProps{Size: theme.Small}).Clicked() {
+								if err := h.Automation.OpenExtensionDir(); err != nil {
+									m.settings.failure = err.Error()
+								}
+							}
+						}
+					})
+					ui.Text(c, locales.SettingsChromeExtHint()).FontSize(11.5).TextColor(tk.TextDescription)
+				})
+			}
 			switchRow(c, tk, &next.BrowserUse.Headless, locales.SettingsChromeHeadless(), locales.SettingsChromeHeadlessDesc())
 			switchRow(c, tk, &next.BrowserUse.AutoLaunch, locales.SettingsChromeAutoLaunch(), locales.SettingsChromeAutoLaunchDesc())
 			switchRow(c, tk, &next.BrowserUse.AllowEvalJS, locales.SettingsChromeEvalJS(), locales.SettingsChromeEvalJSDesc())

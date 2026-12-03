@@ -11323,3 +11323,87 @@ func ComputerEmergencyStopped() string { return In(i18n.Locale()).ComputerEmerge
 func (msgs Messages) ComputerEmergencyStopped() string {
 	return Catalog.Format(msgs.locale, "computerEmergencyStopped", nil)
 }
+
+// SettingsChromeExtConnected says "Chrome Extension connected (127.0.0.1:{port})"
+// in the language the app shows.
+func SettingsChromeExtConnected(port string) string {
+	return In(i18n.Locale()).SettingsChromeExtConnected(port)
+}
+
+// SettingsChromeExtConnected says "Chrome Extension connected (127.0.0.1:{port})"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtConnected(port string) string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtConnected", map[string]any{"port": port})
+}
+
+// SettingsChromeExtWaiting says "Chrome Extension listening on 127.0.0.1:{port} (not connected)"
+// in the language the app shows.
+func SettingsChromeExtWaiting(port string) string {
+	return In(i18n.Locale()).SettingsChromeExtWaiting(port)
+}
+
+// SettingsChromeExtWaiting says "Chrome Extension listening on 127.0.0.1:{port} (not connected)"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtWaiting(port string) string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtWaiting", map[string]any{"port": port})
+}
+
+// SettingsChromeExtOpenDir says "Reveal Extension Folder"
+// in the language the app shows.
+func SettingsChromeExtOpenDir() string { return In(i18n.Locale()).SettingsChromeExtOpenDir() }
+
+// SettingsChromeExtOpenDir says "Reveal Extension Folder"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtOpenDir() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtOpenDir", nil)
+}
+
+// SettingsChromeExtHint says "Load unpacked extensions/chrome-bridge in chrome://extensions to control your already-open main Chrome tabs with exis…"
+// in the language the app shows.
+func SettingsChromeExtHint() string { return In(i18n.Locale()).SettingsChromeExtHint() }
+
+// SettingsChromeExtHint says "Load unpacked extensions/chrome-bridge in chrome://extensions to control your already-open main Chrome tabs with exis…"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtHint() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtHint", nil)
+}
+
+// ChromePreviewTitle says "Live Browser"
+// in the language the app shows.
+func ChromePreviewTitle() string { return In(i18n.Locale()).ChromePreviewTitle() }
+
+// ChromePreviewTitle says "Live Browser"
+// in the language of msgs.
+func (msgs Messages) ChromePreviewTitle() string {
+	return Catalog.Format(msgs.locale, "chromePreviewTitle", nil)
+}
+
+// ChromePreviewStop says "Stop"
+// in the language the app shows.
+func ChromePreviewStop() string { return In(i18n.Locale()).ChromePreviewStop() }
+
+// ChromePreviewStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) ChromePreviewStop() string {
+	return Catalog.Format(msgs.locale, "chromePreviewStop", nil)
+}
+
+// ChromePreviewClose says "Close live preview"
+// in the language the app shows.
+func ChromePreviewClose() string { return In(i18n.Locale()).ChromePreviewClose() }
+
+// ChromePreviewClose says "Close live preview"
+// in the language of msgs.
+func (msgs Messages) ChromePreviewClose() string {
+	return Catalog.Format(msgs.locale, "chromePreviewClose", nil)
+}
+
+// ChromePreviewExpand says "Toggle preview size"
+// in the language the app shows.
+func ChromePreviewExpand() string { return In(i18n.Locale()).ChromePreviewExpand() }
+
+// ChromePreviewExpand says "Toggle preview size"
+// in the language of msgs.
+func (msgs Messages) ChromePreviewExpand() string {
+	return Catalog.Format(msgs.locale, "chromePreviewExpand", nil)
+}
