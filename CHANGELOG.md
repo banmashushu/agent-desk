@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.1 (2026-12-03)
+
+### Highlights
+- **Mobile Full Session Takeover, Remote New Task Launcher & Offline Settings QR Code**:
+  - Expanded the opt-in remote bridge API (`internal/remote/bridge.go`) with `GET /api/meta`, `GET /api/session?id=...` (full transcript, tool calls, live stream, steps checklist, approvals, structured questions, and file diff preview), `POST /api/session/new` (launch tasks on any engine with Worktree & Plan mode toggles), `POST /api/answer` (structured `ApprovalQuestion` replies), and `POST /api/mode` (toggle Plan mode / permissions), plus improved RFC1918 / Tailscale LAN IP detection.
+  - Upgraded the mobile companion web app (`internal/remote/ui.go`) into a full responsive task takeover interface with **Chat** & **Changes (Diff)** tabs, inline approvals & structured question forms, sticky Plan/Stop controls, and a **+ New** remote task modal.
+  - Added an offline scannable QR code card (`rsc.io/qr`, zero external requests) directly inside **Settings → Remote Approval & Mobile Bridge** with LAN/localhost hints, 1-click URL copy, and token rotation.
+- **Session, Browser/Desktop Automation & Git/Release Reliability Fixes**:
+  - Hardened Plan mode / permission enforcement, restored-message resend confirmation after restarts, and deep-link draft isolation across sessions.
+  - Verified screenshot window ownership, authenticated Chrome bridge peers per pairing generation, and routed tab cancellation to its owning session.
+  - Bound Git push/tag confirmation dialogs to the exact previewed state and improved automated release workflow recovery on draft or unclear release states.
+
+
 ## v0.6.0 (2026-12-03)
 
 ### Highlights
@@ -17,7 +30,6 @@
   - Cutting a new Git Worktree now automatically reads `.worktreeinclude` at repo root and safely copies matching untracked/ignored local files (such as `.env.local` or local configs) into the new worktree without overwriting tracked files or following symlinks outside the repository.
 - **Opt-In Remote Approval Mobile Web & Webhook Bridge**:
   - Added a bearer-token-protected local/LAN mobile web companion (`internal/remote`, disabled by default, loopback-only unless LAN access is explicitly opted in) to monitor all engines (Claude, Codex, Antigravity, ZCode, etc.), approve/deny pending tool requests, and send follow-ups from any phone or browser, plus automatic Webhook alerts for **Slack, Feishu/Lark, DingTalk, Discord**, and generic JSON endpoints under **Settings → Remote Approval & Mobile Bridge**.
-
 
 ## v0.5.4 (2026-12-03)
 
