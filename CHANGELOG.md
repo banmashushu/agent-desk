@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.4 (2026-12-03)
+
+### Highlights
+- **Automatic AI Agent Discovery & Zero-Restart Hot-Plug (`zcode`, `opencode`, `gemini`, `*-acp`, & Custom CLIs)**:
+  - Opened `agent.Provider` from a closed 3-engine enum to an extensible provider registry with dynamic display metadata and crisp 2-letter monogram badges (`ZC`, `OC`, `GC`, etc.) across new-session drafts, environments, automations, analytics, and onboarding.
+  - Added a 3-tier auto-discovery engine (`internal/discovery`) covering 14+ popular CLIs (including `zai-org/ZCode` via `zcode-acp-server` or `zcode`/`zcodex`, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Auggie, Copilot, AtomCode, Cursor Agent, Amp, Factory Droid, and Aider), wildcard `*-acp` / `*-acp-server` binaries on `PATH`, and user-defined agents persisted in `~/.agent-desk/agents.json`.
+  - Added `LazyACPDriver` (zero idle memory until a session starts) and a universal streaming prompt-per-turn CLI driver (`internal/cliagent`) with automatic `--help` protocol probing (`ACP` → `Claude stream-json` → streaming `CLI`).
+  - Added **Settings → Auto-Discovered & Custom AI Agents** with 1-click **Rescan Installed Agents**, **Test Connection**, per-agent **Enable/Disable** hot-plug switches, and an inline **Add Custom Agent** form—newly installed CLIs appear immediately without restarting Agent Desk.
+
+
 ## v0.5.3 (2026-12-03)
 
 ### Highlights
@@ -9,7 +19,6 @@
   - Both `path` and `prompt` are optional (`agentdesk://new` opens a blank draft), in-progress worktree draft creations are never overwritten, and unknown paths (anything other than `new`) are silently ignored.
 - **Auto Patch Release CI on Owner PR Merge**:
   - Added `.github/workflows/auto-release-pr.yml` and `workflow_call` support to `release.yml` so whenever the repository owner merges a PR into `main` (unless labeled `skip-release`/`no-release`), CI automatically bumps the patch version, updates `CHANGELOG.md`, tags `vX.Y.Z`, and builds & publishes the cross-platform GitHub Release.
-
 
 ## v0.5.2 (2026-12-03)
 
