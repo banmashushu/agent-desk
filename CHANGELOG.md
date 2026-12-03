@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.3 (2026-12-03)
+
+### Highlights
+- **Instant Draft Chat with Inline Composer Agent & Worktree Controls**:
+  - Clicking `+` on any project or pressing `Cmd+N` now opens a **0ms blank draft chat** directly without a blocking modal—creating no empty sessions or premature Git worktrees until the first message is sent.
+  - Switch **Agent (Codex / Claude / Antigravity)**, **Worktree toggle**, **Model / Reasoning Effort / Fast Mode**, **Plan Mode**, and **Approval Permission** right inside the composer bar, with automatic project environment defaults and full draft/attachment retention if worktree creation fails.
+- **Antigravity Subagent Live Status Card & Transcript Inspector**:
+  - Antigravity's `invoke_subagent` and `manage_subagents` calls now emit live `BackgroundTasks` events so parallel subagents appear in the bottom status strip with live tool counts, status badges, and summaries.
+  - Clicking any Antigravity subagent row opens the live transcript inspector modal directly from its `transcript.jsonl`.
+- **Atomic Edit & Resend with Interrupted Turn Dividers**:
+  - Editing and resending a message while the agent is busy now atomically interrupts the running turn before dispatching the revised prompt (cancelable via chip or `Esc`), and records a clear inline **Turn interrupted** divider in the transcript.
+- **Full Wrapped AI Prompt Suggestion Bar & Restart Persistence**:
+  - Replaced single-line truncated placeholder suggestions with a full-width wrapped suggestion bar (clickable, `Tab` to accept, `×`/`Esc` to dismiss) persisted across restarts (`~/.agent-desk/suggestions.json`) with a 60s predictor timeout for reliable cold starts.
+- **Windows & Cross-Platform Fixes**:
+  - Fixed Windows `gitx` worktree path handling, `file:///C:/...` artifact URLs, Windows ConPTY quick-script carriage-return (`\r`) submission, and portable CI unit tests across macOS, Linux, and Windows.
+
+
 ## v0.4.2 (2026-12-02)
 
 ### Highlights
@@ -16,7 +33,6 @@
   - Clicking `file://` links to plan/walkthrough artifacts opens a built-in rendered Markdown modal with external open and one-click **Approve & proceed** (`批准并继续`), and tool calls writing plan artifacts render directly as inline document cards in the transcript.
 - **Git Delegation, Update Checker & Cross-Platform Reliability**:
   - Integrated verified fixes for isolated child Git delegation/push/review hand-offs, global search jump/restore races, semver update checks & GitHub tag paging, and cross-platform CI tests.
-
 
 ## v0.4.1 (2026-12-02)
 
