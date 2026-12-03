@@ -74,6 +74,7 @@ type Manager struct {
 	sessions      map[string]*tabState
 	byCDP         map[string]*tabState
 	byBridgeTab   map[string]*tabState
+	lastTab       *tabState
 	onStatus      func(StatusUpdate)
 	onUserCancel  func(sessionID string)
 	stopped       bool
@@ -204,12 +205,45 @@ func (m *Manager) checkNotStopped() error {
 	return nil
 }
 
+// FocusLastTab explicitly activates the most recently controlled Chrome tab
+// when the user clicks "View in Chrome" on the live preview card. Never called
+// automatically during agent execution so background mode stays focus-free.
+func (m *Manager) FocusLastTab(ctx context.Context) error {
+	m.mu.Lock()
+	st := m.lastTab
+	conn := m.conn
+	m.mu.Unlock()
+	if st == nil || st.targetID == "" {
+		return errors.New("chromeuse: no active browser tab to focus")
+	}
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if st.viaBridge {
+		if bc := m.activeBridge(); bc != nil {
+			_, err := bc.Call(tctx, "focus_tab", map[string]any{"tabId": st.targetID})
+			return err
+		}
+		return errors.New("chromeuse: Chrome extension disconnected")
+	}
+	if conn == nil || !conn.Alive() {
+		return errors.New("chromeuse: CDP connection closed")
+	}
+	_, err := conn.Call(tctx, "", "Target.activateTarget", map[string]any{"targetId": st.targetID})
+	return err
+}
+
 func (m *Manager) markActive(sessionID, action, title, rawURL string, viaBridge bool, preview []byte) {
+	if rawURL == "about:blank" {
+		preview = nil
+	}
 	host := ""
 	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 		host = u.Host
 	}
 	m.mu.Lock()
+	if st := m.sessions[sessionID]; st != nil {
+		m.lastTab = st
+	}
 	m.active = true
 	m.activeSession = sessionID
 	if m.idleTimer != nil {

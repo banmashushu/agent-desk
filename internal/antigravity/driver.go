@@ -137,6 +137,7 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 		d.mu.Unlock()
 	}
 	s := newACPSession(c, res.SessionID, opts.OnEvent)
+	s.perm = current
 	if err := c.register(s); err != nil {
 		return nil, err
 	}

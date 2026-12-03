@@ -63,7 +63,9 @@ type acpSession struct {
 	pollRunning   bool
 	pollInterval  time.Duration
 
-	approvals map[string]chan agent.Decision
+	approvals      map[string]chan agent.Decision
+	perm           agent.Permission
+	sessionAllowed map[string]bool
 }
 
 type toolState struct {
@@ -81,12 +83,13 @@ var (
 
 func newACPSession(c *Client, id string, onEvent func(agent.Event)) *acpSession {
 	return &acpSession{
-		client:    c,
-		id:        id,
-		onEvent:   onEvent,
-		tools:     map[string]toolState{},
-		subagents: map[string]subagentTask{},
-		approvals: map[string]chan agent.Decision{},
+		client:         c,
+		id:             id,
+		onEvent:        onEvent,
+		tools:          map[string]toolState{},
+		subagents:      map[string]subagentTask{},
+		approvals:      map[string]chan agent.Decision{},
+		sessionAllowed: map[string]bool{},
 	}
 }
 
@@ -247,10 +250,16 @@ func (s *acpSession) SetModel(ctx context.Context, model, effort string) error {
 // SetPermission updates the ACP session mode.
 func (s *acpSession) SetPermission(ctx context.Context, p agent.Permission) error {
 	mode := permissionToMode(p)
-	return s.client.call(ctx, "session/set_mode", map[string]any{
+	if err := s.client.call(ctx, "session/set_mode", map[string]any{
 		"sessionId": s.id,
 		"modeId":    mode,
-	}, nil)
+	}, nil); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.perm = p
+	s.mu.Unlock()
+	return nil
 }
 
 func permissionToMode(p agent.Permission) string {
@@ -381,6 +390,9 @@ func (s *acpSession) onUpdate(raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &m) == nil {
 			if perm, ok := modeToPermission(m.CurrentModeID); ok {
+				s.mu.Lock()
+				s.perm = perm
+				s.mu.Unlock()
 				s.emit(agent.PermissionChanged{Permission: perm, Allowed: true})
 			}
 		}
@@ -673,6 +685,21 @@ type permissionOption struct {
 }
 
 func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest) (any, error) {
+	scope := toolPermissionScope(req.ToolCall.Name)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+	}
+	preApproved := s.sessionAllowed[scope] || isAutoAllowedAgentDeskTool(req.ToolCall.Name, s.perm)
+	s.mu.Unlock()
+
+	if preApproved {
+		if optID := choosePermissionOption(req.Options, agent.Allow); optID != "" {
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}, nil
+		}
+	}
+
 	aid := fmt.Sprintf("acp-perm-%s-%d", acpRunID, acpApprovalSeq.Add(1))
 	ch := make(chan agent.Decision, 1)
 
@@ -702,18 +729,30 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 		kind = agent.ApprovalTool
 	}
 	title := formatToolTitle(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput)
+	opts := approvalDecisions(req.Options)
+	// Always offer AllowForSession for tool approvals when allow_once exists so
+	// users can approve a Chrome/Computer Use group once per session instead of
+	// clicking Allow on every single step.
+	if kind == agent.ApprovalTool && scope != "" && hasDecision(opts, agent.Allow) && !hasDecision(opts, agent.AllowForSession) {
+		opts = insertAfterAllow(opts, agent.AllowForSession)
+	}
 	s.emit(agent.ApprovalRequested{Approval: agent.Approval{
 		ID:      aid,
 		Kind:    kind,
 		Title:   title,
 		Detail:  req.ToolCall.Name,
-		Options: approvalDecisions(req.Options),
+		Options: opts,
 	}})
 
 	select {
 	case d, ok := <-ch:
 		if !ok {
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		if d == agent.AllowForSession && scope != "" {
+			s.mu.Lock()
+			s.sessionAllowed[scope] = true
+			s.mu.Unlock()
 		}
 		s.emit(agent.ApprovalResolved{ID: aid})
 		optID := choosePermissionOption(req.Options, d)
@@ -724,6 +763,68 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 	case <-ctx.Done():
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
+}
+
+func toolPermissionScope(name string) string {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.Contains(norm, "agent_desk") && strings.Contains(norm, "chrome_"):
+		return "agent_desk:chrome"
+	case strings.Contains(norm, "agent_desk") && strings.Contains(norm, "computer_"):
+		return "agent_desk:computer"
+	default:
+		return norm
+	}
+}
+
+func isAutoAllowedAgentDeskTool(name string, perm agent.Permission) bool {
+	if perm == agent.PermissionAsk {
+		return false
+	}
+	norm := strings.ToLower(strings.TrimSpace(name))
+	if !strings.Contains(norm, "agent_desk") {
+		return false
+	}
+	for _, ro := range []string{
+		"chrome_list_tabs",
+		"chrome_snapshot",
+		"chrome_screenshot",
+		"chrome_console_network",
+		"computer_list_apps",
+		"computer_list_windows",
+		"computer_ui_tree",
+		"computer_screenshot",
+	} {
+		if strings.HasSuffix(norm, "_"+ro) || norm == ro {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDecision(list []agent.Decision, target agent.Decision) bool {
+	for _, d := range list {
+		if d == target {
+			return true
+		}
+	}
+	return false
+}
+
+func insertAfterAllow(list []agent.Decision, extra agent.Decision) []agent.Decision {
+	out := make([]agent.Decision, 0, len(list)+1)
+	inserted := false
+	for _, d := range list {
+		out = append(out, d)
+		if d == agent.Allow && !inserted {
+			out = append(out, extra)
+			inserted = true
+		}
+	}
+	if !inserted {
+		out = append(out, extra)
+	}
+	return out
 }
 
 func approvalDecisions(opts []permissionOption) []agent.Decision {

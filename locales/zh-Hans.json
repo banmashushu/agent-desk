@@ -1122,5 +1122,6 @@
   "chromePreviewTitle": "实时浏览器画面",
   "chromePreviewStop": "停止",
   "chromePreviewClose": "关闭实时画面",
-  "chromePreviewExpand": "切换预览大小"
+  "chromePreviewExpand": "切换预览大小",
+  "chromePreviewFocus": "在 Chrome 中查看此标签页"
 }

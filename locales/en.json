@@ -1163,5 +1163,6 @@
   "chromePreviewTitle": "Live Browser",
   "chromePreviewStop": "Stop",
   "chromePreviewClose": "Close live preview",
-  "chromePreviewExpand": "Toggle preview size"
+  "chromePreviewExpand": "Toggle preview size",
+  "chromePreviewFocus": "Show tab in Chrome"
 }

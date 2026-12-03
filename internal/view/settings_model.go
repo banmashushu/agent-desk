@@ -65,6 +65,7 @@ type AutomationHooks struct {
 	OpenChromeLogin    func() error
 	BridgeStatus       func() (connected bool, port int)
 	OpenExtensionDir   func() error
+	FocusChromeTab     func() error
 	CheckPermissions   func() ComputerPerms
 	RequestPermissions func(screen, accessibility bool) ComputerPerms
 	EmergencyStop      func()

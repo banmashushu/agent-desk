@@ -11407,3 +11407,13 @@ func ChromePreviewExpand() string { return In(i18n.Locale()).ChromePreviewExpand
 func (msgs Messages) ChromePreviewExpand() string {
 	return Catalog.Format(msgs.locale, "chromePreviewExpand", nil)
 }
+
+// ChromePreviewFocus says "Show tab in Chrome"
+// in the language the app shows.
+func ChromePreviewFocus() string { return In(i18n.Locale()).ChromePreviewFocus() }
+
+// ChromePreviewFocus says "Show tab in Chrome"
+// in the language of msgs.
+func (msgs Messages) ChromePreviewFocus() string {
+	return Catalog.Format(msgs.locale, "chromePreviewFocus", nil)
+}

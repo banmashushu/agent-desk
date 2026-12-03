@@ -84,6 +84,12 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				return eng.chrome.BridgeConnected(), port
 			},
 			OpenExtensionDir: openChromeExtensionDir,
+			FocusChromeTab: func() error {
+				if eng.chrome == nil {
+					return errors.New("chromeuse unavailable")
+				}
+				return eng.chrome.FocusLastTab(context.Background())
+			},
 			CheckPermissions: func() view.ComputerPerms {
 				if eng.computer == nil {
 					return view.ComputerPerms{}

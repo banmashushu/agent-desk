@@ -67,19 +67,19 @@ func (m *Model) UpdateChromePreview(frame ChromeLiveFrame) {
 
 func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 	p := &m.chromePreview
-	if !p.visible || p.img == nil {
+	if !p.visible {
 		return
 	}
-	cardW := float32(360)
+	cardW := float32(380)
 	if p.expanded {
-		cardW = 580
+		cardW = 620
 	}
-	imgH := float32(210)
+	imgH := float32(220)
 	if p.imgW > 0 && p.imgH > 0 {
 		imgH = cardW * (p.imgH / p.imgW)
-		maxH := float32(260)
+		maxH := float32(280)
 		if p.expanded {
-			maxH = 400
+			maxH = 420
 		}
 		if imgH > maxH {
 			imgH = maxH
@@ -98,13 +98,13 @@ func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 	}
 
 	ui.Column(c).
-		Absolute().Right(20).Bottom(20).Width(cardW).
+		Absolute().Top(48).Right(24).Width(cardW).
 		Radius(tk.BorderRadiusLG).
 		Background(tk.BgElevated).
 		Border(1, tk.Border).
 		Clip().
 		Children(func() {
-			// Compact header bar with live status dot, current domain/action, Stop & Close.
+			// Compact header bar with live status dot, current domain/action, Focus in Chrome, Stop & Close.
 			ui.Row(c).Height(34).Padding(0, 8, 0, 10).Gap(6).AlignItems(ui.Center).
 				Background(tk.BgContainer).Children(func() {
 				dotCol := tk.TextDescription
@@ -117,6 +117,11 @@ func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 					ui.Text(c, "· "+p.action).FontSize(11).TextColor(tk.TextSecondary).SingleLine().Grow(1).MinWidth(0)
 				} else {
 					ui.Spacer(c)
+				}
+				if m.settings.hooks != nil && m.settings.hooks.Automation.FocusChromeTab != nil {
+					if action.ActionIcon(c, lucide.ExternalLink(), small(locales.ChromePreviewFocus())).Clicked() {
+						go func() { _ = m.settings.hooks.Automation.FocusChromeTab() }()
+					}
 				}
 				if p.active && m.settings.hooks != nil && m.settings.hooks.Automation.EmergencyStop != nil {
 					stopBtn := ui.ButtonBase(c).Label(locales.ChromePreviewStop()).Row().
@@ -142,9 +147,11 @@ func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 				}
 			})
 			// Live captured browser frame (shows page + glowing in-page virtual cursor).
-			ui.Box(c).Height(1).Background(tk.BorderSecondary)
-			ui.Box(c).Width(cardW).Height(imgH).Background(tk.BgLayout).Clip().Children(func() {
-				ui.Image(c, p.img).Size(cardW, imgH)
-			})
+			if p.img != nil {
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+				ui.Box(c).Width(cardW).Height(imgH).Background(tk.BgLayout).Clip().Children(func() {
+					ui.Image(c, p.img).Size(cardW, imgH)
+				})
+			}
 		})
 }

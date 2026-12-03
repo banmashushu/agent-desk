@@ -30,3 +30,21 @@ func TestChoosePermissionOptionNeverEscalatesAllowToAlways(t *testing.T) {
 		t.Fatalf("choosePermissionOption(Allow) = %q, want once", got)
 	}
 }
+
+func TestAutoAllowReadOnlyAgentDeskMCPToolsAndGroupScope(t *testing.T) {
+	if !isAutoAllowedAgentDeskTool("mcp_agent_desk_chrome_list_tabs", agent.PermissionEdit) {
+		t.Fatalf("expected read-only chrome_list_tabs auto-allowed in edit mode")
+	}
+	if isAutoAllowedAgentDeskTool("mcp_agent_desk_chrome_list_tabs", agent.PermissionAsk) {
+		t.Fatalf("expected chrome_list_tabs to require approval in strict Ask mode")
+	}
+	if isAutoAllowedAgentDeskTool("mcp_agent_desk_chrome_click", agent.PermissionEdit) {
+		t.Fatalf("expected mutating chrome_click to require first-time approval")
+	}
+	if got := toolPermissionScope("mcp_agent_desk_chrome_click"); got != "agent_desk:chrome" {
+		t.Fatalf("expected chrome group scope, got %q", got)
+	}
+	if got := toolPermissionScope("mcp_agent_desk_computer_click"); got != "agent_desk:computer" {
+		t.Fatalf("expected computer group scope, got %q", got)
+	}
+}

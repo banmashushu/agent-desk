@@ -157,6 +157,16 @@ async function handleAction(action, params) {
       return { ok: true, detached: ids.length };
     }
 
+    case "focus_tab": {
+      const tabId = Number(params.tabId);
+      if (!Number.isFinite(tabId)) throw new Error("invalid tabId");
+      const tab = await chrome.tabs.update(tabId, { active: true });
+      if (tab?.windowId != null) {
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }
+      return { ok: true };
+    }
+
     default:
       throw new Error(`unknown bridge action: ${action}`);
   }
