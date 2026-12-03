@@ -10,6 +10,12 @@ on:
         description: "Release tag to build & publish (e.g. v0.3.0; defaults to the latest stable version tag)"
         required: false
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.5.3)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -63,9 +69,16 @@ jobs:
                 [[ -n "$TAG" ]] || die "no stable version tag to release"
                 SOURCE="latest stable tag"
               fi ;;
+            workflow_call)
+              [[ -n "${INPUT_TAG:-}" ]] || die "workflow_call requires inputs.tag"
+              TAG="$INPUT_TAG"; SOURCE="auto-release" ;;
             *) die "unexpected event ${EVENT_NAME:-<none>}" ;;
           esac
           [[ ${#TAG} -le 64 && "$TAG" =~ $TAG_RE ]] || die "not a release tag (want vMAJOR.MINOR.PATCH[-PRERELEASE]): $(printf '%q' "$TAG")"
+          # Ensure freshly pushed tags are fetched when invoked via workflow_call from a PR event.
+          if [[ "${EVENT_NAME:-}" == "workflow_call" ]]; then
+            git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          fi
           # Only refs/tags/<tag> counts: a branch of the same name is no release.
           COMMIT="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" || true)"
           [[ -n "$COMMIT" ]] || die "refs/tags/$TAG does not exist (a branch named $TAG is not a release)"

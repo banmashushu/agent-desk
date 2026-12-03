@@ -1,0 +1,154 @@
+name: Auto Release on PR Merge
+
+# Uses pull_request_target so PRs from forks merged by the repository owner
+# still receive write permission to tag main and publish the Release. Safe
+# because the job only runs after the PR is merged into main by the owner and
+# strictly checks out ref: main (never untrusted PR head code).
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Bump Patch Version & Tag
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.merged_by.login == github.repository_owner &&
+      !contains(github.event.pull_request.labels.*.name, 'skip-release') &&
+      !contains(github.event.pull_request.labels.*.name, 'no-release')
+    outputs:
+      released: ${{ steps.bump.outputs.released }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Bump patch version, update CHANGELOG, commit, and tag
+        id: bump
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+
+          # Skip if HEAD is already tagged with a release tag (avoid double release).
+          EXISTING="$(git tag --points-at HEAD --list 'v*.*.*' | head -n 1 || true)"
+          if [[ -n "$EXISTING" ]]; then
+            echo "HEAD is already tagged with ${EXISTING}; skipping auto-release."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Compute next patch version from mygo.json, advancing past any existing vMAJ.MIN.* tag.
+          NEXT="$(python3 - <<'PY'
+          import json, re, subprocess
+          ver = json.load(open("mygo.json"))["version"]
+          maj, min_, pat = [int(x) for x in ver.split(".")[:3]]
+          next_pat = pat + 1
+          tags = subprocess.check_output(["git", "tag", "--list", f"v{maj}.{min_}.*"], text=True).splitlines()
+          for t in tags:
+              m = re.fullmatch(rf"v{maj}\.{min_}\.(\d+)", t.strip())
+              if m:
+                  next_pat = max(next_pat, int(m.group(1)) + 1)
+          print(f"{maj}.{min_}.{next_pat}")
+          PY
+          )"
+          TAG="v${NEXT}"
+          echo "Auto-releasing patch version ${NEXT} (${TAG}) for PR #${PR_NUMBER}"
+
+          # Update version in mygo.json and internal/buildinfo/buildinfo.go.
+          python3 - "$NEXT" <<'PY'
+          import json, pathlib, re, sys
+          ver = sys.argv[1]
+          p = pathlib.Path("mygo.json")
+          data = json.loads(p.read_text())
+          data["version"] = ver
+          p.write_text(json.dumps(data, indent=2) + "\n")
+
+          bi = pathlib.Path("internal/buildinfo/buildinfo.go")
+          txt = bi.read_text()
+          txt, n = re.subn(r'const DefaultVersion = "[^"]+"', f'const DefaultVersion = "{ver}"', txt, count=1)
+          assert n == 1, "DefaultVersion not found"
+          bi.write_text(txt)
+          PY
+
+          # Prepend changelog entry with merged PR summary + commits since previous tag.
+          PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          DATE="$(date -u +%Y-%m-%d)"
+          python3 - "$TAG" "$DATE" "$PREV_TAG" <<'PY'
+          import os, pathlib, subprocess, sys
+          tag, date, prev_tag = sys.argv[1:4]
+          pr_num = os.environ.get("PR_NUMBER", "").strip()
+          pr_title = os.environ.get("PR_TITLE", "").strip()
+          pr_author = os.environ.get("PR_AUTHOR", "").strip()
+
+          lines = []
+          if pr_num and pr_title:
+              by = f" by @{pr_author}" if pr_author else ""
+              lines.append(f"- {pr_title} (#{pr_num}{by})")
+
+          rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          raw = subprocess.check_output(
+              ["git", "log", rev_range, "--pretty=format:- %s (%h)", "--no-merges"],
+              text=True,
+          ).strip()
+          if raw:
+              for line in raw.splitlines():
+                  if line.startswith("- chore(release):"):
+                      continue
+                  if pr_num and f"(#{pr_num})" in line:
+                      continue
+                  lines.append(line)
+
+          cl = pathlib.Path("CHANGELOG.md")
+          old_body = ""
+          if cl.exists():
+              existing = cl.read_text().splitlines()
+              if existing and existing[0].strip() == "# Changelog":
+                  existing = existing[1:]
+              old_body = "\n".join(existing).lstrip("\n")
+
+          section = f"## {tag} ({date})\n\n" + ("\n".join(lines) if lines else "- Maintenance release") + "\n"
+          out = "# Changelog\n\n" + section + ("\n" + old_body if old_body else "")
+          if not out.endswith("\n"):
+              out += "\n"
+          cl.write_text(out)
+          PY
+
+          git config user.name "banmashushu"
+          git config user.email "939588372@qq.com"
+          git add -- mygo.json internal/buildinfo/buildinfo.go CHANGELOG.md
+          git commit -m "chore(release): ${TAG}"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push --atomic origin refs/heads/main "refs/tags/${TAG}"
+
+          {
+            echo "released=true"
+            echo "tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build & Publish Release
+    needs: prepare
+    if: needs.prepare.outputs.released == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    permissions:
+      contents: write
