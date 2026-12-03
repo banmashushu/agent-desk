@@ -1030,3 +1030,135 @@ func TestRestoredMessagesSurviveAnotherRestartAndStopDropsThem(t *testing.T) {
 		t.Fatal("the agent was started")
 	}
 }
+
+// restoredAs is restored for a session of agent p.
+func restoredAs(t *testing.T, h *harness, p agent.Provider, recs ...store.Resend) string {
+	t.Helper()
+	id := h.spec(Spec{Provider: p, Permission: agent.PermissionAsk})
+	for _, r := range recs {
+		if err := h.store.AddResend(id, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m.Close()
+	h.open()
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == len(recs) })
+	return id
+}
+
+// Compacting a Claude or Antigravity session sends "/compact" through the
+// session's own sending: no word from the user to send what came back after
+// a restart. Only "/compact" goes; the old messages, their files and their
+// records stay.
+func TestCompactingDoesNotSendRestoredMessages(t *testing.T) {
+	for _, p := range []agent.Provider{agent.Claude, agent.Antigravity} {
+		t.Run(string(p), func(t *testing.T) {
+			drv := newFakeDriver()
+			h := newHarnessWith(t, func(o *Options) { o.Drivers[p] = drv })
+			id := restoredAs(t, h, p,
+				store.Resend{ID: "r1", Text: "first left over", Files: []string{"/tmp/a.txt"}},
+				store.Resend{ID: "r2", Text: "second left over"})
+			if err := h.m.Compact(id); err != nil {
+				t.Fatal(err)
+			}
+			side := nextStarted(t, drv)
+			if got := recv(t, side); got != "/compact" {
+				t.Fatalf("sent %q", got)
+			}
+			side.emit(agent.TurnEnded{Status: agent.StatusDone})
+			// The turn's end releases what may go before the snapshot that
+			// shows it done.
+			s := h.session(id, status(agent.StatusDone))
+			if got := queuedTexts(s); len(got) != 2 || got[0] != "first left over" || len(s.Queued[0].Files) != 1 {
+				t.Fatalf("queued = %+v", s.Queued)
+			}
+			if got := kept(t, h, id); len(got) != 2 {
+				t.Fatalf("kept = %+v", got)
+			}
+			select {
+			case got := <-side.sent:
+				t.Fatalf("also sent %q", got)
+			default:
+			}
+		})
+	}
+}
+
+// While a child's result keeps a Codex turn running, the user sends C and
+// then D: both wait behind what came back after a restart (A, B), which the
+// user's sending lets go; none steers into the result's turn. Then each
+// goes once, a turn each: A, B, C, D.
+func TestAUserMessageDuringABusyTurnWaitsBehindRestoredOnes(t *testing.T) {
+	h := newHarness(t)
+	id := restored(t, h,
+		store.Resend{ID: "r1", Text: "A", Files: []string{"/tmp/a.txt"}},
+		store.Resend{ID: "r2", Text: "B"})
+	acked := make(chan struct{}, 1)
+	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteChildResult, Ref: "kid", Text: "done"}
+	if err := h.m.DeliverWithAck(id, []agent.Item{note}, "child result", func() { acked <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	side := nextStarted(t, h.driver)
+	if got := recv(t, side); got != "child result" {
+		t.Fatalf("sent %q", got)
+	}
+	<-acked
+	h.session(id, status(agent.StatusWorking)) // the result's turn runs
+
+	if err := h.m.SendFiles(id, "C", []string{"/tmp/c.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	// The snapshot showing C queued comes after the step that took it.
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 3 })
+	if err := h.m.Send(id, "D"); err != nil {
+		t.Fatal(err)
+	}
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 4 })
+	if got := queuedTexts(s); got[0] != "A" || got[1] != "B" || got[2] != "C" || got[3] != "D" ||
+		len(s.Queued[0].Files) != 1 || len(s.Queued[2].Files) != 1 {
+		t.Fatalf("queued = %+v", s.Queued)
+	}
+	select {
+	case got := <-side.sent:
+		t.Fatalf("steered into the result's turn: %q", got)
+	default:
+	}
+	for _, want := range []string{"A [/tmp/a.txt]", "B", "C [/tmp/c.txt]", "D"} {
+		side.emit(agent.TurnEnded{Status: agent.StatusDone})
+		if got := recv(t, side); got != want {
+			t.Fatalf("sent %q, want %q", got, want)
+		}
+	}
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	s = h.session(id, func(s agent.Snapshot) bool { return s.Status == agent.StatusDone && len(s.Queued) == 0 })
+	select {
+	case got := <-side.sent:
+		t.Fatalf("sent again: %q", got)
+	default:
+	}
+	for _, text := range []string{"A", "B", "C", "D"} {
+		if n := countUser(s, text); n != 1 {
+			t.Fatalf("%s has %d rows", text, n)
+		}
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// The control: with nothing of the user's waiting, a message sent while a
+// Codex turn runs steers into that turn at once.
+func TestWithNothingWaitingAUserMessageSteers(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	side := h.sendAndStart(id, "first")
+	side.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	if err := h.m.Send(id, "steer"); err != nil {
+		t.Fatal(err)
+	}
+	if got := recv(t, side); got != "steer" {
+		t.Fatalf("sent %q", got)
+	}
+	if s := h.session(id, func(agent.Snapshot) bool { return true }); len(s.Queued) != 0 {
+		t.Fatalf("queued = %+v", s.Queued)
+	}
+}

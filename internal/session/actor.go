@@ -296,7 +296,7 @@ func (a *actor) closing(ctx context.Context) {
 func (a *actor) handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case cmdSend:
-		a.send(ctx, outgoing(m))
+		a.userSend(ctx, outgoing(m))
 	case cmdInterruptAndSend:
 		a.interruptAndSend(ctx, m.out, m.resendID)
 	case cmdDeliver:

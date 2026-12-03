@@ -11,11 +11,35 @@ import (
 // goes out through post, or waits in pendingQueue until releaseHeld lets
 // it: so none reaches an agent that runs with settings the user left.
 
-// send hands on the user's message, or queues it while it may not go.
-func (a *actor) send(ctx context.Context, out outgoing) {
-	// The user writes again: what came back after a restart goes first, in
-	// its order, as the user now lets it.
+// userSend takes a message the user sent (Manager.Send, SendFiles): the
+// user's word that what came back after a restart may go, before it, in
+// its order. While any message of the user's waits in the queue (those, or
+// one held for another reason), the new one waits behind them too, even
+// while a turn runs or the agent starts: it never steers past them. With
+// none waiting, it goes as send sends it.
+func (a *actor) userSend(ctx context.Context, out outgoing) {
 	a.confirmRestored()
+	if a.userMessageWaits() {
+		a.hold([]agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}, out)
+		a.releaseHeld(ctx)
+		return
+	}
+	a.send(ctx, out)
+}
+
+// userMessageWaits reports whether a message of the user's waits in the
+// queue.
+func (a *actor) userMessageWaits() bool {
+	return slices.ContainsFunc(a.pendingQueue, func(q queuedEntry) bool {
+		return userEntry(q) || q.out.resendID != ""
+	})
+}
+
+// send hands on a message as the user's, or queues it while it may not go.
+// Besides the user's own messages (userSend), the session sends through it
+// on its own, as Claude's and Antigravity's "/compact": so it lets nothing
+// that came back after a restart go (see releaseHeld).
+func (a *actor) send(ctx context.Context, out outgoing) {
 	items := []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}
 	// Claude and Antigravity run one turn at a time (no mid-turn steering),
 	// so follow-ups wait in a visible queue until the turn finishes.
@@ -103,7 +127,7 @@ func (a *actor) releaseHeld(ctx context.Context) bool {
 }
 
 // confirmRestored lets the messages brought back after a restart go, in
-// their order, as the user sent a new message.
+// their order, as the user sent a new message (userSend only).
 func (a *actor) confirmRestored() {
 	for i := range a.pendingQueue {
 		a.pendingQueue[i].awaitUser = false
