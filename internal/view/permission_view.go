@@ -16,10 +16,12 @@ type permissionKey string
 
 // permissionOptions are the permissions an agent offers, as a picker
 // shows them: each with what it lets the agent do.
+// One the agent cannot be held to shows greyed, saying so, and picking it
+// is refused: it is never swapped for a freer one.
 func permissionOptions(p agent.Provider) []pickOption {
 	var out []pickOption
 	for _, perm := range agent.Permissions(p) {
-		out = append(out, pickOption{Value: string(perm), Label: permissionName(perm), Detail: permissionDetail(p, perm)})
+		out = append(out, permissionOption(p, perm))
 	}
 	return out
 }
@@ -27,9 +29,27 @@ func permissionOptions(p agent.Provider) []pickOption {
 func approvalPermissionOptions(p agent.Provider) []pickOption {
 	var out []pickOption
 	for _, perm := range agent.ExecutionPermissions(p) {
-		out = append(out, pickOption{Value: string(perm), Label: permissionName(perm), Detail: permissionDetail(p, perm)})
+		out = append(out, permissionOption(p, perm))
 	}
 	return out
+}
+
+func permissionOption(p agent.Provider, perm agent.Permission) pickOption {
+	o := pickOption{Value: string(perm), Label: permissionName(perm), Detail: permissionDetail(p, perm)}
+	if !agent.Supports(p, perm) {
+		o.Detail, o.Disabled = locales.PermissionUnsupported(), true
+	}
+	return o
+}
+
+// refuseUnsupported says so and reports true when agent p cannot be held
+// to perm: the choice is not taken.
+func (m *Model) refuseUnsupported(p agent.Provider, perm agent.Permission) bool {
+	if agent.Supports(p, perm) {
+		return false
+	}
+	m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: locales.PermissionUnsupported(), Type: feedback.ToastWarning})
+	return true
 }
 
 func effectiveApprovalPermission(s agent.Snapshot) agent.Permission {
@@ -94,6 +114,9 @@ func (m *Model) permissionPicker(c *ui.Context, s agent.Snapshot) {
 // setPermission changes how freely s's agent works, saying why when it
 // may not.
 func (m *Model) setPermission(c *ui.Context, s agent.Snapshot, p agent.Permission) {
+	if m.refuseUnsupported(s.Provider, p) {
+		return
+	}
 	if isDraftSession(s.ID) {
 		m.newSession.permission = string(agent.FitPermission(s.Provider, p))
 		m.newSession.permissionOf = s.Provider

@@ -61,6 +61,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 	for _, a := range tree {
 		delete(m.actors, a.id)
 		delete(m.permits, a.id)
+		delete(m.plans, a.id)
 		m.leaving[a.id] = a
 		a.archiving.Store(true)
 		a.inbox.push(cmdArchive{})
@@ -74,7 +75,7 @@ func (m *Manager) putAway(id string) ([]string, error) {
 // session as owing a report.
 func startsWork(msg any) bool {
 	switch m := msg.(type) {
-	case cmdSend, cmdSendQueuedNow, cmdAssigned:
+	case cmdSend, cmdInterruptAndSend, cmdSendQueuedNow, cmdAssigned:
 		return true
 	case cmdDeliver:
 		return m.text != ""
@@ -190,6 +191,13 @@ func (m *Manager) Unarchive(id string) ([]agent.Snapshot, error) {
 			return out, agent.ErrClosed
 		}
 		out = append(out, *a.published.Load())
+	}
+	// Brought back in any order: each learns whether a session above it
+	// plans once all of them are back.
+	for _, e := range entries {
+		a := m.actors[e.meta.ID]
+		parent, ok := m.actors[e.meta.ParentID]
+		a.inbox.push(cmdInheritPlan{on: ok && m.inPlanLocked(parent)})
 	}
 	m.mu.Unlock()
 	if m.opts.OnUnarchive != nil {

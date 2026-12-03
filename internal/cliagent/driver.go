@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,11 +30,17 @@ const (
 
 // Driver starts universal CLI coding sessions in the session's workspace.
 type Driver struct {
-	Name   string
-	Path   string
-	Args   []string
-	Env    []string
-	Logger *slog.Logger
+	Name string
+	Path string
+	Args []string
+	// PermissionArgs are the extra arguments, put before Args, that hold
+	// the CLI to each permission it can work in. A CLI has no way to ask
+	// the user, nor does Agent Desk see what it does, so it is started only
+	// in these permissions; nil means PermissionAuto alone, with no extra
+	// arguments: it runs unattended.
+	PermissionArgs map[agent.Permission][]string
+	Env            []string
+	Logger         *slog.Logger
 }
 
 var _ agent.Driver = (*Driver)(nil)
@@ -42,7 +49,11 @@ func (d *Driver) Start(_ context.Context, opts agent.StartOptions) (agent.Sessio
 	if d.Path == "" {
 		return nil, fmt.Errorf("%s: no path to executable", d.label())
 	}
-	s := d.newSession(randomID(), opts)
+	permArgs, err := d.argsFor(opts)
+	if err != nil {
+		return nil, err
+	}
+	s := d.newSession(randomID(), opts, permArgs)
 	s.emit(agent.SessionStarted{ProviderID: s.id})
 	return s, nil
 }
@@ -51,10 +62,14 @@ func (d *Driver) Resume(_ context.Context, providerID string, opts agent.StartOp
 	if d.Path == "" {
 		return nil, fmt.Errorf("%s: no path to executable", d.label())
 	}
+	permArgs, err := d.argsFor(opts)
+	if err != nil {
+		return nil, err
+	}
 	if providerID == "" {
 		providerID = randomID()
 	}
-	s := d.newSession(providerID, opts)
+	s := d.newSession(providerID, opts, permArgs)
 	s.emit(agent.SessionStarted{ProviderID: s.id})
 	return s, nil
 }
@@ -66,16 +81,47 @@ func (d *Driver) label() string {
 	return "cliagent"
 }
 
-func (d *Driver) newSession(id string, opts agent.StartOptions) *cliSession {
+// Permissions are the permissions the CLI can be held to, most careful
+// first.
+func (d *Driver) Permissions() []agent.Permission {
+	return agent.CLIPermissions(d.PermissionArgs)
+}
+
+// argsFor is the extra arguments for the mode opts asks for, or an error
+// when the CLI cannot be held to it: it never runs more freely than asked.
+// No permission at all (a caller that does not choose) adds none.
+func (d *Driver) argsFor(opts agent.StartOptions) ([]string, error) {
+	want := opts.Permission
+	if opts.PlanMode {
+		want = agent.PermissionPlan
+	}
+	if want == "" {
+		return nil, nil
+	}
+	offered := d.Permissions()
+	if !slices.Contains(offered, want) {
+		names := make([]string, len(offered))
+		for i, p := range offered {
+			names[i] = string(p)
+		}
+		return nil, fmt.Errorf("%w: %s runs prompt by prompt with no way to ask for approval or stay read-only, so it cannot work in %q mode; choose %s",
+			agent.ErrPermissionUnsupported, d.label(), want, strings.Join(names, " or "))
+	}
+	return slices.Clone(d.PermissionArgs[want]), nil
+}
+
+func (d *Driver) newSession(id string, opts agent.StartOptions, permArgs []string) *cliSession {
 	env := make([]string, 0, len(d.Env)+len(opts.Env))
 	env = append(env, d.Env...)
 	env = append(env, opts.Env...)
 	return &cliSession{
-		id:      id,
-		driver:  d,
-		cwd:     opts.Cwd,
-		env:     env,
-		onEvent: opts.OnEvent,
+		id:       id,
+		driver:   d,
+		cwd:      opts.Cwd,
+		env:      env,
+		args:     append(permArgs, d.Args...),
+		onEvent:  opts.OnEvent,
+		instance: randomID(),
 	}
 }
 
@@ -85,11 +131,16 @@ type turnRecord struct {
 }
 
 type cliSession struct {
-	id      string
-	driver  *Driver
-	cwd     string
-	env     []string
+	id     string
+	driver *Driver
+	cwd    string
+	env    []string
+	// args are the launch arguments: the permission's, then the driver's.
+	args    []string
 	onEvent func(agent.Event)
+	// instance tells this process's turns from those of an earlier start
+	// of the same conversation, whose items the transcript already holds.
+	instance string
 
 	mu          sync.Mutex
 	closed      bool
@@ -112,10 +163,10 @@ func (s *cliSession) Send(_ context.Context, text string) error {
 		return errors.New("cliagent: a turn is already running")
 	}
 	s.turnSeq++
-	turnID := fmt.Sprintf("turn-%d", s.turnSeq)
-	itemID := fmt.Sprintf("agent-%d", s.turnSeq)
+	turnID := fmt.Sprintf("turn-%s-%d", s.instance, s.turnSeq)
+	itemID := fmt.Sprintf("agent-%s-%d", s.instance, s.turnSeq)
 	prompt := s.buildPrompt(text)
-	args := buildCommandArgs(s.driver.Args, prompt)
+	args := buildCommandArgs(s.args, prompt)
 	s.interrupted = false
 
 	p, err := proc.Start(proc.Spec{

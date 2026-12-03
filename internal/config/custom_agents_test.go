@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -57,5 +58,28 @@ func TestCustomAgentsStoreCRUDAndReload(t *testing.T) {
 	// Built-in IDs cannot be overwritten as custom agents.
 	if err := st2.Upsert(CustomAgent{ID: agent.Claude, Binary: "/bin/claude", Enabled: true}); err == nil {
 		t.Fatal("expected error when upserting built-in provider id")
+	}
+}
+
+// Codex's app-server protocol drives only the built-in Codex agent: a custom
+// agent set to it is refused when saved, not run as a plain prompt CLI.
+func TestCustomAgentsRefuseTheCodexProtocolAndBadPermissions(t *testing.T) {
+	st, err := OpenCustomAgents(filepath.Join(t.TempDir(), "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Upsert(CustomAgent{ID: "my-codex", Binary: "/opt/bin/my-codex", Protocol: agent.ProtocolCodex, Enabled: true}); !errors.Is(err, ErrCustomCodexProtocol) {
+		t.Fatalf("codex protocol = %v", err)
+	}
+	if err := st.Upsert(CustomAgent{ID: "mycli", Binary: "/opt/bin/mycli", Protocol: agent.ProtocolCLI,
+		PermissionArgs: map[agent.Permission][]string{"yolo": {"--x"}}}); err == nil {
+		t.Fatal("an unknown permission was saved")
+	}
+	if err := st.Upsert(CustomAgent{ID: "mycli", Binary: "/opt/bin/mycli", Protocol: agent.ProtocolCLI, Enabled: true,
+		PermissionArgs: map[agent.Permission][]string{agent.PermissionPlan: {"--read-only"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if list := st.List(); len(list) != 1 || list[0].PermissionArgs[agent.PermissionPlan][0] != "--read-only" {
+		t.Fatalf("list = %+v", list)
 	}
 }

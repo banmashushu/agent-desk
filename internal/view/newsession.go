@@ -63,7 +63,16 @@ type newSessionForm struct {
 	// the agent chosen.
 	permission   string
 	permissionOf agent.Provider
-	cwd          string
+	// chosen marks what the user picked in this draft: the agent, model and
+	// worktree toggle they chose stay when the draft moves to another
+	// project; what that project's (or the global) defaults filled in is
+	// worked out again for it. A permission is only ever the user's choice:
+	// unset, it follows the draft's folder and agent.
+	chosen draftChoices
+	// linkPrompt is the text an external new-session link put in the
+	// composer, so a later link may replace it unless the user changed it.
+	linkPrompt string
+	cwd        string
 	// prevSelected remembers the real session active before opening the draft.
 	prevSelected string
 	// folderMenuOpen toggles the draft header's quick project switcher popover.
@@ -73,6 +82,11 @@ type newSessionForm struct {
 	picking, creating bool
 	// problem says why the session was not created.
 	problem string
+}
+
+// draftChoices says which of a draft's settings the user picked.
+type draftChoices struct {
+	provider, model, worktree bool
 }
 
 // openNewSession opens an inline draft chat on the active project (or the
@@ -88,21 +102,46 @@ func (m *Model) openNewSession() {
 // or creating a worktree. While a worktree session is already being created,
 // the in-progress draft is brought into focus without overwriting it.
 func (m *Model) OpenNewSessionDraft(pathArg, prompt string) {
+	dir := m.resolveExistingDir(pathArg)
 	if m.newSession.creating {
+		// The draft being made stays as it is; the link's draft waits
+		// aside for the user.
+		m.stashLinkDraft(dir, prompt)
 		m.newSession.open = true
 		m.selected = draftSessionID
 		m.showSession()
 		return
 	}
-	dir := m.resolveExistingDir(pathArg)
-	m.openNewSessionAt(dir)
-	m.queueDraftReplace(draftSessionID, prompt)
+	if m.newSession.open && m.draftHandWritten() {
+		// The user is writing a draft of their own: a link never touches
+		// it, its folder, settings, text, pastes or files. The link's
+		// draft waits aside, for the user to switch to or drop: the two
+		// are never put together nor sent to the other's folder.
+		m.stashLinkDraft(dir, prompt)
+		m.selected = draftSessionID
+		m.showSession()
+		m.focusComposer = true
+	} else {
+		m.openNewSessionAt(dir)
+		m.queueDraftReplace(draftSessionID, prompt)
+		m.newSession.linkPrompt = prompt
+	}
 	m.palette.open = false
 	m.inboxOpen = false
 	if m.onboarding.open {
 		m.onboarding.open = false
 		m.onboarding.wasOpen = false
 	}
+}
+
+// draftHandWritten reports whether the open draft holds anything the user
+// wrote or attached, rather than nothing or the text a link put there.
+func (m *Model) draftHandWritten() bool {
+	if len(m.attached[draftSessionID]) > 0 || len(m.pastedBlocks[draftSessionID]) > 0 {
+		return true
+	}
+	text := strings.TrimSpace(*m.draft(draftSessionID))
+	return text != "" && text != strings.TrimSpace(m.newSession.linkPrompt)
 }
 
 func (m *Model) resolveExistingDir(raw string) string {
@@ -173,31 +212,42 @@ func (m *Model) openNewSessionAt(dir string) {
 	}
 }
 
+// applyDraftDefaults fills in what the user did not choose in the draft
+// from the defaults for folder cwd: its saved project's, else the global
+// settings'. Whatever an earlier folder filled in goes; the user's own
+// choices stay. The permission is not stored: unless the user chose one,
+// newSessionPermission works it out for the folder and agent each time.
 func (m *Model) applyDraftDefaults(cwd string) {
-	if h := m.settings.hooks; h != nil && h.Store != nil {
-		m.newSession.worktree = h.Store.Get().Worktree
+	ns := &m.newSession
+	env, hasEnv := m.environmentFor(cwd)
+	if !ns.chosen.worktree {
+		ns.worktree = false
+		if h := m.settings.hooks; h != nil && h.Store != nil {
+			ns.worktree = h.Store.Get().Worktree
+		}
+		if hasEnv {
+			ns.worktree = env.Worktree
+		}
 	}
-	if env, ok := m.environmentFor(cwd); ok {
-		m.newSession.worktree = env.Worktree
-		if env.Provider != "" {
+	if !ns.chosen.provider {
+		ns.provider = 0
+		if hasEnv && env.Provider != "" {
 			for i, p := range m.core.Providers() {
 				if p == env.Provider {
-					m.newSession.provider = i
+					ns.provider = i
 					break
 				}
 			}
 		}
-		if env.Model != "" {
-			m.newSession.model = env.Model
+	}
+	if !ns.chosen.model {
+		ns.model = ""
+		if hasEnv && env.Model != "" {
+			ns.model = env.Model
 		}
-		if env.Permission != "" {
-			providers := m.core.Providers()
-			if len(providers) > 0 {
-				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
-				m.newSession.permission = string(agent.FitPermission(p, env.Permission))
-				m.newSession.permissionOf = p
-			}
-		}
+	}
+	if ns.effort != "" && !slices.Contains(effortsFor(m.core.Models(m.draftProvider()), m.draftSnapshot()), ns.effort) {
+		ns.effort = ""
 	}
 }
 
@@ -279,6 +329,7 @@ func (m *Model) setDraftProvider(idx int) {
 		return
 	}
 	m.newSession.provider = idx
+	m.newSession.chosen.provider = true
 	m.newSession.problem = ""
 	m.fitModelChoice()
 	p := providers[idx]
@@ -320,13 +371,18 @@ func (m *Model) sendDraftNewSession(composed string, files []string) error {
 		return errDraftProblem
 	}
 	filesCopy := slices.Clone(files)
-	dispatch := func(newID string) error {
+	// dispatch sends the first message, first being what the composer held
+	// for it, which comes back in the new session's composer if it fails.
+	dispatch := func(newID string, first handedDraft) error {
 		var sendErr error
 		if len(filesCopy) > 0 {
 			sendErr = m.core.SendFiles(newID, composed, filesCopy)
 		} else {
 			sendErr = m.core.Send(newID, composed)
 		}
+		// What the user wrote in the draft since this message went is the
+		// new session's next draft.
+		next := m.takeDraft(draftSessionID)
 		m.lastCwd = req.Cwd
 		m.newSession = newSessionForm{}
 		m.clearDraftComposerState()
@@ -335,13 +391,10 @@ func (m *Model) sendDraftNewSession(composed string, files []string) error {
 		m.Select(newID)
 		m.focusComposer = true
 		if sendErr != nil {
-			*m.draft(newID) = composed
-			if len(filesCopy) > 0 {
-				m.attached[newID] = filesCopy
-			}
-			return sendErr
+			next = first.before(next)
 		}
-		return nil
+		m.putDraft(newID, next)
+		return sendErr
 	}
 
 	if !req.Worktree || m.post == nil {
@@ -350,9 +403,14 @@ func (m *Model) sendDraftNewSession(composed string, files []string) error {
 			m.newSession.problem = createProblem(err)
 			return errDraftProblem
 		}
-		return dispatch(id)
+		return dispatch(id, m.takeDraft(draftSessionID))
 	}
 
+	// The message leaves the composer while the worktree is made, so the
+	// user may write the next one meanwhile; it comes back if the session
+	// cannot be made.
+	sent := m.takeDraft(draftSessionID)
+	m.queueDraftReplace(draftSessionID, "")
 	m.newSession.creating, m.newSession.problem = true, ""
 	core, post := m.core, m.post
 	m.background(func() {
@@ -361,14 +419,82 @@ func (m *Model) sendDraftNewSession(composed string, files []string) error {
 			m.newSession.creating = false
 			if err != nil {
 				m.newSession.problem = createProblem(err)
+				m.putDraft(draftSessionID, sent.before(m.takeDraft(draftSessionID)))
 				return
 			}
-			if sendErr := dispatch(id); sendErr != nil {
+			if sendErr := dispatch(id, sent); sendErr != nil {
 				m.sendFailure = sendFailureMessage(sendErr)
 			}
 		})
 	})
 	return errDraftCreating
+}
+
+// takeDraft takes session id's composer content out: its text, pastes and
+// files.
+func (m *Model) takeDraft(id string) handedDraft {
+	d := handedDraft{
+		text:   *m.draft(id),
+		pastes: slices.Clone(m.pastedBlocks[id]),
+		files:  slices.Clone(m.attached[id]),
+	}
+	*m.draft(id) = ""
+	delete(m.attached, id)
+	m.dropPastes(id)
+	return d
+}
+
+// putDraft puts d in session id's composer, in place of what it holds.
+func (m *Model) putDraft(id string, d handedDraft) {
+	if d.text != "" || *m.draft(id) != "" {
+		m.queueDraftReplace(id, d.text)
+	}
+	if len(d.pastes) > 0 {
+		m.pastedBlocks[id] = slices.Clone(d.pastes)
+	} else {
+		m.dropPastes(id)
+	}
+	if len(d.files) > 0 {
+		m.attached[id] = slices.Clone(d.files)
+	} else {
+		delete(m.attached, id)
+	}
+}
+
+// before is d followed by later, as one draft: d's text, a blank line and
+// later's text, the pastes of each where they were, and both's files.
+func (d handedDraft) before(later handedDraft) handedDraft {
+	if strings.TrimSpace(later.text) == "" && len(later.pastes) == 0 && len(later.files) == 0 {
+		return d
+	}
+	if strings.TrimSpace(d.text) == "" && len(d.pastes) == 0 && len(d.files) == 0 {
+		return later
+	}
+	out := handedDraft{text: d.text, pastes: slices.Clone(d.pastes), files: slices.Clone(d.files)}
+	for i := range out.pastes {
+		if out.pastes[i].At < 0 {
+			out.pastes[i].At = len([]rune(d.text)) // its end, not the end of both
+		}
+	}
+	sep := ""
+	if out.text != "" && later.text != "" {
+		sep = "\n\n"
+	}
+	shift := len([]rune(out.text + sep))
+	out.text += sep + later.text
+	for _, p := range later.pastes {
+		if p.At >= 0 {
+			p.At += shift
+		}
+		p.before, p.after = "", ""
+		out.pastes = append(out.pastes, p)
+	}
+	for _, f := range later.files {
+		if !slices.Contains(out.files, f) {
+			out.files = append(out.files, f)
+		}
+	}
+	return out
 }
 
 // createSession creates the session the draft form describes and selects it.
@@ -415,6 +541,20 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	tier := m.newSession.serviceTier
 	if p != agent.Codex {
 		tier = ""
+	}
+	// An agent that cannot be held to the mode chosen is not started in a
+	// freer one: the user chooses one it supports.
+	mode := m.newSessionPermission(p)
+	if m.newSession.planMode {
+		mode = agent.PermissionPlan
+	}
+	if !agent.Supports(p, mode) {
+		names := make([]string, 0, 4)
+		for _, q := range agent.SupportedPermissions(p) {
+			names = append(names, permissionName(q))
+		}
+		m.newSession.problem = locales.NewSessionModeUnsupported(providerName(p), permissionName(mode), strings.Join(names, " / "))
+		return app.NewSessionRequest{}, false
 	}
 	req := app.NewSessionRequest{
 		Provider:    p,
@@ -657,6 +797,7 @@ func (m *Model) draftCanvas(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				ui.Text(c, m.newSession.problem).FontSize(12).TextColor(tk.ErrorText).MaxLines(3)
 			})
 		}
+		m.draftStashRows(c, tk)
 	})
 }
 
@@ -676,7 +817,7 @@ func (m *Model) composerDraftProviderBar(c *ui.Context, tk *theme.Tokens) {
 			selected := i == activeIdx
 			_, fg := providerColors(tk, p)
 			btn := ui.ButtonBase(c.Key(menuKey{"draft-prov:" + string(p), draftSessionID})).
-				Label(locales.NewSessionAgent() + " " + providerName(p)).Row().Gap(5).Padding(0, 8).Height(24).Radius(12).
+				Label(locales.NewSessionAgent()+" "+providerName(p)).Row().Gap(5).Padding(0, 8).Height(24).Radius(12).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(m.newSession.creating).Shrink(0)
 			if selected {
 				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
@@ -740,6 +881,7 @@ func (m *Model) composerDraftWorktreeToggle(c *ui.Context, tk *theme.Tokens) {
 	overlay.Tooltip(c, btn, locales.NewSessionWorktree(), overlay.TooltipProps{})
 	if btn.Clicked() {
 		m.newSession.worktree = !m.newSession.worktree
+		m.newSession.chosen.worktree = true
 		m.newSession.problem = ""
 	}
 }
@@ -771,11 +913,15 @@ func providerNames(ps []agent.Provider) []string {
 }
 
 // newSessionPermission is the permission the draft starts agent p with:
-// the one chosen, when p offers it, or else the settings' default for p.
+// the one the user chose, when p offers it, or else the default for p in
+// the draft's folder: its saved project's, or the settings'.
 func (m *Model) newSessionPermission(p agent.Provider) agent.Permission {
 	chosen := agent.Permission(m.newSession.permission)
 	if m.newSession.permissionOf == p && chosen.Valid() && agent.FitPermission(p, chosen) == chosen {
 		return chosen
+	}
+	if cwd := strings.TrimSpace(m.newSession.cwd); cwd != "" {
+		return m.defaultPermissionIn(p, filepath.Clean(cwd))
 	}
 	return m.defaultPermission(p)
 }

@@ -51,6 +51,7 @@ func (m *Model) chooseModel(s agent.Snapshot, model string) error {
 	if isDraftSession(s.ID) {
 		m.newSession.model = model
 		m.newSession.effort = effort
+		m.newSession.chosen.model = true
 		return nil
 	}
 	if err := m.core.SetModel(s.ID, model, effort); err != nil {

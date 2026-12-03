@@ -112,6 +112,10 @@ type Model struct {
 
 	// newSession is the new-session dialog.
 	newSession newSessionForm
+	// draftStash are other new-session drafts kept aside, each with its
+	// folder, settings and content, as one an external link opened while
+	// the user was writing their own: the user switches to one or drops it.
+	draftStash []stashedDraft
 	// importDlg is the external CLI session import modal.
 	importDlg importDialogState
 	// envDlg is the project environment add/edit modal.

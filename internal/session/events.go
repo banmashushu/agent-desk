@@ -214,13 +214,19 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 	} else if status != agent.StatusDone {
 		// Persist any held child-result deliveries as notes before discarding
 		// user follow-ups on a failed/interrupted parent turn so child reports
-		// are neither lost nor left orphaned with permanent debt.
+		// are neither lost nor left orphaned with permanent debt. Messages the
+		// user accepted to send once a turn stopped stay: only Stop, or
+		// taking them off the queue, drops them.
+		var kept []queuedEntry
 		for _, q := range a.pendingQueue {
-			if q.onPersisted != nil {
+			switch {
+			case q.onPersisted != nil:
 				a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
+			case q.out.resendID != "":
+				kept = append(kept, q)
 			}
 		}
-		a.pendingQueue = nil
+		a.pendingQueue = kept
 	}
 	if a.releaseHeld(ctx) {
 		return
@@ -290,16 +296,31 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	// Work that ended waits on a report no turn will now give.
 	reportDue := a.reportDue
 	a.reportDue = false
+	// The user's messages accepted to go once the turn stopped still go:
+	// the agent going away stopped it. Other follow-ups are dropped.
+	var keep []queuedEntry
+	if q := a.sendAfterInterrupt; q != nil {
+		if q.out.resendID != "" {
+			keep = append(keep, *q)
+		} else if q.onPersisted != nil {
+			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
+		}
+	}
+	a.sendAfterInterrupt = nil
 	for _, q := range a.pendingQueue {
-		if q.onPersisted != nil {
+		switch {
+		case q.out.resendID != "":
+			keep = append(keep, q)
+		case q.onPersisted != nil:
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
 		}
 	}
 	a.pendingQueue = nil
-	if a.sendAfterInterrupt != nil && a.sendAfterInterrupt.onPersisted != nil {
-		a.postWithAck(a.m.ctx, a.sendAfterInterrupt.items, outgoing{}, a.sendAfterInterrupt.onPersisted)
+	for _, o := range a.queued { // waiting for a start that goes too
+		if o.resendID != "" {
+			keep = append(keep, keptEntry(o, o.resendID))
+		}
 	}
-	a.sendAfterInterrupt = nil
 	a.resetStreamTiming()
 	a.stopStart()
 	a.dropSession()
@@ -309,9 +330,14 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
 		a.setStatus(agent.StatusInterrupted)
 		a.syncLog()
+		a.pendingQueue = keep
+		if a.releaseHeld(a.m.ctx) {
+			return // the message the user asked for starts the agent again
+		}
 		a.turnOver()
 		return
 	}
+	a.pendingQueue = keep
 	if inBackground {
 		// Its tasks were lost, not done: dropSession noted them stopped.
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
@@ -336,12 +362,30 @@ func (a *actor) finishInflight() {
 
 // appendItem adds a finished item and writes it to the transcript. An item
 // seen before is ignored, as item IDs key the interface's rows.
+// An item shown before whose write failed is written again, without a
+// second row: so a message posted again has its one row on disk.
 func (a *actor) appendItem(it agent.Item) error {
 	if a.ids[it.ID] {
-		return nil
+		if !a.unlogged[it.ID] {
+			return nil
+		}
+	} else {
+		a.ids[it.ID] = true
+		a.items = append(a.items, it)
 	}
-	a.ids[it.ID] = true
-	a.items = append(a.items, it)
+	err := a.writeItem(it)
+	if err != nil {
+		if a.unlogged == nil {
+			a.unlogged = map[string]bool{}
+		}
+		a.unlogged[it.ID] = true
+	} else {
+		delete(a.unlogged, it.ID)
+	}
+	return err
+}
+
+func (a *actor) writeItem(it agent.Item) error {
 	if a.log == nil {
 		log, err := a.m.opts.Store.OpenLog(a.id)
 		if err != nil {
@@ -369,6 +413,9 @@ func (a *actor) syncLog() error {
 }
 
 func (a *actor) setStatus(st agent.Status) {
+	if !st.Busy() {
+		a.nextTurnSettings = false // the turn that kept the old settings is over
+	}
 	now := a.m.opts.Now()
 	a.timeWork(st, now)
 	a.meta.Status = st

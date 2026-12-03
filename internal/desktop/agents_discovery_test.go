@@ -130,3 +130,58 @@ func TestEngineDiscoveryHotPlugAndCustomAgents(t *testing.T) {
 		t.Fatalf("expected mycli removed, list=%+v providers=%v", list, e.sessions.Providers())
 	}
 }
+
+// A custom agent whose protocol is not settled (its probe did not answer)
+// or is Codex's app-server gets no driver: it is never run as a prompt CLI.
+func TestCustomAgentsWithoutADriveableProtocolAreNotStarted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test binary requires POSIX")
+	}
+	binDir := t.TempDir()
+	silent := filepath.Join(binDir, "silentcli")
+	if err := os.WriteFile(silent, []byte("#!/bin/sh\nexit 4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexish := writeFakeAgentBinary(t, binDir, "codexish", "codexish 1.0")
+	agentsPath := filepath.Join(t.TempDir(), "agents.json")
+	// A codex entry can only come from a file written before it was refused.
+	raw := `{"version":1,"agents":[` +
+		`{"id":"silentcli","binary":"` + silent + `","protocol":"auto","enabled":true},` +
+		`{"id":"codexish","binary":"` + codexish + `","protocol":"codex","enabled":true}]}`
+	if err := os.WriteFile(agentsPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	customStore, err := config.OpenCustomAgents(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e := &engine{
+		logger:     logger,
+		env:        []string{"PATH=" + binDir},
+		sessions:   session.NewManager(session.Options{Store: st, Logger: logger}),
+		scanAgents: func(context.Context) []agent.ProviderInfo { return nil },
+	}
+	defer e.closeLazyACP()
+	defer e.sessions.Close()
+	e.setCustomAgents(customStore)
+
+	list, _ := e.syncDiscoveredAgents(context.Background())
+	if len(list) != 2 {
+		t.Fatalf("list = %+v", list)
+	}
+	for _, info := range list {
+		if info.ID == "silentcli" && info.Protocol != agent.ProtocolAuto {
+			t.Fatalf("silentcli settled as %q without an answer", info.Protocol)
+		}
+	}
+	for _, p := range []agent.Provider{"silentcli", "codexish"} {
+		if slices.Contains(e.sessions.Providers(), p) {
+			t.Fatalf("%s got a driver: %v", p, e.sessions.Providers())
+		}
+	}
+}

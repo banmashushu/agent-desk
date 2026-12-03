@@ -120,6 +120,11 @@ type PlanModeSetter interface {
 	SetPlanMode(ctx context.Context, on bool) error
 }
 
+// ErrPermissionUnsupported is returned by a driver asked to start an agent
+// in a permission or plan mode it cannot hold the agent to: it refuses to
+// start rather than run the agent more freely than the user chose.
+var ErrPermissionUnsupported = errors.New("agent: this agent cannot work in that mode")
+
 // ErrPermissionNextTurn is returned when a permission holds from the next
 // turn on, as the running turn keeps the old one.
 var ErrPermissionNextTurn = errors.New("agent: the permission holds from the next turn")

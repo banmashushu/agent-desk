@@ -208,6 +208,15 @@ type QueuedMessage struct {
 	ID    string
 	Text  string
 	Files []string
+	// FromUser marks the user's own message, not one agent-desk delivered
+	// (a task, a child's result).
+	FromUser bool
+	// Kept marks a message kept on disk until the agent takes it, as one
+	// to send once a turn stopped, or one brought back after a restart.
+	Kept bool
+	// ItemID is the transcript row a user's message has already, when it
+	// was recorded before it was held: sent, it adds no second one.
+	ItemID string
 }
 
 // StepStatus is the progress state of one item in an agent's live plan/checklist.

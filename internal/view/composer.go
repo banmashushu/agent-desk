@@ -475,8 +475,14 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 			// 3. Orthogonal Plan Mode toggle (combinable with any approval permission, including Auto).
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 			planOn := isPlanModeActive(s)
-			if settingsChoiceRow(c.Key(menuKey{"plan-mode", id}), tk, locales.PlanModeLabel(), locales.PlanModeDesc(), planOn) {
-				if isDraftSession(s.ID) {
+			planDesc := locales.PlanModeDesc()
+			if !agent.Supports(s.Provider, agent.PermissionPlan) {
+				planDesc = locales.PermissionUnsupported()
+			}
+			if settingsChoiceRow(c.Key(menuKey{"plan-mode", id}), tk, locales.PlanModeLabel(), planDesc, planOn) {
+				if !planOn && m.refuseUnsupported(s.Provider, agent.PermissionPlan) {
+					// Not turned on: the agent cannot stay read-only.
+				} else if isDraftSession(s.ID) {
 					m.newSession.planMode = !planOn
 					msg := locales.PlanModeOn()
 					if planOn {

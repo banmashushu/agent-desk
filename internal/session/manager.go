@@ -121,6 +121,9 @@ type Manager struct {
 	// permits are the permissions set that snapshots may not show yet.
 	permits   map[string]permit
 	permitSeq uint64
+	// plans are the sessions' own plan modes as of the last change, which
+	// hold the sessions under them to plan mode too.
+	plans map[string]bool
 }
 
 // NewManager loads the stored sessions. Turns that were running when
@@ -147,7 +150,7 @@ func NewManager(opts Options) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		opts: opts, ctx: ctx, cancel: cancel, drivers: drivers,
-		actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
+		actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{}, plans: map[string]bool{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
 	var active []store.SessionMeta
@@ -373,6 +376,14 @@ func (m *Manager) addLocked(meta, saved store.SessionMeta, items []agent.Item) *
 		return nil
 	}
 	a := newActor(m, meta, saved, items)
+	m.plans[meta.ID] = meta.PlanMode
+	if parent, ok := m.actors[meta.ParentID]; ok && m.inPlanLocked(parent) {
+		// Started under a session that plans: it plans too, from its
+		// first turn, keeping its own permission for when the plan ends.
+		a.inheritedPlan = true
+		snap := a.snapshot()
+		a.published.Store(&snap)
+	}
 	m.actors[meta.ID] = a
 	go a.run(m.ctx)
 	return a
@@ -428,10 +439,21 @@ func (m *Manager) InterruptAndSend(sessionID, text string, files []string) error
 	if _, err := m.actor(sessionID); err != nil {
 		return err
 	}
+	// Written down before it is taken: once this returns nil, the message
+	// survives the agent going away and agent-desk stopping.
+	rid := newID()
+	out.itemID = resendItemID(rid)
+	if _, err := m.keepResend(sessionID, rid, out); err != nil {
+		return err
+	}
 	if m.opts.OnSend != nil {
 		m.opts.OnSend(sessionID)
 	}
-	return m.queue(sessionID, cmdInterruptAndSend(out))
+	if err := m.queue(sessionID, cmdInterruptAndSend{out: out, resendID: rid}); err != nil {
+		_ = m.opts.Store.RemoveResend(sessionID, rid)
+		return err
+	}
+	return nil
 }
 
 // Deliver hands text to a session's agent as a message agent-desk sends,
@@ -473,8 +495,50 @@ func (m *Manager) CancelQueued(sessionID, queueID string) error {
 
 // SendQueuedNow interrupts the running turn (if any) and sends the queued
 // follow-up message immediately once the interrupted turn ends.
+// The user's own message is written down before it is taken, as
+// InterruptAndSend's, under a record ID fixed by its queue ID: clicking it
+// again, or after a restart brought it back, names the same record. One kept
+// already has its record; one agent-desk delivered (a task, a child's result)
+// is not the user's to keep, and gets none.
 func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
-	return m.queue(sessionID, cmdSendQueuedNow{queueID: queueID})
+	a, err := m.actor(sessionID)
+	if err != nil {
+		return err
+	}
+	rid, fresh := "", false
+	for _, q := range a.published.Load().Queued {
+		if q.ID != queueID {
+			continue
+		}
+		r, kept := queuedResendID(queueID)
+		if kept || q.Kept || !q.FromUser {
+			break
+		}
+		out, err := newOutgoing(q.Text, q.Files)
+		if err != nil {
+			break // nothing a user could send: the actor sorts it out
+		}
+		// Its row: the one it has when recorded already, else the one it
+		// gets under this record.
+		out.itemID = q.ItemID
+		if out.itemID == "" {
+			out.itemID = resendItemID(r)
+		}
+		if fresh, err = m.keepResend(sessionID, r, out); err != nil {
+			return err
+		}
+		rid = r
+		break
+	}
+	if err := m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid, fresh: fresh}); err != nil {
+		// Only a record this click made is nobody else's: an earlier
+		// click's may be of a message on its way, shown at the next start.
+		if fresh {
+			_ = m.opts.Store.RemoveResend(sessionID, rid)
+		}
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) stopping(sessionID string) {

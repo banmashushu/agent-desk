@@ -53,6 +53,10 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 			if ext.ProviderID == "" || !filepath.IsAbs(ext.Cwd) {
 				continue
 			}
+			// The session is the registered agent's whose driver listed it,
+			// and only that driver can resume it: an ACP driver serves
+			// custom agents as well as Antigravity.
+			ext.Provider = p
 			key := string(ext.Provider) + ":" + ext.ProviderID
 			if known[key] {
 				continue

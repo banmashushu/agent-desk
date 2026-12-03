@@ -81,10 +81,13 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		Cwd:            snap.Cwd,
 		HistorySkipped: skipped,
 		Permission:     agent.FitPermission(snap.Provider, snap.Permission),
-		Repo:           snap.Repo,
-		Status:         agent.StatusIdle,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		// A fork of a session that plans, on its own or for a session
+		// above it, plans too; its permission stays for when it stops.
+		PlanMode:  snap.PlanMode,
+		Repo:      snap.Repo,
+		Status:    agent.StatusIdle,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, items) == nil {
 		return "", fmt.Errorf("session: fork: %w", agent.ErrClosed)

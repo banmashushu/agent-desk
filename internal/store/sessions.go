@@ -86,6 +86,9 @@ type Sessions struct {
 	writing sync.Mutex
 	mu      sync.Mutex
 	metas   map[string]SessionMeta
+	// resendMu makes changes to the waiting messages (resend.go) one at a
+	// time.
+	resendMu sync.Mutex
 }
 
 // OpenSessions reads the index in dir. A missing index is an empty one; an
@@ -194,6 +197,7 @@ func (s *Sessions) Delete(ids []string) error {
 		if path, err := s.logPath(id); err == nil {
 			_ = os.Remove(path)
 		}
+		_ = s.DropResends(id)
 	}
 	return nil
 }

@@ -24,8 +24,11 @@ const (
 
 type (
 	cmdSend             outgoing
-	cmdInterruptAndSend outgoing
-	cmdSetModel         struct{ model, effort string }
+	cmdInterruptAndSend struct {
+		out      outgoing
+		resendID string
+	}
+	cmdSetModel       struct{ model, effort string }
 	cmdSetServiceTier struct{ tier string }
 	cmdReported       struct{}
 	cmdQueueReport    struct{ rep agent.PendingReport }
@@ -50,18 +53,28 @@ type (
 	cmdSetPlanMode struct {
 		on bool
 	}
+	// cmdInheritPlan says whether a session above this one plans.
+	cmdInheritPlan struct {
+		on bool
+	}
 	cmdAssigned struct{}
 	cmdDeliver  struct {
 		notes       []agent.Item
 		text        string
 		onPersisted func()
 	}
-	cmdInterrupt     struct{}
-	cmdCompact       struct{}
-	cmdCancelQueued  struct{ queueID string }
-	cmdSendQueuedNow struct{ queueID string }
-	cmdEvict         struct{ gen int }
-	cmdRespond       struct {
+	cmdInterrupt    struct{}
+	cmdCompact      struct{}
+	cmdCancelQueued struct{ queueID string }
+	// cmdSendQueuedNow sends a queued message now. resendID is the record
+	// the manager wrote for it, fresh when this very click made it: only
+	// then may the actor forget it as nobody's (resend.go).
+	cmdSendQueuedNow struct {
+		queueID, resendID string
+		fresh             bool
+	}
+	cmdEvict   struct{ gen int }
+	cmdRespond struct {
 		approvalID string
 		decision   agent.Decision
 	}
@@ -97,6 +110,9 @@ type actor struct {
 	meta, saved store.SessionMeta
 	items       []agent.Item
 	ids         map[string]bool
+	// unlogged are items shown (in ids) that the transcript could not be
+	// written with: appending one again tries to write it again.
+	unlogged map[string]bool
 	// inflight are the items being written, oldest first; the newest shows.
 	inflight  []agent.Item
 	approvals []agent.Approval
@@ -164,6 +180,13 @@ type actor struct {
 	staleStart        bool
 	startedPermission agent.Permission
 	startedPlanMode   bool
+	// inheritedPlan is set while a session above this one plans: this one
+	// plans too, whatever its own plan mode and permission say.
+	inheritedPlan bool
+	// nextTurnSettings is set while the running turn keeps a permission or
+	// plan mode the user left, which the agent takes from its next turn:
+	// messages wait for that turn rather than steer this one.
+	nextTurnSettings bool
 	// startedServiceTier is the speed tier the agent was started with.
 	startedServiceTier string
 	// permitSeq is the last permission change taken up since the last
@@ -187,6 +210,10 @@ type queuedEntry struct {
 	out         outgoing
 	items       []agent.Item
 	onPersisted func()
+	// awaitUser marks a message brought back from before agent-desk
+	// stopped: it waits for the user, who sends it now or sends a new
+	// message; nothing else releases it (releaseHeld passes over it).
+	awaitUser bool
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -199,6 +226,7 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 	for _, it := range items {
 		a.ids[it.ID] = true
 	}
+	a.pendingQueue = a.restoreResends()
 	snap := a.snapshot()
 	a.published.Store(&snap)
 	return a
@@ -268,9 +296,9 @@ func (a *actor) closing(ctx context.Context) {
 func (a *actor) handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case cmdSend:
-		a.send(ctx, outgoing(m))
+		a.userSend(ctx, outgoing(m))
 	case cmdInterruptAndSend:
-		a.interruptAndSend(ctx, outgoing(m))
+		a.interruptAndSend(ctx, m.out, m.resendID)
 	case cmdDeliver:
 		a.deliverNotes(ctx, m.notes, outgoing{text: m.text}, m.onPersisted)
 	case cmdSetModel:
@@ -352,6 +380,9 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPlanMode:
 		a.setPlanMode(ctx, m.on)
 		a.releaseHeld(ctx)
+	case cmdInheritPlan:
+		a.inheritPlan(ctx, m.on)
+		a.releaseHeld(ctx)
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
@@ -363,7 +394,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
 	case cmdSendQueuedNow:
-		a.sendQueuedNow(ctx, m.queueID)
+		a.sendQueuedNow(ctx, m.queueID, m.resendID, m.fresh)
 	case cmdBackgroundSettled:
 		a.backgroundSettled(m)
 		if !a.releaseHeld(ctx) && a.staleStart && a.sess != nil && !a.meta.Status.Busy() && a.backgroundRunning() == 0 && !a.reportDue {
@@ -401,12 +432,25 @@ func (a *actor) cancelQueued(queueID string) {
 	for i, q := range a.pendingQueue {
 		if q.id == queueID {
 			a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:i]...), a.pendingQueue[i+1:]...)
+			a.dropEntries(q) // the user took it off
 			return
 		}
 	}
 }
 
-func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
+// sendQueuedNow sends a queued message once the running turn stops. rid is
+// the record the manager wrote of it, when it was the user's message: the
+// message is then kept until it goes. A message delivered to the session,
+// or one kept already, needs no new record.
+//
+// A click whose message left the queue meanwhile (sent, taken off, or sent
+// by an earlier click) forgets the record only when it made it itself
+// (fresh): then nothing else had it, and kept, it would come back after a
+// restart as a message that already went. A record that was there before
+// the click is an earlier click's, of a message on its way, failed, or
+// taken by the agent but not yet in the transcript: never this click's to
+// forget, whatever is left in memory.
+func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string, fresh bool) {
 	idx := -1
 	for i, q := range a.pendingQueue {
 		if q.id == queueID {
@@ -415,20 +459,29 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 		}
 	}
 	if idx < 0 {
+		if fresh && !a.holdsResend(rid) {
+			a.dropResend(rid)
+		}
 		return
 	}
 	chosen := a.pendingQueue[idx]
+	chosen.awaitUser = false // the user asked for this one, and only this one
+	if chosen.out.resendID == "" && rid != "" && userEntry(chosen) {
+		chosen = chosen.keep(rid) // the record the manager wrote for it
+	} else if fresh && rid != chosen.out.resendID && !a.holdsResend(rid) {
+		a.dropResend(rid)
+	}
 	a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:idx]...), a.pendingQueue[idx+1:]...)
 	a.dispatchAfterInterrupt(ctx, chosen)
 }
 
-func (a *actor) interruptAndSend(ctx context.Context, out outgoing) {
-	items := []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}
+func (a *actor) interruptAndSend(ctx context.Context, out outgoing, rid string) {
+	e := keptEntry(out, rid)
 	if !a.meta.Status.Busy() {
-		a.postOrHold(ctx, items, out)
+		a.postOrHoldEntry(ctx, e)
 		return
 	}
-	a.dispatchAfterInterrupt(ctx, queuedEntry{id: "q-" + newID(), items: items, out: out})
+	a.dispatchAfterInterrupt(ctx, e)
 }
 
 func (a *actor) dispatchAfterInterrupt(ctx context.Context, chosen queuedEntry) {
@@ -438,17 +491,19 @@ func (a *actor) dispatchAfterInterrupt(ctx context.Context, chosen queuedEntry) 
 		return
 	}
 	if a.cancelStart != nil {
+		waiting := a.queued
 		if hasMessage(a.queued) {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		}
 		a.stopStart()
+		a.rekeepQueued(waiting) // kept ones still go, after this one
 		a.finishInflight()
 		a.approvals = nil
 	} else if a.sess != nil && a.waitingBetweenTurns() {
 		a.stopBetweenTurns()
 	}
 	if a.sess == nil {
-		a.postWithAck(ctx, chosen.items, chosen.out, chosen.onPersisted)
+		a.postEntry(ctx, chosen)
 		return
 	}
 	if a.sendAfterInterrupt != nil {
@@ -462,7 +517,7 @@ func (a *actor) dispatchAfterInterrupt(ctx context.Context, chosen queuedEntry) 
 		if errors.Is(err, agent.ErrClosed) {
 			a.sendAfterInterrupt = nil
 			a.dropSession()
-			a.postWithAck(ctx, chosen.items, chosen.out, chosen.onPersisted)
+			a.postEntry(ctx, chosen)
 		}
 	}
 }
@@ -483,10 +538,22 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
 	carrier := carrierNote(items, out)
+	// onDisk: every item is one the transcript already holds (read from
+	// disk, or written before), as a kept message posted again.
+	onDisk := len(items) > 0
+	for _, it := range items {
+		if it.ID == "" || !a.ids[it.ID] || a.unlogged[it.ID] {
+			onDisk = false
+		}
+	}
 	var writeErr error
+	userItem := ""
 	for i, it := range items {
 		if it.ID == "" {
 			it.ID = itemPrefix(it.Kind) + newID()
+		}
+		if len(items) == 1 && it.Kind == agent.ItemUser {
+			userItem = it.ID
 		}
 		it.Local = it.Kind == agent.ItemNote && i != carrier
 		if it.Kind == agent.ItemUser && !out.empty() && it.Checkpoint == "" && a.meta.Cwd != "" && a.m.opts.SaveCheckpoint != nil {
@@ -524,6 +591,15 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	if onPersisted != nil && persisted {
 		onPersisted()
 	}
+	if len(items) > 0 {
+		// Whether the transcript holds it on disk, for its kept record
+		// (resend.go). Without items, it was recorded when first posted.
+		out.logged = writeErr == nil && syncErr == nil && (a.log != nil || onDisk)
+		// Whether it is the user's own message, and its row: so it stays
+		// the user's if it is held again after this (resend.go).
+		out.user = onPersisted == nil && userItem != ""
+		out.itemID = userItem
+	}
 	if a.sess == nil {
 		a.background = nil // the user's turn: what ended was shown until now
 		a.queued = append(a.queued, out)
@@ -552,6 +628,7 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 	err := out.sendTo(sctx, a.sess)
 	switch {
 	case err == nil:
+		a.resendTaken(out) // the agent has it: its record may go
 		return true
 	case errors.Is(err, agent.ErrClosed):
 		a.dropSession()
@@ -567,18 +644,25 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 func (a *actor) interrupt(ctx context.Context) {
 	// Persist any child-result notes waiting in the in-memory queue so
 	// stopping the parent keeps those results as notes instead of losing them.
+	// The user's own messages waiting go: stopping drops them, kept or not.
 	for _, q := range a.pendingQueue {
 		if q.onPersisted != nil {
 			a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
 		}
 	}
+	a.dropEntries(a.pendingQueue...)
 	a.pendingQueue = nil
 	if a.sendAfterInterrupt != nil && a.sendAfterInterrupt.onPersisted != nil {
 		a.postWithAck(ctx, a.sendAfterInterrupt.items, outgoing{}, a.sendAfterInterrupt.onPersisted)
 	}
+	if a.sendAfterInterrupt != nil {
+		a.dropEntries(*a.sendAfterInterrupt)
+	}
 	a.sendAfterInterrupt = nil
+	a.dropKept(a.afterTurn...)
 	a.dropAfterTurn()
 	if a.cancelStart != nil {
+		a.dropKept(a.queued...)
 		if hasMessage(a.queued) {
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		}
@@ -690,6 +774,12 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 		return
 	}
 	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
+	if errors.Is(err, agent.ErrPermissionUnsupported) {
+		// Not a failure to reach it: the agent cannot work as the user
+		// chose, which they must see to choose another mode.
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteAgentError, Text: head(err.Error(), maxNoteText)})
+		return
+	}
 	code := agent.NoteSendFailed
 	if errors.Is(err, agent.ErrHeldElsewhere) {
 		code = agent.NoteHeldElsewhere // trying again fails until that client lets go
@@ -700,7 +790,15 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 // shutdown persists the session's final state first, then closes the agent's
 // subprocess so a slow child exit can never lose transcript or status updates.
 func (a *actor) shutdown() {
-	a.pendingQueue = nil
+	if a.archiving.Load() {
+		// Put away, nothing of it waits to be sent.
+		if err := a.m.opts.Store.DropResends(a.id); err != nil {
+			a.m.opts.Logger.Warn("session: forgetting the messages to send failed", "session", a.id, "error", err)
+		}
+	}
+	// Kept messages stay in the store, and come back queued at the next
+	// start; the rest go.
+	a.pendingQueue, a.sendAfterInterrupt = nil, nil
 	a.afterTurn, a.compacting = nil, false
 	a.stopStart()
 	a.approvals = nil
@@ -812,7 +910,11 @@ func (a *actor) snapshot() agent.Snapshot {
 	if n := len(a.pendingQueue); n > 0 {
 		s.Queued = make([]agent.QueuedMessage, n)
 		for i, q := range a.pendingQueue {
-			s.Queued[i] = agent.QueuedMessage{ID: q.id, Text: q.out.text, Files: q.out.files}
+			s.Queued[i] = agent.QueuedMessage{ID: q.id, Text: q.out.text, Files: q.out.files,
+				FromUser: userEntry(q), Kept: q.out.resendID != ""}
+			if len(q.items) == 0 {
+				s.Queued[i].ItemID = q.out.itemID // recorded already
+			}
 		}
 	}
 	if len(a.mcpServers) > 0 {
