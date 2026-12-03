@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -38,19 +39,25 @@ func (m *Model) slashCommands(s agent.Snapshot) []slashCommand {
 		}
 	}
 	task := locales.SlashArgTask()
-	out := []slashCommand{
-		{"codex", task, locales.SlashCodex(), true, hand(agent.Codex)},
-		{"claude", task, locales.SlashClaude(), true, hand(agent.Claude)},
-		{"agy", task, locales.SlashAntigravity(), true, hand(agent.Antigravity)},
-		{"both", task, locales.SlashBoth(), true, hand(agent.Codex, agent.Claude)},
-		{"all", task, locales.SlashAll(), true, hand(m.core.Providers()...)},
-		{name: "plan", desc: locales.SlashPlanDesc(), run: m.slashPlan},
+	var out []slashCommand
+	if !isDraftSession(s.ID) {
+		out = append(out,
+			slashCommand{"codex", task, locales.SlashCodex(), true, hand(agent.Codex)},
+			slashCommand{"claude", task, locales.SlashClaude(), true, hand(agent.Claude)},
+			slashCommand{"agy", task, locales.SlashAntigravity(), true, hand(agent.Antigravity)},
+			slashCommand{"both", task, locales.SlashBoth(), true, hand(agent.Codex, agent.Claude)},
+			slashCommand{"all", task, locales.SlashAll(), true, hand(m.core.Providers()...)},
+		)
 	}
+	out = append(out, slashCommand{name: "plan", desc: locales.SlashPlanDesc(), run: m.slashPlan})
 	for _, p := range agent.ExecutionPermissions(s.Provider) {
 		out = append(out, slashCommand{name: string(p), desc: locales.SlashPermission() + " · " + permissionName(p), run: m.slashPermission(p)})
 	}
+	out = append(out, slashCommand{name: "effort", arg: locales.SlashArgLevel(), desc: locales.SlashEffort(), run: m.slashEffort})
+	if isDraftSession(s.ID) {
+		return out
+	}
 	return append(out,
-		slashCommand{name: "effort", arg: locales.SlashArgLevel(), desc: locales.SlashEffort(), run: m.slashEffort},
 		slashCommand{name: "compact", desc: locales.SlashCompact(), run: m.slashCompact},
 		slashCommand{name: "fork", desc: locales.SlashFork(), run: func(s agent.Snapshot, _ string) { m.forkSession(s) }},
 		slashCommand{name: "rename", arg: locales.SlashArgTitle(), desc: locales.SlashRename(), needsArg: true, run: m.slashRename},
@@ -101,6 +108,11 @@ func splitCommand(s string) (name, arg string) {
 func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 	trimmed := strings.TrimSpace(arg)
 	if strings.EqualFold(trimmed, "off") {
+		if isDraftSession(s.ID) {
+			m.newSession.planMode = false
+			m.toast(feedback.ToastProps{Title: locales.PlanModeOff(), Type: feedback.ToastInfo})
+			return
+		}
 		if err := m.core.SetPlanMode(s.ID, false); err != nil {
 			slog.Warn("disabling plan mode failed", "error", err)
 			m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
@@ -110,7 +122,9 @@ func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 		m.Refresh()
 		return
 	}
-	if err := m.core.SetPlanMode(s.ID, true); err != nil {
+	if isDraftSession(s.ID) {
+		m.newSession.planMode = true
+	} else if err := m.core.SetPlanMode(s.ID, true); err != nil {
 		slog.Warn("enabling plan mode failed", "error", err)
 		if trimmed != "" {
 			*m.draft(s.ID) = "/plan " + trimmed
@@ -120,11 +134,13 @@ func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 	}
 	if trimmed == "" {
 		m.toast(feedback.ToastProps{Title: locales.PlanModeOn(), Type: feedback.ToastInfo})
-		m.Refresh()
+		if !isDraftSession(s.ID) {
+			m.Refresh()
+		}
 		return
 	}
 	*m.draft(s.ID) = trimmed
-	if err := m.sendDraftBody(s.ID); err != nil {
+	if err := m.sendDraftBody(s.ID); err != nil && !errors.Is(err, errDraftProblem) && !errors.Is(err, errDraftCreating) {
 		slog.Warn("sending /plan task failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
 		return
@@ -134,7 +150,10 @@ func (m *Model) slashPlan(s agent.Snapshot, arg string) {
 func (m *Model) slashPermission(p agent.Permission) func(agent.Snapshot, string) {
 	return func(s agent.Snapshot, arg string) {
 		trimmed := strings.TrimSpace(arg)
-		if err := m.core.SetPermission(s.ID, p); err != nil {
+		if isDraftSession(s.ID) {
+			m.newSession.permission = string(agent.FitPermission(s.Provider, p))
+			m.newSession.permissionOf = s.Provider
+		} else if err := m.core.SetPermission(s.ID, p); err != nil {
 			slog.Warn("changing a session's permission failed", "error", err)
 			if trimmed != "" {
 				*m.draft(s.ID) = "/" + string(p) + " " + trimmed
@@ -144,11 +163,13 @@ func (m *Model) slashPermission(p agent.Permission) func(agent.Snapshot, string)
 		}
 		if trimmed == "" {
 			m.toast(feedback.ToastProps{Title: locales.SlashPermissionSwitched(permissionName(p)), Type: feedback.ToastInfo})
-			m.Refresh()
+			if !isDraftSession(s.ID) {
+				m.Refresh()
+			}
 			return
 		}
 		*m.draft(s.ID) = trimmed
-		if err := m.sendDraftBody(s.ID); err != nil {
+		if err := m.sendDraftBody(s.ID); err != nil && !errors.Is(err, errDraftProblem) && !errors.Is(err, errDraftCreating) {
 			slog.Warn("sending message after permission switch failed", "error", err)
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Type: feedback.ToastError})
 			return
@@ -161,6 +182,10 @@ func (m *Model) slashEffort(s agent.Snapshot, arg string) {
 	level := strings.ToLower(arg)
 	if level != "" && !slices.Contains(effortsFor(m.core.Models(s.Provider), s), level) {
 		m.toast(feedback.ToastProps{Title: locales.SlashUnknownLevel(arg), Type: feedback.ToastWarning})
+		return
+	}
+	if isDraftSession(s.ID) {
+		m.newSession.effort = level
 		return
 	}
 	m.slashDone(m.core.SetModel(s.ID, s.ModelChoice, level), "choosing an effort failed", locales.NoteModelFailed())

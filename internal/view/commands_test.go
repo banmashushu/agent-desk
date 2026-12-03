@@ -148,7 +148,7 @@ func TestEscapeClosesTheDialogOverTheSettingsFirst(t *testing.T) {
 	r := newSettingsRig(t)
 	r.m.home = t.TempDir()
 	r.m.OpenSettings()
-	r.m.openNewSession()
+	r.m.envDlg.open = true
 	tt := newTester(t, r.m)
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyEscape)

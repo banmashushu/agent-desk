@@ -103,6 +103,9 @@ func (m *Model) detach(id, path string) {
 
 // canSend reports whether the composer holds something to send.
 func (m *Model) canSend(id string) bool {
+	if isDraftSession(id) && m.newSession.creating {
+		return false
+	}
 	return strings.TrimSpace(*m.draft(id)) != "" || len(m.attached[id]) > 0 || len(m.pastedBlocks[id]) > 0
 }
 

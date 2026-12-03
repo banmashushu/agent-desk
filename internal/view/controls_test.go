@@ -88,10 +88,18 @@ func TestNewSessionDialogCreatesASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText(locales.NewSessionFolder()) || !tt.HasText("Codex") || !tt.HasText("Claude") {
-		t.Fatalf("dialog texts = %q", tt.Texts())
+	if !tt.HasText("Codex") || !tt.HasText("Claude") || !tt.HasText(locales.DraftWorktreeShort()) {
+		t.Fatalf("draft composer texts = %q", tt.Texts())
 	}
-	if err := tt.Click(locales.NewSessionCreate()); err != nil {
+	// Opening a draft does not materialize a session until the first message is sent.
+	if got := core.control().created; len(got) != 0 {
+		t.Fatalf("draft should not create session prematurely: %+v", got)
+	}
+	if s, ok := m.Selected(); !ok || s.ID != draftSessionID {
+		t.Fatalf("selected = %q (%v), want draft", s.ID, ok)
+	}
+	*m.draft(draftSessionID) = "hello world"
+	if err := m.sendComposed(draftSessionID); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -102,11 +110,11 @@ func TestNewSessionDialogCreatesASession(t *testing.T) {
 	if s, _ := m.Selected(); s.ID != "new-1" {
 		t.Fatalf("selected = %q", s.ID)
 	}
-	if !tt.HasText(locales.SessionUntitled()) {
-		t.Errorf("an untitled session should read %q: %q", locales.SessionUntitled(), tt.Texts())
+	if len(core.sent) != 1 || core.sent[0].sessionID != "new-1" || core.sent[0].text != "hello world" {
+		t.Fatalf("sent = %+v", core.sent)
 	}
 	if m.newSession.open {
-		t.Fatal("the dialog closes once the session exists")
+		t.Fatal("the draft closes once the session exists")
 	}
 }
 

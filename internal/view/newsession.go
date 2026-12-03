@@ -5,14 +5,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/choice"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -21,14 +22,40 @@ import (
 	"agent-desk/locales"
 )
 
-// newSessionForm is the new-session dialog: which agent, and which folder
-// it works in.
+// draftSessionID is the reserved in-memory snapshot ID for an unsent new
+// session draft. Nothing is written to disk and no git worktree is created
+// until the user sends the first message.
+const draftSessionID = "__draft__"
+
+var (
+	// errDraftProblem signals a validation or creation failure already shown
+	// inline in the draft view; the caller keeps the draft intact without
+	// duplicating a generic send-error toast.
+	errDraftProblem = errors.New("view: draft problem shown inline")
+	// errDraftCreating signals that async worktree creation is underway for
+	// the draft's first message, so the draft text stays visible until done.
+	errDraftCreating = errors.New("view: draft worktree creation in progress")
+)
+
+func isDraftSession(id string) bool {
+	return id == draftSessionID
+}
+
+// newSessionForm holds the in-memory state of an unsent draft new session:
+// chosen agent, folder, worktree toggle, model, effort, speed tier, plan mode,
+// and permission.
 type newSessionForm struct {
 	open bool
 	// provider indexes the core's providers.
 	provider int
 	// model is the model chosen for the agent, "" for its default.
 	model string
+	// effort is the reasoning effort chosen for the agent, "" for default.
+	effort string
+	// serviceTier is the speed tier chosen (e.g. Codex Fast Mode).
+	serviceTier string
+	// planMode starts the session in orthogonal read-only planning mode.
+	planMode bool
 	// worktree starts the session in its own git worktree.
 	worktree bool
 	// permission is how freely the session's agent works at first, as the
@@ -37,6 +64,10 @@ type newSessionForm struct {
 	permission   string
 	permissionOf agent.Provider
 	cwd          string
+	// prevSelected remembers the real session active before opening the draft.
+	prevSelected string
+	// folderMenuOpen toggles the draft header's quick project switcher popover.
+	folderMenuOpen bool
 	// picking is set while the system's folder picker is up, creating while
 	// a session in its own worktree is being made.
 	picking, creating bool
@@ -44,27 +75,56 @@ type newSessionForm struct {
 	problem string
 }
 
-// openNewSession opens the dialog on the folder used last; while a session
-// is being made it only shows the dialog again.
+// openNewSession opens an inline draft chat on the active project (or the
+// folder used last). While a worktree session is already being made, it brings
+// that draft back into focus.
 func (m *Model) openNewSession() {
 	m.openNewSessionAt("")
 }
 
-// openNewSessionAt opens the dialog pre-filled with dir (or the last used
-// folder when dir is empty).
+// openNewSessionAt opens an inline draft chat pre-filled with dir (or the
+// active session's project / last used folder when dir is empty).
 func (m *Model) openNewSessionAt(dir string) {
 	if m.newSession.creating {
 		m.newSession.open = true
+		m.selected = draftSessionID
+		m.showSession()
 		return
 	}
 	cwd := dir
 	if cwd == "" {
 		cwd = m.lastCwd
 	}
+	if cwd == "" && m.selected != "" && !isDraftSession(m.selected) {
+		if cur, ok := m.session(m.selected); ok {
+			if proj := projectOf(cur); isDir(proj) {
+				cwd = proj
+			}
+		}
+	}
 	if cwd == "" {
 		cwd = m.home
 	}
-	m.newSession = newSessionForm{open: true, cwd: cwd}
+	prev := m.selected
+	if isDraftSession(prev) {
+		prev = m.newSession.prevSelected
+	}
+	m.newSession = newSessionForm{
+		open:         true,
+		cwd:          cwd,
+		prevSelected: prev,
+	}
+	m.applyDraftDefaults(cwd)
+	m.clearDraftComposerState()
+	m.selected = draftSessionID
+	m.showSession()
+	m.focusComposer = true
+	if m.onSelect != nil {
+		m.onSelect(m.draftSnapshot(), true)
+	}
+}
+
+func (m *Model) applyDraftDefaults(cwd string) {
 	if h := m.settings.hooks; h != nil && h.Store != nil {
 		m.newSession.worktree = h.Store.Get().Worktree
 	}
@@ -92,10 +152,180 @@ func (m *Model) openNewSessionAt(dir string) {
 	}
 }
 
-// createSession creates the session the dialog describes and selects it.
+func (m *Model) clearDraftComposerState() {
+	if d, ok := m.drafts[draftSessionID]; ok {
+		*d = ""
+	}
+	delete(m.drafts, draftSessionID)
+	delete(m.composerBound, draftSessionID)
+	delete(m.composerLast, draftSessionID)
+	delete(m.pendingDraft, draftSessionID)
+	delete(m.attached, draftSessionID)
+	delete(m.editResend, draftSessionID)
+	delete(m.composerTargets, draftSessionID)
+	delete(m.plusOpen, draftSessionID)
+	delete(m.modelMenuOpen, draftSessionID)
+	m.dropPastes(draftSessionID)
+}
+
+// closeDraftSession exits the unsent draft without persisting anything and
+// restores the previously selected real session.
+func (m *Model) closeDraftSession() {
+	if !m.newSession.open || m.newSession.creating {
+		return
+	}
+	prev := m.newSession.prevSelected
+	m.newSession = newSessionForm{}
+	m.clearDraftComposerState()
+	if m.selected == draftSessionID {
+		m.selected = ""
+		for _, s := range m.sessions {
+			if s.ID == prev {
+				m.selected = prev
+				break
+			}
+		}
+		if m.selected == "" && len(m.sessions) > 0 {
+			m.selected = m.sessions[0].ID
+		}
+		if m.onSelect != nil {
+			s, ok := m.Selected()
+			m.onSelect(s, ok)
+		}
+	}
+}
+
+func (m *Model) draftProvider() agent.Provider {
+	providers := m.core.Providers()
+	if len(providers) == 0 {
+		return agent.Codex
+	}
+	return providers[min(max(m.newSession.provider, 0), len(providers)-1)]
+}
+
+func (m *Model) draftSnapshot() agent.Snapshot {
+	p := m.draftProvider()
+	m.fitModelChoice()
+	return agent.Snapshot{
+		ID:          draftSessionID,
+		Title:       locales.NewSessionTitle(),
+		Provider:    p,
+		ModelChoice: m.newSession.model,
+		Effort:      m.newSession.effort,
+		ServiceTier: m.newSession.serviceTier,
+		Permission:  m.newSessionPermission(p),
+		PlanMode:    m.newSession.planMode,
+		Cwd:         strings.TrimSpace(m.newSession.cwd),
+		Status:      agent.StatusIdle,
+	}
+}
+
+func (m *Model) setDraftProvider(idx int) {
+	providers := m.core.Providers()
+	if len(providers) == 0 {
+		return
+	}
+	idx = min(max(idx, 0), len(providers)-1)
+	if idx == m.newSession.provider {
+		return
+	}
+	m.newSession.provider = idx
+	m.newSession.problem = ""
+	m.fitModelChoice()
+	p := providers[idx]
+	if p != agent.Codex {
+		m.newSession.serviceTier = ""
+	}
+	if m.newSession.effort != "" {
+		if !slices.Contains(effortsFor(m.core.Models(p), m.draftSnapshot()), m.newSession.effort) {
+			m.newSession.effort = ""
+		}
+	}
+}
+
+func (m *Model) setDraftCwd(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	m.newSession.cwd = dir
+	m.newSession.problem = ""
+	m.newSession.folderMenuOpen = false
+	m.applyDraftDefaults(dir)
+	m.fitModelChoice()
+	if m.onSelect != nil && m.selected == draftSessionID {
+		m.onSelect(m.draftSnapshot(), true)
+	}
+}
+
+// sendDraftNewSession materializes the draft into a real session and
+// dispatches the user's first message. When Worktree is enabled and m.post is
+// available, git worktree creation runs off the main thread while keeping the
+// user's text and attachments intact on error.
+func (m *Model) sendDraftNewSession(composed string, files []string) error {
+	if m.newSession.creating {
+		return errDraftCreating
+	}
+	req, ok := m.sessionRequest()
+	if !ok {
+		return errDraftProblem
+	}
+	filesCopy := slices.Clone(files)
+	dispatch := func(newID string) error {
+		var sendErr error
+		if len(filesCopy) > 0 {
+			sendErr = m.core.SendFiles(newID, composed, filesCopy)
+		} else {
+			sendErr = m.core.Send(newID, composed)
+		}
+		m.lastCwd = req.Cwd
+		m.newSession = newSessionForm{}
+		m.clearDraftComposerState()
+		m.showSession()
+		m.Refresh()
+		m.Select(newID)
+		m.focusComposer = true
+		if sendErr != nil {
+			*m.draft(newID) = composed
+			if len(filesCopy) > 0 {
+				m.attached[newID] = filesCopy
+			}
+			return sendErr
+		}
+		return nil
+	}
+
+	if !req.Worktree || m.post == nil {
+		id, err := m.core.NewSession(req)
+		if err != nil {
+			m.newSession.problem = createProblem(err)
+			return errDraftProblem
+		}
+		return dispatch(id)
+	}
+
+	m.newSession.creating, m.newSession.problem = true, ""
+	core, post := m.core, m.post
+	m.background(func() {
+		id, err := core.NewSession(req)
+		post(func() {
+			m.newSession.creating = false
+			if err != nil {
+				m.newSession.problem = createProblem(err)
+				return
+			}
+			if sendErr := dispatch(id); sendErr != nil {
+				m.sendFailure = sendFailureMessage(sendErr)
+			}
+		})
+	})
+	return errDraftCreating
+}
+
+// createSession creates the session the draft form describes and selects it.
 // One in its own worktree is made off the main thread, as git may take a
-// while; the dialog waits for it. It reports whether the session was made,
-// or is being made; when not, the dialog says why.
+// while. It reports whether the session was made, or is being made; when not,
+// m.newSession.problem says why.
 func (m *Model) createSession() bool {
 	if m.newSession.creating {
 		return true
@@ -118,7 +348,7 @@ func (m *Model) createSession() bool {
 	return true
 }
 
-// sessionRequest is the session the dialog describes, if it describes one.
+// sessionRequest is the session the draft describes, if it describes one.
 func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	providers := m.core.Providers()
 	if len(providers) == 0 {
@@ -133,9 +363,19 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 		return app.NewSessionRequest{}, false
 	}
 	clean := filepath.Clean(cwd)
+	tier := m.newSession.serviceTier
+	if p != agent.Codex {
+		tier = ""
+	}
 	req := app.NewSessionRequest{
-		Provider: p, Cwd: clean, Model: m.newSession.model, Worktree: m.newSession.worktree,
-		Permission: m.newSessionPermission(p),
+		Provider:    p,
+		Cwd:         clean,
+		Model:       m.newSession.model,
+		Effort:      m.newSession.effort,
+		ServiceTier: tier,
+		PlanMode:    m.newSession.planMode,
+		Worktree:    m.newSession.worktree,
+		Permission:  m.newSessionPermission(p),
 	}
 	if env, ok := m.environmentFor(clean); ok {
 		req.Env = env.EnvList()
@@ -144,8 +384,8 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 	return req, true
 }
 
-// sessionCreated selects the new session and closes the dialog, or says in
-// the dialog why there is none.
+// sessionCreated selects the new session and closes the draft, or records in
+// m.newSession.problem why creation failed.
 func (m *Model) sessionCreated(cwd, id string, err error) {
 	m.newSession.creating = false
 	if err != nil {
@@ -154,6 +394,7 @@ func (m *Model) sessionCreated(cwd, id string, err error) {
 	}
 	m.lastCwd = cwd
 	m.newSession = newSessionForm{}
+	m.clearDraftComposerState()
 	m.showSession()
 	m.Refresh()
 	m.Select(id)
@@ -209,8 +450,7 @@ func (m *Model) chooseFolder() {
 				return
 			}
 			if path != "" {
-				m.newSession.cwd = path
-				m.newSession.problem = ""
+				m.setDraftCwd(path)
 			}
 		})
 	})
@@ -226,68 +466,247 @@ func pickFolderDialog() (string, error) {
 	return paths[0], nil
 }
 
-func (m *Model) newSessionDialog(c *ui.Context, tk *theme.Tokens) {
-	providers := m.core.Providers()
-	created := feedback.Modal(c, &m.newSession.open, feedback.ModalProps{
-		Title:      locales.NewSessionTitle(),
-		OkText:     locales.NewSessionCreate(),
-		CancelText: locales.NewSessionCancel(),
-	}, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			if len(providers) > 1 {
-				best, hasBest := m.bestQuotaProvider(providers)
-				selected := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					formLabel(c, tk, locales.NewSessionAgent())
-					ui.Spacer(c)
-					m.quotaHintTag(c, selected, best, hasBest)
-				})
-				action.Segmented(c, &m.newSession.provider, providerNames(providers), action.SegmentedProps{})
-			}
-			if len(providers) > 0 {
-				m.fitModelChoice()
-				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
-				formLabel(c, tk, locales.ModelLabel())
-				picker(c, &m.newSession.model, pickOptions(modelOptions(m.core.Models(p), m.newSession.model)), pickerProps{Filled: true}).
-					Label(locales.ModelLabel())
-			}
-			formLabel(c, tk, locales.NewSessionFolder())
-			m.folderRow(c)
-			choice.Checkbox(c, &m.newSession.worktree, locales.NewSessionWorktree(), choice.CheckboxProps{})
-			if len(providers) > 0 {
-				p := providers[min(max(m.newSession.provider, 0), len(providers)-1)]
-				shown := string(m.newSessionPermission(p))
-				chosen := shown
-				formLabel(c, tk, locales.PermissionLabel())
-				picker(c, &chosen, permissionOptions(p), pickerProps{Filled: true}).Label(locales.PermissionLabel())
-				if chosen != shown {
-					m.newSession.permission, m.newSession.permissionOf = chosen, p
+// draftHeader renders the compact 46px header bar of an unsent draft session:
+// interactive project folder selector on the left, close button on the right.
+func (m *Model) draftHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
+		m.draftFolderPicker(c, tk, s)
+		ui.Text(c, locales.NewSessionTitle()).FontSize(13).FontWeight(500).TextColor(tk.TextDescription).SingleLine()
+		ui.Spacer(c).MinWidth(8)
+		if action.ActionIcon(c.Key(itemKey("draft-close")), lucide.X(), small(locales.DraftClose())).
+			Label(locales.DraftClose()).Disabled(m.newSession.creating).Shrink(0).Clicked() {
+			m.closeDraftSession()
+		}
+	})
+}
+
+func (m *Model) draftFolderPicker(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	folderName := filepath.Base(strings.TrimSpace(s.Cwd))
+	if env, ok := m.environmentFor(s.Cwd); ok {
+		folderName = env.DisplayName()
+	}
+	if folderName == "" || folderName == "." || folderName == string(filepath.Separator) {
+		folderName = locales.NewSessionFolder()
+	}
+	projects := m.knownProjectPaths(s.Cwd)
+
+	trigger := ui.ButtonBase(c.Key(menuKey{"draft-folder-btn", draftSessionID})).Label(locales.DraftSwitchFolder()).
+		Row().Gap(6).Padding(0, 10).Height(28).Radius(tk.BorderRadius).AlignItems(ui.Center).
+		Background(tk.FillQuaternary).Cursor(ui.CursorPointer).Disabled(m.newSession.creating || m.newSession.picking).Shrink(1).MinWidth(0)
+	if trigger.Hovered() || m.newSession.folderMenuOpen {
+		trigger.Background(tk.FillTertiary)
+	}
+	trigger.Children(func() {
+		ui.Icon(c, lucide.Folder()).FontSize(13).TextColor(tk.TextSecondary).Shrink(0)
+		ui.Text(c, folderName).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
+		ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+	})
+
+	if len(projects) <= 1 {
+		if trigger.Clicked() {
+			m.chooseFolder()
+		}
+		return
+	}
+
+	open := m.newSession.folderMenuOpen
+	overlay.Popover(c.Key(menuKey{"draft-folder", draftSessionID}), trigger, &open, overlay.PopoverProps{Placement: overlay.Bottom}, func() {
+		ui.Column(c).Width(280).Gap(4).Children(func() {
+			ui.Text(c, locales.NewSessionFolder()).Padding(0, 6).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
+			ui.Scroll(c).MaxHeight(220).Gap(2).Children(func() {
+				for _, p := range projects {
+					label := filepath.Base(p)
+					if env, ok := m.environmentFor(p); ok {
+						label = env.DisplayName()
+					}
+					selected := filepath.Clean(p) == filepath.Clean(strings.TrimSpace(s.Cwd))
+					if settingsChoiceRow(c.Key(menuKey{"df:" + p, draftSessionID}), tk, label, m.displayPath(p), selected) {
+						open = false
+						m.setDraftCwd(p)
+					}
 				}
-			}
-			if m.newSession.creating {
-				ui.Text(c, locales.NewSessionCreating()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-			}
-			if m.newSession.problem != "" {
-				ui.Text(c, m.newSession.problem).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)
+			})
+			ui.Box(c).Height(1).Margin(2, 0).Background(tk.BorderSecondary)
+			if plusMenuItem(c.Key(menuKey{"df-browse", draftSessionID}), tk, lucide.FolderOpen(), locales.NewSessionChoose()) {
+				open = false
+				m.chooseFolder()
 			}
 		})
 	})
-	if created {
-		m.createSession()
+	m.newSession.folderMenuOpen = open
+}
+
+// knownProjectPaths returns deduplicated project folders from saved project
+// environments and active sessions for quick draft switching.
+func (m *Model) knownProjectPaths(current string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		clean := filepath.Clean(p)
+		if !filepath.IsAbs(clean) || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	add(current)
+	if envs := m.environments(); envs != nil {
+		for _, env := range envs.List() {
+			add(env.Path)
+		}
+	}
+	for _, s := range m.sessions {
+		if s.ParentID == "" {
+			add(projectOf(s))
+		}
+	}
+	return out
+}
+
+// draftCanvas renders the uncluttered opening canvas above the draft composer:
+// just a crisp typographic anchor (project name + interactive path) and inline
+// status/error feedback when creating a worktree or validating input.
+func (m *Model) draftCanvas(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	projectTitle := filepath.Base(strings.TrimSpace(s.Cwd))
+	if env, ok := m.environmentFor(s.Cwd); ok {
+		projectTitle = env.DisplayName()
+	}
+	if projectTitle == "" || projectTitle == "." || projectTitle == string(filepath.Separator) {
+		projectTitle = locales.NewSessionTitle()
+	}
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(24).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, projectTitle).FontSize(20).FontWeight(600).TextColor(tk.Text).SingleLine()
+		if cwd := strings.TrimSpace(s.Cwd); cwd != "" {
+			pathBtn := ui.ButtonBase(c.Key(itemKey("draft-path-btn"))).Label(locales.DraftSwitchFolder()).
+				Row().Gap(6).Padding(4, 10).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Disabled(m.newSession.creating || m.newSession.picking)
+			if pathBtn.Hovered() {
+				pathBtn.Background(tk.FillQuaternary)
+			}
+			pathBtn.Children(func() {
+				ui.Icon(c, lucide.Folder()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+				ui.Text(c, m.displayPath(cwd)).Font("monospace").FontSize(12).TextColor(tk.TextDescription).SingleLine()
+			})
+			if pathBtn.Clicked() {
+				m.chooseFolder()
+			}
+		}
+		if m.newSession.creating {
+			ui.Row(c).Gap(6).Padding(6, 12).Radius(999).Background(tk.FillQuaternary).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.Loader()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, locales.NewSessionCreating()).FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+			})
+		}
+		if m.newSession.problem != "" {
+			ui.Row(c).Gap(6).Padding(6, 12).Radius(tk.BorderRadius).Background(tk.ErrorBg).Border(1, tk.ErrorBorder).
+				AlignItems(ui.Center).MaxWidth(520).Children(func() {
+				ui.Icon(c, lucide.CircleAlert()).FontSize(13).TextColor(tk.ErrorText).Shrink(0)
+				ui.Text(c, m.newSession.problem).FontSize(12).TextColor(tk.ErrorText).MaxLines(3)
+			})
+		}
+	})
+}
+
+// composerDraftProviderBar renders the connected inline Agent segmented
+// switcher directly inside the draft composer bar.
+func (m *Model) composerDraftProviderBar(c *ui.Context, tk *theme.Tokens) {
+	providers := m.core.Providers()
+	if len(providers) == 0 {
+		return
+	}
+	activeIdx := min(max(m.newSession.provider, 0), len(providers)-1)
+	best, hasBest := m.bestQuotaProvider(providers)
+
+	ui.Row(c.Key(itemKey("draft-providers"))).Gap(2).Padding(2).Radius(14).
+		Background(tk.FillQuaternary).AlignItems(ui.Center).Shrink(0).Children(func() {
+		for i, p := range providers {
+			selected := i == activeIdx
+			_, fg := providerColors(tk, p)
+			btn := ui.ButtonBase(c.Key(menuKey{"draft-prov:" + string(p), draftSessionID})).
+				Label(locales.NewSessionAgent() + " " + providerName(p)).Row().Gap(5).Padding(0, 8).Height(24).Radius(12).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Disabled(m.newSession.creating).Shrink(0)
+			if selected {
+				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
+			} else if btn.Hovered() {
+				btn.Background(tk.FillTertiary)
+			}
+			btn.Children(func() {
+				iconColor := tk.TextTertiary
+				textColor := tk.TextSecondary
+				if selected {
+					iconColor = fg
+					textColor = tk.Text
+				}
+				ui.Icon(c, providerGlyph(p)).FontSize(12).TextColor(iconColor).Shrink(0)
+				lbl := ui.Text(c, providerName(p)).FontSize(12).TextColor(textColor).SingleLine()
+				if selected {
+					lbl.FontWeight(500)
+				}
+			})
+			if rem, ok := m.providerHeadroom(p); ok {
+				tip := locales.HandoffQuotaLeft(strconv.Itoa(rem))
+				if rem <= 15 {
+					tip = locales.HandoffQuotaTight(strconv.Itoa(rem))
+				} else if hasBest && p == best {
+					tip += " · " + locales.HandoffRecommended()
+				}
+				overlay.Tooltip(c, btn, tip, overlay.TooltipProps{})
+			}
+			if btn.Clicked() {
+				m.setDraftProvider(i)
+			}
+		}
+	})
+}
+
+// composerDraftWorktreeToggle renders the inline Worktree toggle pill inside
+// the draft composer bar.
+func (m *Model) composerDraftWorktreeToggle(c *ui.Context, tk *theme.Tokens) {
+	on := m.newSession.worktree
+	btn := ui.ButtonBase(c.Key(itemKey("draft-worktree"))).Label(locales.NewSessionWorktree()).
+		Row().Gap(4).Padding(0, 8).Height(26).Radius(13).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Disabled(m.newSession.creating).Shrink(0)
+	if on {
+		btn.Background(tk.PrimaryBg)
+	} else if btn.Hovered() {
+		btn.Background(tk.FillQuaternary)
+	}
+	btn.Children(func() {
+		iconColor := tk.TextTertiary
+		textColor := tk.TextSecondary
+		if on {
+			iconColor = tk.Primary
+			textColor = tk.PrimaryText
+		}
+		ui.Icon(c, lucide.GitBranch()).FontSize(12).TextColor(iconColor).Shrink(0)
+		t := ui.Text(c, locales.DraftWorktreeShort()).FontSize(12).TextColor(textColor).SingleLine()
+		if on {
+			t.FontWeight(500)
+		}
+	})
+	overlay.Tooltip(c, btn, locales.NewSessionWorktree(), overlay.TooltipProps{})
+	if btn.Clicked() {
+		m.newSession.worktree = !m.newSession.worktree
+		m.newSession.problem = ""
 	}
 }
 
-func (m *Model) folderRow(c *ui.Context) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			field.Input(c, &m.newSession.cwd, field.InputProps{Invalid: m.newSession.problem != ""}).
-				Label(locales.NewSessionFolder())
-		})
-		choose := action.Button(c, locales.NewSessionChoose(), action.ButtonProps{}).Disabled(m.newSession.picking)
-		if choose.Clicked() {
-			m.chooseFolder()
+func (m *Model) displayPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if m.home != "" {
+		home := filepath.Clean(m.home)
+		if clean == home {
+			return "~"
 		}
-	})
+		if strings.HasPrefix(clean, home+string(filepath.Separator)) {
+			return "~" + clean[len(home):]
+		}
+	}
+	return clean
 }
 
 func formLabel(c *ui.Context, tk *theme.Tokens, text string) {
@@ -302,7 +721,7 @@ func providerNames(ps []agent.Provider) []string {
 	return names
 }
 
-// newSessionPermission is the permission the dialog starts agent p with:
+// newSessionPermission is the permission the draft starts agent p with:
 // the one chosen, when p offers it, or else the settings' default for p.
 func (m *Model) newSessionPermission(p agent.Provider) agent.Permission {
 	chosen := agent.Permission(m.newSession.permission)

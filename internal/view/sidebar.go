@@ -11,6 +11,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/buildinfo"
 	"agent-desk/locales"
 )
@@ -221,8 +222,43 @@ func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string,
 	return row.Clicked()
 }
 
+func (m *Model) draftSidebarRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	outer := ui.Row(c).Height(48).Padding(0, 4, 0, 6).Gap(2).
+		AlignItems(ui.Center).Radius(tk.BorderRadius).Background(tk.FillSecondary)
+	outer.Children(func() {
+		row := ui.ButtonBase(c).Label(locales.NewSessionTitle()).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
+			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
+		row.Children(func() {
+			providerAvatar(c, tk, s.Provider, agent.StatusIdle, 28)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, locales.NewSessionTitle()).FontWeight(500).TextColor(tk.Text).SingleLine()
+				sub := providerName(s.Provider)
+				if m.newSession.worktree {
+					sub += " · " + locales.DraftWorktreeShort()
+				}
+				ui.Text(c, sub).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+			})
+		})
+		if row.Clicked() {
+			m.selected = draftSessionID
+			m.showSession()
+			m.focusComposer = true
+		}
+		if outer.Hovered() && !m.newSession.creating {
+			if action.ActionIcon(c.Key(menuKey{"draft-row-close", draftSessionID}), lucide.X(), small(locales.DraftClose())).
+				Label(locales.DraftClose()).Clicked() {
+				m.closeDraftSession()
+			}
+		}
+	})
+}
+
 func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 	s := r.Snapshot
+	if isDraftSession(s.ID) {
+		m.draftSidebarRow(c, tk, s)
+		return
+	}
 	active := s.ID == m.selected
 	inSplit := m.splitID != "" && s.ID == m.splitID
 	title := sessionTitle(s)
@@ -268,7 +304,11 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 		})
 		if row.Clicked() {
 			if m.splitID == s.ID {
-				m.splitID = m.selected
+				if isDraftSession(m.selected) {
+					m.splitID = ""
+				} else {
+					m.splitID = m.selected
+				}
 			}
 			m.Select(s.ID)
 			m.showSession()

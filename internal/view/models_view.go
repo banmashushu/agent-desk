@@ -48,6 +48,11 @@ func (m *Model) chooseModel(s agent.Snapshot, model string) error {
 	if !slices.Contains(effortsFor(m.core.Models(s.Provider), next), effort) {
 		effort = ""
 	}
+	if isDraftSession(s.ID) {
+		m.newSession.model = model
+		m.newSession.effort = effort
+		return nil
+	}
 	if err := m.core.SetModel(s.ID, model, effort); err != nil {
 		return err
 	}
@@ -56,6 +61,10 @@ func (m *Model) chooseModel(s agent.Snapshot, model string) error {
 }
 
 func (m *Model) chooseEffort(s agent.Snapshot, effort string) error {
+	if isDraftSession(s.ID) {
+		m.newSession.effort = effort
+		return nil
+	}
 	if err := m.core.SetModel(s.ID, s.ModelChoice, effort); err != nil {
 		return err
 	}

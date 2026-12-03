@@ -94,6 +94,11 @@ func (m *Model) permissionPicker(c *ui.Context, s agent.Snapshot) {
 // setPermission changes how freely s's agent works, saying why when it
 // may not.
 func (m *Model) setPermission(c *ui.Context, s agent.Snapshot, p agent.Permission) {
+	if isDraftSession(s.ID) {
+		m.newSession.permission = string(agent.FitPermission(s.Provider, p))
+		m.newSession.permissionOf = s.Provider
+		return
+	}
 	if err := m.core.SetPermission(s.ID, p); err != nil {
 		slog.Warn("changing a session's permission failed", "error", err)
 		feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})

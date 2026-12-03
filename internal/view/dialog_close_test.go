@@ -29,7 +29,6 @@ func TestEveryDialogAnimatesAway(t *testing.T) {
 			m.askToRedeem(card("c1", quota.CardAvailable))
 		}, func() string { return "Full reset c1" }},
 		{"env", func(m *Model, _ *fakeCore) { m.envDlg.open = true }, func() string { return locales.EnvAddTitle() }},
-		{"new session", func(m *Model, _ *fakeCore) { m.openNewSession() }, func() string { return locales.NewSessionTitle() }},
 		{"palette", func(m *Model, _ *fakeCore) { m.palette.open = true }, func() string { return locales.PaletteTitle() }},
 		{"pull request", func(m *Model, _ *fakeCore) { m.prDlg.open = true }, func() string { return locales.PrCreateTitle() }},
 		{"shortcuts", func(m *Model, _ *fakeCore) { m.shortcutsOpen = true }, func() string { return locales.ShortcutsTitle() }},

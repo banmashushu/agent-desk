@@ -57,6 +57,12 @@ type NewSessionRequest struct {
 	Cwd      string
 	// Model is the agent's default when empty.
 	Model string
+	// Effort is the reasoning effort chosen, "" for the default.
+	Effort string
+	// ServiceTier is the speed tier chosen (e.g. Codex Fast Mode), "" for default.
+	ServiceTier string
+	// PlanMode starts the session in orthogonal read-only planning mode.
+	PlanMode bool
 	// Worktree makes the session work in its own git worktree, cut from the
 	// commit Cwd's checkout is on.
 	Worktree bool

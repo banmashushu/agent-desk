@@ -39,6 +39,13 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 			m.emptyContent(c, tk)
 			return
 		}
+		if isDraftSession(s.ID) {
+			m.draftHeader(c, tk, s)
+			m.draftCanvas(c, tk, s)
+			m.slashHints(c, tk, s)
+			ui.Box(c.Key(composerKey(s.ID))).Padding(0, 16, 16, 16).Children(func() { m.composer(c, tk, s) })
+			return
+		}
 		m.sessionHeader(c, tk, s)
 		m.findBar(c, tk, s)
 		m.transcriptView(c, tk, s)

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"log/slog"
 	"math"
 	"strconv"
@@ -64,9 +65,13 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 		Padding(6, 8, 6, 8).Gap(6).
 		Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04)).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.05)).
 		Children(func() {
+			draftMode := isDraftSession(id)
 			placeholder := locales.ComposerPlaceholder()
+			if draftMode {
+				placeholder = locales.DraftPlaceholder(providerName(s.Provider))
+			}
 			ghostSug := ""
-			if primary && *text == "" && *bound == "" {
+			if primary && !draftMode && *text == "" && *bound == "" {
 				ghostSug = m.activeSuggestion(s)
 			}
 			m.attachedChips(c, tk, id)
@@ -77,11 +82,73 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				m.composerSuggestionBar(c, tk, s, ghostSug)
 			}
 
+			svc := c.Services()
+			renderTextArea := func() {
+				area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
+					Placeholder(placeholder).PlaceholderColor(tk.TextPlaceholder).
+					Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
+					TextColor(tk.Text).Cursor(ui.CursorText).
+					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
+					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
+				if m.composerLast == nil {
+					m.composerLast = map[string]string{}
+				}
+				last := m.composerLast[id]
+				if next, ok := m.pendingDraft[id]; ok {
+					delete(m.pendingDraft, id)
+					area.ReplaceText(0, math.MaxInt, next)
+					*bound = next
+					*text = next
+					m.composerLast[id] = next
+				} else if *bound != last {
+					// The user's edit: an undo or redo of a paste
+					// takes it back or brings it again; pastes keep
+					// their place in the text around them.
+					m.followPasteEdit(id, last, *bound)
+					*text = *bound
+					m.composerLast[id] = *bound
+				} else if *text != last {
+					area.ReplaceText(0, math.MaxInt, *text)
+					*bound = *text
+					m.composerLast[id] = *bound
+				}
+				m.placePastes(id, area, bound, text)
+				// An Undo or Redo that changed nothing is over.
+				delete(m.historyEdits, id)
+				if primary && m.focusComposer {
+					m.focusComposer = false
+					handle.Focus(c)
+				}
+			}
+
+			if draftMode {
+				// Integrated draft composer: spacious full-width input above a
+				// single unified control strip with inline Agent + Worktree selectors.
+				ui.Column(c.Key(composerKey("text"))).FillWidth().MinHeight(36).
+					Justify(ui.Center).Padding(4, 6, 2, 6).
+					ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(renderTextArea)
+				ui.Row(c.Key(composerKey("draft-bar"))).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						m.composerPlusMenu(c, tk, s, handle)
+						m.composerDraftProviderBar(c, tk)
+						m.composerDraftWorktreeToggle(c, tk)
+					})
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
+						if s.Provider == agent.Codex {
+							m.composerFastToggle(c, tk, s)
+						}
+						m.composerSettingsMenu(c, tk, s)
+						m.composerMicButton(c, tk, s)
+						m.sendButton(c, tk, id)
+					})
+				})
+				return
+			}
+
 			// Sleek Codex-style single-pill row:
 			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
 			// Using ui.TextAreaBase directly avoids field.TextArea's hidden PaddingY(8)
 			// wrapper so every single-line control shares the exact same 28px center line.
-			svc := c.Services()
 			align := ui.Center
 			if strings.Contains(*text, "\n") || strings.Contains(*bound, "\n") {
 				align = ui.End
@@ -93,43 +160,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 					// Keyed, so the text keeps the focus as files come and go.
 					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(28).
 						Justify(ui.Center).Padding(0, 4).
-						ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(func() {
-						area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
-							Placeholder(placeholder).PlaceholderColor(tk.TextPlaceholder).
-							Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
-							TextColor(tk.Text).Cursor(ui.CursorText).
-							OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
-							OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
-						if m.composerLast == nil {
-							m.composerLast = map[string]string{}
-						}
-						last := m.composerLast[id]
-						if next, ok := m.pendingDraft[id]; ok {
-							delete(m.pendingDraft, id)
-							area.ReplaceText(0, math.MaxInt, next)
-							*bound = next
-							*text = next
-							m.composerLast[id] = next
-						} else if *bound != last {
-							// The user's edit: an undo or redo of a paste
-							// takes it back or brings it again; pastes keep
-							// their place in the text around them.
-							m.followPasteEdit(id, last, *bound)
-							*text = *bound
-							m.composerLast[id] = *bound
-						} else if *text != last {
-							area.ReplaceText(0, math.MaxInt, *text)
-							*bound = *text
-							m.composerLast[id] = *bound
-						}
-						m.placePastes(id, area, bound, text)
-						// An Undo or Redo that changed nothing is over.
-						delete(m.historyEdits, id)
-						if primary && m.focusComposer {
-							m.focusComposer = false
-							handle.Focus(c)
-						}
-					})
+						ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(renderTextArea)
 				})
 
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
@@ -223,6 +254,10 @@ func (m *Model) composerPlusMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 				})
 			}
 
+			// Workflows & Delegate require a persisted session.
+			if isDraftSession(id) {
+				return
+			}
 			// Workflows (direct 1-click run on current draft).
 			workflows := m.workflows()
 			if len(workflows) > 0 {
@@ -334,6 +369,10 @@ func (m *Model) toggleFastMode(c *ui.Context, s agent.Snapshot) {
 	if isFastServiceTier(s.ServiceTier) {
 		next = "default"
 	}
+	if isDraftSession(s.ID) {
+		m.newSession.serviceTier = next
+		return
+	}
 	if err := m.core.SetServiceTier(s.ID, next); err != nil {
 		m.showModelError(c, err)
 		return
@@ -437,7 +476,14 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 			planOn := isPlanModeActive(s)
 			if settingsChoiceRow(c.Key(menuKey{"plan-mode", id}), tk, locales.PlanModeLabel(), locales.PlanModeDesc(), planOn) {
-				if err := m.core.SetPlanMode(s.ID, !planOn); err != nil {
+				if isDraftSession(s.ID) {
+					m.newSession.planMode = !planOn
+					msg := locales.PlanModeOn()
+					if planOn {
+						msg = locales.PlanModeOff()
+					}
+					feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+				} else if err := m.core.SetPlanMode(s.ID, !planOn); err != nil {
 					slog.Warn("toggling plan mode failed", "error", err)
 					feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
 				} else {
@@ -546,6 +592,10 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 			delete(m.editResend, id)
 			return true
 		}
+		if k.Key == ui.KeyEscape && isDraftSession(id) && cur == "" && len(m.attached[id]) == 0 {
+			m.closeDraftSession()
+			return true
+		}
 		// Ghost-text follow-up suggestion: Tab / Right accepts into the draft, Esc dismisses.
 		if cur == "" {
 			if sug := m.activeSuggestion(s); sug != "" {
@@ -569,7 +619,9 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 	delete(m.historyIdx, id)
 	delete(m.historySaved, id)
 	if err := m.sendComposed(id); err != nil {
-		m.sendFailure = sendFailureMessage(err)
+		if !errors.Is(err, errDraftProblem) && !errors.Is(err, errDraftCreating) {
+			m.sendFailure = sendFailureMessage(err)
+		}
 		return true
 	}
 	// Empty once sent; a command short of its argument stays.
@@ -683,7 +735,9 @@ func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {
 	b.Children(func() { ui.Icon(c, lucide.ArrowUp()).FontSize(14) })
 	if b.Clicked() && !empty {
 		if err := m.sendComposed(id); err != nil {
-			m.sendFailure = sendFailureMessage(err)
+			if !errors.Is(err, errDraftProblem) && !errors.Is(err, errDraftCreating) {
+				m.sendFailure = sendFailureMessage(err)
+			}
 		}
 	}
 }

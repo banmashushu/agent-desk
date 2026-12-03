@@ -10937,3 +10937,43 @@ func NoteInterruptedReplaced() string { return In(i18n.Locale()).NoteInterrupted
 func (msgs Messages) NoteInterruptedReplaced() string {
 	return Catalog.Format(msgs.locale, "noteInterruptedReplaced", nil)
 }
+
+// DraftPlaceholder says "Message {agent}. Enter to send, Shift+Enter for a new line."
+// in the language the app shows.
+func DraftPlaceholder(agent string) string { return In(i18n.Locale()).DraftPlaceholder(agent) }
+
+// DraftPlaceholder says "Message {agent}. Enter to send, Shift+Enter for a new line."
+// in the language of msgs.
+func (msgs Messages) DraftPlaceholder(agent string) string {
+	return Catalog.Format(msgs.locale, "draftPlaceholder", map[string]any{"agent": agent})
+}
+
+// DraftWorktreeShort says "Worktree"
+// in the language the app shows.
+func DraftWorktreeShort() string { return In(i18n.Locale()).DraftWorktreeShort() }
+
+// DraftWorktreeShort says "Worktree"
+// in the language of msgs.
+func (msgs Messages) DraftWorktreeShort() string {
+	return Catalog.Format(msgs.locale, "draftWorktreeShort", nil)
+}
+
+// DraftSwitchFolder says "Change working folder"
+// in the language the app shows.
+func DraftSwitchFolder() string { return In(i18n.Locale()).DraftSwitchFolder() }
+
+// DraftSwitchFolder says "Change working folder"
+// in the language of msgs.
+func (msgs Messages) DraftSwitchFolder() string {
+	return Catalog.Format(msgs.locale, "draftSwitchFolder", nil)
+}
+
+// DraftClose says "Close draft"
+// in the language the app shows.
+func DraftClose() string { return In(i18n.Locale()).DraftClose() }
+
+// DraftClose says "Close draft"
+// in the language of msgs.
+func (msgs Messages) DraftClose() string {
+	return Catalog.Format(msgs.locale, "draftClose", nil)
+}

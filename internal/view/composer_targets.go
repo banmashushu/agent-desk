@@ -131,7 +131,10 @@ func (m *Model) planModeChip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 			removed = action.ActionIcon(c, lucide.X(), small(exitLbl)).Label(exitLbl).Clicked()
 		})
 		if removed {
-			if err := m.core.SetPlanMode(s.ID, false); err != nil {
+			if isDraftSession(s.ID) {
+				m.newSession.planMode = false
+				m.toast(feedback.ToastProps{Title: locales.PlanModeOff(), Type: feedback.ToastInfo})
+			} else if err := m.core.SetPlanMode(s.ID, false); err != nil {
 				m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
 			} else {
 				m.toast(feedback.ToastProps{Title: locales.PlanModeOff(), Type: feedback.ToastInfo})

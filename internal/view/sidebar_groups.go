@@ -35,7 +35,7 @@ func projectOf(s agent.Snapshot) string {
 func (m *Model) shownRows() []sessionRow {
 	var out []sessionRow
 	for _, it := range m.sidebarItems() {
-		if it.row.ID != "" {
+		if it.row.ID != "" && !isDraftSession(it.row.ID) {
 			out = append(out, it.row)
 		}
 	}
@@ -77,6 +77,16 @@ func (m *Model) sidebarItems() []sidebarItem {
 					order = append(order, env.Path)
 					groups[env.Path] = nil
 				}
+			}
+		}
+		if m.newSession.open && m.selected == draftSessionID {
+			if dp := strings.TrimSpace(m.newSession.cwd); dp != "" {
+				clean := filepath.Clean(dp)
+				draftRow := sessionRow{Snapshot: m.draftSnapshot()}
+				if _, ok := groups[clean]; !ok {
+					order = append([]string{clean}, order...)
+				}
+				groups[clean] = append([]sessionRow{draftRow}, groups[clean]...)
 			}
 		}
 	}

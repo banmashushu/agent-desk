@@ -1076,5 +1076,9 @@
   "editResendCancel": "取消打断重发",
   "noteInterruptedLabel": "已中断",
   "noteInterrupted": "上一轮对话已被打断。",
-  "noteInterruptedReplaced": "上一轮对话已被打断，已发送新消息"
+  "noteInterruptedReplaced": "上一轮对话已被打断，已发送新消息",
+  "draftPlaceholder": "向 {agent} 提问，Enter 发送，Shift+Enter 换行。",
+  "draftWorktreeShort": "Worktree",
+  "draftSwitchFolder": "切换工作目录",
+  "draftClose": "关闭草稿"
 }

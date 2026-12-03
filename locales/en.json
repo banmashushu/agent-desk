@@ -1117,5 +1117,9 @@
   "editResendCancel": "Cancel interrupt on send",
   "noteInterruptedLabel": "Interrupted",
   "noteInterrupted": "Turn interrupted.",
-  "noteInterruptedReplaced": "Turn interrupted · sent revised message"
+  "noteInterruptedReplaced": "Turn interrupted · sent revised message",
+  "draftPlaceholder": "Message {agent}. Enter to send, Shift+Enter for a new line.",
+  "draftWorktreeShort": "Worktree",
+  "draftSwitchFolder": "Change working folder",
+  "draftClose": "Close draft"
 }

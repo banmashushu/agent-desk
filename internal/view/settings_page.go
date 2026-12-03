@@ -20,7 +20,7 @@ const settingsWidth = 720
 func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 	m.settingsToasts(c)
 	// Escape closes what is on top: a dialog or the inbox closes itself.
-	if c.Shortcut(0, ui.KeyEscape) && !m.settings.confirmingClean && !m.newSession.open && !m.inboxOpen {
+	if c.Shortcut(0, ui.KeyEscape) && !m.settings.confirmingClean && !m.envDlg.open && !m.palette.open && !m.inboxOpen {
 		m.CloseSettings()
 	}
 	edge := tk.Border

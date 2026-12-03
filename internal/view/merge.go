@@ -350,6 +350,9 @@ func (m *Model) resolveWithAgent(k agent.Snapshot) {
 
 // session finds a session by its ID.
 func (m *Model) session(id string) (agent.Snapshot, bool) {
+	if m.newSession.open && isDraftSession(id) {
+		return m.draftSnapshot(), true
+	}
 	for _, s := range m.sessions {
 		if s.ID == id {
 			return s, true

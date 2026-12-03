@@ -193,6 +193,7 @@ func (d *Desk) WithWorktrees(w Worktrees) *Desk {
 func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 	spec := session.Spec{
 		Provider: req.Provider, Cwd: req.Cwd, Model: req.Model,
+		Effort: req.Effort, ServiceTier: req.ServiceTier, PlanMode: req.PlanMode,
 		Permission: req.Permission, Env: req.Env,
 	}
 	if !req.Worktree {

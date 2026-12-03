@@ -402,8 +402,11 @@ func (m *Model) Sessions() []agent.Snapshot {
 	return m.sessions
 }
 
-// Selected returns the selected session.
+// Selected returns the selected session (or the active unsent draft session).
 func (m *Model) Selected() (agent.Snapshot, bool) {
+	if m.newSession.open && m.selected == draftSessionID {
+		return m.draftSnapshot(), true
+	}
 	for _, s := range m.sessions {
 		if s.ID == m.selected {
 			return s, true
@@ -426,7 +429,11 @@ func (m *Model) SetOnSelect(fn func(agent.Snapshot, bool)) {
 func (m *Model) Select(id string) {
 	for _, s := range m.sessions {
 		if s.ID == id {
-			if m.selected != "" && m.selected != id {
+			if m.newSession.open && !m.newSession.creating {
+				m.newSession = newSessionForm{}
+				m.clearDraftComposerState()
+			}
+			if m.selected != "" && m.selected != id && !isDraftSession(m.selected) {
 				m.prevSelected = m.selected
 			}
 			m.keepShown(id)
@@ -446,9 +453,12 @@ func (m *Model) Select(id string) {
 func (m *Model) Refresh() {
 	m.refreshQuotas()
 	m.sessions = m.core.Sessions()
-	live := make(map[string]bool, len(m.sessions))
+	live := make(map[string]bool, len(m.sessions)+1)
 	for _, s := range m.sessions {
 		live[s.ID] = true
+	}
+	if m.newSession.open {
+		live[draftSessionID] = true
 	}
 	for id := range m.transcripts {
 		if !live[id] {
@@ -523,6 +533,9 @@ func (m *Model) sendFrom(id string) error {
 func (m *Model) sendDraftBody(id string) error {
 	text, files := m.draft(id), m.attached[id]
 	composed := m.applyCompanionInstructions(id, m.composeMessageText(id, *text))
+	if isDraftSession(id) {
+		return m.sendDraftNewSession(composed, files)
+	}
 	interruptFirst := m.editResend[id]
 	var err error
 	switch {

@@ -72,6 +72,12 @@ type Spec struct {
 	Cwd      string
 	// Model is the agent's default when empty.
 	Model string
+	// Effort is the reasoning effort chosen, "" for the default.
+	Effort string
+	// ServiceTier is the speed tier chosen (e.g. Codex Fast Mode), "" for default.
+	ServiceTier string
+	// PlanMode starts the session in orthogonal read-only planning mode.
+	PlanMode bool
 	// ParentID is the session that asked for this one, if an agent did.
 	ParentID string
 	// Title names the session; its first message does when empty.
@@ -265,7 +271,8 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	}
 	now := m.opts.Now()
 	meta := store.SessionMeta{
-		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model, Cwd: filepath.Clean(spec.Cwd),
+		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model,
+		Effort: spec.Effort, ServiceTier: spec.ServiceTier, PlanMode: spec.PlanMode, Cwd: filepath.Clean(spec.Cwd),
 		ParentID: spec.ParentID, Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
 		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo, EnvText: strings.Join(spec.Env, "\n"),
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
