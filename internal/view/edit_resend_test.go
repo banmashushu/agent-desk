@@ -3,6 +3,8 @@ package view
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
@@ -65,5 +67,22 @@ func TestEditResendWhileBusyInterruptsAndSendsRevisedPrompt(t *testing.T) {
 	}
 	if len(core.ctl.interrupts) != 1 {
 		t.Fatalf("canceling edit-resend must not interrupt, got %v", core.ctl.interrupts)
+	}
+
+	// Pressing Escape in the composer also cancels edit-resend without interrupting.
+	if err := tt.Click(locales.EditPrompt() + " u-typo"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if m.editResend["s-claude"] {
+		t.Fatal("expected Escape to clear editResend")
+	}
+	if len(core.ctl.interrupts) != 1 {
+		t.Fatalf("Escape must not interrupt, got %v", core.ctl.interrupts)
 	}
 }

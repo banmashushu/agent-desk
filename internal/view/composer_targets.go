@@ -166,6 +166,31 @@ func (m *Model) editResendChip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	})
 }
 
+// composerSuggestionBar displays the full AI follow-up suggestion across the
+// full composer width (wrapping cleanly up to 3 lines) so long suggestions are
+// never clipped by the right-side controls in the single-pill input row.
+func (m *Model) composerSuggestionBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, sug string) {
+	ui.Row(c.Key(itemKey("sug-bar:"+s.ID))).FillWidth().Gap(6).Padding(4, 6, 4, 8).
+		Radius(tk.BorderRadius).Background(tk.FillQuaternary).AlignItems(ui.Center).Children(func() {
+		accept := ui.ButtonBase(c.Key(itemKey("sug-accept:"+s.ID))).Label(sug).
+			Grow(1).MinWidth(0).Row().Gap(6).AlignItems(ui.Start).Cursor(ui.CursorPointer)
+		accept.Children(func() {
+			ui.Icon(c, lucide.Sparkles()).FontSize(12).TextColor(tk.Primary).Margin(3, 0, 0, 0).Shrink(0)
+			ui.Text(c, sug).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.45).TextColor(tk.TextSecondary).MaxLines(3)
+		})
+		if accept.Clicked() {
+			m.queueDraftReplace(s.ID, sug)
+			m.focusComposer = true
+		}
+		ui.Text(c, locales.ComposerTabAccept()).FontSize(10).TextColor(tk.TextTertiary).
+			Padding(2, 6).Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Shrink(0)
+		if action.ActionIcon(c.Key(itemKey("sug-dismiss:"+s.ID)), lucide.X(), small(locales.QuestionDismiss())).
+			Label(locales.QuestionDismiss() + " " + locales.ComposerTabAccept()).Clicked() {
+			m.dismissSuggestion(s)
+		}
+	})
+}
+
 // targetChips show session id's tags above the composer's text, each with
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {

@@ -23,10 +23,23 @@ func TestGhostTextSuggestionTabAcceptAndEscDismiss(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 
-	// Ghost text is active before dismissal.
+	// Ghost text is active and rendered in full in the suggestion bar.
 	if got := m.activeSuggestion(sessions[0]); got != sessions[0].Suggestion {
 		t.Fatalf("activeSuggestion = %q, want %q", got, sessions[0].Suggestion)
 	}
+	if !tt.HasText(sessions[0].Suggestion) || !tt.HasText(locales.ComposerTabAccept()) {
+		t.Fatalf("suggestion bar missing full text or Tab badge; texts=%q", tt.Texts())
+	}
+	// Clicking the suggestion bar directly accepts it into the draft.
+	if err := tt.Click(sessions[0].Suggestion); err != nil {
+		t.Fatalf("click suggestion bar: %v", err)
+	}
+	tt.Frame()
+	if got := *m.draft(sessions[0].ID); got != sessions[0].Suggestion {
+		t.Fatalf("draft after click = %q, want %q", got, sessions[0].Suggestion)
+	}
+	*m.draft(sessions[0].ID) = ""
+	tt.Frame()
 
 	// Focus composer and press Tab -> fills draft with ghost suggestion.
 	if err := tt.Click(locales.ComposerPlaceholder()); err != nil {

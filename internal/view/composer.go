@@ -69,14 +69,13 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			if primary && *text == "" && *bound == "" {
 				ghostSug = m.activeSuggestion(s)
 			}
-			displayPlaceholder := placeholder
-			if ghostSug != "" {
-				displayPlaceholder = ghostSug
-			}
 			m.attachedChips(c, tk, id)
 			m.planModeChip(c, tk, s)
 			m.editResendChip(c, tk, s)
 			m.targetChips(c, tk, id)
+			if ghostSug != "" {
+				m.composerSuggestionBar(c, tk, s, ghostSug)
+			}
 
 			// Sleek Codex-style single-pill row:
 			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
@@ -96,7 +95,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 						Justify(ui.Center).Padding(0, 4).
 						ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(func() {
 						area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
-							Placeholder(displayPlaceholder).PlaceholderColor(tk.TextPlaceholder).
+							Placeholder(placeholder).PlaceholderColor(tk.TextPlaceholder).
 							Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
 							TextColor(tk.Text).Cursor(ui.CursorText).
 							OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
@@ -542,6 +541,10 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 			if m.stepHistory(s, cur, k) {
 				return true
 			}
+		}
+		if k.Key == ui.KeyEscape && m.editResend[id] {
+			delete(m.editResend, id)
+			return true
 		}
 		// Ghost-text follow-up suggestion: Tab / Right accepts into the draft, Esc dismisses.
 		if cur == "" {
