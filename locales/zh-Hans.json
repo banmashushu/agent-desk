@@ -1071,5 +1071,7 @@
   "artifactPlanApprovedPrompt": "方案已确认，请按计划开始实现。",
   "artifactPlanTag": "实施方案",
   "artifactDocTag": "文档",
-  "artifactReadFailed": "无法读取该文档。"
+  "artifactReadFailed": "无法读取该文档。",
+  "editResendChip": "编辑重发 · 发送时将停止当前轮次",
+  "editResendCancel": "取消打断重发"
 }

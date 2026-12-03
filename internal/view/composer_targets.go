@@ -141,6 +141,31 @@ func (m *Model) planModeChip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 	})
 }
 
+// editResendChip indicates that sending the edited draft will stop the
+// currently running turn first and immediately dispatch the revised prompt.
+func (m *Model) editResendChip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	if !m.editResend[s.ID] {
+		return
+	}
+	if !s.Status.Busy() {
+		delete(m.editResend, s.ID)
+		return
+	}
+	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
+		removed := false
+		ui.Row(c.Key(itemKey("edit-resend:"+s.ID))).Gap(4).Padding(2, 2, 2, 8).Radius(tk.BorderRadiusSM).Background(tk.WarningBg).
+			AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.RotateCcw()).FontSize(12).TextColor(tk.WarningText).Shrink(0)
+			ui.Text(c, locales.EditResendChip()).FontSize(12).FontWeight(500).TextColor(tk.WarningText).SingleLine()
+			cancelLbl := locales.EditResendCancel()
+			removed = action.ActionIcon(c, lucide.X(), small(cancelLbl)).Label(cancelLbl).Clicked()
+		})
+		if removed {
+			delete(m.editResend, s.ID)
+		}
+	})
+}
+
 // targetChips show session id's tags above the composer's text, each with
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {

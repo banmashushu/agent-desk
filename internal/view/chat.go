@@ -461,6 +461,14 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 							if len(it.Files) > 0 {
 								m.attach(s.ID, it.Files)
 							}
+							if s.Status.Busy() {
+								if m.editResend == nil {
+									m.editResend = map[string]bool{}
+								}
+								m.editResend[s.ID] = true
+							} else {
+								delete(m.editResend, s.ID)
+							}
 							m.focusComposer = true
 						}
 						if action.ActionIcon(c, lucide.RotateCcw(), small(locales.ResendPrompt())).Label(locales.ResendPrompt() + " " + it.ID).Disabled(s.Status.Busy()).Clicked() {

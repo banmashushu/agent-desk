@@ -10887,3 +10887,23 @@ func ArtifactReadFailed() string { return In(i18n.Locale()).ArtifactReadFailed()
 func (msgs Messages) ArtifactReadFailed() string {
 	return Catalog.Format(msgs.locale, "artifactReadFailed", nil)
 }
+
+// EditResendChip says "Edit & resend · stops current turn on send"
+// in the language the app shows.
+func EditResendChip() string { return In(i18n.Locale()).EditResendChip() }
+
+// EditResendChip says "Edit & resend · stops current turn on send"
+// in the language of msgs.
+func (msgs Messages) EditResendChip() string {
+	return Catalog.Format(msgs.locale, "editResendChip", nil)
+}
+
+// EditResendCancel says "Cancel interrupt on send"
+// in the language the app shows.
+func EditResendCancel() string { return In(i18n.Locale()).EditResendCancel() }
+
+// EditResendCancel says "Cancel interrupt on send"
+// in the language of msgs.
+func (msgs Messages) EditResendCancel() string {
+	return Catalog.Format(msgs.locale, "editResendCancel", nil)
+}

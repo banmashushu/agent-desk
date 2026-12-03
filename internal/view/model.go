@@ -42,6 +42,7 @@ type Model struct {
 	// into Codex-style chips until sent.
 	drafts       map[string]*string
 	attached     map[string][]string
+	editResend   map[string]bool
 	pastedBlocks map[string][]pastedBlock
 	// undonePastes are the pastes an undo took back, the last on top, for
 	// a redo to bring back.
@@ -520,10 +521,14 @@ func (m *Model) sendFrom(id string) error {
 func (m *Model) sendDraftBody(id string) error {
 	text, files := m.draft(id), m.attached[id]
 	composed := m.applyCompanionInstructions(id, m.composeMessageText(id, *text))
+	interruptFirst := m.editResend[id]
 	var err error
-	if len(files) > 0 {
+	switch {
+	case interruptFirst:
+		err = m.core.InterruptAndSend(id, composed, files)
+	case len(files) > 0:
 		err = m.core.SendFiles(id, composed, files)
-	} else {
+	default:
 		err = m.core.Send(id, composed)
 	}
 	if err != nil {
@@ -531,6 +536,7 @@ func (m *Model) sendDraftBody(id string) error {
 	}
 	*text = ""
 	delete(m.attached, id)
+	delete(m.editResend, id)
 	m.dropPastes(id)
 	m.Refresh()
 	return nil

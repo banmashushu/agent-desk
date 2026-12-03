@@ -23,8 +23,9 @@ const (
 )
 
 type (
-	cmdSend           outgoing
-	cmdSetModel       struct{ model, effort string }
+	cmdSend             outgoing
+	cmdInterruptAndSend outgoing
+	cmdSetModel         struct{ model, effort string }
 	cmdSetServiceTier struct{ tier string }
 	cmdReported       struct{}
 	cmdQueueReport    struct{ rep agent.PendingReport }
@@ -268,6 +269,8 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case cmdSend:
 		a.send(ctx, outgoing(m))
+	case cmdInterruptAndSend:
+		a.interruptAndSend(ctx, outgoing(m))
 	case cmdDeliver:
 		a.deliverNotes(ctx, m.notes, outgoing{text: m.text}, m.onPersisted)
 	case cmdSetModel:
@@ -416,6 +419,19 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 	}
 	chosen := a.pendingQueue[idx]
 	a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:idx]...), a.pendingQueue[idx+1:]...)
+	a.dispatchAfterInterrupt(ctx, chosen)
+}
+
+func (a *actor) interruptAndSend(ctx context.Context, out outgoing) {
+	items := []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}
+	if !a.meta.Status.Busy() {
+		a.postOrHold(ctx, items, out)
+		return
+	}
+	a.dispatchAfterInterrupt(ctx, queuedEntry{id: "q-" + newID(), items: items, out: out})
+}
+
+func (a *actor) dispatchAfterInterrupt(ctx context.Context, chosen queuedEntry) {
 	if !a.meta.Status.Busy() {
 		a.pendingQueue = append([]queuedEntry{chosen}, a.pendingQueue...)
 		a.releaseHeld(ctx)

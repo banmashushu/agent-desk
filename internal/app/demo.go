@@ -258,6 +258,11 @@ func (d *Demo) CancelQueued(sessionID, _ string) error { return d.known(sessionI
 // SendQueuedNow does nothing for demo sessions.
 func (d *Demo) SendQueuedNow(sessionID, _ string) error { return d.known(sessionID) }
 
+// InterruptAndSend sends text to a demo session.
+func (d *Demo) InterruptAndSend(sessionID, text string, files []string) error {
+	return d.SendFiles(sessionID, text, files)
+}
+
 // LoadBackgroundTask returns an empty detail for demo sessions.
 func (d *Demo) LoadBackgroundTask(_ context.Context, sessionID, taskID string) (agent.BackgroundTaskDetail, error) {
 	if err := d.known(sessionID); err != nil {

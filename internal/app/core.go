@@ -219,6 +219,8 @@ type Core interface {
 	CancelQueued(sessionID, queueID string) error
 	// SendQueuedNow interrupts the running turn and sends the queued message immediately.
 	SendQueuedNow(sessionID, queueID string) error
+	// InterruptAndSend interrupts any running turn and sends the edited prompt immediately.
+	InterruptAndSend(sessionID, text string, files []string) error
 	// Fork creates a new session forked from sessionID's conversation.
 	Fork(sessionID string) (string, error)
 	// Rename gives a session the user's title; a blank one is refused.

@@ -75,6 +75,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			}
 			m.attachedChips(c, tk, id)
 			m.planModeChip(c, tk, s)
+			m.editResendChip(c, tk, s)
 			m.targetChips(c, tk, id)
 
 			// Sleek Codex-style single-pill row:

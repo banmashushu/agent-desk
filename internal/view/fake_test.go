@@ -407,6 +407,13 @@ func (f *fakeCore) SendQueuedNow(sessionID, queueID string) error {
 	return nil
 }
 
+func (f *fakeCore) InterruptAndSend(sessionID, text string, files []string) error {
+	if err := f.Interrupt(sessionID); err != nil {
+		return err
+	}
+	return f.SendFiles(sessionID, text, files)
+}
+
 func (f *fakeCore) Fork(sessionID string) (string, error) {
 	f.mu.Lock()
 	if f.ctl.failWith != nil {

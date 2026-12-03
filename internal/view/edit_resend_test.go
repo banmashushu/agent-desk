@@ -1,0 +1,69 @@
+package view
+
+import (
+	"testing"
+
+	"agent-desk/internal/agent"
+	"agent-desk/locales"
+)
+
+func TestEditResendWhileBusyInterruptsAndSendsRevisedPrompt(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Status = agent.StatusWorking
+	sessions[0].Items = []agent.Item{
+		{ID: "u-typo", Kind: agent.ItemUser, Text: "install typo"},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	// Clicking Edit on a user message while busy activates edit-resend mode.
+	if err := tt.Click(locales.EditPrompt() + " u-typo"); err != nil {
+		t.Fatalf("click edit prompt: %v", err)
+	}
+	tt.Frame()
+	if !m.editResend["s-claude"] || *m.draft("s-claude") != "install typo" {
+		t.Fatalf("editResend=%v draft=%q", m.editResend["s-claude"], *m.draft("s-claude"))
+	}
+	if !tt.HasText(locales.EditResendChip()) {
+		t.Fatalf("missing edit-resend chip; texts=%q", tt.Texts())
+	}
+
+	// Sending revised prompt interrupts the running turn and sends the edited text.
+	*m.draft("s-claude") = "install fixed"
+	if err := m.sendFrom("s-claude"); err != nil {
+		t.Fatal(err)
+	}
+	if m.editResend["s-claude"] {
+		t.Fatal("editResend flag should clear after sending")
+	}
+	if len(core.ctl.interrupts) != 1 || core.ctl.interrupts[0] != "s-claude" {
+		t.Fatalf("expected interrupt before resend, got %v", core.ctl.interrupts)
+	}
+	if len(core.sent) != 1 || core.sent[0].text != "install fixed" {
+		t.Fatalf("sent = %+v", core.sent)
+	}
+
+	// Clicking cancel chip while busy exits edit-resend without interrupting.
+	sessions = core.Sessions()
+	sessions[0].Status = agent.StatusWorking
+	core.replace(sessions)
+	m.Refresh()
+	tt.Frame()
+	if err := tt.Click(locales.EditPrompt() + " u-typo"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.EditResendCancel()); err != nil {
+		t.Fatalf("click cancel edit-resend: %v", err)
+	}
+	tt.Frame()
+	if m.editResend["s-claude"] {
+		t.Fatal("expected editResend cleared after cancel")
+	}
+	if len(core.ctl.interrupts) != 1 {
+		t.Fatalf("canceling edit-resend must not interrupt, got %v", core.ctl.interrupts)
+	}
+}

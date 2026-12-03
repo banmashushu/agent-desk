@@ -1112,5 +1112,7 @@
   "artifactPlanApprovedPrompt": "Plan approved — please proceed with implementation.",
   "artifactPlanTag": "Plan",
   "artifactDocTag": "Document",
-  "artifactReadFailed": "Could not read document."
+  "artifactReadFailed": "Could not read document.",
+  "editResendChip": "Edit & resend · stops current turn on send",
+  "editResendCancel": "Cancel interrupt on send"
 }

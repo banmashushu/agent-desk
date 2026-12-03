@@ -350,6 +350,23 @@ func (m *Manager) SendFiles(sessionID, text string, files []string) error {
 	return m.queue(sessionID, cmdSend(out))
 }
 
+// InterruptAndSend stops any running turn in sessionID and immediately sends
+// text (with optional files) once the interrupted turn finishes. If the
+// session is idle, it behaves like SendFiles.
+func (m *Manager) InterruptAndSend(sessionID, text string, files []string) error {
+	out, err := newOutgoing(text, files)
+	if err != nil {
+		return err
+	}
+	if _, err := m.actor(sessionID); err != nil {
+		return err
+	}
+	if m.opts.OnSend != nil {
+		m.opts.OnSend(sessionID)
+	}
+	return m.queue(sessionID, cmdInterruptAndSend(out))
+}
+
 // Deliver hands text to a session's agent as a message agent-desk sends,
 // such as a task or a child's result. notes show it in the transcript, in
 // place of a message from the user.
