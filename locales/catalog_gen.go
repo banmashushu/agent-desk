@@ -11368,6 +11368,58 @@ func (msgs Messages) SettingsChromeExtHint() string {
 	return Catalog.Format(msgs.locale, "settingsChromeExtHint", nil)
 }
 
+// SettingsChromeExtPaired says "Paired with an Agent Desk extension instance"
+// in the language the app shows.
+func SettingsChromeExtPaired() string { return In(i18n.Locale()).SettingsChromeExtPaired() }
+
+// SettingsChromeExtPaired says "Paired with an Agent Desk extension instance"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtPaired() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtPaired", nil)
+}
+
+// SettingsChromeExtUnpaired says "Not paired: the bridge refuses unpaired extensions"
+// in the language the app shows.
+func SettingsChromeExtUnpaired() string { return In(i18n.Locale()).SettingsChromeExtUnpaired() }
+
+// SettingsChromeExtUnpaired says "Not paired: the bridge refuses unpaired extensions"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtUnpaired() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtUnpaired", nil)
+}
+
+// SettingsChromeExtPair says "Pair Extension"
+// in the language the app shows.
+func SettingsChromeExtPair() string { return In(i18n.Locale()).SettingsChromeExtPair() }
+
+// SettingsChromeExtPair says "Pair Extension"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtPair() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtPair", nil)
+}
+
+// SettingsChromeExtUnpair says "Unpair"
+// in the language the app shows.
+func SettingsChromeExtUnpair() string { return In(i18n.Locale()).SettingsChromeExtUnpair() }
+
+// SettingsChromeExtUnpair says "Unpair"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtUnpair() string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtUnpair", nil)
+}
+
+// SettingsChromeExtPairCode says "Enter {code} in the Agent Desk extension popup within 5 minutes"
+// in the language the app shows.
+func SettingsChromeExtPairCode(code string) string {
+	return In(i18n.Locale()).SettingsChromeExtPairCode(code)
+}
+
+// SettingsChromeExtPairCode says "Enter {code} in the Agent Desk extension popup within 5 minutes"
+// in the language of msgs.
+func (msgs Messages) SettingsChromeExtPairCode(code string) string {
+	return Catalog.Format(msgs.locale, "settingsChromeExtPairCode", map[string]any{"code": code})
+}
+
 // ChromePreviewTitle says "Live Browser"
 // in the language the app shows.
 func ChromePreviewTitle() string { return In(i18n.Locale()).ChromePreviewTitle() }

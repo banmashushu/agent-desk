@@ -328,6 +328,9 @@ func (m *Manager) Screenshot(_ context.Context, sessionID string, bundleID strin
 	if err != nil {
 		return nil, "", err
 	}
+	if err := verifyWindowOwnership(c, bundleID, windowID); err != nil {
+		return nil, "", err
+	}
 	m.markActive(sessionID, bundleID, "后台截屏查看")
 	pngBytes, err := c.Screenshot(bundleID, windowID, 1280)
 	if err != nil {
@@ -362,6 +365,20 @@ func (m *Manager) SetValue(_ context.Context, sessionID, bundleID, ref, value st
 }
 
 func (m *Manager) Click(_ context.Context, sessionID, bundleID string, windowID int, x, y float64, button string, clicks int, allowForeground bool) (string, error) {
+	// Policy first, then window ownership, and only then mark activity, so a
+	// refused click never shows the HUD.
+	if err := CheckBundleID(bundleID, m.settings()); err != nil {
+		return "", err
+	}
+	if windowID > 0 {
+		vc, err := m.controller()
+		if err != nil {
+			return "", err
+		}
+		if err := verifyWindowOwnership(vc, bundleID, windowID); err != nil {
+			return "", err
+		}
+	}
 	c, cfg, err := m.beginAction(sessionID, bundleID, fmt.Sprintf("后台点击 (%.0f, %.0f)", x, y))
 	if err != nil {
 		return "", err

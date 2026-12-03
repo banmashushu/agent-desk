@@ -84,6 +84,22 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				}
 				return eng.chrome.BridgeConnected(), port
 			},
+			BridgePaired: func() bool {
+				return eng.chrome != nil && eng.chrome.BridgePaired()
+			},
+			PairChromeExtension: func() (string, error) {
+				if eng.chrome == nil {
+					return "", errors.New("chromeuse unavailable")
+				}
+				code, _, err := eng.chrome.BeginBridgePairing()
+				return code, err
+			},
+			UnpairChromeExtension: func() error {
+				if eng.chrome == nil {
+					return nil
+				}
+				return eng.chrome.UnpairBridge()
+			},
 			OpenExtensionDir: openChromeExtensionDir,
 			FocusChromeTab: func() error {
 				if eng.chrome == nil {
@@ -166,9 +182,15 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	}
 	eng.onCompUse.Store(&compHandler)
 	if eng.chrome != nil {
+		// Called once per session that owned the tab the user canceled in
+		// Chrome's debugger bar: interrupt exactly that session, and leave the
+		// HUD and live preview alone while another session still drives Chrome.
 		eng.chrome.SetOnUserCancel(func(sid string) {
 			if sid != "" {
 				_ = eng.desk.Interrupt(sid)
+			}
+			if eng.chrome.IsActive() {
+				return
 			}
 			if eng.computer != nil && !eng.computer.IsActive() {
 				eng.computer.HideHUD()

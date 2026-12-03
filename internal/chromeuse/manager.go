@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -67,20 +68,24 @@ type Manager struct {
 	activePortPaths []string
 	logger          *slog.Logger
 
-	mu            sync.Mutex
-	bridge        *bridgeServer
-	conn          *cdpConn
-	cmd           *exec.Cmd // auto-launched Chrome process, if owned by Manager
-	sessions      map[string]*tabState
-	byCDP         map[string]*tabState
-	byBridgeTab   map[string]*tabState
-	lastTab       *tabState
-	onStatus      func(StatusUpdate)
-	onUserCancel  func(sessionID string)
-	stopped       bool
-	active        bool
-	activeSession string
-	idleTimer     *time.Timer
+	mu           sync.Mutex
+	bridge       *bridgeServer
+	pairing      *bridgePairing
+	conn         *cdpConn
+	cmd          *exec.Cmd // auto-launched Chrome process, if owned by Manager
+	sessions     map[string]*tabState
+	byCDP        map[string]*tabState
+	byBridgeTab  map[string]*tabState
+	lastTab      *tabState
+	onStatus     func(StatusUpdate)
+	onUserCancel func(sessionID string)
+	stopped      bool
+	// canceledSessions are sessions whose Chrome tab the user canceled from
+	// Chrome's debugger bar; only they are blocked until their next turn.
+	canceledSessions map[string]bool
+	active           bool
+	activeSession    string
+	idleTimer        *time.Timer
 }
 
 // NewManager creates a Chrome Use manager and starts the loopback Chrome
@@ -97,8 +102,9 @@ func NewManager(settings func() config.BrowserUseSettings, logger *slog.Logger) 
 		sessions:        map[string]*tabState{},
 		byCDP:           map[string]*tabState{},
 		byBridgeTab:     map[string]*tabState{},
+		pairing:         newBridgePairing(DefaultBridgePairingPath()),
 	}
-	if srv, err := startBridgeServer(DefaultBridgePort, logger, m.handleBridgeEvent, m.handleBridgeDetach); err == nil {
+	if srv, err := startBridgeServer(DefaultBridgePort, logger, m.pairing, m.handleBridgeEvent, m.handleBridgeDetach); err == nil {
 		m.bridge = srv
 	} else {
 		logger.Debug("chromeuse: extension bridge did not bind default port", "port", DefaultBridgePort, "error", err)
@@ -108,7 +114,10 @@ func NewManager(settings func() config.BrowserUseSettings, logger *slog.Logger) 
 
 // StartBridgeOn starts (or restarts) the extension bridge on a custom port (0 for ephemeral, used in tests).
 func (m *Manager) StartBridgeOn(port int) (int, error) {
-	srv, err := startBridgeServer(port, m.logger, m.handleBridgeEvent, m.handleBridgeDetach)
+	m.mu.Lock()
+	pairing := m.pairing
+	m.mu.Unlock()
+	srv, err := startBridgeServer(port, m.logger, pairing, m.handleBridgeEvent, m.handleBridgeDetach)
 	if err != nil {
 		return 0, err
 	}
@@ -128,6 +137,42 @@ func (m *Manager) BridgeConnected() bool {
 	b := m.bridge
 	m.mu.Unlock()
 	return b != nil && b.Connected()
+}
+
+// BridgePaired reports whether a Chrome extension instance has been paired.
+func (m *Manager) BridgePaired() bool {
+	m.mu.Lock()
+	p := m.pairing
+	m.mu.Unlock()
+	return p != nil && p.Paired()
+}
+
+// BeginBridgePairing offers a one-time code (valid a few minutes) that the
+// user enters in the Agent Desk extension popup to authorize that instance.
+func (m *Manager) BeginBridgePairing() (string, time.Time, error) {
+	m.mu.Lock()
+	p := m.pairing
+	m.mu.Unlock()
+	if p == nil {
+		return "", time.Time{}, errors.New("chromeuse: extension bridge unavailable")
+	}
+	return p.BeginPairing()
+}
+
+// UnpairBridge forgets the paired extension and drops its connection.
+func (m *Manager) UnpairBridge() error {
+	m.mu.Lock()
+	p := m.pairing
+	b := m.bridge
+	m.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	err := p.Unpair()
+	if b != nil {
+		b.dropConn()
+	}
+	return err
 }
 
 // BridgePort returns the loopback port listening for the Chrome Extension, or 0.
@@ -188,19 +233,38 @@ func (m *Manager) EmergencyStop() string {
 	return sid
 }
 
-// ClearEmergencyStop resets the Chrome Use emergency stop breaker.
+// ClearEmergencyStop resets the global Chrome Use emergency stop breaker.
 func (m *Manager) ClearEmergencyStop() {
 	m.mu.Lock()
 	m.stopped = false
 	m.mu.Unlock()
 }
 
-func (m *Manager) checkNotStopped() error {
+// ClearSessionStop lets a session whose Chrome tab the user canceled use
+// Chrome again (called when the user sends that session a new turn).
+func (m *Manager) ClearSessionStop(sessionID string) {
+	m.mu.Lock()
+	delete(m.canceledSessions, sessionID)
+	m.mu.Unlock()
+}
+
+// IsActive reports whether a session is currently shown as driving Chrome.
+func (m *Manager) IsActive() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active
+}
+
+func (m *Manager) checkNotStopped(sessionID string) error {
 	m.mu.Lock()
 	stopped := m.stopped
+	canceled := m.canceledSessions[sessionID]
 	m.mu.Unlock()
 	if stopped {
 		return errors.New("chromeuse: halted by user emergency stop; wait for the user's next instruction")
+	}
+	if canceled {
+		return errors.New("chromeuse: the user canceled this session's Chrome tab; wait for the user's next instruction")
 	}
 	return nil
 }
@@ -369,25 +433,58 @@ func (m *Manager) handleBridgeEvent(tabID, method string, params json.RawMessage
 	m.mu.Unlock()
 }
 
+// handleBridgeDetach reacts to Chrome detaching the debugger from one tab.
+// When the user canceled it (Chrome's debugger bar), only the sessions that
+// own that tab are stopped and interrupted; other sessions keep their tabs.
+// The global stop (titlebar / HUD) stays EmergencyStop.
 func (m *Manager) handleBridgeDetach(tabID, reason string) {
+	userCanceled := reason == "canceled_by_user" || reason == "replaced_with_devtools"
 	m.mu.Lock()
-	var canceledSession string
+	var owners []string
 	for sid, st := range m.sessions {
 		if st.viaBridge && st.targetID == tabID {
+			if m.lastTab == st {
+				m.lastTab = nil
+			}
 			delete(m.sessions, sid)
-			canceledSession = sid
+			owners = append(owners, sid)
 		}
 	}
+	sort.Strings(owners)
 	delete(m.byBridgeTab, tabID)
 	onCancel := m.onUserCancel
+	var statusCB func(StatusUpdate)
+	if userCanceled && len(owners) > 0 {
+		if m.canceledSessions == nil {
+			m.canceledSessions = map[string]bool{}
+		}
+		for _, sid := range owners {
+			m.canceledSessions[sid] = true
+			if m.active && m.activeSession == sid {
+				m.active = false
+				m.activeSession = ""
+				if m.idleTimer != nil {
+					m.idleTimer.Stop()
+					m.idleTimer = nil
+				}
+				statusCB = m.onStatus
+			}
+		}
+	}
 	m.mu.Unlock()
 
-	if reason == "canceled_by_user" || reason == "replaced_with_devtools" {
-		sid := m.EmergencyStop()
-		if sid == "" {
-			sid = canceledSession
-		}
-		if sid != "" && onCancel != nil {
+	if !userCanceled {
+		return
+	}
+	if len(owners) == 0 {
+		m.logger.Debug("chromeuse: user canceled a tab no session owns", "tab", tabID)
+		return
+	}
+	if statusCB != nil {
+		statusCB(StatusUpdate{Active: false})
+	}
+	if onCancel != nil {
+		for _, sid := range owners {
 			onCancel(sid)
 		}
 	}
@@ -586,6 +683,11 @@ func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID
 
 func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, config.BrowserUseSettings, error) {
 	cfg := m.settings()
+	// Every tool that may open or attach a tab passes here: a session that was
+	// stopped (globally or by canceling its tab) must not get a new tab.
+	if err := m.checkNotStopped(sessionID); err != nil {
+		return nil, cfg, err
+	}
 	// Priority #1: Chrome Extension Bridge connected to user's main Chrome.
 	if bc := m.activeBridge(); bc != nil {
 		m.mu.Lock()
@@ -823,7 +925,7 @@ func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.B
 }
 
 func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -915,7 +1017,7 @@ func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mc
 }
 
 func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return mcpserver.BrowserTab{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -1167,7 +1269,7 @@ func (m *Manager) elementCenter(ctx context.Context, st *tabState, backendNodeID
 }
 
 func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -1203,7 +1305,7 @@ func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, err
 }
 
 func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit bool) (string, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -1242,7 +1344,7 @@ func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit 
 }
 
 func (m *Manager) PressKey(ctx context.Context, sessionID, key string) (string, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -1303,7 +1405,7 @@ func (m *Manager) sendCDPKey(ctx context.Context, st *tabState, key string) erro
 }
 
 func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) (string, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
@@ -1358,7 +1460,7 @@ func (m *Manager) ConsoleAndNetwork(_ context.Context, sessionID string, limit i
 }
 
 func (m *Manager) EvalJS(ctx context.Context, sessionID, expression string) (string, error) {
-	if err := m.checkNotStopped(); err != nil {
+	if err := m.checkNotStopped(sessionID); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)

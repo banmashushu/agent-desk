@@ -29,6 +29,20 @@
       cursor: pointer;
     }
     button:hover { background: rgba(255,255,255,0.14); }
+    .pair { display: flex; gap: 8px; margin-bottom: 10px; }
+    .pair input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.06);
+      color: #f8fafc;
+      padding: 6px 8px;
+      border-radius: 8px;
+      font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .pair button { flex: 0 0 auto; }
     button.danger { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
   </style>
 </head>
@@ -38,6 +52,10 @@
     <div class="title" id="statusText">正在检测连接…</div>
   </div>
   <div class="meta" id="meta">127.0.0.1:19222</div>
+  <div class="pair">
+    <input id="pairCode" maxlength="9" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" />
+    <button id="pair">配对</button>
+  </div>
   <div class="actions">
     <button id="reconnect">重新连接</button>
     <button id="detach" class="danger">断开调试</button>

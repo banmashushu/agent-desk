@@ -15,6 +15,9 @@ type fakeNativeController struct {
 	lastValue      string
 	hudShown       int
 	hudHidden      int
+	windows        []nativecu.WindowInfo
+	shotCalls      int
+	clickCalls     int
 }
 
 func (f *fakeNativeController) CheckPermissions() (nativecu.PermissionStatus, error) {
@@ -30,12 +33,16 @@ func (f *fakeNativeController) ListApps() ([]nativecu.AppInfo, error) {
 	}, nil
 }
 func (f *fakeNativeController) ListWindows(string) ([]nativecu.WindowInfo, error) {
-	return []nativecu.WindowInfo{{WindowID: 1, BundleID: "com.apple.Notes", Title: "Note"}}, nil
+	if f.windows != nil {
+		return f.windows, nil
+	}
+	return []nativecu.WindowInfo{{WindowID: 1, BundleID: "com.apple.Notes", PID: 10, Title: "Note"}}, nil
 }
 func (f *fakeNativeController) UITree(string, int) (string, error) {
 	return `[ax1] AXButton "New Note"`, nil
 }
 func (f *fakeNativeController) Screenshot(string, int, int) ([]byte, error) {
+	f.shotCalls++
 	return []byte("png"), nil
 }
 func (f *fakeNativeController) PerformAction(_, ref, action string) error {
@@ -47,6 +54,7 @@ func (f *fakeNativeController) SetValue(_, ref, value string) error {
 	return nil
 }
 func (f *fakeNativeController) Click(_ string, _ int, _, _ float64, _ string, _ int, fg bool) error {
+	f.clickCalls++
 	f.lastForeground = fg
 	return nil
 }

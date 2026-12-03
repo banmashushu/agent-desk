@@ -269,6 +269,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		OnSend: func(id string) {
 			e.computer.ClearEmergencyStop()
 			e.chrome.ClearEmergencyStop()
+			e.chrome.ClearSessionStop(id)
 			e.agents.userSent(id)
 		}, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived, OnUnarchive: e.agents.unarchived,
 		SaveCheckpoint:  saveCheckpoint,

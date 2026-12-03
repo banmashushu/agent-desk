@@ -84,11 +84,17 @@ type AutomationHooks struct {
 	OpenChromeLogin       func() error
 	OpenChromeRemoteDebug func() (copiedFallback bool, err error)
 	BridgeStatus          func() (connected bool, port int)
-	OpenExtensionDir   func() error
-	FocusChromeTab     func() error
-	CheckPermissions   func() ComputerPerms
-	RequestPermissions func(screen, accessibility bool) ComputerPerms
-	EmergencyStop      func()
+	// BridgePaired reports whether a Chrome extension instance is paired.
+	BridgePaired func() bool
+	// PairChromeExtension returns a one-time code for the extension popup.
+	PairChromeExtension func() (code string, err error)
+	// UnpairChromeExtension forgets the paired extension instance.
+	UnpairChromeExtension func() error
+	OpenExtensionDir      func() error
+	FocusChromeTab        func() error
+	CheckPermissions      func() ComputerPerms
+	RequestPermissions    func(screen, accessibility bool) ComputerPerms
+	EmergencyStop         func()
 }
 
 // settingsState is the settings page's own state.
@@ -123,10 +129,16 @@ type settingsState struct {
 	chromeStatus      string
 	chromeStatusOK    bool
 	chromeChecking    bool
-	compAllowedText   string
-	compDeniedText    string
-	compPerms         ComputerPerms
-	compPermsLoaded   bool
+	// chromePairCode is the one-time extension pairing code on display, until
+	// chromePairUntil or until a first pairing succeeds (chromePairWasPaired
+	// is the pairing state when the code was made).
+	chromePairCode      string
+	chromePairUntil     time.Time
+	chromePairWasPaired bool
+	compAllowedText     string
+	compDeniedText      string
+	compPerms           ComputerPerms
+	compPermsLoaded     bool
 
 	// discoveredAgents holds auto-discovered and custom third-party AI agents.
 	discoveredAgents []agent.ProviderInfo
