@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.2 (2026-12-03)
+
+### Highlights
+- **Interactive First-Run Getting Started Guide (`新手指引`)**:
+  - Added a 4-step interactive onboarding walkthrough that automatically welcomes new users on first launch (persisted via `onboardingDone` so returning users are never interrupted), featuring live CLI detection for **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, and **Git** with 1-click install command copy, session/worktree guidance, review & Git tips, and power-tool shortcuts.
+  - Re-open anytime from the sidebar footer book icon, empty state, **Settings → About**, Command Palette (`Cmd+K`), or **View → Getting Started Guide**.
+- **Git Tree Push Preview & Live Background Auto-Fetch**:
+  - Clicking **Push** in the Git Tree branch context menu or toolbar now opens an inline **Push Preview** panel listing the target (`branch → origin/branch`), clickable outgoing commits, and aggregated changed files (`A`/`M`/`D` with `+added`/`-deleted` counts) before confirming push.
+  - Opening the Git Tree modal automatically runs silent background `git fetch --all --prune --tags` on open and every 45s while open, updating branch `↓N` behind badges, commit graphs, and live sync timestamps (`Synced HH:MM`) automatically.
+- **Full Local & Remote Git Tag Management**:
+  - Added a dedicated **Tags** panel in the Git Tree modal with live remote tag comparison (`Local`, `Synced`, `Remote`), independent tag search filtering (`Filter tags…`), 1-click single-tag or push-all-tags actions, and Push Preview opt-in **Push tags too** integration.
+  - Right-click any commit in the commit graph (or click `+` in Tags) to open a top **Create Tag** card with optional annotation message and **Push after creating** toggle; right-click any tag or tagged commit to delete local, remote, or both—with a dedicated **Confirm Delete Remote Tag** modal to prevent accidental remote deletions.
+- **macOS One-Click Chrome Remote Debugging Fix**:
+  - Switched macOS `Open Remote Debugging` to open `chrome://inspect/#remote-debugging` directly in Chrome/Canary/Chromium/Edge via AppleScript (`NSAppleEventsUsageDescription`), with automatic clipboard + browser activation fallback when Automation permission is declined.
+
+
 ## v0.5.1 (2026-12-03)
 
 ### Highlights
@@ -7,7 +23,6 @@
   - Added a prominent **Open Remote Debugging** (`一键打开 Chrome 远程调试`) button under **Settings → Browser & Desktop Control (MCP)** that launches your main Chrome/Chromium/Edge directly to `chrome://inspect/#remote-debugging` across macOS, Linux, and Windows with guided toast feedback so enabling native main-Chrome takeover takes one checkbox click.
 - **Stop Idle Task Progress Spinner on Imported & Finished Sessions**:
   - Fixed the task checklist card (`任务进度`) continuously spinning at 60fps when an imported or idle session retained a stale `in_progress` step; spinners now animate strictly while the session is actively working (`StatusWorking`), rendering clean static indicators otherwise.
-
 
 ## v0.5.0 (2026-12-03)
 
