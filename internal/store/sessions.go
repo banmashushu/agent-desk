@@ -55,6 +55,10 @@ type SessionMeta struct {
 	// PendingReportsJSON persists a child's completed delegated reports until
 	// the parent durably records them (compact JSON string so SessionMeta stays comparable).
 	PendingReportsJSON string `json:"pendingReportsJson,omitempty"`
+	// ResendJSON persists the messages the user accepted to send once the
+	// running turn stops (Edit & Resend, Send now) until they go out, so a
+	// lost agent or a restart does not lose them (compact JSON string).
+	ResendJSON string `json:"resendJson,omitempty"`
 	// Worktree, Branch and Base are the session's own git worktree, its
 	// branch, and the commit it was cut from; Repo is the checkout it was
 	// cut from, to make it again.
@@ -230,6 +234,7 @@ type indexMeta struct {
 	PlanMode   bool      `json:"planMode,omitempty"`
 	Reporting  bool      `json:"reporting,omitempty"`
 	PendingReportsJSON string    `json:"pendingReportsJson,omitempty"`
+	ResendJSON string    `json:"resendJson,omitempty"`
 	Worktree   string    `json:"worktree,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
 	Base       string    `json:"base,omitempty"`
@@ -305,7 +310,7 @@ func readIndex(path string) ([]SessionMeta, error) {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort, ServiceTier: m.ServiceTier,
-			Permission: readPermission(m), PlanMode: m.PlanMode, Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Permission: readPermission(m), PlanMode: m.PlanMode, Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, ResendJSON: m.ResendJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
 			Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
@@ -321,7 +326,7 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
 			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort, ServiceTier: m.ServiceTier,
 			Permission: string(m.Permission), PlanMode: m.PlanMode, Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
-			Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
+			Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, ResendJSON: m.ResendJSON, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
 			Status: statusName(m.Status), Usage: writeUsage(m.Usage),
 			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,

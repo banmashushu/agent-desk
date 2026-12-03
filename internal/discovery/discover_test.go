@@ -2,10 +2,13 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 )
@@ -110,5 +113,68 @@ func TestScanPrefersZCodeACPServerWhenPresent(t *testing.T) {
 	})
 	if len(found) != 1 || found[0].ID != "zcode" || found[0].Protocol != agent.ProtocolACP || len(found[0].Args) != 0 {
 		t.Fatalf("expected zcode-acp-server to take priority as native ACP, got %+v", found)
+	}
+}
+
+func writeScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("executable script fixture uses POSIX mode bits")
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A --help that times out, or fails without a word, says nothing about the
+// CLI: it is not taken for one that takes its prompt as an argument.
+func TestProbeBinaryReportsAHelpThatDidNotAnswer(t *testing.T) {
+	dir := t.TempDir()
+	slow := writeScript(t, dir, "slow-cli", "exec sleep 5\necho 'Usage: slow-cli --task <text>'\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if proto, args, err := ProbeBinary(ctx, slow, nil); !errors.Is(err, ErrProbeFailed) || Drivable(proto) {
+		t.Fatalf("slow probe = %q %v %v", proto, args, err)
+	}
+
+	silent := writeScript(t, dir, "broken-cli", "exit 3\n")
+	if proto, _, err := ProbeBinary(context.Background(), silent, nil); !errors.Is(err, ErrProbeFailed) || Drivable(proto) {
+		t.Fatalf("silent failing probe = %q %v", proto, err)
+	}
+
+	// Many CLIs print their help and exit non-zero: that still answers.
+	grumpy := writeScript(t, dir, "grumpy-cli", "echo 'Usage: grumpy-cli --prompt <text>'\nexit 1\n")
+	if proto, args, err := ProbeBinary(context.Background(), grumpy, nil); err != nil || proto != agent.ProtocolCLI || len(args) != 1 || args[0] != "--prompt" {
+		t.Fatalf("grumpy probe = %q %v %v", proto, args, err)
+	}
+}
+
+// A catalog CLI whose probe failed is listed, but not as a driveable CLI.
+func TestScanLeavesAnUnansweredProbeUnsettled(t *testing.T) {
+	dir := t.TempDir()
+	writeScript(t, dir, "atomcode", "exit 2\n")
+	found := Scan(context.Background(), Options{ExtraDirs: []string{dir}, OnlyExtraDirs: true})
+	if len(found) != 1 || found[0].ID != "atomcode" || found[0].Protocol != agent.ProtocolAuto || Drivable(found[0].Protocol) {
+		t.Fatalf("found = %+v", found)
+	}
+}
+
+// Aider confirms each change itself unless told yes to all: it is offered
+// only unattended, with that flag, never with it in its plain arguments.
+func TestAiderRunsUnattendedOnlyAsAuto(t *testing.T) {
+	dir := t.TempDir()
+	writeScript(t, dir, "aider", "echo aider\n")
+	found := Scan(context.Background(), Options{ExtraDirs: []string{dir}, OnlyExtraDirs: true, SkipProbe: true})
+	if len(found) != 1 || found[0].ID != "aider" {
+		t.Fatalf("found = %+v", found)
+	}
+	ai := found[0]
+	if slices.Contains(ai.Args, "--yes-always") {
+		t.Fatalf("aider always says yes: %v", ai.Args)
+	}
+	if len(ai.PermissionArgs) != 1 || !slices.Equal(ai.PermissionArgs[agent.PermissionAuto], []string{"--yes-always"}) {
+		t.Fatalf("aider permission args = %v", ai.PermissionArgs)
 	}
 }

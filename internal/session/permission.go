@@ -133,16 +133,69 @@ func (m *Manager) mostLocked(parent *actor, p agent.Provider) agent.Permission {
 }
 
 // SetPlanMode toggles read-only planning mode independently of the session's
-// approval permission (ask / edit / auto).
+// approval permission (ask / edit / auto). Plan mode is a limit on the whole
+// tree under the session: the sessions under it plan too while it does, each
+// keeping its own approval permission for when the plan ends. A session under
+// one that plans cannot leave plan mode on its own.
 func (m *Manager) SetPlanMode(sessionID string, on bool) error {
-	return m.queue(sessionID, cmdSetPlanMode{on: on})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actors[sessionID]
+	if !ok {
+		return fmt.Errorf("%w: %q", agent.ErrUnknownSession, sessionID)
+	}
+	if !on {
+		if parent, ok := m.actors[a.published.Load().ParentID]; ok && m.inPlanLocked(parent) {
+			return ErrFreerThanParent
+		}
+	}
+	if !a.inbox.push(cmdSetPlanMode{on: on}) {
+		return agent.ErrClosed
+	}
+	m.plans[sessionID] = on
+	m.spreadPlanLocked(sessionID)
+	return nil
+}
+
+// inPlanLocked reports whether a, or any session above it, plans as of the
+// last change. m.mu is held.
+func (m *Manager) inPlanLocked(a *actor) bool {
+	for seen := map[string]bool{}; a != nil && !seen[a.id]; {
+		seen[a.id] = true
+		if m.plans[a.id] {
+			return true
+		}
+		a = m.actors[a.published.Load().ParentID]
+	}
+	return false
+}
+
+// spreadPlanLocked tells each session under sessionID whether a session
+// above it plans now. m.mu is held.
+func (m *Manager) spreadPlanLocked(sessionID string) {
+	for _, k := range m.treeLocked(sessionID)[1:] {
+		parent := m.actors[k.published.Load().ParentID]
+		k.inbox.push(cmdInheritPlan{on: m.inPlanLocked(parent)})
+	}
+}
+
+// planLeft notes that a session's agent left plan mode on its own, as when
+// the user approved its plan: the sessions under it no longer plan for it.
+func (m *Manager) planLeft(sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.actors[sessionID]; !ok || !m.plans[sessionID] {
+		return
+	}
+	m.plans[sessionID] = false
+	m.spreadPlanLocked(sessionID)
 }
 
 // permissionTimeout bounds asking a running agent to switch permission.
 const permissionTimeout = 10 * time.Second
 
 func (a *actor) effectivePlanMode() bool {
-	return a.meta.PlanMode || a.meta.Permission == agent.PermissionPlan
+	return a.meta.PlanMode || a.inheritedPlan || a.meta.Permission == agent.PermissionPlan
 }
 
 func (a *actor) hasOrthogonalPlanMode() bool {
@@ -169,11 +222,26 @@ func (a *actor) setPlanMode(ctx context.Context, on bool) {
 	if on == a.meta.PlanMode && !(a.meta.Permission == agent.PermissionPlan && !on) {
 		return
 	}
+	was := a.effectivePlanMode()
 	a.meta.PlanMode = on
 	if !on && a.meta.Permission == agent.PermissionPlan {
 		a.meta.Permission = agent.DefaultPermission(a.meta.Provider)
 	}
-	if a.sess != nil {
+	if a.sess != nil && a.effectivePlanMode() != was {
+		a.switchPlanMode(ctx)
+	}
+}
+
+// inheritPlan follows whether a session above this one plans: while one
+// does, this one plans too; its own plan mode and approval permission stay
+// as the user left them, for when the plan above ends.
+func (a *actor) inheritPlan(ctx context.Context, on bool) {
+	if on == a.inheritedPlan {
+		return
+	}
+	was := a.effectivePlanMode()
+	a.inheritedPlan = on
+	if a.sess != nil && a.effectivePlanMode() != was {
 		a.switchPlanMode(ctx)
 	}
 }
@@ -191,6 +259,7 @@ func (a *actor) switchPlanMode(ctx context.Context) {
 		case errors.Is(err, agent.ErrPermissionNextTurn):
 			a.staleStart = false
 			a.startedPlanMode = a.effectivePlanMode()
+			a.nextTurnSettings = a.meta.Status.Busy()
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NotePermissionLater})
 			return
 		default:
@@ -231,6 +300,7 @@ func (a *actor) switchPermission(ctx context.Context) {
 		return
 	case errors.Is(err, agent.ErrPermissionNextTurn):
 		a.staleStart = false
+		a.nextTurnSettings = a.meta.Status.Busy()
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NotePermissionLater})
 		return
 	case err != nil:
@@ -262,10 +332,17 @@ func (a *actor) onPermissionChanged(e agent.PermissionChanged) {
 	case e.Permission == agent.PermissionPlan && a.meta.PlanMode:
 		// Confirmation of wire plan mode: preserve the user's underlying
 		// approval permission (e.g. PermissionAuto).
+	case e.Permission == agent.PermissionPlan && a.inheritedPlan:
+		// Confirmation of the plan a session above holds it to.
+	case e.Permission != agent.PermissionPlan && a.inheritedPlan:
+		// A session above plans: this one may not leave plan mode on its own.
+		a.m.opts.Logger.Warn("session: the agent left the plan mode a session above holds it to; switching it back", "session", a.id)
+		a.switchPlanMode(a.m.ctx)
 	case e.Permission != agent.PermissionPlan && a.meta.PlanMode:
 		// The agent left plan mode on its own (e.g. user approved ExitPlanMode).
 		a.meta.PlanMode = false
 		a.startedPlanMode = false
+		a.m.planLeft(a.id)
 		if a.meta.Permission != "" && a.meta.Permission != agent.PermissionPlan && a.meta.Permission != e.Permission {
 			// Restore the user's preserved approval permission (e.g. auto).
 			a.switchPermission(a.m.ctx)

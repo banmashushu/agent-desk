@@ -54,8 +54,13 @@ func (a *actor) holdWithAck(items []agent.Item, out outgoing, onPersisted func()
 
 // restartBlocked reports whether the running agent kept settings it takes
 // only by starting again, which it cannot do now: a turn of its runs, or
-// tasks of its run in the background and would end with it.
+// tasks of its run in the background and would end with it. A running turn
+// that keeps a permission or plan mode the agent takes from its next turn
+// holds messages too, so none steers into the turn with the old settings.
 func (a *actor) restartBlocked() bool {
+	if a.nextTurnSettings && a.sess != nil && a.meta.Status.Busy() {
+		return true
+	}
 	return a.staleStart && a.sess != nil && (a.meta.Status.Busy() || a.backgroundRunning() > 0)
 }
 

@@ -24,7 +24,16 @@ type CustomAgent struct {
 	Args      []string       `json:"args,omitempty"`
 	AccentHex string         `json:"accentHex,omitempty"`
 	Enabled   bool           `json:"enabled"`
+	// PermissionArgs are, for a CLI protocol agent, the arguments that hold
+	// it to each permission it can work in; with none it runs only as Auto
+	// (see agent.ProviderInfo.PermissionArgs).
+	PermissionArgs map[agent.Permission][]string `json:"permissionArgs,omitempty"`
 }
+
+// ErrCustomCodexProtocol refuses a custom agent set to speak Codex's
+// app-server protocol: only the built-in Codex agent is driven that way, so
+// such an agent would otherwise be run as a plain prompt CLI.
+var ErrCustomCodexProtocol = errors.New("config: the codex app-server protocol is only for the built-in Codex agent; choose acp, claude, cli or auto")
 
 type customAgentsFile struct {
 	Version  int              `json:"version"`
@@ -69,6 +78,7 @@ func (s *CustomAgentsStore) List() []CustomAgent {
 	out := make([]CustomAgent, len(s.data.Agents))
 	for i, a := range s.data.Agents {
 		a.Args = slices.Clone(a.Args)
+		a.PermissionArgs = clonePermissionArgs(a.PermissionArgs)
 		out[i] = a
 	}
 	return out
@@ -123,6 +133,15 @@ func (s *CustomAgentsStore) Upsert(a CustomAgent) error {
 	if !a.Protocol.Valid() {
 		return fmt.Errorf("config: invalid protocol %q", a.Protocol)
 	}
+	if a.Protocol == agent.ProtocolCodex {
+		return ErrCustomCodexProtocol
+	}
+	for p := range a.PermissionArgs {
+		if !p.Valid() {
+			return fmt.Errorf("config: invalid permission %q in permissionArgs", p)
+		}
+	}
+	a.PermissionArgs = clonePermissionArgs(a.PermissionArgs)
 	if a.Name == "" {
 		a.Name = agent.ProviderDisplayName(a.ID)
 	}
@@ -191,4 +210,15 @@ func (s *CustomAgentsStore) commitLocked(next customAgentsFile) error {
 	}
 	s.data = next
 	return nil
+}
+
+func clonePermissionArgs(in map[agent.Permission][]string) map[agent.Permission][]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[agent.Permission][]string, len(in))
+	for p, args := range in {
+		out[p] = slices.Clone(args)
+	}
+	return out
 }

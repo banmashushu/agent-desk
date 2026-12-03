@@ -26,10 +26,10 @@ type (
 	cmdSend             outgoing
 	cmdInterruptAndSend outgoing
 	cmdSetModel         struct{ model, effort string }
-	cmdSetServiceTier struct{ tier string }
-	cmdReported       struct{}
-	cmdQueueReport    struct{ rep agent.PendingReport }
-	cmdAckReport      struct {
+	cmdSetServiceTier   struct{ tier string }
+	cmdReported         struct{}
+	cmdQueueReport      struct{ rep agent.PendingReport }
+	cmdAckReport        struct {
 		reportID       string
 		clearReporting bool
 	}
@@ -48,6 +48,10 @@ type (
 	}
 	// cmdSetPlanMode toggles orthogonal read-only planning mode.
 	cmdSetPlanMode struct {
+		on bool
+	}
+	// cmdInheritPlan says whether a session above this one plans.
+	cmdInheritPlan struct {
 		on bool
 	}
 	cmdAssigned struct{}
@@ -164,6 +168,13 @@ type actor struct {
 	staleStart        bool
 	startedPermission agent.Permission
 	startedPlanMode   bool
+	// inheritedPlan is set while a session above this one plans: this one
+	// plans too, whatever its own plan mode and permission say.
+	inheritedPlan bool
+	// nextTurnSettings is set while the running turn keeps a permission or
+	// plan mode the user left, which the agent takes from its next turn:
+	// messages wait for that turn rather than steer this one.
+	nextTurnSettings bool
 	// startedServiceTier is the speed tier the agent was started with.
 	startedServiceTier string
 	// permitSeq is the last permission change taken up since the last
@@ -187,6 +198,9 @@ type queuedEntry struct {
 	out         outgoing
 	items       []agent.Item
 	onPersisted func()
+	// durable marks a user's message accepted to go once the running turn
+	// stops: it is stored until it goes out (see resend.go).
+	durable bool
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -195,6 +209,7 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 		meta: meta, saved: saved, items: items, ids: map[string]bool{},
 		steps:          decodeStepsJSON(meta.StepsJSON),
 		pendingReports: decodePendingReportsJSON(meta.PendingReportsJSON),
+		pendingQueue:   decodeResend(meta.ResendJSON),
 	}
 	for _, it := range items {
 		a.ids[it.ID] = true
@@ -352,6 +367,9 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetPlanMode:
 		a.setPlanMode(ctx, m.on)
 		a.releaseHeld(ctx)
+	case cmdInheritPlan:
+		a.inheritPlan(ctx, m.on)
+		a.releaseHeld(ctx)
 	case cmdAssigned:
 		a.meta.Reporting = a.meta.ParentID != ""
 	case modelResult:
@@ -418,6 +436,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID string) {
 		return
 	}
 	chosen := a.pendingQueue[idx]
+	chosen.durable = chosen.onPersisted == nil // the user's: it goes, whatever the turn does
 	a.pendingQueue = append(append([]queuedEntry(nil), a.pendingQueue[:idx]...), a.pendingQueue[idx+1:]...)
 	a.dispatchAfterInterrupt(ctx, chosen)
 }
@@ -428,7 +447,7 @@ func (a *actor) interruptAndSend(ctx context.Context, out outgoing) {
 		a.postOrHold(ctx, items, out)
 		return
 	}
-	a.dispatchAfterInterrupt(ctx, queuedEntry{id: "q-" + newID(), items: items, out: out})
+	a.dispatchAfterInterrupt(ctx, durableEntry(out))
 }
 
 func (a *actor) dispatchAfterInterrupt(ctx context.Context, chosen queuedEntry) {
@@ -690,6 +709,12 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 		return
 	}
 	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
+	if errors.Is(err, agent.ErrPermissionUnsupported) {
+		// Not a failure to reach it: the agent cannot work as the user
+		// chose, which they must see to choose another mode.
+		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteAgentError, Text: head(err.Error(), maxNoteText)})
+		return
+	}
 	code := agent.NoteSendFailed
 	if errors.Is(err, agent.ErrHeldElsewhere) {
 		code = agent.NoteHeldElsewhere // trying again fails until that client lets go
@@ -700,7 +725,14 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 // shutdown persists the session's final state first, then closes the agent's
 // subprocess so a slow child exit can never lose transcript or status updates.
 func (a *actor) shutdown() {
-	a.pendingQueue = nil
+	if a.archiving.Load() {
+		a.pendingQueue, a.sendAfterInterrupt = nil, nil
+	} else {
+		// What the user asked to send once the turn stopped comes back
+		// queued when agent-desk starts again.
+		a.keepResend()
+		a.pendingQueue = durableOnly(a.pendingQueue)
+	}
 	a.afterTurn, a.compacting = nil, false
 	a.stopStart()
 	a.approvals = nil
@@ -778,6 +810,7 @@ func (a *actor) resetIdleTimer() {
 
 // publish writes changed metadata, then shows the session as it is now.
 func (a *actor) publish() {
+	a.meta.ResendJSON = a.encodeResend()
 	if a.meta != a.saved {
 		if err := a.m.opts.Store.Put(a.meta); err != nil {
 			a.m.opts.Logger.Warn("session: saving the session failed", "session", a.id, "error", err)

@@ -55,8 +55,11 @@ type acpSession struct {
 	// tools tracks started tool call titles so updates keep their heading.
 	tools map[string]toolState
 	// subagents tracks invoke_subagent background tasks and live transcript polling.
-	subagents     map[string]subagentTask
-	subagentSeq   int
+	subagents   map[string]subagentTask
+	subagentSeq int
+	// subagentCalls are subagent tool calls in progress, by toolCallId, so
+	// sparse later updates of one merge with what came before.
+	subagentCalls map[string]subagentCall
 	background    []agent.BackgroundTask
 	pendingEvents []agent.Event
 	pollStop      chan struct{}

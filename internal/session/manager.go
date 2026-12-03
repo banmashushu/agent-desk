@@ -121,6 +121,9 @@ type Manager struct {
 	// permits are the permissions set that snapshots may not show yet.
 	permits   map[string]permit
 	permitSeq uint64
+	// plans are the sessions' own plan modes as of the last change, which
+	// hold the sessions under them to plan mode too.
+	plans map[string]bool
 }
 
 // NewManager loads the stored sessions. Turns that were running when
@@ -147,7 +150,7 @@ func NewManager(opts Options) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		opts: opts, ctx: ctx, cancel: cancel, drivers: drivers,
-		actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{},
+		actors: map[string]*actor{}, leaving: map[string]*actor{}, permits: map[string]permit{}, plans: map[string]bool{},
 		models: map[agent.Provider][]agent.Model{}, fetching: map[agent.Provider]bool{}, modelTried: map[agent.Provider]time.Time{},
 	}
 	var active []store.SessionMeta
@@ -373,6 +376,14 @@ func (m *Manager) addLocked(meta, saved store.SessionMeta, items []agent.Item) *
 		return nil
 	}
 	a := newActor(m, meta, saved, items)
+	m.plans[meta.ID] = meta.PlanMode
+	if parent, ok := m.actors[meta.ParentID]; ok && m.inPlanLocked(parent) {
+		// Started under a session that plans: it plans too, from its
+		// first turn, keeping its own permission for when the plan ends.
+		a.inheritedPlan = true
+		snap := a.snapshot()
+		a.published.Store(&snap)
+	}
 	m.actors[meta.ID] = a
 	go a.run(m.ctx)
 	return a

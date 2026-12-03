@@ -19,6 +19,14 @@ const (
 	maxTranscriptLineLen = 4 << 20
 )
 
+// subagentCall is what earlier updates of a subagent tool call said: ACP
+// sends later updates of the same toolCallId sparsely, often with only the
+// status and the result, so the tool's name and input are kept by ID.
+type subagentCall struct {
+	name, title string
+	input       json.RawMessage
+}
+
 type subagentTask struct {
 	seq        int
 	toolCallID string
@@ -118,6 +126,7 @@ func fileURIToPath(raw string) string {
 // and manage_subagents ACP tool calls. Returns true if the background poller
 // should be ensured running.
 func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status string, rawInput, rawOutput json.RawMessage) bool {
+	name, title, rawInput = s.mergeSubagentCallLocked(toolCallID, name, title, status, rawInput)
 	if isManageSubagentsTool(name, title) && (status == "completed" || status == "") {
 		s.applyManageSubagentsLocked(rawInput)
 		return false
@@ -190,6 +199,48 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 	s.subagents[key] = entry
 	s.reportTasksLocked()
 	return entry.info.Running() && entry.info.OutputFile != ""
+}
+
+// mergeSubagentCallLocked fills in what a sparse update of toolCallID
+// left out from the earlier updates of the same call, and remembers the
+// call while it is a subagent tool still in progress.
+func (s *acpSession) mergeSubagentCallLocked(toolCallID, name, title, status string, rawInput json.RawMessage) (string, string, json.RawMessage) {
+	if toolCallID == "" {
+		return name, title, rawInput
+	}
+	prev, seen := s.subagentCalls[toolCallID]
+	if !seen {
+		// A call first seen without its name may still be a known task.
+		for _, t := range s.subagents {
+			if t.toolCallID == toolCallID && !isInvokeSubagentTool(name, title) && !isManageSubagentsTool(name, title) {
+				prev, seen = subagentCall{name: "invoke_subagent"}, true
+				break
+			}
+		}
+	}
+	if seen {
+		if strings.TrimSpace(name) == "" {
+			name = prev.name
+		}
+		if strings.TrimSpace(title) == "" {
+			title = prev.title
+		}
+		if len(rawInput) == 0 {
+			rawInput = prev.input
+		}
+	}
+	if !isInvokeSubagentTool(name, title) && !isManageSubagentsTool(name, title) {
+		return name, title, rawInput
+	}
+	if status == "completed" || status == "failed" {
+		delete(s.subagentCalls, toolCallID)
+		return name, title, rawInput
+	}
+	if s.subagentCalls == nil {
+		s.subagentCalls = map[string]subagentCall{}
+	}
+	s.subagentCalls[toolCallID] = subagentCall{name: name, title: title, input: rawInput}
+	return name, title, rawInput
 }
 
 func (s *acpSession) applyManageSubagentsLocked(rawInput json.RawMessage) {

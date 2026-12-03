@@ -40,6 +40,11 @@ type ProviderInfo struct {
 	Custom      bool     `json:"custom,omitempty"`
 	Enabled     bool     `json:"enabled"`
 	InstallHint string   `json:"installHint,omitempty"`
+	// PermissionArgs are, for a prompt-per-turn CLI agent, the extra launch
+	// arguments that hold it to each permission it can work in. Agent Desk
+	// starts it only in these: none listed means it runs unattended, as
+	// PermissionAuto only.
+	PermissionArgs map[Permission][]string `json:"permissionArgs,omitempty"`
 }
 
 var (

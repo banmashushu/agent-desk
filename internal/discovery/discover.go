@@ -7,6 +7,8 @@ package discovery
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +36,10 @@ type CatalogEntry struct {
 	// StandaloneACPBins are dedicated ACP wrapper binaries in Binaries that
 	// speak ACP directly with empty args (e.g. "zcode-acp-server").
 	StandaloneACPBins []string
+	// PermissionArgs are, for a CLI protocol entry, the launch arguments
+	// that hold it to each permission it can work in (see
+	// agent.ProviderInfo.PermissionArgs).
+	PermissionArgs map[agent.Permission][]string
 }
 
 // BuiltInCatalog returns the curated catalog of third-party AI coding agents
@@ -153,13 +159,17 @@ func BuiltInCatalog() []CatalogEntry {
 			InstallHint: "droid",
 		},
 		{
-			ID:          "aider",
-			Name:        "Aider",
-			Binaries:    []string{"aider"},
-			Protocol:    agent.ProtocolCLI,
-			Args:        []string{"--yes-always", "--no-auto-commits", "--message"},
-			AccentHex:   "#22C55E",
-			InstallHint: "pip install aider-chat",
+			ID:       "aider",
+			Name:     "Aider",
+			Binaries: []string{"aider"},
+			Protocol: agent.ProtocolCLI,
+			Args:     []string{"--no-auto-commits", "--message"},
+			// Aider confirms every edit and command itself unless told to
+			// say yes to all; run prompt by prompt nobody can answer it, so
+			// it works unattended, as Auto, or not at all.
+			PermissionArgs: map[agent.Permission][]string{agent.PermissionAuto: {"--yes-always"}},
+			AccentHex:      "#22C55E",
+			InstallHint:    "pip install aider-chat",
 		},
 	}
 }
@@ -214,13 +224,18 @@ func Scan(ctx context.Context, opts Options) []agent.ProviderInfo {
 				if opts.SkipProbe {
 					proto = agent.ProtocolCLI
 					args = []string{"--prompt"}
+				} else if p, a, err := ProbeBinary(ctx, fullPath, opts.Env); err == nil {
+					proto, args = p, a
 				} else {
-					proto, args = ProbeBinary(ctx, fullPath, opts.Env)
+					// Unknown until a probe answers: listed as found, but
+					// no driver runs it (see Drivable), and the next scan
+					// asks again.
+					proto, args = agent.ProtocolAuto, nil
 				}
 			}
 			seenID[entry.ID] = true
 			claimedBins[strings.ToLower(bin)] = true
-			found = append(found, agent.ProviderInfo{
+			info := agent.ProviderInfo{
 				ID:          entry.ID,
 				Name:        entry.Name,
 				Protocol:    proto,
@@ -230,7 +245,11 @@ func Scan(ctx context.Context, opts Options) []agent.ProviderInfo {
 				AutoFound:   true,
 				Enabled:     true,
 				InstallHint: entry.InstallHint,
-			})
+			}
+			if proto == agent.ProtocolCLI {
+				info.PermissionArgs = clonePermissionArgs(entry.PermissionArgs)
+			}
+			found = append(found, info)
 			break
 		}
 	}
@@ -298,17 +317,56 @@ func ResolveExecutable(bin string, env []string) string {
 	return findExecutableInDirs(bin, dirs)
 }
 
-// ProbeBinary inspects `<binPath> --help` (bounded to 1.5s) and infers the
-// richest wire protocol the CLI supports: ACP > Claude stream-json > CLI prompt.
-func ProbeBinary(ctx context.Context, binPath string, env []string) (agent.Protocol, []string) {
+// ErrProbeFailed is returned when a CLI's `--help` did not answer: it timed
+// out, or could not run and said nothing. Its protocol is then unknown, and
+// it must not be taken for a CLI that takes the prompt as its argument.
+var ErrProbeFailed = errors.New("discovery: the agent's --help did not answer")
+
+// ProbeBinary inspects `<binPath> --help` (bounded to probeTimeout) and infers
+// the richest wire protocol the CLI supports: ACP > Claude stream-json > CLI
+// prompt. A help that timed out, or failed without any output, tells nothing:
+// it returns ErrProbeFailed rather than a guess. A help that exits non-zero
+// but prints its text, as many CLIs' do, still counts.
+func ProbeBinary(ctx context.Context, binPath string, env []string) (agent.Protocol, []string, error) {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(pctx, binPath, "--help")
 	if len(env) > 0 {
 		cmd.Env = env
 	}
-	out, _ := cmd.CombinedOutput()
-	return InferProtocolFromHelp(string(out))
+	// A child the CLI left running may hold its output open: stop waiting
+	// for it soon after the CLI itself was stopped.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if pctx.Err() != nil {
+		return agent.ProtocolAuto, nil, fmt.Errorf("%w: %s: %v", ErrProbeFailed, filepath.Base(binPath), pctx.Err())
+	}
+	if err != nil && strings.TrimSpace(string(out)) == "" {
+		return agent.ProtocolAuto, nil, fmt.Errorf("%w: %s: %v", ErrProbeFailed, filepath.Base(binPath), err)
+	}
+	proto, args := InferProtocolFromHelp(string(out))
+	return proto, args, nil
+}
+
+// Drivable reports whether proto is a protocol an agent can be driven with:
+// one a probe or the user settled, not ProtocolAuto awaiting a probe.
+func Drivable(proto agent.Protocol) bool {
+	switch proto {
+	case agent.ProtocolACP, agent.ProtocolClaude, agent.ProtocolCLI:
+		return true
+	}
+	return false
+}
+
+func clonePermissionArgs(in map[agent.Permission][]string) map[agent.Permission][]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[agent.Permission][]string, len(in))
+	for p, args := range in {
+		out[p] = slices.Clone(args)
+	}
+	return out
 }
 
 var (

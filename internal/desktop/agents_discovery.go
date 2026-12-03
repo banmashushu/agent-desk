@@ -26,6 +26,32 @@ type agentDriverKey struct {
 	protocol agent.Protocol
 	binary   string
 	args     string
+	// permArgs are the permission arguments, as permissionArgsKey writes
+	// them: a change in them makes a new driver too.
+	permArgs string
+}
+
+// permissionArgsKey writes a CLI agent's permission arguments as one
+// comparable string, in the order of the permissions.
+func permissionArgsKey(in map[agent.Permission][]string) string {
+	var b strings.Builder
+	for _, p := range agent.Permissions("") {
+		if args, ok := in[p]; ok {
+			b.WriteString(string(p) + "=" + strings.Join(args, "\x00") + "\x01")
+		}
+	}
+	return b.String()
+}
+
+func clonePermissionArgs(in map[agent.Permission][]string) map[agent.Permission][]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[agent.Permission][]string, len(in))
+	for p, args := range in {
+		out[p] = slices.Clone(args)
+	}
+	return out
 }
 
 // setCustomAgents attaches the ~/.agent-desk/agents.json store and immediately
@@ -48,6 +74,8 @@ func (e *engine) setCustomAgents(store *config.CustomAgentsStore) {
 			AccentHex: ca.AccentHex,
 			Custom:    true,
 			Enabled:   ca.Enabled && !store.IsDisabled(ca.ID),
+
+			PermissionArgs: clonePermissionArgs(ca.PermissionArgs),
 		})
 	}
 }
@@ -101,15 +129,23 @@ func (e *engine) syncDiscoveredAgents(ctx context.Context) ([]agent.ProviderInfo
 			proto := ca.Protocol
 			args := slices.Clone(ca.Args)
 			if proto == "" || proto == agent.ProtocolAuto {
+				proto = agent.ProtocolAuto
 				if resolved != "" {
-					probedProto, probedArgs := discovery.ProbeBinary(ctx, resolved, e.env)
-					proto = probedProto
-					if len(args) == 0 {
-						args = probedArgs
+					probedProto, probedArgs, err := discovery.ProbeBinary(ctx, resolved, e.env)
+					if err == nil {
+						proto = probedProto
+						if len(args) == 0 {
+							args = probedArgs
+						}
+					} else if e.logger != nil {
+						// Left at auto, the agent gets no driver until a
+						// later scan's probe answers.
+						e.logger.Warn("custom agent: probing its protocol failed", "agent", ca.ID, "error", err)
 					}
-				} else {
-					proto = agent.ProtocolCLI
 				}
+			}
+			if proto == agent.ProtocolCodex && e.logger != nil {
+				e.logger.Warn("custom agent: the codex protocol is only for the built-in Codex agent; not starting it", "agent", ca.ID)
 			}
 			if proto == agent.ProtocolACP && args == nil {
 				// Empty non-nil slice tells antigravity.StartServer to run the
@@ -131,6 +167,8 @@ func (e *engine) syncDiscoveredAgents(ctx context.Context) ([]agent.ProviderInfo
 				Custom:      true,
 				Enabled:     ca.Enabled && !store.IsDisabled(ca.ID),
 				InstallHint: prev.InstallHint,
+
+				PermissionArgs: clonePermissionArgs(ca.PermissionArgs),
 			}
 		}
 	}
@@ -178,12 +216,16 @@ func (e *engine) reconcileDiscoveredAgents(merged []agent.ProviderInfo) ([]agent
 		agent.RegisterProviderInfo(info)
 
 		resolved := discovery.ResolveExecutable(info.Binary, e.env)
-		active := info.Enabled && resolved != ""
+		// Only a protocol a driver here speaks runs: not one a probe has
+		// yet to settle, nor Codex's app-server, which only the built-in
+		// Codex agent is driven with.
+		active := info.Enabled && resolved != "" && discovery.Drivable(info.Protocol)
 		if active {
 			spec := agentDriverKey{
 				protocol: info.Protocol,
 				binary:   resolved,
 				args:     strings.Join(info.Args, "\x00"),
+				permArgs: permissionArgsKey(info.PermissionArgs),
 			}
 			if cur, ok := e.activeSpec[info.ID]; !ok || cur != spec {
 				if old, ok := e.lazyACP[info.ID]; ok {
@@ -270,13 +312,14 @@ func (e *engine) buildAgentDriver(info agent.ProviderInfo) (agent.Driver, *antig
 			Env:    e.env,
 			Logger: e.logger,
 		}, nil
-	default:
+	default: // agent.ProtocolCLI: reconcileDiscoveredAgents starts no other
 		return &cliagent.Driver{
-			Name:   info.Name,
-			Path:   info.Binary,
-			Args:   slices.Clone(info.Args),
-			Env:    e.env,
-			Logger: e.logger,
+			Name:           info.Name,
+			Path:           info.Binary,
+			Args:           slices.Clone(info.Args),
+			PermissionArgs: clonePermissionArgs(info.PermissionArgs),
+			Env:            e.env,
+			Logger:         e.logger,
 		}, nil
 	}
 }
@@ -398,6 +441,7 @@ func cloneProviderInfos(in []agent.ProviderInfo) []agent.ProviderInfo {
 	out := make([]agent.ProviderInfo, len(in))
 	for i, info := range in {
 		info.Args = slices.Clone(info.Args)
+		info.PermissionArgs = clonePermissionArgs(info.PermissionArgs)
 		out[i] = info
 	}
 	return out

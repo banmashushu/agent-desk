@@ -290,16 +290,26 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	// Work that ended waits on a report no turn will now give.
 	reportDue := a.reportDue
 	a.reportDue = false
+	// The user's messages accepted to go once the turn stopped still go:
+	// the agent going away stopped it. Other follow-ups are dropped.
+	var keep []queuedEntry
+	if q := a.sendAfterInterrupt; q != nil {
+		if q.durable {
+			keep = append(keep, *q)
+		} else if q.onPersisted != nil {
+			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
+		}
+	}
+	a.sendAfterInterrupt = nil
 	for _, q := range a.pendingQueue {
-		if q.onPersisted != nil {
+		switch {
+		case q.durable:
+			keep = append(keep, q)
+		case q.onPersisted != nil:
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
 		}
 	}
 	a.pendingQueue = nil
-	if a.sendAfterInterrupt != nil && a.sendAfterInterrupt.onPersisted != nil {
-		a.postWithAck(a.m.ctx, a.sendAfterInterrupt.items, outgoing{}, a.sendAfterInterrupt.onPersisted)
-	}
-	a.sendAfterInterrupt = nil
 	a.resetStreamTiming()
 	a.stopStart()
 	a.dropSession()
@@ -309,9 +319,14 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
 		a.setStatus(agent.StatusInterrupted)
 		a.syncLog()
+		a.pendingQueue = keep
+		if a.releaseHeld(a.m.ctx) {
+			return // the message the user asked for starts the agent again
+		}
 		a.turnOver()
 		return
 	}
+	a.pendingQueue = keep
 	if inBackground {
 		// Its tasks were lost, not done: dropSession noted them stopped.
 		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteDisconnected})
@@ -369,6 +384,9 @@ func (a *actor) syncLog() error {
 }
 
 func (a *actor) setStatus(st agent.Status) {
+	if !st.Busy() {
+		a.nextTurnSettings = false // the turn that kept the old settings is over
+	}
 	now := a.m.opts.Now()
 	a.timeWork(st, now)
 	a.meta.Status = st

@@ -2,6 +2,7 @@ package cliagent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,5 +86,127 @@ func TestCLIDriverStreamsTurnsAndMaintainsHistory(t *testing.T) {
 	}
 	if !strings.Contains(out2, "Previous conversation context:") || !strings.Contains(out2, "follow up") {
 		t.Fatalf("expected multi-turn context in second turn, got %q", out2)
+	}
+}
+
+func writeArgsScript(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses /bin/sh")
+	}
+	script := filepath.Join(t.TempDir(), "fake-cli")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"args: $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
+// A CLI with no way to ask or to stay read-only refuses Ask and Plan before
+// anything runs, instead of running unattended in them.
+func TestCLIDriverRefusesModesItCannotHold(t *testing.T) {
+	script := writeArgsScript(t)
+	drv := &Driver{Name: "Aider", Path: script, Args: []string{"--message"}}
+	for _, opts := range []agent.StartOptions{
+		{Permission: agent.PermissionAsk},
+		{Permission: agent.PermissionEdit},
+		{Permission: agent.PermissionPlan},
+		{Permission: agent.PermissionAuto, PlanMode: true},
+	} {
+		if _, err := drv.Start(context.Background(), opts); !errors.Is(err, agent.ErrPermissionUnsupported) {
+			t.Fatalf("start %+v = %v, want ErrPermissionUnsupported", opts, err)
+		}
+		if _, err := drv.Resume(context.Background(), "cli-x", opts); !errors.Is(err, agent.ErrPermissionUnsupported) {
+			t.Fatalf("resume %+v = %v, want ErrPermissionUnsupported", opts, err)
+		}
+	}
+	sess, err := drv.Start(context.Background(), agent.StartOptions{Permission: agent.PermissionAuto})
+	if err != nil {
+		t.Fatalf("auto start: %v", err)
+	}
+	_ = sess.Close()
+}
+
+// Each permission the CLI can be held to runs with its own arguments, and
+// only those.
+func TestCLIDriverRunsEachPermissionWithItsArguments(t *testing.T) {
+	script := writeArgsScript(t)
+	drv := &Driver{Name: "Aider", Path: script, Args: []string{"--message"}, PermissionArgs: map[agent.Permission][]string{
+		agent.PermissionAuto: {"--yes-always"},
+		agent.PermissionPlan: {"--read-only"},
+	}}
+	run := func(opts agent.StartOptions) string {
+		t.Helper()
+		events := make(chan agent.Event, 64)
+		opts.Cwd = t.TempDir()
+		opts.OnEvent = func(ev agent.Event) { events <- ev }
+		sess, err := drv.Start(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sess.Close()
+		if err := sess.Send(context.Background(), "do it"); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for {
+			select {
+			case ev := <-events:
+				switch e := ev.(type) {
+				case agent.ItemDelta:
+					out.WriteString(e.Delta)
+				case agent.TurnEnded:
+					return out.String()
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no turn end")
+			}
+		}
+	}
+	if got := run(agent.StartOptions{Permission: agent.PermissionAuto}); got != "args: --yes-always --message do it" {
+		t.Fatalf("auto ran with %q", got)
+	}
+	if got := run(agent.StartOptions{Permission: agent.PermissionEdit, PlanMode: true}); got != "args: --read-only --message do it" {
+		t.Fatalf("plan ran with %q", got)
+	}
+	if _, err := drv.Start(context.Background(), agent.StartOptions{Permission: agent.PermissionAsk}); !errors.Is(err, agent.ErrPermissionUnsupported) {
+		t.Fatalf("ask = %v", err)
+	}
+}
+
+// A conversation resumed by a new process names its replies apart from
+// those of the process before, which the transcript already holds.
+func TestCLIDriverRepliesOfAResumedConversationHaveNewIDs(t *testing.T) {
+	script := writeArgsScript(t)
+	drv := &Driver{Path: script}
+	firstID := func(s agent.Session, events chan agent.Event) string {
+		t.Helper()
+		if err := s.Send(context.Background(), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			select {
+			case ev := <-events:
+				if e, ok := ev.(agent.ItemStarted); ok {
+					return e.Item.ID
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no reply")
+			}
+		}
+	}
+	var ids []string
+	for range 2 {
+		events := make(chan agent.Event, 64)
+		sess, err := drv.Resume(context.Background(), "cli-same", agent.StartOptions{
+			Cwd: t.TempDir(), Permission: agent.PermissionAuto, OnEvent: func(ev agent.Event) { events <- ev },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, firstID(sess, events))
+		_ = sess.Close()
+	}
+	if ids[0] == ids[1] {
+		t.Fatalf("both processes' first reply is %q: the second would be dropped as seen", ids[0])
 	}
 }
