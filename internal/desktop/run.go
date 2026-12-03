@@ -48,15 +48,20 @@ func Run() {
 		log.Fatal(err)
 	}
 	eng.setCustomAgents(openCustomAgents(dir, logger))
+	workflows := openWorkflows(dir, logger)
+	memories := openMemories(dir, logger)
+	if eng.workspace != nil {
+		eng.workspace.attachStores(memories, workflows)
+	}
 	newShell(
 		eng,
 		settings,
 		openTemplates(dir, logger),
 		openEnvironments(dir, logger),
 		openSnippets(dir, logger),
-		openWorkflows(dir, logger),
+		workflows,
 		openAutomations(dir, logger),
-		openMemories(dir, logger),
+		memories,
 		openPreviewAuth(dir, logger),
 		openSuggestions(dir, logger),
 	).install()

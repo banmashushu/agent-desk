@@ -24,10 +24,11 @@ type orchestration struct {
 
 // startOrchestration starts the MCP server. Without it, sessions run as
 // they are, without handing work around.
-func startOrchestration(logger *slog.Logger, browser mcpserver.BrowserController, computer mcpserver.ComputerController, policy func(sessionID string) mcpserver.SessionPolicy) *orchestration {
+func startOrchestration(logger *slog.Logger, workspace mcpserver.WorkspaceControlPlane, browser mcpserver.BrowserController, computer mcpserver.ComputerController, policy func(sessionID string) mcpserver.SessionPolicy) *orchestration {
 	o := &orchestration{}
 	srv, err := mcpserver.Start(mcpserver.Options{
 		Agents:        o,
+		Workspace:     workspace,
 		Browser:       browser,
 		Computer:      computer,
 		SessionPolicy: policy,

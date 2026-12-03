@@ -49,6 +49,7 @@ type Agents interface {
 // Options configures a Server.
 type Options struct {
 	Agents        Agents
+	Workspace     WorkspaceControlPlane
 	Browser       BrowserController
 	Computer      ComputerController
 	SessionPolicy func(sessionID string) SessionPolicy

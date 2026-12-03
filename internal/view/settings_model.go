@@ -54,6 +54,15 @@ type Settings struct {
 	Agents AgentsHooks
 	// WorkflowsRun wires the headless workflow execution engine and GitHub CI auto-fix loop.
 	WorkflowsRun WorkflowsHook
+	// Remote wires the opt-in Remote Approval Web & Webhook bridge.
+	Remote RemoteHooks
+}
+
+// RemoteHooks connects Settings UI to the desktop remote approval bridge.
+type RemoteHooks struct {
+	Apply       func(cfg config.RemoteSettings) error
+	Status      func() (running bool, url string)
+	TestWebhook func(ctx context.Context, webhookURL string) error
 }
 
 // WorkflowsHook connects Workflow Canvas and GitHub CI Auto-Fix UI to the
@@ -153,6 +162,13 @@ type settingsState struct {
 	agentFormProto   string
 	agentFormArgs    string
 	agentFormErr     string
+
+	// remote holds draft text inputs and live webhook test state.
+	remotePortText   string
+	remoteWebhookURL string
+	remoteTesting    bool
+	remoteStatusMsg  string
+	remoteStatusErr  bool
 }
 
 // UseSettings gives the window a settings page.
@@ -176,6 +192,9 @@ func (m *Model) OpenSettings() {
 	m.settings.chromeDeniedText = cur.BrowserUse.DeniedOrigins
 	m.settings.compAllowedText = cur.ComputerUse.AllowedBundleIDs
 	m.settings.compDeniedText = cur.ComputerUse.DeniedBundleIDs
+	m.settings.remotePortText = strconv.Itoa(cur.Remote.EffectivePort())
+	m.settings.remoteWebhookURL = cur.Remote.WebhookURL
+	m.settings.remoteStatusMsg = ""
 	m.settings.chromeStatus = ""
 	m.settingsOpen, m.overviewOpen, m.inboxOpen = true, false, false
 	m.loadWorktrees()

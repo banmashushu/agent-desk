@@ -53,6 +53,8 @@ type Settings struct {
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
 	ComputerUse ComputerUseSettings `json:"computerUse"`
+	// Remote configures the opt-in mobile/LAN Remote Approval & Webhook bridge.
+	Remote RemoteSettings `json:"remote"`
 	// OnboardingDone records that the first-run getting started guide was completed or dismissed.
 	OnboardingDone bool `json:"onboardingDone,omitempty"`
 }
@@ -85,6 +87,7 @@ func Defaults() Settings {
 		Companion:             DefaultCompanion(),
 		BrowserUse:            DefaultBrowserUse(),
 		ComputerUse:           DefaultComputerUse(),
+		Remote:                DefaultRemoteSettings(),
 	}
 }
 

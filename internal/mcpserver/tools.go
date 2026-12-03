@@ -56,6 +56,9 @@ func (s *Server) newServer(sessionID string) *mcp.Server {
 	if s.opts.SessionPolicy != nil {
 		policy = s.opts.SessionPolicy(sessionID)
 	}
+	if s.opts.Workspace != nil {
+		s.addWorkspaceTools(srv, sessionID, policy)
+	}
 	if s.opts.Browser != nil && policy.BrowserEnabled {
 		s.addBrowserTools(srv, sessionID, policy)
 	}

@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
+	"agent-desk/internal/remote"
 	"agent-desk/internal/view"
 	"agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -171,6 +172,23 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 					return func() {}
 				}
 				return eng.workflows.Subscribe(fn)
+			},
+		},
+		Remote: view.RemoteHooks{
+			Apply: func(cfg config.RemoteSettings) error {
+				if eng.remote == nil {
+					return errors.New("remote bridge unavailable")
+				}
+				return eng.remote.Apply(cfg)
+			},
+			Status: func() (bool, string) {
+				if eng.remote == nil {
+					return false, ""
+				}
+				return eng.remote.Status()
+			},
+			TestWebhook: func(ctx context.Context, webhookURL string) error {
+				return remote.SendWebhook(ctx, webhookURL, "[Agent Desk] Remote approval webhook test succeeded.")
 			},
 		},
 	})

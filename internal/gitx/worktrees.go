@@ -67,6 +67,7 @@ func (w Worktrees) Create(ctx context.Context, dir, title string) (Worktree, err
 	if err := w.Git.AddWorktree(ctx, root, path, branch, head); err != nil {
 		return Worktree{}, err
 	}
+	copyWorktreeIncludes(root, path)
 	return Worktree{Repo: root, Path: path, Cwd: filepath.Join(path, within(root, dir)), Branch: branch, Base: head, SourceDirty: dirty}, nil
 }
 

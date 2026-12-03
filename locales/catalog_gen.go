@@ -12969,3 +12969,193 @@ func AutomationsVerifyPlaceholder() string { return In(i18n.Locale()).Automation
 func (msgs Messages) AutomationsVerifyPlaceholder() string {
 	return Catalog.Format(msgs.locale, "automationsVerifyPlaceholder", nil)
 }
+
+// SettingsRemoteTitle says "Remote Approval & Mobile Bridge"
+// in the language the app shows.
+func SettingsRemoteTitle() string { return In(i18n.Locale()).SettingsRemoteTitle() }
+
+// SettingsRemoteTitle says "Remote Approval & Mobile Bridge"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteTitle", nil)
+}
+
+// SettingsRemoteDesc says "Monitor sessions across all engines (Claude, Codex, Antigravity, ZCode, etc.), approve tool requests from your phone …"
+// in the language the app shows.
+func SettingsRemoteDesc() string { return In(i18n.Locale()).SettingsRemoteDesc() }
+
+// SettingsRemoteDesc says "Monitor sessions across all engines (Claude, Codex, Antigravity, ZCode, etc.), approve tool requests from your phone …"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteDesc() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteDesc", nil)
+}
+
+// SettingsRemoteEnable says "Enable Remote Approval Web Bridge"
+// in the language the app shows.
+func SettingsRemoteEnable() string { return In(i18n.Locale()).SettingsRemoteEnable() }
+
+// SettingsRemoteEnable says "Enable Remote Approval Web Bridge"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteEnable() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteEnable", nil)
+}
+
+// SettingsRemoteEnableDesc says "Starts a token-protected mobile web UI on localhost (or LAN if opted in below)."
+// in the language the app shows.
+func SettingsRemoteEnableDesc() string { return In(i18n.Locale()).SettingsRemoteEnableDesc() }
+
+// SettingsRemoteEnableDesc says "Starts a token-protected mobile web UI on localhost (or LAN if opted in below)."
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteEnableDesc() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteEnableDesc", nil)
+}
+
+// SettingsRemoteBindLAN says "Allow LAN access (0.0.0.0)"
+// in the language the app shows.
+func SettingsRemoteBindLAN() string { return In(i18n.Locale()).SettingsRemoteBindLAN() }
+
+// SettingsRemoteBindLAN says "Allow LAN access (0.0.0.0)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteBindLAN() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteBindLAN", nil)
+}
+
+// SettingsRemoteBindLANDesc says "Off by default (localhost only). Enable to reach the bridge from your phone on the same Wi-Fi or Tailscale network."
+// in the language the app shows.
+func SettingsRemoteBindLANDesc() string { return In(i18n.Locale()).SettingsRemoteBindLANDesc() }
+
+// SettingsRemoteBindLANDesc says "Off by default (localhost only). Enable to reach the bridge from your phone on the same Wi-Fi or Tailscale network."
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteBindLANDesc() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteBindLANDesc", nil)
+}
+
+// SettingsRemotePort says "Bridge port"
+// in the language the app shows.
+func SettingsRemotePort() string { return In(i18n.Locale()).SettingsRemotePort() }
+
+// SettingsRemotePort says "Bridge port"
+// in the language of msgs.
+func (msgs Messages) SettingsRemotePort() string {
+	return Catalog.Format(msgs.locale, "settingsRemotePort", nil)
+}
+
+// SettingsRemoteWebhook says "Alert Webhook URL (Slack / Feishu / DingTalk / Discord)"
+// in the language the app shows.
+func SettingsRemoteWebhook() string { return In(i18n.Locale()).SettingsRemoteWebhook() }
+
+// SettingsRemoteWebhook says "Alert Webhook URL (Slack / Feishu / DingTalk / Discord)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteWebhook() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteWebhook", nil)
+}
+
+// SettingsRemoteNotifyAsk says "Push webhook when an agent waits for approval"
+// in the language the app shows.
+func SettingsRemoteNotifyAsk() string { return In(i18n.Locale()).SettingsRemoteNotifyAsk() }
+
+// SettingsRemoteNotifyAsk says "Push webhook when an agent waits for approval"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteNotifyAsk() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteNotifyAsk", nil)
+}
+
+// SettingsRemoteNotifyDone says "Push webhook when a session finishes"
+// in the language the app shows.
+func SettingsRemoteNotifyDone() string { return In(i18n.Locale()).SettingsRemoteNotifyDone() }
+
+// SettingsRemoteNotifyDone says "Push webhook when a session finishes"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteNotifyDone() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteNotifyDone", nil)
+}
+
+// SettingsRemoteCopyURL says "Copy Mobile URL"
+// in the language the app shows.
+func SettingsRemoteCopyURL() string { return In(i18n.Locale()).SettingsRemoteCopyURL() }
+
+// SettingsRemoteCopyURL says "Copy Mobile URL"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteCopyURL() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteCopyURL", nil)
+}
+
+// SettingsRemoteURLCopied says "Copied remote bridge URL (includes access token)"
+// in the language the app shows.
+func SettingsRemoteURLCopied() string { return In(i18n.Locale()).SettingsRemoteURLCopied() }
+
+// SettingsRemoteURLCopied says "Copied remote bridge URL (includes access token)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteURLCopied() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteURLCopied", nil)
+}
+
+// SettingsRemoteRegenToken says "Rotate Token"
+// in the language the app shows.
+func SettingsRemoteRegenToken() string { return In(i18n.Locale()).SettingsRemoteRegenToken() }
+
+// SettingsRemoteRegenToken says "Rotate Token"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteRegenToken() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteRegenToken", nil)
+}
+
+// SettingsRemoteTestWebhook says "Test Webhook"
+// in the language the app shows.
+func SettingsRemoteTestWebhook() string { return In(i18n.Locale()).SettingsRemoteTestWebhook() }
+
+// SettingsRemoteTestWebhook says "Test Webhook"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteTestWebhook() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteTestWebhook", nil)
+}
+
+// SettingsRemoteWebhookOk says "Test webhook alert delivered"
+// in the language the app shows.
+func SettingsRemoteWebhookOk() string { return In(i18n.Locale()).SettingsRemoteWebhookOk() }
+
+// SettingsRemoteWebhookOk says "Test webhook alert delivered"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteWebhookOk() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteWebhookOk", nil)
+}
+
+// SettingsRemoteSave says "Apply Remote Settings"
+// in the language the app shows.
+func SettingsRemoteSave() string { return In(i18n.Locale()).SettingsRemoteSave() }
+
+// SettingsRemoteSave says "Apply Remote Settings"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteSave() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteSave", nil)
+}
+
+// SettingsRemoteSaved says "Remote bridge settings applied"
+// in the language the app shows.
+func SettingsRemoteSaved() string { return In(i18n.Locale()).SettingsRemoteSaved() }
+
+// SettingsRemoteSaved says "Remote bridge settings applied"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteSaved() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteSaved", nil)
+}
+
+// SettingsRemoteRunning says "Running · {url}"
+// in the language the app shows.
+func SettingsRemoteRunning(url string) string { return In(i18n.Locale()).SettingsRemoteRunning(url) }
+
+// SettingsRemoteRunning says "Running · {url}"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteRunning(url string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteRunning", map[string]any{"url": url})
+}
+
+// SettingsRemoteStopped says "Stopped"
+// in the language the app shows.
+func SettingsRemoteStopped() string { return In(i18n.Locale()).SettingsRemoteStopped() }
+
+// SettingsRemoteStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteStopped() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteStopped", nil)
+}

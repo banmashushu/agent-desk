@@ -22,6 +22,7 @@ import (
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/remote"
 	"agent-desk/internal/session"
 	"agent-desk/internal/workflow"
 )
@@ -182,6 +183,8 @@ type engine struct {
 	agents    *orchestration
 	desk      *app.Desk
 	workflows *workflow.Engine
+	workspace *workspaceControlPlane
+	remote    *remote.Bridge
 	settings  *config.Store
 	// tools are the programs found at start, which the settings page shows.
 	tools     config.Tools
@@ -264,7 +267,8 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 			ComputerEnabled:    cur.ComputerUse.Enabled,
 		}
 	}
-	e.agents = startOrchestration(logger, e.chrome, e.computer, policy)
+	e.workspace = newWorkspaceControlPlane(e)
+	e.agents = startOrchestration(logger, e.workspace, e.chrome, e.computer, policy)
 	e.sessions = session.NewManager(session.Options{
 		Store: sessions, Drivers: drivers, Logger: logger,
 		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
@@ -299,6 +303,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		DefaultPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
 		Logger:            logger,
 	})
+	e.remote = remote.NewBridge(e.desk, logger)
 	return e, nil
 }
 
@@ -336,6 +341,13 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 // quota fresh. It runs on its own goroutine; the window is already open.
 func (e *engine) start() {
 	go e.syncDiscoveredAgents(e.ctx)
+	if e.remote != nil {
+		if cfg := e.settings.Get().Remote; cfg.Enabled {
+			if err := e.remote.Apply(cfg); err != nil {
+				e.logger.Warn("remote approval bridge failed to start", "error", err)
+			}
+		}
+	}
 	go e.sessions.HydrateImported(e.ctx, agent.Claude)
 	if e.agyPath != "" {
 		go e.startAntigravity()
@@ -485,6 +497,11 @@ func (e *engine) shutdown() {
 			fn()
 		}()
 	}
+	run(func() {
+		if e.remote != nil {
+			e.remote.Close()
+		}
+	})
 	run(func() {
 		if e.workflows != nil {
 			e.workflows.Close()

@@ -47,6 +47,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 					m.archivedSettings(c, tk)
 					m.worktreeSettings(c, tk)
 					m.automationSettings(c, tk)
+					m.remoteSettings(c, tk)
 					m.aboutSettings(c, tk)
 				})
 			})
