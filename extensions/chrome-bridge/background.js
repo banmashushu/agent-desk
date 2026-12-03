@@ -1,61 +1,271 @@
+importScripts("bridge-auth.js");
+
 const BRIDGE_URL = "ws://127.0.0.1:19222/bridge";
 const KEEPALIVE_ALARM = "agent-desk-bridge-keepalive";
+const STORAGE_KEYS = ["bridgeInstanceId", "bridgeSecret"];
+const Auth = self.AgentDeskBridgeAuth;
 
 let ws = null;
 let reconnectDelay = 1000;
 let reconnectTimer = null;
 const attachedTabs = new Set();
 
-function sendJSON(obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(obj));
+// Authentication state for the current socket. Requests from Agent Desk are
+// only executed after the desktop proved it holds the pairing secret, and
+// events are only sent after that too.
+let authed = false;
+let authState = "disconnected"; // disconnected | authenticating | connected | needs_pairing | failed
+let lastAuthError = "";
+// One-time pairing code the user typed in the popup; memory only.
+let pendingPairCode = "";
+
+function extensionOrigin() {
+  return `chrome-extension://${chrome.runtime.id}`;
+}
+
+async function loadIdentity() {
+  const stored = await chrome.storage.local.get(STORAGE_KEYS);
+  let instanceId = stored.bridgeInstanceId;
+  if (typeof instanceId !== "string" || instanceId.length < 16) {
+    instanceId = Auth.randomToken(24);
+    await chrome.storage.local.set({ bridgeInstanceId: instanceId });
   }
+  const secret = typeof stored.bridgeSecret === "string" ? stored.bridgeSecret : "";
+  return { instanceId, secret };
+}
+
+function setBadge(state) {
+  if (state === "connected") {
+    chrome.action.setBadgeText({ text: "ON" });
+    chrome.action.setBadgeBackgroundColor({ color: "#10b981" });
+  } else if (state === "needs_pairing" || state === "failed") {
+    chrome.action.setBadgeText({ text: "PAIR" });
+    chrome.action.setBadgeBackgroundColor({ color: "#f59e0b" });
+  } else {
+    chrome.action.setBadgeText({ text: "" });
+  }
+}
+
+function setAuthState(state, error = "") {
+  authState = state;
+  lastAuthError = error;
+  setBadge(state);
+}
+
+// User cancels (debugger bar) seen while not authenticated are kept and sent
+// once the desktop is verified, so the owning session is still interrupted.
+const MAX_QUEUED_DETACH = 32;
+let queuedDetach = [];
+
+function sendJSON(obj) {
+  if (authed && ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(obj));
+    return;
+  }
+  if (obj?.event === "user_detached") {
+    queuedDetach.push(obj);
+    if (queuedDetach.length > MAX_QUEUED_DETACH) queuedDetach.shift();
+  }
+}
+
+function markAuthenticated() {
+  authed = true;
+  reconnectDelay = 1000;
+  setAuthState("connected");
+  const pending = queuedDetach;
+  queuedDetach = [];
+  for (const ev of pending) sendJSON(ev);
+}
+
+function sendHandshake(socket, obj) {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(obj));
+  }
+}
+
+// handshake holds the nonces of the socket being authenticated.
+let handshake = null;
+
+async function onChallenge(socket, msg) {
+  if (typeof msg.nonce !== "string" || msg.v !== 1) {
+    setAuthState("failed", "unsupported_protocol");
+    socket.close();
+    return;
+  }
+  const { instanceId, secret } = await loadIdentity();
+  const origin = extensionOrigin();
+  const clientNonce = Auth.randomToken(32);
+  const code = Auth.normalizePairingCode(pendingPairCode);
+  if (code) {
+    const codeKey = Auth.encodeText(code);
+    handshake = { mode: "pair", origin, instanceId, serverNonce: msg.nonce, clientNonce, key: codeKey };
+    const mac = await Auth.bridgeMAC(codeKey, "pair-client", origin, instanceId, msg.nonce, clientNonce);
+    sendHandshake(socket, { pair: { instanceId, clientNonce, mac } });
+    return;
+  }
+  if (!secret) {
+    handshake = null;
+    setAuthState("needs_pairing");
+    socket.close();
+    return;
+  }
+  let key;
+  try {
+    key = Auth.b64urlDecode(secret);
+    if (key.length !== 32) throw new Error("bad secret length");
+  } catch {
+    // Corrupt stored secret: drop it and ask the user to pair again.
+    await chrome.storage.local.remove("bridgeSecret");
+    handshake = null;
+    setAuthState("needs_pairing");
+    socket.close();
+    return;
+  }
+  handshake = { mode: "auth", origin, instanceId, serverNonce: msg.nonce, clientNonce, key };
+  const mac = await Auth.bridgeMAC(key, "client", origin, instanceId, msg.nonce, clientNonce);
+  sendHandshake(socket, { auth: { instanceId, clientNonce, mac } });
+}
+
+async function onAuthOK(socket, msg) {
+  const hs = handshake;
+  if (!hs || hs.mode !== "auth") {
+    socket.close();
+    return;
+  }
+  const want = await Auth.bridgeMAC(hs.key, "server", hs.origin, hs.instanceId, hs.serverNonce, hs.clientNonce);
+  handshake = null;
+  if (!Auth.macEqual(want, msg.mac)) {
+    // The peer does not hold our pairing secret: not Agent Desk.
+    setAuthState("failed", "server_unverified");
+    socket.close();
+    return;
+  }
+  markAuthenticated();
+}
+
+async function onPaired(socket, msg) {
+  const hs = handshake;
+  if (!hs || hs.mode !== "pair") {
+    socket.close();
+    return;
+  }
+  handshake = null;
+  const want = await Auth.bridgeMAC(hs.key, "pair-server", hs.origin, hs.instanceId, hs.serverNonce, hs.clientNonce);
+  if (!Auth.macEqual(want, msg.mac)) {
+    pendingPairCode = "";
+    setAuthState("failed", "server_unverified");
+    socket.close();
+    return;
+  }
+  let secret;
+  try {
+    secret = await Auth.unwrapSecret(hs.key, msg.secret, hs.origin, hs.instanceId, hs.serverNonce, hs.clientNonce);
+  } catch {
+    pendingPairCode = "";
+    setAuthState("failed", "bad_pairing_response");
+    socket.close();
+    return;
+  }
+  await chrome.storage.local.set({ bridgeSecret: Auth.b64urlEncode(secret), bridgeInstanceId: hs.instanceId });
+  pendingPairCode = "";
+  markAuthenticated();
+}
+
+function onAuthFailed(socket, msg) {
+  const reason = typeof msg.reason === "string" ? msg.reason : "auth_failed";
+  if (handshake?.mode === "pair") {
+    pendingPairCode = "";
+  }
+  handshake = null;
+  setAuthState(reason === "not_paired" ? "needs_pairing" : "failed", reason);
+  socket.close();
 }
 
 function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  let socket;
   try {
-    ws = new WebSocket(BRIDGE_URL);
+    socket = new WebSocket(BRIDGE_URL);
   } catch (err) {
     scheduleReconnect();
     return;
   }
+  ws = socket;
+  authed = false;
+  handshake = null;
 
-  ws.onopen = () => {
-    reconnectDelay = 1000;
-    chrome.action.setBadgeText({ text: "ON" });
-    chrome.action.setBadgeBackgroundColor({ color: "#10b981" });
-  };
-
-  ws.onmessage = async (event) => {
-    let req;
-    try {
-      req = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    if (!req || !req.id || !req.action) return;
-    try {
-      const result = await handleAction(req.action, req.params || {});
-      sendJSON({ id: req.id, result });
-    } catch (err) {
-      sendJSON({ id: req.id, error: err?.message || String(err) });
+  socket.onopen = () => {
+    if (authState !== "needs_pairing" && authState !== "failed") {
+      setAuthState("authenticating");
     }
   };
 
-  ws.onclose = () => {
-    ws = null;
-    chrome.action.setBadgeText({ text: "" });
-    scheduleReconnect();
+  // Serialize message handling so the async handshake steps run in order.
+  let chain = Promise.resolve();
+  socket.onmessage = (event) => {
+    chain = chain.then(() => onSocketMessage(socket, event)).catch(() => {});
   };
 
-  ws.onerror = () => {
+  socket.onclose = () => {
+    if (ws === socket) {
+      ws = null;
+      authed = false;
+      handshake = null;
+      if (authState === "connected" || authState === "authenticating") {
+        setAuthState("disconnected");
+      }
+    }
+    // Without a pairing there is nothing to retry until the user pairs; the
+    // keepalive alarm still probes periodically.
+    if (authState !== "needs_pairing") {
+      scheduleReconnect();
+    }
+  };
+
+  socket.onerror = () => {
     try {
-      ws?.close();
+      socket.close();
     } catch {}
   };
+}
+
+async function onSocketMessage(socket, event) {
+  if (socket !== ws) return;
+  let msg;
+  try {
+    msg = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (!msg) return;
+  if (!authed) {
+    switch (msg.event) {
+      case "auth_challenge":
+        await onChallenge(socket, msg);
+        return;
+      case "auth_ok":
+        await onAuthOK(socket, msg);
+        return;
+      case "paired":
+        await onPaired(socket, msg);
+        return;
+      case "auth_failed":
+        onAuthFailed(socket, msg);
+        return;
+      default:
+        // Never act on requests before the desktop is authenticated.
+        return;
+    }
+  }
+  if (!msg.id || !msg.action) return;
+  try {
+    const result = await handleAction(msg.action, msg.params || {});
+    sendJSON({ id: msg.id, result });
+  } catch (err) {
+    sendJSON({ id: msg.id, error: err?.message || String(err) });
+  }
 }
 
 function scheduleReconnect() {
@@ -65,6 +275,31 @@ function scheduleReconnect() {
     reconnectDelay = Math.min(reconnectDelay * 1.5, 8000);
     connect();
   }, reconnectDelay);
+}
+
+// startPairing reconnects with a user-entered code. It is an explicit user
+// action, so the current socket (if any) is closed right away; after a wrong
+// code the next reconnect falls back to the stored secret, if there is one.
+function startPairing(code) {
+  const normalized = Auth.normalizePairingCode(code);
+  if (normalized.length !== 8) {
+    return { ok: false, error: "invalid_code" };
+  }
+  pendingPairCode = normalized;
+  setAuthState("authenticating");
+  if (ws) {
+    try {
+      ws.close();
+    } catch {}
+    ws = null;
+    authed = false;
+  }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  connect();
+  return { ok: true };
 }
 
 async function handleAction(action, params) {
@@ -298,18 +533,32 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   attachedTabs.delete(tabId);
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Only this extension's own pages (the popup) may drive the bridge.
+  if (sender?.id !== chrome.runtime.id) return;
   if (msg?.type === "status") {
-    sendResponse({
-      connected: Boolean(ws && ws.readyState === WebSocket.OPEN),
-      bridgeUrl: BRIDGE_URL,
-      attachedCount: attachedTabs.size,
+    chrome.storage.local.get(["bridgeSecret"]).then((stored) => {
+      sendResponse({
+        connected: authed && Boolean(ws && ws.readyState === WebSocket.OPEN),
+        state: authState,
+        error: lastAuthError,
+        paired: typeof stored.bridgeSecret === "string" && stored.bridgeSecret.length > 0,
+        bridgeUrl: BRIDGE_URL,
+        attachedCount: attachedTabs.size,
+      });
     });
     return true;
   }
   if (msg?.type === "reconnect") {
+    if (authState === "needs_pairing" || authState === "failed") {
+      setAuthState("disconnected");
+    }
     connect();
     sendResponse({ ok: true });
+    return true;
+  }
+  if (msg?.type === "pair") {
+    sendResponse(startPairing(msg.code));
     return true;
   }
   if (msg?.type === "detach_all") {

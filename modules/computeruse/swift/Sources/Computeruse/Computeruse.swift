@@ -8,6 +8,12 @@ public func makeController() -> any Controller {
     MacComputerController()
 }
 
+/// Raised when ScreenCaptureKit reports a window owner other than the
+/// policy-checked app; never fall back to another capture path on this.
+private struct WindowOwnershipError: Error {
+    let message: String
+}
+
 private enum CUError: LocalizedError {
     case message(String)
     var errorDescription: String? {
@@ -208,13 +214,28 @@ private final class MacComputerController: Controller {
             throw CUError.message("macOS Screen Recording permission is not granted for Agent Desk")
         }
         let targetWID = try resolveWindowID(bundleID: bundleID, windowID: windowID)
+        // Re-check ownership immediately before capture so a window that was
+        // closed (or whose ID now resolves to another process) is refused.
+        let ownerPIDs = try verifyWindowOwner(bundleID: bundleID, windowID: targetWID)
         let cgImage: CGImage
-        if #available(macOS 14.0, *), let scImg = try? captureWithScreenCaptureKit(windowID: CGWindowID(targetWID)) {
+        var scImage: CGImage?
+        if #available(macOS 14.0, *) {
+            do {
+                scImage = try captureWithScreenCaptureKit(windowID: CGWindowID(targetWID), ownerPIDs: ownerPIDs)
+            } catch let err as WindowOwnershipError {
+                throw CUError.message(err.message)
+            } catch {
+                scImage = nil
+            }
+        }
+        if let scImg = scImage {
             cgImage = scImg
-        } else if let legacy = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(targetWID), [.boundsIgnoreFraming, .bestResolution]) {
-            cgImage = legacy
         } else {
-            throw CUError.message("failed to capture background window \(targetWID) for \(bundleID)")
+            _ = try verifyWindowOwner(bundleID: bundleID, windowID: targetWID)
+            guard let legacy = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(targetWID), [.boundsIgnoreFraming, .bestResolution]) else {
+                throw CUError.message("failed to capture background window \(targetWID) for \(bundleID)")
+            }
+            cgImage = legacy
         }
         return try encodePNG(cgImage, maxWidth: maxWidth > 0 ? maxWidth : 1280)
     }
@@ -440,8 +461,49 @@ private final class MacComputerController: Controller {
         throw CUError.message("application \(bundleID) is not running")
     }
 
+    /// Returns the PIDs of running apps whose bundle identifier equals bundleID
+    /// (case-insensitive). Several instances of one app may run at once.
+    private func runningPIDs(bundleID: String) -> Set<pid_t> {
+        let norm = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !norm.isEmpty else { return [] }
+        var pids = Set<pid_t>()
+        for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier?.lowercased() == norm {
+            pids.insert(app.processIdentifier)
+        }
+        return pids
+    }
+
+    /// Verifies, from the system window server, that windowID exists right now
+    /// and is owned by a process of bundleID. Returns the allowed owner PIDs.
+    /// Closed windows, windows without an owner PID and windows owned by any
+    /// other app are rejected.
+    @discardableResult
+    private func verifyWindowOwner(bundleID: String, windowID: Int) throws -> Set<pid_t> {
+        guard windowID > 0 else {
+            throw CUError.message("invalid window id \(windowID)")
+        }
+        let pids = runningPIDs(bundleID: bundleID)
+        guard !pids.isEmpty else {
+            throw CUError.message("application \(bundleID) is not running")
+        }
+        guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowID)) as? [[String: Any]],
+              let item = info.first(where: { ($0[kCGWindowNumber as String] as? Int) == windowID }) else {
+            throw CUError.message("window \(windowID) is closed or unavailable; refusing to capture")
+        }
+        guard let ownerPID = item[kCGWindowOwnerPID as String] as? Int32 else {
+            throw CUError.message("window \(windowID) has no attributable owner process; refusing to capture")
+        }
+        guard pids.contains(ownerPID) else {
+            throw CUError.message("window \(windowID) does not belong to \(bundleID); refusing to capture")
+        }
+        return pids
+    }
+
     private func resolveWindowID(bundleID: String, windowID: Int) throws -> Int {
-        if windowID > 0 { return windowID }
+        if windowID > 0 {
+            try verifyWindowOwner(bundleID: bundleID, windowID: windowID)
+            return windowID
+        }
         let wins = try listWindows(bundleID: bundleID)
         // Prefer titled, on-screen windows first, then largest window area.
         let best = wins.max { a, b in
@@ -488,7 +550,7 @@ private final class MacComputerController: Controller {
     }
 
     @available(macOS 14.0, *)
-    private func captureWithScreenCaptureKit(windowID: CGWindowID) throws -> CGImage {
+    private func captureWithScreenCaptureKit(windowID: CGWindowID, ownerPIDs: Set<pid_t>) throws -> CGImage {
         final class Box: @unchecked Sendable {
             var img: CGImage?
             var err: Error?
@@ -501,6 +563,10 @@ private final class MacComputerController: Controller {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 guard let win = content.windows.first(where: { $0.windowID == windowID }) else {
                     box.err = CUError.message("window \(windowID) not found in SCShareableContent")
+                    return
+                }
+                guard let owner = win.owningApplication, ownerPIDs.contains(owner.processID) else {
+                    box.err = WindowOwnershipError(message: "window \(windowID) owner does not match the requested app; refusing to capture")
                     return
                 }
                 let filter = SCContentFilter(desktopIndependentWindow: win)

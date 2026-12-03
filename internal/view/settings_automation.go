@@ -103,6 +103,7 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 						}
 					})
 					ui.Text(c, locales.SettingsChromeExtHint()).FontSize(11.5).TextColor(tk.TextDescription)
+					m.chromePairingRow(c, tk)
 				})
 			}
 			switchRow(c, tk, &next.BrowserUse.Headless, locales.SettingsChromeHeadless(), locales.SettingsChromeHeadlessDesc())
@@ -224,5 +225,50 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 
 	if next != cur {
 		m.saveChoices(next)
+	}
+}
+
+// chromePairingRow lets the user authorize one Chrome extension instance: the
+// bridge refuses extensions that have not proven the pairing.
+func (m *Model) chromePairingRow(c *ui.Context, tk *theme.Tokens) {
+	h := m.settings.hooks
+	if h == nil || h.Automation.PairChromeExtension == nil {
+		return
+	}
+	paired := h.Automation.BridgePaired != nil && h.Automation.BridgePaired()
+	if m.settings.chromePairCode != "" &&
+		(time.Now().After(m.settings.chromePairUntil) || (paired && !m.settings.chromePairWasPaired)) {
+		m.settings.chromePairCode = ""
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		statusText := locales.SettingsChromeExtUnpaired()
+		statusCol := tk.WarningText
+		if paired {
+			statusText = locales.SettingsChromeExtPaired()
+			statusCol = tk.SuccessText
+		}
+		ui.Text(c, statusText).FontSize(11.5).TextColor(statusCol).Grow(1)
+		if action.Button(c, locales.SettingsChromeExtPair(), action.ButtonProps{Size: theme.Small}).Clicked() {
+			code, err := h.Automation.PairChromeExtension()
+			if err != nil {
+				m.settings.failure = err.Error()
+			} else {
+				m.settings.chromePairCode = code
+				// Mirrors the desktop's 5-minute pairing code lifetime.
+				m.settings.chromePairUntil = time.Now().Add(5 * time.Minute)
+				m.settings.chromePairWasPaired = paired
+			}
+		}
+		if paired && h.Automation.UnpairChromeExtension != nil {
+			if action.Button(c, locales.SettingsChromeExtUnpair(), action.ButtonProps{Size: theme.Small}).Clicked() {
+				m.settings.chromePairCode = ""
+				if err := h.Automation.UnpairChromeExtension(); err != nil {
+					m.settings.failure = err.Error()
+				}
+			}
+		}
+	})
+	if m.settings.chromePairCode != "" {
+		ui.Text(c, locales.SettingsChromeExtPairCode(m.settings.chromePairCode)).FontSize(tk.FontSizeSM).FontWeight(600).TextColor(tk.Text)
 	}
 }

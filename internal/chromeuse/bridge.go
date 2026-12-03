@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,6 +65,10 @@ type bridgeConn struct {
 	done     chan struct{}
 	onEvent  func(tabID, method string, params json.RawMessage)
 	onDetach func(tabID, reason string)
+
+	// gen is the pairing generation this connection authenticated under; it
+	// is set once before the connection is registered and never changes.
+	gen uint64
 }
 
 func (c *bridgeConn) Call(ctx context.Context, action string, params any) (json.RawMessage, error) {
@@ -202,6 +205,14 @@ func (c *bridgeConn) readLoop() {
 	}
 }
 
+func (c *bridgeConn) writeJSON(v any) error {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return c.writeServerFrame(0x1, payload)
+}
+
 func (c *bridgeConn) writeServerFrame(opcode byte, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -232,6 +243,12 @@ func (c *bridgeConn) writeServerFrame(opcode byte, payload []byte) error {
 }
 
 func (c *bridgeConn) readClientFrame() (fin bool, opcode byte, payload []byte, err error) {
+	return c.readClientFrameLimit(maxWSFrameSize)
+}
+
+// readClientFrameLimit reads one frame, refusing payloads above limit before
+// allocating them (unauthenticated peers get a small limit).
+func (c *bridgeConn) readClientFrameLimit(limit uint64) (fin bool, opcode byte, payload []byte, err error) {
 	var hdr [2]byte
 	if _, err = io.ReadFull(c.br, hdr[:]); err != nil {
 		return false, 0, nil, err
@@ -254,7 +271,7 @@ func (c *bridgeConn) readClientFrame() (fin bool, opcode byte, payload []byte, e
 		}
 		length = binary.BigEndian.Uint64(ext[:])
 	}
-	if length > maxWSFrameSize {
+	if length > limit {
 		return false, 0, nil, fmt.Errorf("chromeuse: bridge frame too large (%d bytes)", length)
 	}
 	var mask [4]byte
@@ -280,21 +297,38 @@ func (c *bridgeConn) readClientFrame() (fin bool, opcode byte, payload []byte, e
 // bridgeServer accepts loopback WebSocket connections from the Agent Desk
 // Chrome Extension so Agent Desk can control already-open tabs in the user's
 // main Chrome browser with existing cookies and Chrome's native debugger banner.
+//
+// A connection only becomes the active peer after it proves it is the
+// extension instance the user paired (see bridge_auth.go); until then the
+// existing authenticated connection stays in place.
 type bridgeServer struct {
 	logger   *slog.Logger
 	onEvent  func(tabID, method string, params json.RawMessage)
 	onDetach func(tabID, reason string)
+	pairing  *bridgePairing
 
 	srv  *http.Server
 	port int
+
+	// pendingAuth counts connections still authenticating, to bound them.
+	pendingAuth atomic.Int32
 
 	mu   sync.Mutex
 	conn *bridgeConn
 }
 
-func startBridgeServer(port int, logger *slog.Logger, onEvent func(tabID, method string, params json.RawMessage), onDetach func(tabID, reason string)) (*bridgeServer, error) {
+// maxPendingBridgeAuth bounds concurrent unauthenticated bridge connections.
+const maxPendingBridgeAuth = 8
+
+// maxBridgeAuthFrame bounds frames read before a peer has authenticated.
+const maxBridgeAuthFrame = 8 << 10
+
+func startBridgeServer(port int, logger *slog.Logger, pairing *bridgePairing, onEvent func(tabID, method string, params json.RawMessage), onDetach func(tabID, reason string)) (*bridgeServer, error) {
 	if port < 0 || port > 65535 {
 		port = DefaultBridgePort
+	}
+	if pairing == nil {
+		pairing = newBridgePairing("")
 	}
 	addr := "127.0.0.1:" + strconv.Itoa(port)
 	ln, err := net.Listen("tcp", addr)
@@ -306,6 +340,7 @@ func startBridgeServer(port int, logger *slog.Logger, onEvent func(tabID, method
 		logger:   logger,
 		onEvent:  onEvent,
 		onDetach: onDetach,
+		pairing:  pairing,
 		port:     actualPort,
 	}
 	mux := http.NewServeMux()
@@ -332,20 +367,59 @@ func startBridgeServer(port int, logger *slog.Logger, onEvent func(tabID, method
 func (b *bridgeServer) Port() int { return b.port }
 
 func (b *bridgeServer) Connected() bool {
-	b.mu.Lock()
-	c := b.conn
-	b.mu.Unlock()
-	return c != nil && c.Alive()
+	return b.activeConn() != nil
 }
 
+// activeConn returns the registered connection only while it is alive and
+// its pairing generation is still the authorized one, so a revoked
+// connection is unusable even before revokeStale closes it.
+// Lock order: b.mu, then pairing.mu.
 func (b *bridgeServer) activeConn() *bridgeConn {
 	b.mu.Lock()
 	c := b.conn
+	ok := c != nil && b.pairing.authorizes(c.gen)
 	b.mu.Unlock()
-	if c != nil && c.Alive() {
+	if ok && c.Alive() {
 		return c
 	}
 	return nil
+}
+
+// register makes bc the active connection if, at this moment, the pairing
+// generation it authenticated under is still current. The check and the
+// swap happen under b.mu, and revokeStale also takes b.mu after the
+// generation changes, so a connection authorized before a revoke either is
+// refused here or is closed by that revokeStale.
+func (b *bridgeServer) register(bc *bridgeConn) bool {
+	b.mu.Lock()
+	if !b.pairing.authorizes(bc.gen) {
+		b.mu.Unlock()
+		return false
+	}
+	prev := b.conn
+	b.conn = bc
+	b.mu.Unlock()
+	if prev != nil && prev != bc {
+		_ = prev.Close()
+	}
+	return true
+}
+
+// revokeStale closes the active connection if its generation is no longer
+// authorized (after unpairing or pairing a different instance). A newer
+// connection registered under the current generation is left alone.
+func (b *bridgeServer) revokeStale() {
+	b.mu.Lock()
+	c := b.conn
+	if c != nil && !b.pairing.authorizes(c.gen) {
+		b.conn = nil
+	} else {
+		c = nil
+	}
+	b.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
 }
 
 func (b *bridgeServer) Close() {
@@ -364,9 +438,10 @@ func (b *bridgeServer) Close() {
 }
 
 func (b *bridgeServer) handleWS(w http.ResponseWriter, r *http.Request) {
-	// Security: only accept connections from a Chrome extension (or empty Origin in tests).
+	// Only a Chrome extension origin can be paired; the origin is also bound
+	// into the authentication proof, so it is checked again there.
 	origin := r.Header.Get("Origin")
-	if origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
+	if !validExtensionOrigin(origin) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
@@ -375,6 +450,17 @@ func (b *bridgeServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing websocket key", http.StatusBadRequest)
 		return
 	}
+	if b.pendingAuth.Add(1) > maxPendingBridgeAuth {
+		b.pendingAuth.Add(-1)
+		http.Error(w, "too many pending connections", http.StatusServiceUnavailable)
+		return
+	}
+	authPending := true
+	defer func() {
+		if authPending {
+			b.pendingAuth.Add(-1)
+		}
+	}()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
@@ -400,15 +486,114 @@ func (b *bridgeServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		onEvent:  b.onEvent,
 		onDetach: b.onDetach,
 	}
-	b.mu.Lock()
-	prev := b.conn
-	b.conn = bc
-	b.mu.Unlock()
-	if prev != nil {
-		_ = prev.Close()
+	paired, err := b.authenticate(bc, origin)
+	b.pendingAuth.Add(-1)
+	authPending = false
+	if err != nil {
+		if b.logger != nil {
+			// Only the failure class is logged, never nonces, MACs or codes.
+			b.logger.Debug("chromeuse: Chrome extension authentication failed", "origin", origin, "reason", err.Error())
+		}
+		_ = bc.Close()
+		// A pairing may have completed before the reply failed; never leave a
+		// connection of a superseded generation registered.
+		b.revokeStale()
+		return
+	}
+
+	if !b.register(bc) {
+		// Authorization was revoked or replaced while this handshake ran.
+		if b.logger != nil {
+			b.logger.Debug("chromeuse: Chrome extension authorization changed during handshake", "origin", origin)
+		}
+		_ = bc.Close()
+		b.revokeStale()
+		return
 	}
 	if b.logger != nil {
-		b.logger.Info("chromeuse: Chrome extension connected", "origin", origin)
+		b.logger.Info("chromeuse: Chrome extension connected", "origin", origin, "newlyPaired", paired)
 	}
 	bc.readLoop()
+}
+
+type bridgeProof struct {
+	InstanceID  string `json:"instanceId"`
+	ClientNonce string `json:"clientNonce"`
+	MAC         string `json:"mac"`
+}
+
+type bridgeHello struct {
+	Auth *bridgeProof `json:"auth,omitempty"`
+	Pair *bridgeProof `json:"pair,omitempty"`
+}
+
+// authenticate runs the challenge/response of bridge_auth.go on a fresh
+// connection. It reports whether this connection created a new pairing.
+func (b *bridgeServer) authenticate(bc *bridgeConn, origin string) (bool, error) {
+	nonce, err := newBridgeNonce()
+	if err != nil {
+		return false, err
+	}
+	_ = bc.conn.SetReadDeadline(time.Now().Add(bridgeAuthTimeout))
+	defer func() { _ = bc.conn.SetReadDeadline(time.Time{}) }()
+	if err := bc.writeJSON(map[string]any{"event": "auth_challenge", "v": bridgeAuthVersion, "nonce": nonce}); err != nil {
+		return false, err
+	}
+	for {
+		fin, op, data, err := bc.readClientFrameLimit(maxBridgeAuthFrame)
+		if err != nil {
+			return false, errors.New("no_auth_response")
+		}
+		switch op {
+		case 0x8:
+			return false, errors.New("closed_before_auth")
+		case 0x9:
+			_ = bc.writeServerFrame(0xA, data)
+			continue
+		case 0xA:
+			continue
+		case 0x1:
+			if !fin {
+				return false, errBridgeBadRequest
+			}
+		default:
+			return false, errBridgeBadRequest
+		}
+		var hello bridgeHello
+		if json.Unmarshal(data, &hello) != nil {
+			return false, b.rejectAuth(bc, errBridgeBadRequest)
+		}
+		switch {
+		case hello.Auth != nil:
+			p := hello.Auth
+			smac, gen, err := b.pairing.verifyAuthGen(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
+			if err != nil {
+				return false, b.rejectAuth(bc, err)
+			}
+			bc.gen = gen
+			if err := bc.writeJSON(map[string]any{"event": "auth_ok", "mac": smac}); err != nil {
+				return false, err
+			}
+			return false, nil
+		case hello.Pair != nil:
+			p := hello.Pair
+			wrapped, smac, gen, err := b.pairing.completePairingGen(origin, p.InstanceID, nonce, p.ClientNonce, p.MAC)
+			if err != nil {
+				return false, b.rejectAuth(bc, err)
+			}
+			bc.gen = gen
+			if err := bc.writeJSON(map[string]any{"event": "paired", "secret": wrapped, "mac": smac}); err != nil {
+				return false, err
+			}
+			return true, nil
+		default:
+			return false, b.rejectAuth(bc, errBridgeBadRequest)
+		}
+	}
+}
+
+// rejectAuth tells the extension why it was refused (a fixed reason code only).
+func (b *bridgeServer) rejectAuth(bc *bridgeConn, reason error) error {
+	_ = bc.writeJSON(map[string]any{"event": "auth_failed", "reason": reason.Error()})
+	return reason
 }

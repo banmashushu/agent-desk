@@ -22,6 +22,7 @@ func TestExtensionBridgeTakeoverCursorAndNativeCancel(t *testing.T) {
 
 	mgr := NewManager(func() config.BrowserUseSettings { return cfg }, nil)
 	t.Cleanup(mgr.Close)
+	mgr.pairing = newBridgePairing("") // memory only: never touch the real pairing file
 
 	port, err := mgr.StartBridgeOn(0)
 	if err != nil {
@@ -47,20 +48,8 @@ func TestExtensionBridgeTakeoverCursorAndNativeCancel(t *testing.T) {
 		mu.Unlock()
 	})
 
-	// Simulate the Chrome Extension connecting over loopback WS.
-	extURL := fmt.Sprintf("ws://127.0.0.1:%d/bridge", port)
-	extConn, err := dialCDP(context.Background(), extURL, nil)
-	if err != nil {
-		t.Fatalf("dial bridge: %v", err)
-	}
-	t.Cleanup(func() { _ = extConn.Close() })
-
-	// Drive the mock extension server-to-client RPC loop on extConn's raw socket
-	// by using a dedicated fake client below. Actually dialCDP already starts readLoop,
-	// so let's close it and use a tiny raw mock extension helper.
-	_ = extConn.Close()
-
-	mockExt := connectMockExtension(t, port, func(action string, params json.RawMessage) (any, error) {
+	// A paired mock extension (synthetic origin and instance) connects over loopback WS.
+	mockExt := connectMockExtension(t, mgr, port, func(action string, params json.RawMessage) (any, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch action {
@@ -69,7 +58,9 @@ func TestExtensionBridgeTakeoverCursorAndNativeCancel(t *testing.T) {
 				{TargetID: "tab-kibana-99", Title: "Discover - Elastic", URL: "https://klogs-insight.chowbus.com/app/discover", Active: true},
 			}, nil
 		case "attach_tab":
-			var p struct{ TabID string `json:"tabId"` }
+			var p struct {
+				TabID string `json:"tabId"`
+			}
 			_ = json.Unmarshal(params, &p)
 			attachedTab = p.TabID
 			return map[string]any{"ok": true}, nil
@@ -173,7 +164,9 @@ func TestExtensionBridgeTakeoverCursorAndNativeCancel(t *testing.T) {
 }
 
 type mockExtensionClient struct {
-	conn *cdpConn
+	conn       *cdpConn
+	instanceID string
+	secret     []byte
 }
 
 func (m *mockExtensionClient) sendEvent(ev any) {
@@ -181,56 +174,47 @@ func (m *mockExtensionClient) sendEvent(ev any) {
 	_ = m.conn.writeFrame(0x1, b)
 }
 
-func connectMockExtension(t *testing.T, port int, handle func(action string, params json.RawMessage) (any, error)) *mockExtensionClient {
+// connectMockExtension pairs a synthetic extension instance with mgr through
+// the real pairing handshake, then serves bridge requests with handle.
+func connectMockExtension(t *testing.T, mgr *Manager, port int, handle func(action string, params json.RawMessage) (any, error)) *mockExtensionClient {
 	t.Helper()
-	// Open raw loopback WS without starting cdpConn's readLoop by dialing and driving frames directly.
-	c, err := dialCDP(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d/bridge", port), nil)
+	code, _, err := mgr.BeginBridgePairing()
 	if err != nil {
-		t.Fatalf("connectMockExtension dial: %v", err)
+		t.Fatalf("BeginBridgePairing: %v", err)
 	}
-	// Replace readLoop handling by using a fresh raw client socket instead.
-	_ = c.Close()
-
-	// Build a minimal client WS using dialRawBridgeClient.
-	raw, err := dialRawBridgeClient(port)
+	ext, err := pairTestExtension(port, testExtOrigin, testInstanceID, code)
 	if err != nil {
-		t.Fatalf("dialRawBridgeClient: %v", err)
+		t.Fatalf("pair mock extension: %v", err)
 	}
-	t.Cleanup(func() { _ = raw.Close() })
-	go func() {
-		for {
-			_, op, data, err := raw.readFrame()
-			if err != nil || op == 0x8 {
-				return
-			}
-			var req struct {
-				ID     int64           `json:"id"`
-				Action string          `json:"action"`
-				Params json.RawMessage `json:"params"`
-			}
-			if json.Unmarshal(data, &req) != nil || req.ID == 0 {
-				continue
-			}
-			res, herr := handle(req.Action, req.Params)
-			resp := map[string]any{"id": req.ID}
-			if herr != nil {
-				resp["error"] = herr.Error()
-			} else {
-				resp["result"] = res
-			}
-			b, _ := json.Marshal(resp)
-			_ = raw.writeFrame(0x1, b)
-		}
-	}()
-	return &mockExtensionClient{conn: raw}
+	t.Cleanup(func() { _ = ext.conn.Close() })
+	go serveMockExtension(ext.conn, handle)
+	return ext
 }
 
-func dialRawBridgeClient(port int) (*cdpConn, error) {
-	// Reuse dialCDP handshake logic without spawning cdpConn.readLoop.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	c, err := dialCDPNoLoop(ctx, fmt.Sprintf("ws://127.0.0.1:%d/bridge", port))
-	return c, err
+func serveMockExtension(raw *cdpConn, handle func(action string, params json.RawMessage) (any, error)) {
+	for {
+		_, op, data, err := raw.readFrame()
+		if err != nil || op == 0x8 {
+			return
+		}
+		var req struct {
+			ID     int64           `json:"id"`
+			Action string          `json:"action"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(data, &req) != nil || req.ID == 0 {
+			continue
+		}
+		res, herr := handle(req.Action, req.Params)
+		resp := map[string]any{"id": req.ID}
+		if herr != nil {
+			resp["error"] = herr.Error()
+		} else {
+			resp["result"] = res
+		}
+		b, _ := json.Marshal(resp)
+		_ = raw.writeFrame(0x1, b)
+	}
 }
 
 func TestDevToolsActivePortAutoDiscoveryAndTabReuse(t *testing.T) {
