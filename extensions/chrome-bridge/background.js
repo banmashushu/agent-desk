@@ -170,6 +170,7 @@ function renderInPageVirtualCursor(x, y, label, ripple) {
   if (!root) {
     root = document.createElement("div");
     root.id = ROOT_ID;
+    root.setAttribute("aria-hidden", "true");
     root.style.cssText =
       "position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";
     const shadow = root.attachShadow({ mode: "open" });

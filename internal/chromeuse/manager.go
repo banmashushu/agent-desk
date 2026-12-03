@@ -527,7 +527,7 @@ func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float
 	// Over native CDP (e.g. DevToolsActivePort connected to main Chrome), render
 	// the exact same non-intrusive Shadow-DOM glowing virtual cursor via Runtime.evaluate.
 	lblJSON, _ := json.Marshal(label)
-	expr := fmt.Sprintf(`((x,y,label,ripple)=>{const ID="__agent_desk_virtual_cursor_root";let r=document.getElementById(ID);if(!r){r=document.createElement("div");r.id=ID;r.style.cssText="position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";const s=r.attachShadow({mode:"open"});s.innerHTML='<style>.p{position:fixed;top:0;left:0;pointer-events:none;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease;filter:drop-shadow(0 0 8px rgba(56,189,248,.78)) drop-shadow(0 2px 6px rgba(0,0,0,.35))}.b{position:absolute;left:18px;top:18px;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,.9);color:#f8fafc;font:600 11px/16px -apple-system,sans-serif;white-space:nowrap;border:1px solid rgba(56,189,248,.45)}.c{position:fixed;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%%;border:2px solid rgba(56,189,248,.95);background:rgba(56,189,248,.18);pointer-events:none;animation:r 520ms cubic-bezier(.16,1,.3,1) forwards}@keyframes r{0%%{transform:scale(.25);opacity:.95}100%%{transform:scale(2.1);opacity:0}}</style><div class="p" id="p" style="opacity:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 2L4 19L8.6 14.8L12.1 21.5L14.8 20.1L11.4 13.6L18.2 13.6L4 2Z" fill="#0f172a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div class="b" id="b" style="display:none"></div></div>';(document.documentElement||document.body).appendChild(r);}const s=r.shadowRoot,p=s.getElementById("p"),b=s.getElementById("b");p.style.opacity="1";p.style.transform="translate3d("+Math.round(x-4)+"px,"+Math.round(y-2)+"px,0)";if(label){b.textContent=label;b.style.display="block";}else{b.style.display="none";}if(ripple){const c=document.createElement("div");c.className="c";c.style.left=Math.round(x)+"px";c.style.top=Math.round(y)+"px";s.appendChild(c);setTimeout(()=>c.remove(),560);}clearTimeout(window.__adCT);window.__adCT=setTimeout(()=>{p.style.opacity="0";},5000);})(%g,%g,%s,%t)`, x, y, string(lblJSON), ripple)
+	expr := fmt.Sprintf(`((x,y,label,ripple)=>{const ID="__agent_desk_virtual_cursor_root";let r=document.getElementById(ID);if(!r){r=document.createElement("div");r.id=ID;r.setAttribute("aria-hidden","true");r.style.cssText="position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";const s=r.attachShadow({mode:"open"});s.innerHTML='<style>.p{position:fixed;top:0;left:0;pointer-events:none;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease;filter:drop-shadow(0 0 8px rgba(56,189,248,.78)) drop-shadow(0 2px 6px rgba(0,0,0,.35))}.b{position:absolute;left:18px;top:18px;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,.9);color:#f8fafc;font:600 11px/16px -apple-system,sans-serif;white-space:nowrap;border:1px solid rgba(56,189,248,.45)}.c{position:fixed;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%%;border:2px solid rgba(56,189,248,.95);background:rgba(56,189,248,.18);pointer-events:none;animation:r 520ms cubic-bezier(.16,1,.3,1) forwards}@keyframes r{0%%{transform:scale(.25);opacity:.95}100%%{transform:scale(2.1);opacity:0}}</style><div class="p" id="p" style="opacity:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 2L4 19L8.6 14.8L12.1 21.5L14.8 20.1L11.4 13.6L18.2 13.6L4 2Z" fill="#0f172a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div class="b" id="b" style="display:none"></div></div>';(document.documentElement||document.body).appendChild(r);}const s=r.shadowRoot,p=s.getElementById("p"),b=s.getElementById("b");p.style.opacity="1";p.style.transform="translate3d("+Math.round(x-4)+"px,"+Math.round(y-2)+"px,0)";if(label){b.textContent=label;b.style.display="block";}else{b.style.display="none";}if(ripple){const c=document.createElement("div");c.className="c";c.style.left=Math.round(x)+"px";c.style.top=Math.round(y)+"px";s.appendChild(c);setTimeout(()=>c.remove(),560);}clearTimeout(window.__adCT);window.__adCT=setTimeout(()=>{p.style.opacity="0";},5000);})(%g,%g,%s,%t)`, x, y, string(lblJSON), ripple)
 	_, _ = m.callTab(ctx, st, "Runtime.evaluate", map[string]any{"expression": expr})
 }
 
@@ -583,7 +583,9 @@ func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, c
 	st := m.sessions[sessionID]
 	m.mu.Unlock()
 	if st != nil && !st.viaBridge {
-		if _, err := conn.Call(ctx, st.cdpSessionID, "Runtime.evaluate", map[string]any{"expression": "1"}); err == nil {
+		// Check target liveness at browser level (fast, never blocked by heavy SPA JS)
+		// so we never abandon a busy Kibana/React tab for a blank about:blank tab.
+		if m.cdpTargetExists(ctx, conn, st.targetID) {
 			return st, cfg, nil
 		}
 	}
@@ -631,10 +633,40 @@ func (m *Manager) attachTarget(ctx context.Context, conn *cdpConn, sessionID, ta
 	m.byCDP[st.cdpSessionID] = st
 	m.mu.Unlock()
 
-	for _, domain := range []string{"Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable", "Log.enable", "Network.enable"} {
-		_, _ = conn.Call(ctx, st.cdpSessionID, domain, nil)
+	// Enable core domains with bounded per-domain timeouts; avoid eager DOM/Accessibility
+	// enable on attach so heavy SPA tabs (e.g. Kibana Discover) stay responsive.
+	for _, domain := range []string{"Page.enable", "Runtime.enable", "Log.enable", "Network.enable"} {
+		dctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		_, _ = conn.Call(dctx, st.cdpSessionID, domain, nil)
+		cancel()
 	}
 	return st, nil
+}
+
+func (m *Manager) cdpTargetExists(ctx context.Context, conn *cdpConn, targetID string) bool {
+	if targetID == "" {
+		return false
+	}
+	tctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, err := conn.Call(tctx, "", "Target.getTargets", nil)
+	if err != nil {
+		return false
+	}
+	var out struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+		} `json:"targetInfos"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return false
+	}
+	for _, t := range out.TargetInfos {
+		if t.TargetID == targetID {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) tabMeta(ctx context.Context, st *tabState) (title, curURL string) {
