@@ -210,6 +210,10 @@ type queuedEntry struct {
 	out         outgoing
 	items       []agent.Item
 	onPersisted func()
+	// awaitUser marks a message brought back from before agent-desk
+	// stopped: it waits for the user, who sends it now or sends a new
+	// message; nothing else releases it (releaseHeld passes over it).
+	awaitUser bool
 }
 
 func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *actor {
@@ -461,6 +465,7 @@ func (a *actor) sendQueuedNow(ctx context.Context, queueID, rid string, fresh bo
 		return
 	}
 	chosen := a.pendingQueue[idx]
+	chosen.awaitUser = false // the user asked for this one, and only this one
 	if chosen.out.resendID == "" && rid != "" && userEntry(chosen) {
 		chosen = chosen.keep(rid) // the record the manager wrote for it
 	} else if fresh && rid != chosen.out.resendID && !a.holdsResend(rid) {

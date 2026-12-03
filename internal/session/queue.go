@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 
 	"agent-desk/internal/agent"
 )
@@ -12,6 +13,9 @@ import (
 
 // send hands on the user's message, or queues it while it may not go.
 func (a *actor) send(ctx context.Context, out outgoing) {
+	// The user writes again: what came back after a restart goes first, in
+	// its order, as the user now lets it.
+	a.confirmRestored()
 	items := []agent.Item{{Kind: agent.ItemUser, Text: out.text, Files: out.files}}
 	// Claude and Antigravity run one turn at a time (no mid-turn steering),
 	// so follow-ups wait in a visible queue until the turn finishes.
@@ -79,12 +83,29 @@ func (a *actor) restartBlocked() bool {
 // turn runs and the agent need not wait to start again. post starts the
 // agent again first if its settings are stale. The rest follow as each
 // turn ends. It reports whether it posted one.
+//
+// Messages brought back after a restart (awaitUser) are passed over: a
+// changed setting, a child's result, a turn's end or background work
+// settling is no word from the user to send them. They keep their place
+// and go when the user sends one now, or sends a new message (send).
 func (a *actor) releaseHeld(ctx context.Context) bool {
 	if len(a.pendingQueue) == 0 || a.meta.Status.Busy() || a.restartBlocked() || ctx.Err() != nil {
 		return false
 	}
-	next := a.pendingQueue[0]
-	a.pendingQueue = append([]queuedEntry(nil), a.pendingQueue[1:]...)
+	i := slices.IndexFunc(a.pendingQueue, func(q queuedEntry) bool { return !q.awaitUser })
+	if i < 0 {
+		return false
+	}
+	next := a.pendingQueue[i]
+	a.pendingQueue = slices.Delete(slices.Clone(a.pendingQueue), i, i+1)
 	a.postEntry(ctx, next)
 	return true
+}
+
+// confirmRestored lets the messages brought back after a restart go, in
+// their order, as the user sent a new message.
+func (a *actor) confirmRestored() {
+	for i := range a.pendingQueue {
+		a.pendingQueue[i].awaitUser = false
+	}
 }

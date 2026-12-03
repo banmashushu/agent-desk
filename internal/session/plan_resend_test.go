@@ -879,3 +879,154 @@ func TestADeliveryHeldByDispatchIsNotKeptAsTheUsers(t *testing.T) {
 		t.Fatalf("a delivery was kept as the user's: %+v", got)
 	}
 }
+
+// restored puts kept messages in the store of a new session and restarts:
+// they come back queued, waiting for the user.
+func restored(t *testing.T, h *harness, recs ...store.Resend) string {
+	t.Helper()
+	id := h.newSession()
+	for _, r := range recs {
+		if err := h.store.AddResend(id, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m.Close()
+	h.open()
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == len(recs) })
+	return id
+}
+
+func queuedTexts(s agent.Snapshot) []string {
+	var out []string
+	for _, q := range s.Queued {
+		out = append(out, q.Text)
+	}
+	return out
+}
+
+// Changing plan mode or permission is no word to send what came back after
+// a restart: the setting is taken, the agent is not started, and the
+// messages and their records stay.
+func TestRestoredMessagesWaitThroughSettingChanges(t *testing.T) {
+	h := newHarness(t)
+	id := restored(t, h,
+		store.Resend{ID: "r1", Text: "first left over", Files: []string{"/tmp/a.txt"}},
+		store.Resend{ID: "r2", Text: "second left over"})
+	if err := h.m.SetPlanMode(id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SetPermission(id, agent.PermissionAsk); err != nil {
+		t.Fatal(err)
+	}
+	// releaseHeld runs in the same step that takes each setting, before
+	// the snapshot that shows it.
+	s := h.session(id, func(s agent.Snapshot) bool { return s.PlanMode && s.Permission == agent.PermissionAsk })
+	if got := queuedTexts(s); len(got) != 2 || got[0] != "first left over" || s.Status.Busy() {
+		t.Fatalf("after the settings: queued = %v, status = %v", got, s.Status)
+	}
+	if starts, resumes := h.driver.counts(); starts+resumes != 0 {
+		t.Fatal("a setting started the agent")
+	}
+	if got := kept(t, h, id); len(got) != 2 {
+		t.Fatalf("kept = %+v", got)
+	}
+}
+
+// A child's result reaching an idle session goes on its own, and is
+// acknowledged; the messages that came back after a restart stay queued
+// through its turn. "Send now" on one sends that one alone, once.
+func TestAChildResultDoesNotSendRestoredMessages(t *testing.T) {
+	h := newHarness(t)
+	id := restored(t, h,
+		store.Resend{ID: "r1", Text: "first left over", Files: []string{"/tmp/a.txt"}},
+		store.Resend{ID: "r2", Text: "second left over"})
+	acked := make(chan struct{}, 1)
+	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteChildResult, Ref: "kid", Text: "done"}
+	if err := h.m.DeliverWithAck(id, []agent.Item{note}, "child result", func() { acked <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	side := nextStarted(t, h.driver) // started for the result alone
+	if got := recv(t, side); got != "child result" {
+		t.Fatalf("sent %q", got)
+	}
+	select {
+	case <-acked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the result was never acknowledged")
+	}
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	// The turn's end releases what may go in the same step, before the
+	// snapshot that shows it done.
+	s := h.session(id, status(agent.StatusDone))
+	if got := queuedTexts(s); len(got) != 2 || len(s.Queued[0].Files) != 1 {
+		t.Fatalf("after the result's turn: queued = %+v", s.Queued)
+	}
+	if got := kept(t, h, id); len(got) != 2 {
+		t.Fatalf("kept = %+v", got)
+	}
+
+	// The user sends the second one now: it alone goes.
+	var second string
+	for _, q := range s.Queued {
+		if q.Text == "second left over" {
+			second = q.ID
+		}
+	}
+	if err := h.m.SendQueuedNow(id, second); err != nil {
+		t.Fatal(err)
+	}
+	if got := recv(t, side); got != "second left over" {
+		t.Fatalf("sent %q", got)
+	}
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	s = h.session(id, func(s agent.Snapshot) bool { return s.Status == agent.StatusDone && len(s.Queued) == 1 })
+	if s.Queued[0].Text != "first left over" || len(s.Queued[0].Files) != 1 {
+		t.Fatalf("still queued = %+v", s.Queued)
+	}
+	waitUntil(t, func() bool { got := kept(t, h, id); return len(got) == 1 && got[0].ID == "r1" })
+	select {
+	case got := <-side.sent:
+		t.Fatalf("also sent %q", got)
+	default:
+	}
+}
+
+// A new message from the user lets what came back go first, in its order,
+// then the new one, a turn each.
+func TestANewMessageFromTheUserSendsRestoredOnesFirst(t *testing.T) {
+	h := newHarness(t)
+	id := restored(t, h, store.Resend{ID: "r1", Text: "one"}, store.Resend{ID: "r2", Text: "two"})
+	if err := h.m.Send(id, "three"); err != nil {
+		t.Fatal(err)
+	}
+	side := nextStarted(t, h.driver)
+	for i, want := range []string{"one", "two", "three"} {
+		if got := recv(t, side); got != want {
+			t.Fatalf("message %d = %q, want %q", i, got, want)
+		}
+		side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	}
+	h.session(id, func(s agent.Snapshot) bool { return s.Status == agent.StatusDone && len(s.Queued) == 0 })
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// Restarting again sends nothing on its own; Stop then drops what waited,
+// records and all, as before.
+func TestRestoredMessagesSurviveAnotherRestartAndStopDropsThem(t *testing.T) {
+	h := newHarness(t)
+	id := restored(t, h, store.Resend{ID: "r1", Text: "left over"})
+	h.m.Close()
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if s.Status.Busy() {
+		t.Fatalf("status after a second restart = %v", s.Status)
+	}
+	if err := h.m.Interrupt(id); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	if starts, resumes := h.driver.counts(); starts+resumes != 0 {
+		t.Fatal("the agent was started")
+	}
+}

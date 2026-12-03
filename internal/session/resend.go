@@ -136,6 +136,7 @@ func (a *actor) restoreResends() []queuedEntry {
 		o.itemID = r.ItemID // its row, when it has one already
 		e := keptEntry(o, r.ID)
 		if !r.Sent {
+			e.awaitUser = true // goes only when the user says so
 			out = append(out, e)
 			continue
 		}
