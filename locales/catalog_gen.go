@@ -12351,3 +12351,43 @@ func GitTreeTagDeletedBoth(tag string) string { return In(i18n.Locale()).GitTree
 func (msgs Messages) GitTreeTagDeletedBoth(tag string) string {
 	return Catalog.Format(msgs.locale, "gitTreeTagDeletedBoth", map[string]any{"tag": tag})
 }
+
+// GitTreeTagSearch says "Filter tags…"
+// in the language the app shows.
+func GitTreeTagSearch() string { return In(i18n.Locale()).GitTreeTagSearch() }
+
+// GitTreeTagSearch says "Filter tags…"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagSearch() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagSearch", nil)
+}
+
+// GitTreeTagNoMatch says "No matching tags"
+// in the language the app shows.
+func GitTreeTagNoMatch() string { return In(i18n.Locale()).GitTreeTagNoMatch() }
+
+// GitTreeTagNoMatch says "No matching tags"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagNoMatch() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagNoMatch", nil)
+}
+
+// GitTreeTagDeleteModalTitle says "Confirm Delete Remote Tag"
+// in the language the app shows.
+func GitTreeTagDeleteModalTitle() string { return In(i18n.Locale()).GitTreeTagDeleteModalTitle() }
+
+// GitTreeTagDeleteModalTitle says "Confirm Delete Remote Tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteModalTitle() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteModalTitle", nil)
+}
+
+// GitTreeTagDeleteConfirmOk says "Delete Tag"
+// in the language the app shows.
+func GitTreeTagDeleteConfirmOk() string { return In(i18n.Locale()).GitTreeTagDeleteConfirmOk() }
+
+// GitTreeTagDeleteConfirmOk says "Delete Tag"
+// in the language of msgs.
+func (msgs Messages) GitTreeTagDeleteConfirmOk() string {
+	return Catalog.Format(msgs.locale, "gitTreeTagDeleteConfirmOk", nil)
+}

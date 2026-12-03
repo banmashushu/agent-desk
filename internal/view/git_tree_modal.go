@@ -70,6 +70,13 @@ type gitPushPreviewState struct {
 	includeTags bool
 }
 
+type gitTagDeleteConfirm struct {
+	open       bool
+	sessionID  string
+	tag        string
+	deleteBoth bool
+}
+
 type gitTreeState struct {
 	open             bool
 	sessionID        string
@@ -84,6 +91,7 @@ type gitTreeState struct {
 	conflictKind     string // "pop", "merge", "rebase", "cherry-pick", "revert"
 	conflictTarget   string
 	danger           gitDangerConfirm
+	tagDeleteConfirm gitTagDeleteConfirm
 	pushPreview      gitPushPreviewState
 	tree             gitx.GitTree
 	remoteName       string
@@ -95,6 +103,7 @@ type gitTreeState struct {
 	newTagTarget     string
 	newTagSubject    string
 	newTagPush       bool
+	tagQuery         string
 	query            string
 	newBranch        string
 	branchBase       string // optional start point (branch or commit SHA) for new branch
@@ -590,13 +599,8 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 	// Destructive Git action confirmation banner (Reset --hard / Force Delete -D).
 	if m.gitTree.danger.kind != "" {
 		desc := locales.GitTreeConfirmHardReset(m.gitTree.danger.target)
-		switch m.gitTree.danger.kind {
-		case "force-delete":
+		if m.gitTree.danger.kind == "force-delete" {
 			desc = locales.GitTreeConfirmForceDelete(m.gitTree.danger.target)
-		case "delete-remote-tag":
-			desc = locales.GitTreeTagConfirmDeleteRemote(m.gitTree.danger.target)
-		case "delete-both-tag":
-			desc = locales.GitTreeTagConfirmDeleteBoth(m.gitTree.danger.target)
 		}
 		ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(tk.BorderRadius).
 			Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
@@ -616,17 +620,6 @@ func (m *Model) gitTreeBanners(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 				case "force-delete":
 					m.runGitBranchOp(s.ID, locales.GitTreeDeleted(d.target), func() error {
 						return m.core.ForceDeleteBranch(s.ID, d.target)
-					})
-				case "delete-remote-tag":
-					m.runGitTagOp(s.ID, locales.GitTreeTagDeleted(d.target), func() error {
-						return m.core.DeleteTag(s.ID, d.target, true)
-					})
-				case "delete-both-tag":
-					m.runGitTagOp(s.ID, locales.GitTreeTagDeletedBoth(d.target), func() error {
-						if err := m.core.DeleteTag(s.ID, d.target, true); err != nil {
-							return err
-						}
-						return m.core.DeleteTag(s.ID, d.target, false)
 					})
 				}
 			}
@@ -1138,10 +1131,10 @@ func (m *Model) gitGraphRow(c *ui.Context, tk *theme.Tokens, sessionID string, i
 		})
 	case strings.HasPrefix(chosen, "tag-del-remote:"):
 		tag := strings.TrimPrefix(chosen, "tag-del-remote:")
-		m.gitTree.danger = gitDangerConfirm{kind: "delete-remote-tag", target: tag}
+		m.confirmDeleteRemoteTag(sessionID, tag, false)
 	case strings.HasPrefix(chosen, "tag-del-both:"):
 		tag := strings.TrimPrefix(chosen, "tag-del-both:")
-		m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: tag}
+		m.confirmDeleteRemoteTag(sessionID, tag, true)
 	case chosen == "reset-soft":
 		hash := row.Hash
 		m.runGitBranchOp(sessionID, locales.GitTreeResetDone(hash, "soft"), func() error {

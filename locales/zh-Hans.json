@@ -1214,5 +1214,9 @@
   "gitTreeTagDeleteLocalNamed": "删除本地标签 {tag}",
   "gitTreeTagDeleteRemoteNamed": "删除远端标签 {tag}",
   "gitTreeTagDeleteBothNamed": "同时删除本地和远端标签 {tag}",
-  "gitTreeTagDeletedBoth": "已删除本地和远端标签 {tag}"
+  "gitTreeTagDeletedBoth": "已删除本地和远端标签 {tag}",
+  "gitTreeTagSearch": "搜索标签…",
+  "gitTreeTagNoMatch": "没有匹配的标签",
+  "gitTreeTagDeleteModalTitle": "确认删除远端标签",
+  "gitTreeTagDeleteConfirmOk": "确认删除"
 }

@@ -1255,5 +1255,9 @@
   "gitTreeTagDeleteLocalNamed": "Delete local tag {tag}",
   "gitTreeTagDeleteRemoteNamed": "Delete remote tag {tag}",
   "gitTreeTagDeleteBothNamed": "Delete local & remote tag {tag}",
-  "gitTreeTagDeletedBoth": "Deleted local & remote tag {tag}"
+  "gitTreeTagDeletedBoth": "Deleted local & remote tag {tag}",
+  "gitTreeTagSearch": "Filter tags…",
+  "gitTreeTagNoMatch": "No matching tags",
+  "gitTreeTagDeleteModalTitle": "Confirm Delete Remote Tag",
+  "gitTreeTagDeleteConfirmOk": "Delete Tag"
 }

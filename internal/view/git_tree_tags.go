@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
@@ -215,9 +216,73 @@ func (m *Model) gitTreeCreateTagCard(c *ui.Context, tk *theme.Tokens, s agent.Sn
 	})
 }
 
+func (m *Model) confirmDeleteRemoteTag(sessionID, tag string, deleteBoth bool) {
+	m.gitTree.tagDeleteConfirm = gitTagDeleteConfirm{
+		open:       true,
+		sessionID:  sessionID,
+		tag:        tag,
+		deleteBoth: deleteBoth,
+	}
+}
+
+// gitTagDeleteConfirmModal presents a dedicated confirmation modal on top of
+// the Git Tree modal before deleting a remote tag (or both local & remote).
+func (m *Model) gitTagDeleteConfirmModal(c *ui.Context, tk *theme.Tokens) {
+	cur := linger(m, "tagDeleteConfirm", m.gitTree.tagDeleteConfirm, m.gitTree.tagDeleteConfirm.open)
+	yes := feedback.Modal(c, &m.gitTree.tagDeleteConfirm.open, feedback.ModalProps{
+		Title:      locales.GitTreeTagDeleteModalTitle(),
+		Width:      440,
+		OkText:     locales.GitTreeTagDeleteConfirmOk(),
+		CancelText: locales.QuitCancel(),
+	}, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadius).
+				Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
+				ui.Icon(c, lucide.TriangleAlert()).FontSize(16).TextColor(tk.ErrorText).Shrink(0)
+				ui.Text(c, cur.tag).Font("monospace").FontSize(12).FontWeight(600).TextColor(tk.ErrorText).SingleLine().Shrink(1).MinWidth(0)
+				if m.gitTree.remoteName != "" {
+					display.Tag(c, m.gitTree.remoteName, display.TagProps{Size: theme.Small}).Shrink(0)
+				}
+			})
+			desc := locales.GitTreeTagConfirmDeleteRemote(cur.tag)
+			if cur.deleteBoth {
+				desc = locales.GitTreeTagConfirmDeleteBoth(cur.tag)
+			}
+			ui.Text(c, desc).FontSize(13).TextColor(tk.TextSecondary)
+		})
+	})
+	if !yes || cur.tag == "" {
+		return
+	}
+	sid, tag, both := cur.sessionID, cur.tag, cur.deleteBoth
+	if both {
+		m.runGitTagOp(sid, locales.GitTreeTagDeletedBoth(tag), func() error {
+			if err := m.core.DeleteTag(sid, tag, true); err != nil {
+				return err
+			}
+			return m.core.DeleteTag(sid, tag, false)
+		})
+		return
+	}
+	m.runGitTagOp(sid, locales.GitTreeTagDeleted(tag), func() error {
+		return m.core.DeleteTag(sid, tag, true)
+	})
+}
+
 func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, subListMaxH float32) {
 	tags := m.mergedGitTags()
 	unpushed := m.unpushedLocalTags()
+	q := strings.ToLower(strings.TrimSpace(m.gitTree.tagQuery))
+	var filtered []gitMergedTag
+	for _, t := range tags {
+		if q != "" &&
+			!strings.Contains(strings.ToLower(t.Name), q) &&
+			!strings.Contains(strings.ToLower(t.Subject), q) &&
+			!strings.Contains(strings.ToLower(t.Hash), q) {
+			continue
+		}
+		filtered = append(filtered, t)
+	}
 
 	ui.Column(c).Shrink(0).Padding(8).Gap(5).
 		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
@@ -225,7 +290,11 @@ func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			ui.Icon(c, lucide.Tag()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 			ui.Text(c, locales.GitTreeTags()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
 			if len(tags) > 0 {
-				ui.Text(c, strconv.Itoa(len(tags))).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+				countText := strconv.Itoa(len(tags))
+				if q != "" {
+					countText = strconv.Itoa(len(filtered)) + "/" + countText
+				}
+				ui.Text(c, countText).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
 			}
 			if len(unpushed) > 0 {
 				if action.ActionIcon(c, lucide.ArrowUp(), small(locales.GitTreeTagPushAll())).
@@ -250,12 +319,19 @@ func (m *Model) gitTreeTagsSection(c *ui.Context, tk *theme.Tokens, s agent.Snap
 			return
 		}
 
-		q := strings.ToLower(strings.TrimSpace(m.gitTree.query))
+		field.Input(c, &m.gitTree.tagQuery, field.InputProps{
+			Placeholder: locales.GitTreeTagSearch(),
+			Size:        theme.Small,
+			Variant:     field.InputFilled,
+		}).Label(locales.GitTreeTagSearch())
+
+		if len(filtered) == 0 {
+			ui.Text(c, locales.GitTreeTagNoMatch()).FontSize(11).TextColor(tk.TextDescription)
+			return
+		}
+
 		ui.Scroll(c).MaxHeight(subListMaxH).Gap(2).Children(func() {
-			for _, t := range tags {
-				if q != "" && !strings.Contains(strings.ToLower(t.Name), q) && !strings.Contains(strings.ToLower(t.Subject), q) {
-					continue
-				}
+			for _, t := range filtered {
 				m.gitTagRow(c, tk, s.ID, t)
 			}
 		})
@@ -360,9 +436,9 @@ func (m *Model) gitTagRow(c *ui.Context, tk *theme.Tokens, sessionID string, t g
 			return m.core.DeleteTag(sessionID, name, false)
 		})
 	case "delete-remote":
-		m.gitTree.danger = gitDangerConfirm{kind: "delete-remote-tag", target: t.Name}
+		m.confirmDeleteRemoteTag(sessionID, t.Name, false)
 	case "delete-both":
-		m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: t.Name}
+		m.confirmDeleteRemoteTag(sessionID, t.Name, true)
 	}
 }
 

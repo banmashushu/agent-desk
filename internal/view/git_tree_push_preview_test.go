@@ -282,13 +282,14 @@ func TestGitTreeCreateTagOnCommitAndDeleteLocalAndRemote(t *testing.T) {
 		},
 		Tags: []gitx.TagInfo{
 			{Name: "v0.5.1", Hash: "bbb2222", Subject: "v0.5.1"},
+			{Name: "v0.4.0", Hash: "aaa1111", Subject: "older release"},
 		},
 		Graph: []gitx.GraphRow{
 			{Graph: "* ", Hash: "bbb2222", Refs: []string{"HEAD -> main", "tag: v0.5.1"}, Subject: "release prep"},
 		},
 	}
 	core.remoteName = "origin"
-	core.remoteTags = map[string]string{"v0.5.1": "bbb2222"}
+	core.remoteTags = map[string]string{"v0.5.1": "bbb2222", "v0.4.0": "aaa1111"}
 
 	m := NewModel(core)
 	m.background = func(f func()) { f() }
@@ -299,6 +300,19 @@ func TestGitTreeCreateTagOnCommitAndDeleteLocalAndRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.loadRemoteTags("s-claude")
+	// Filter tags by name via dedicated tagQuery search box.
+	m.gitTree.tagQuery = "0.4"
+	tt.Frame()
+	if !tt.HasText("v0.4.0") || !tt.HasText("1/2") {
+		t.Fatalf("expected filtered tag v0.4.0 with 1/2 count; texts=%q", tt.Texts())
+	}
+	m.gitTree.tagQuery = "nonexistent-tag"
+	tt.Frame()
+	if !tt.HasText(locales.GitTreeTagNoMatch()) {
+		t.Fatalf("expected %q when no tag matches; texts=%q", locales.GitTreeTagNoMatch(), tt.Texts())
+	}
+	m.gitTree.tagQuery = ""
+
 	// Simulate choosing "Create tag here…" from commit bbb2222 context menu.
 	m.openCreateTag("bbb2222", "release prep")
 	tt.Frame()
@@ -321,13 +335,24 @@ func TestGitTreeCreateTagOnCommitAndDeleteLocalAndRemote(t *testing.T) {
 		t.Fatalf("expected tag-create + tag-push, got %v", core.gitOps)
 	}
 
-	// Trigger delete-both-tag danger banner and confirm -> deletes remote + local tag.
-	m.gitTree.danger = gitDangerConfirm{kind: "delete-both-tag", target: "v0.5.1"}
+	// Open dedicated remote tag deletion confirmation modal -> Cancel should NOT delete.
+	m.confirmDeleteRemoteTag("s-claude", "v0.5.1", true)
 	tt.Frame()
-	if !tt.HasText(locales.GitTreeTagConfirmDeleteBoth("v0.5.1")) {
-		t.Fatalf("delete-both-tag confirmation missing; texts=%q", tt.Texts())
+	if !tt.HasText(locales.GitTreeTagDeleteModalTitle()) || !tt.HasText(locales.GitTreeTagConfirmDeleteBoth("v0.5.1")) {
+		t.Fatalf("delete remote tag confirmation modal missing; texts=%q", tt.Texts())
 	}
-	if err := tt.Click(locales.GitTreeConfirmRun()); err != nil {
+	if err := tt.Click(locales.QuitCancel()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(core.gitOps) != 2 {
+		t.Fatalf("cancel should not execute deletion; gitOps=%v", core.gitOps)
+	}
+
+	// Re-open and Confirm -> deletes remote + local tag.
+	m.confirmDeleteRemoteTag("s-claude", "v0.5.1", true)
+	tt.Frame()
+	if err := tt.Click(locales.GitTreeTagDeleteConfirmOk()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

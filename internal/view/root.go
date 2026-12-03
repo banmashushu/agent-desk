@@ -94,6 +94,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.githubModal(c, tk)
 		m.arenaModal(c, tk)
 		m.gitTreeModal(c, tk)
+		m.gitTagDeleteConfirmModal(c, tk)
 		m.handoffModal(c, tk)
 		m.rulesModal(c, tk)
 		m.shortcutsModal(c, tk)
