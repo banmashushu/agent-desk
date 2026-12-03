@@ -49,3 +49,27 @@ func TestResendsAreKeptUntilForgotten(t *testing.T) {
 		t.Fatal("a bad session ID was accepted")
 	}
 }
+
+func TestAResendTakenButNotLoggedIsMarkedSent(t *testing.T) {
+	s, err := OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddResend("s1", Resend{ID: "r1", Text: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkResendSent("s1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkResendSent("s1", "missing"); err != nil {
+		t.Fatal(err)
+	}
+	// Adding the same ID again leaves the mark as it is.
+	if err := s.AddResend("s1", Resend{ID: "r1", Text: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.Resends("s1")
+	if err != nil || len(list) != 1 || !list[0].Sent || list[0].Text != "one" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}

@@ -222,7 +222,7 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 			switch {
 			case q.onPersisted != nil:
 				a.postWithAck(ctx, q.items, outgoing{}, q.onPersisted)
-			case q.resendID != "":
+			case q.out.resendID != "":
 				kept = append(kept, q)
 			}
 		}
@@ -300,7 +300,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	// the agent going away stopped it. Other follow-ups are dropped.
 	var keep []queuedEntry
 	if q := a.sendAfterInterrupt; q != nil {
-		if q.resendID != "" {
+		if q.out.resendID != "" {
 			keep = append(keep, *q)
 		} else if q.onPersisted != nil {
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
@@ -309,13 +309,18 @@ func (a *actor) disconnected(e agent.Disconnected) {
 	a.sendAfterInterrupt = nil
 	for _, q := range a.pendingQueue {
 		switch {
-		case q.resendID != "":
+		case q.out.resendID != "":
 			keep = append(keep, q)
 		case q.onPersisted != nil:
 			a.postWithAck(a.m.ctx, q.items, outgoing{}, q.onPersisted)
 		}
 	}
 	a.pendingQueue = nil
+	for _, o := range a.queued { // waiting for a start that goes too
+		if o.resendID != "" {
+			keep = append(keep, keptEntry(o, o.resendID))
+		}
+	}
 	a.resetStreamTiming()
 	a.stopStart()
 	a.dropSession()
@@ -357,12 +362,30 @@ func (a *actor) finishInflight() {
 
 // appendItem adds a finished item and writes it to the transcript. An item
 // seen before is ignored, as item IDs key the interface's rows.
+// An item shown before whose write failed is written again, without a
+// second row: so a message posted again has its one row on disk.
 func (a *actor) appendItem(it agent.Item) error {
 	if a.ids[it.ID] {
-		return nil
+		if !a.unlogged[it.ID] {
+			return nil
+		}
+	} else {
+		a.ids[it.ID] = true
+		a.items = append(a.items, it)
 	}
-	a.ids[it.ID] = true
-	a.items = append(a.items, it)
+	err := a.writeItem(it)
+	if err != nil {
+		if a.unlogged == nil {
+			a.unlogged = map[string]bool{}
+		}
+		a.unlogged[it.ID] = true
+	} else {
+		delete(a.unlogged, it.ID)
+	}
+	return err
+}
+
+func (a *actor) writeItem(it agent.Item) error {
 	if a.log == nil {
 		log, err := a.m.opts.Store.OpenLog(a.id)
 		if err != nil {

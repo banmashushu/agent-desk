@@ -69,6 +69,7 @@ func (a *actor) onStarted(ctx context.Context, r startResult) {
 	a.queued = nil
 	if r.err != nil {
 		a.releaseMCP()
+		a.rekeepQueued(waiting) // kept messages wait, queued, for the user
 		a.fail(ctx, "start", r.err)
 		return
 	}

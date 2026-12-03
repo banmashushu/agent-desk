@@ -11,11 +11,16 @@ import (
 )
 
 // Resend is a message the user had accepted to send once a session's
-// running turn stops (Edit & Resend, Send now), kept until it goes out.
+// running turn stops (Edit & Resend, Send now), kept until the agent took
+// it and the session's transcript holds it.
 type Resend struct {
 	ID    string   `json:"id"`
 	Text  string   `json:"text,omitempty"`
 	Files []string `json:"files,omitempty"`
+	// Sent is set once the agent took the message while the transcript
+	// could not be written: the record is then the only copy of the text,
+	// kept until the transcript holds it. It is never sent again.
+	Sent bool `json:"sent,omitempty"`
 }
 
 // Resends are written apart from the index, one small file per session in
@@ -106,6 +111,28 @@ func (s *Sessions) RemoveResend(id, rid string) error {
 		return nil
 	}
 	return s.writeResendsLocked(id, kept)
+}
+
+// MarkResendSent notes that session id's waiting message rid was taken by
+// the agent, though the transcript does not hold it yet.
+func (s *Sessions) MarkResendSent(id, rid string) error {
+	s.resendMu.Lock()
+	defer s.resendMu.Unlock()
+	list, err := s.readResendsLocked(id)
+	if err != nil {
+		return err
+	}
+	next := slices.Clone(list)
+	found := false
+	for i := range next {
+		if next[i].ID == rid {
+			next[i].Sent, found = true, true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return s.writeResendsLocked(id, next)
 }
 
 // DropResends forgets all of session id's waiting messages.

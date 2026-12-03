@@ -25,6 +25,11 @@ type outgoing struct {
 	text    string
 	files   []string
 	compact bool
+	// resendID names the store's record of a user's message kept until
+	// the agent takes it (resend.go); logged is set once the transcript
+	// holds it on disk.
+	resendID string
+	logged   bool
 }
 
 func newOutgoing(text string, files []string) (outgoing, error) {

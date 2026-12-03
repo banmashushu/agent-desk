@@ -441,8 +441,8 @@ func (m *Manager) InterruptAndSend(sessionID, text string, files []string) error
 	}
 	// Written down before it is taken: once this returns nil, the message
 	// survives the agent going away and agent-desk stopping.
-	rid, err := m.keepResend(sessionID, out)
-	if err != nil {
+	rid := newID()
+	if err := m.keepResend(sessionID, rid, out); err != nil {
 		return err
 	}
 	if m.opts.OnSend != nil {
@@ -494,7 +494,11 @@ func (m *Manager) CancelQueued(sessionID, queueID string) error {
 
 // SendQueuedNow interrupts the running turn (if any) and sends the queued
 // follow-up message immediately once the interrupted turn ends.
-// The message is written down before it is taken, as InterruptAndSend's.
+// The user's own message is written down before it is taken, as
+// InterruptAndSend's, under a record ID fixed by its queue ID: clicking it
+// again, or after a restart brought it back, names the same record. One kept
+// already has its record; one agent-desk delivered (a task, a child's result)
+// is not the user's to keep, and gets none.
 func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
 	a, err := m.actor(sessionID)
 	if err != nil {
@@ -505,22 +509,23 @@ func (m *Manager) SendQueuedNow(sessionID, queueID string) error {
 		if q.ID != queueID {
 			continue
 		}
+		r, kept := queuedResendID(queueID)
+		if kept || q.Kept || !q.FromUser {
+			break
+		}
 		out, err := newOutgoing(q.Text, q.Files)
 		if err != nil {
 			break // nothing a user could send: the actor sorts it out
 		}
-		if rid, err = m.keepResend(sessionID, out); err != nil {
+		if err := m.keepResend(sessionID, r, out); err != nil {
 			return err
 		}
+		rid = r
 		break
 	}
-	if err := m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid}); err != nil {
-		if rid != "" {
-			_ = m.opts.Store.RemoveResend(sessionID, rid)
-		}
-		return err
-	}
-	return nil
+	// rid is not forgotten when queueing fails: an earlier click may have
+	// written it for a message on its way, and the next start shows it.
+	return m.queue(sessionID, cmdSendQueuedNow{queueID: queueID, resendID: rid})
 }
 
 func (m *Manager) stopping(sessionID string) {

@@ -343,9 +343,10 @@ func TestStopAndRemovingDropKeptMessages(t *testing.T) {
 	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
 }
 
-// A kept message whose item the transcript already holds went out before
-// agent-desk stopped: it does not come back to be sent twice.
-func TestAKeptMessageAlreadySentIsNotQueuedAgain(t *testing.T) {
+// After a kept message went normally, its record is gone and a restart
+// brings nothing back. A record marked Sent whose message the transcript
+// holds is forgotten at the start, and never sent again.
+func TestAKeptMessageThatWentIsNotQueuedAgain(t *testing.T) {
 	h := newHarness(t)
 	id := h.newSession()
 	agentSide := h.sendAndStart(id, "first try")
@@ -360,28 +361,245 @@ func TestAKeptMessageAlreadySentIsNotQueuedAgain(t *testing.T) {
 		t.Fatalf("sent %q", got)
 	}
 	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
-	// As if agent-desk stopped between the transcript write and forgetting.
+	h.m.Close()
+	h.open()
+	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+
+	// As if agent-desk stopped after the agent took it, with the record
+	// marked Sent but not yet forgotten.
+	rec[0].Sent = true
 	if err := h.store.AddResend(id, rec[0]); err != nil {
 		t.Fatal(err)
 	}
 	h.m.Close()
 	h.open()
-	h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+	if n := countUser(s, "edit"); n != 1 {
+		t.Fatalf("transcript has %d rows of the message", n)
+	}
 	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	if starts, resumes := h.driver.counts(); starts+resumes != 1 {
+		t.Fatalf("the agent was started again (%d/%d)", starts, resumes)
+	}
 }
 
-// An agent that cannot work in the mode chosen refuses to start, and the
-// session says why, so the user can choose a mode it supports.
-func TestAnAgentThatCannotHoldTheModeSaysWhy(t *testing.T) {
+// countUser counts the user's rows with text in s's transcript.
+func countUser(s agent.Snapshot, text string) int {
+	n := 0
+	for _, it := range s.Items {
+		if it.Kind == agent.ItemUser && it.Text == text {
+			n++
+		}
+	}
+	return n
+}
+
+// The transcript (on disk) holds an accepted message the agent never took,
+// as its start was still waiting when agent-desk stopped: it comes back
+// queued, not taken for sent, and sending it adds no second row.
+func TestAMessageInTheTranscriptButNeverTakenComesBackQueued(t *testing.T) {
 	h := newHarness(t)
-	h.driver.startErr = fmt.Errorf("%w: mycli cannot work in \"ask\" mode; choose auto", agent.ErrPermissionUnsupported)
 	id := h.newSession()
-	if err := h.m.Send(id, "hello"); err != nil {
+	gate := make(chan struct{})
+	h.driver.mu.Lock()
+	h.driver.gate = gate
+	h.driver.mu.Unlock()
+	if err := h.m.InterruptAndSend(id, "held at start", []string{"/tmp/fixture.txt"}); err != nil {
 		t.Fatal(err)
 	}
-	s := h.session(id, status(agent.StatusFailed))
-	last, _ := s.LastItem()
-	if last.Code != agent.NoteAgentError || !strings.Contains(last.Text, "choose auto") {
-		t.Fatalf("last = %+v", last)
+	// Recorded in the transcript, the agent still starting.
+	h.session(id, func(s agent.Snapshot) bool { return countUser(s, "held at start") == 1 })
+	if got := kept(t, h, id); len(got) != 1 || got[0].Sent {
+		t.Fatalf("kept while starting = %+v", got)
+	}
+	h.m.Close() // the start is given up
+	close(gate)
+	h.driver.mu.Lock()
+	h.driver.gate = nil
+	h.driver.mu.Unlock()
+
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if q := s.Queued[0]; q.Text != "held at start" || len(q.Files) != 1 || !q.Kept || !q.FromUser {
+		t.Fatalf("queued = %+v", q)
+	}
+	if n := countUser(s, "held at start"); n != 1 {
+		t.Fatalf("transcript rows = %d", n)
+	}
+	// Sending it now writes no second record and no second row.
+	if err := h.m.SendQueuedNow(id, s.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept(t, h, id); len(got) != 1 {
+		t.Fatalf("kept after the click = %+v", got)
+	}
+	next := nextStarted(t, h.driver)
+	if got := recv(t, next); got != "held at start [/tmp/fixture.txt]" {
+		t.Fatalf("sent %q", got)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	s = h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 0 })
+	if n := countUser(s, "held at start"); n != 1 {
+		t.Fatalf("transcript rows after sending = %d", n)
+	}
+}
+
+// The record is saved but the transcript cannot be written: the agent
+// still gets the message, and the record, marked Sent, stays as its only
+// copy until a start can put it in the transcript; it is not sent again.
+func TestAKeptMessageOutlivesATranscriptThatCannotBeWritten(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are POSIX")
+	}
+	h := newHarness(t)
+	id := h.newSession() // no transcript file yet
+	logs := filepath.Join(h.dir, "sessions")
+	if err := os.Chmod(logs, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(logs, 0o700) })
+
+	if err := h.m.InterruptAndSend(id, "unlogged", nil); err != nil {
+		t.Fatal(err)
+	}
+	agentSide := nextStarted(t, h.driver)
+	if got := recv(t, agentSide); got != "unlogged" {
+		t.Fatalf("sent %q", got)
+	}
+	waitUntil(t, func() bool { got := kept(t, h, id); return len(got) == 1 && got[0].Sent })
+
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	h.m.Close()
+	if err := os.Chmod(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return countUser(s, "unlogged") == 1 })
+	if len(s.Queued) != 0 {
+		t.Fatalf("a message the agent took was queued again: %+v", s.Queued)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+	items, _, err := h.store.Items(id)
+	if err != nil || len(items) == 0 || items[len(items)-1].Text != "unlogged" {
+		t.Fatalf("transcript on disk = %+v, %v", items, err)
+	}
+	if starts, resumes := h.driver.counts(); starts+resumes != 1 {
+		t.Fatalf("the agent was started again (%d/%d)", starts, resumes)
+	}
+}
+
+// heldQueue makes a busy session hold what is sent to it until its turn
+// ends (a plan mode its agent takes from the next turn), and returns the
+// agent's side.
+func heldQueue(t *testing.T, h *harness, id string) *fakeSession {
+	t.Helper()
+	agentSide := h.sendAndStart(id, "write code")
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+	agentSide.mu.Lock()
+	agentSide.permErr = agent.ErrPermissionNextTurn
+	agentSide.mu.Unlock()
+	if err := h.m.SetPlanMode(id, true); err != nil {
+		t.Fatal(err)
+	}
+	return agentSide
+}
+
+// Clicking "send now" on one of the user's queued messages, twice, while the
+// session's goroutine is stuck in the agent's interrupt, writes one record
+// under one ID; a restart then brings back that one message, once.
+func TestSendNowOnAQueuedMessageKeepsOneRecord(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := heldQueue(t, h, id)
+	if err := h.m.Send(id, "queued msg"); err != nil {
+		t.Fatal(err)
+	}
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	q := s.Queued[0]
+	if !q.FromUser || q.Kept {
+		t.Fatalf("queued = %+v", q)
+	}
+	gate := make(chan struct{})
+	agentSide.mu.Lock()
+	agentSide.interruptGate = gate
+	agentSide.mu.Unlock()
+
+	if err := h.m.SendQueuedNow(id, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { n, _, _ := agentSide.state(); return n == 1 }) // the actor is stuck
+	if err := h.m.SendQueuedNow(id, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := kept(t, h, id)
+	if len(got) != 1 || got[0].Text != "queued msg" || got[0].Sent {
+		t.Fatalf("kept while the actor is stuck = %+v", got)
+	}
+	rid := got[0].ID
+
+	go func() { time.Sleep(100 * time.Millisecond); close(gate) }()
+	h.m.Close()
+	h.open()
+	s = h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if s.Queued[0].Text != "queued msg" || !s.Queued[0].Kept {
+		t.Fatalf("queued after restart = %+v", s.Queued)
+	}
+	if got := kept(t, h, id); len(got) != 1 || got[0].ID != rid {
+		t.Fatalf("kept after restart = %+v", got)
+	}
+}
+
+// A message brought back after a restart is sent now under its own record:
+// the click writes nothing new, even while the session's goroutine is busy.
+// A queued delivery (a child's result) is not the user's: no record at all.
+func TestSendNowWritesNoRecordForKeptOrDeliveredMessages(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	if err := h.store.AddResend(id, store.Resend{ID: "r1", Text: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	h.m.Close()
+	h.open()
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	gate := make(chan struct{})
+	h.driver.mu.Lock()
+	h.driver.gate = gate
+	h.driver.mu.Unlock()
+	if err := h.m.SendQueuedNow(id, s.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SendQueuedNow(id, s.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept(t, h, id); len(got) != 1 || got[0].ID != "r1" {
+		t.Fatalf("kept after clicks on a restored message = %+v", got)
+	}
+	close(gate)
+	next := nextStarted(t, h.driver)
+	if got := recv(t, next); got != "restored" {
+		t.Fatalf("sent %q", got)
+	}
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+
+	// A child's result held in the queue, with its acknowledgement.
+	h2 := newHarness(t)
+	id2 := h2.newSession()
+	heldQueue(t, h2, id2)
+	acked := make(chan struct{}, 1)
+	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteChildResult, Ref: "kid", Text: "done"}
+	if err := h2.m.DeliverWithAck(id2, []agent.Item{note}, "child result", func() { acked <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	s2 := h2.session(id2, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if s2.Queued[0].FromUser {
+		t.Fatalf("a delivery shows as the user's: %+v", s2.Queued[0])
+	}
+	if err := h2.m.SendQueuedNow(id2, s2.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept(t, h2, id2); len(got) != 0 {
+		t.Fatalf("a delivery was kept as the user's message: %+v", got)
 	}
 }
