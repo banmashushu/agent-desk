@@ -254,48 +254,20 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if sid != "" {
 				_ = eng.desk.Interrupt(sid)
 			}
-			stillActive := ""
-			if eng.chrome.IsActive() {
-				stillActive = "chrome"
+			// Only the canceled session's preview goes here; the manager
+			// sends ordered status updates for the shared indicators.
+			if s.win != nil {
+				s.win.Update(func() { releaseChromePreview(&s.chromeUIGate, s.model, sid) })
 			}
-			s.applyChromeIdle(sid, true, stillActive, 0)
 		})
 		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
-			if u.Active {
-				sub := u.Action
-				if u.Host != "" {
-					sub = u.Host + " · " + u.Action
-				}
-				s.chromeHUDGate.apply(u.Seq, u.SessionID, func(global, _ bool) {
-					if global && eng.computer != nil {
-						eng.computer.ShowHUD("Agent 正在后台操作 Chrome", sub)
-					}
-				})
-				if s.win != nil {
-					frame := view.ChromeLiveFrame{
-						Active:    true,
-						SessionID: u.SessionID,
-						Title:     u.Title,
-						Host:      u.Host,
-						Action:    u.Action,
-						ViaBridge: u.ViaBridge,
-						PNG:       u.PreviewPNG,
-					}
-					seq, sid := u.Seq, u.SessionID
-					s.win.Update(func() {
-						s.chromeUIGate.apply(seq, sid, func(global, session bool) {
-							if global {
-								s.model.SetComputerControlActive(true, "Chrome")
-							}
-							if session {
-								s.model.UpdateChromePreview(frame)
-							}
-						})
-					})
-				}
-				return
+			computerActive := eng.computer != nil && eng.computer.IsActive()
+			if eng.computer != nil {
+				consumeChromeHUD(&s.chromeHUDGate, eng.computer, u, computerActive)
 			}
-			s.applyChromeIdle(u.SessionID, u.Released, u.ActiveSession, u.Seq)
+			if s.win != nil {
+				s.win.Update(func() { consumeChromeUI(&s.chromeUIGate, s.model, u, computerActive) })
+			}
 		})
 	}
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
@@ -552,34 +524,4 @@ func (s *shell) syncChromeSessions() {
 	for _, b := range chromeReleasePlan(bound, busy) {
 		s.eng.chrome.ReleaseSessionIfUnchanged(b.SessionID, b.Gen)
 	}
-}
-
-// applyChromeIdle handles a non-active Chrome update for sessionID: its own
-// preview is always updated, while the shared HUD and titlebar emergency-stop
-// pill are cleared only when no other session is still driving Chrome
-// (stillActive) and Computer Use is idle.
-// seq orders the update (0 = unordered, e.g. a user cancel decided from the
-// live state).
-func (s *shell) applyChromeIdle(sessionID string, released bool, stillActive string, seq uint64) {
-	computerActive := s.eng.computer != nil && s.eng.computer.IsActive()
-	fx := chromeIdleEffectsFor(stillActive, computerActive)
-	s.chromeHUDGate.apply(seq, sessionID, func(global, _ bool) {
-		if global && fx.hideHUD && s.eng.computer != nil {
-			s.eng.computer.HideHUD()
-		}
-	})
-	if s.win == nil {
-		return
-	}
-	frame := view.ChromeLiveFrame{Active: false, Released: released, SessionID: sessionID}
-	s.win.Update(func() {
-		s.chromeUIGate.apply(seq, sessionID, func(global, session bool) {
-			if global && fx.clearControl {
-				s.model.SetComputerControlActive(false, "")
-			}
-			if session {
-				s.model.UpdateChromePreview(frame)
-			}
-		})
-	})
 }

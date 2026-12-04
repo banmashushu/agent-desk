@@ -23,8 +23,8 @@ func newTwoSessionManager(t *testing.T) (*Manager, *[]string, *sync.Mutex) {
 	m.byBridgeTab[a.targetID] = a
 	m.sessions["task-B"] = b
 	m.byBridgeTab[b.targetID] = b
-	m.markActive("task-A", "read", "fixture", "https://example.invalid/a", true, nil)
-	m.markActive("task-B", "read", "fixture", "https://example.invalid/b", true, nil)
+	m.markActive(context.Background(), "task-A", "read", "fixture", "https://example.invalid/a", true, nil)
+	m.markActive(context.Background(), "task-B", "read", "fixture", "https://example.invalid/b", true, nil)
 	var mu sync.Mutex
 	var interrupted []string
 	m.SetOnUserCancel(func(id string) {

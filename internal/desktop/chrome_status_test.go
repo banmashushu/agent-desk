@@ -4,23 +4,128 @@ import (
 	"testing"
 
 	"agent-desk/internal/chromeuse"
+	"agent-desk/internal/view"
 )
 
-func TestChromeIdleKeepsGlobalIndicatorsWhileAnotherSessionDrives(t *testing.T) {
-	// A finished while B still drives another tab: only A's preview goes.
-	if fx := chromeIdleEffectsFor("task-B", false); fx.hideHUD || fx.clearControl {
-		t.Fatalf("B is still active: HUD and emergency stop must stay, got %+v", fx)
+// fakeHUD and fakeUI record the state the consumers leave behind.
+type fakeHUD struct {
+	shown    bool
+	subtitle string
+}
+
+func (h *fakeHUD) ShowHUD(_, subtitle string) { h.shown, h.subtitle = true, subtitle }
+func (h *fakeHUD) HideHUD()                   { h.shown, h.subtitle = false, "" }
+
+type fakeUI struct {
+	control  bool
+	previews map[string]string // session -> "active" | "idle"
+}
+
+func (u *fakeUI) SetComputerControlActive(active bool, _ string) { u.control = active }
+
+func (u *fakeUI) UpdateChromePreview(f view.ChromeLiveFrame) {
+	if u.previews == nil {
+		u.previews = map[string]string{}
 	}
-	// Computer Use still running keeps the shared indicators too.
-	if fx := chromeIdleEffectsFor("", true); fx.hideHUD || fx.clearControl {
-		t.Fatalf("Computer Use active: keep indicators, got %+v", fx)
+	switch {
+	case f.Active:
+		u.previews[f.SessionID] = "active"
+	case f.Released:
+		delete(u.previews, f.SessionID)
+	default:
+		if _, ok := u.previews[f.SessionID]; ok {
+			u.previews[f.SessionID] = "idle"
+		}
 	}
 }
 
-func TestChromeIdleClearsGlobalIndicatorsWhenNothingRemains(t *testing.T) {
-	fx := chromeIdleEffectsFor("", false)
-	if !fx.hideHUD || !fx.clearControl {
-		t.Fatalf("no activity left: HUD and emergency stop must clear, got %+v", fx)
+// consumers mirrors the shell: HUD and window each behind their own gate.
+type consumers struct {
+	hudGate, uiGate chromeSeqGate
+	hud             fakeHUD
+	ui              fakeUI
+	computerActive  bool
+}
+
+func (c *consumers) deliver(u chromeuse.StatusUpdate) {
+	consumeChromeHUD(&c.hudGate, &c.hud, u, c.computerActive)
+	consumeChromeUI(&c.uiGate, &c.ui, u, c.computerActive)
+}
+
+func activeA(seq uint64) chromeuse.StatusUpdate {
+	return chromeuse.StatusUpdate{Active: true, SessionID: "task-A", ActiveSession: "task-A", ActiveLabel: "a.example.invalid · 点击", Host: "a.example.invalid", Action: "点击", Seq: seq}
+}
+
+// A's Active(n) is delivered after B's release(n+1) that names A as still
+// active: the newer snapshot alone must show A's HUD and emergency stop.
+func TestNewerSnapshotRestoresActiveIndicatorsWhenOlderActiveArrivesLate(t *testing.T) {
+	var c consumers // HUD and titlebar start off
+	c.deliver(chromeuse.StatusUpdate{Released: true, SessionID: "task-B", ActiveSession: "task-A", ActiveLabel: "a.example.invalid · 点击", Seq: 6})
+	c.deliver(activeA(5)) // late
+	if !c.hud.shown || c.hud.subtitle != "a.example.invalid · 点击" {
+		t.Fatalf("HUD must show A's activity, got %+v", c.hud)
+	}
+	if !c.ui.control {
+		t.Fatal("titlebar emergency stop must be shown while A runs")
+	}
+	if c.ui.previews["task-A"] != "active" {
+		t.Fatalf("A's own preview still applies in A's order, got %v", c.ui.previews)
+	}
+	if _, ok := c.ui.previews["task-B"]; ok {
+		t.Fatal("B's preview is released")
+	}
+}
+
+// When nothing is left, the newest update clears, and an older Active that
+// arrives afterwards cannot turn the indicators back on.
+func TestNewerIdleClearsAndLateActiveCannotRevive(t *testing.T) {
+	var c consumers
+	c.deliver(activeA(1))
+	c.deliver(chromeuse.StatusUpdate{SessionID: "task-A", Released: true, Seq: 3})
+	c.deliver(activeA(2)) // late frame of the finished turn
+	if c.hud.shown || c.ui.control {
+		t.Fatalf("indicators must stay off: hud=%+v control=%v", c.hud, c.ui.control)
+	}
+	if _, ok := c.ui.previews["task-A"]; ok {
+		t.Fatal("a late frame must not revive A's released preview")
+	}
+}
+
+// Another session's release keeps the indicators of the one still running.
+func TestReleaseOfOneSessionKeepsOthersIndicators(t *testing.T) {
+	var c consumers
+	c.deliver(activeA(1))
+	c.deliver(chromeuse.StatusUpdate{Active: true, SessionID: "task-B", ActiveSession: "task-B", ActiveLabel: "b · 输入", Seq: 2})
+	c.deliver(chromeuse.StatusUpdate{Released: true, SessionID: "task-B", ActiveSession: "task-A", ActiveLabel: "a.example.invalid · 点击", Seq: 3})
+	if !c.hud.shown || !c.ui.control || c.hud.subtitle != "a.example.invalid · 点击" {
+		t.Fatalf("A still runs: hud=%+v control=%v", c.hud, c.ui.control)
+	}
+	c.deliver(chromeuse.StatusUpdate{SessionID: "task-A", Seq: 4}) // A's hold expires
+	if c.hud.shown || c.ui.control {
+		t.Fatal("nothing left: indicators clear")
+	}
+	if c.ui.previews["task-A"] != "idle" {
+		t.Fatalf("A's preview goes idle, got %v", c.ui.previews)
+	}
+}
+
+// With Computer Use still active, Chrome going idle leaves its HUD/pill.
+func TestChromeIdleLeavesComputerUseIndicators(t *testing.T) {
+	c := consumers{computerActive: true}
+	c.hud.shown, c.ui.control = true, true // Computer Use's own indicators
+	c.deliver(chromeuse.StatusUpdate{SessionID: "task-A", Released: true, Seq: 1})
+	if !c.hud.shown || !c.ui.control {
+		t.Fatal("Computer Use's indicators must stay")
+	}
+}
+
+// A canceled tab drops that session's preview whatever the order.
+func TestCanceledPreviewRelease(t *testing.T) {
+	var c consumers
+	c.deliver(activeA(4))
+	releaseChromePreview(&c.uiGate, &c.ui, "task-A")
+	if _, ok := c.ui.previews["task-A"]; ok {
+		t.Fatal("canceled session's preview must go")
 	}
 }
 

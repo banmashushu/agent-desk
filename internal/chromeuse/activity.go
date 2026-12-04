@@ -1,6 +1,8 @@
 package chromeuse
 
 import (
+	"context"
+	"errors"
 	"sort"
 	"time"
 )
@@ -27,6 +29,74 @@ type sessionActivity struct {
 	lastAt   uint64 // ordering of the latest begin/visible action
 	epoch    uint64 // bumped on every change; stale timers compare it
 	timer    stopTimer
+	label    string // "host · action" of its latest visible action
+}
+
+func activityLabel(host, action string) string {
+	if host == "" {
+		return action
+	}
+	return host + " · " + action
+}
+
+// Turn lifetimes. startOp stamps each call's context with the session's
+// current lifetime; releasing the session (end of turn), canceling its tab
+// or the emergency stop ends that lifetime, and the session's next call
+// starts a new one. Late results of the old calls are then refused at every
+// side effect (tab registration, preview, active indicator).
+
+type opLifeKey struct{}
+
+type opLife struct {
+	sessionID string
+	life      uint64
+}
+
+var errTurnEnded = errors.New("chromeuse: this call's turn has already ended")
+
+// opEnded reports why a call started by startOp may no longer touch the
+// browser (stopped, canceled, or its turn ended); nil for other contexts.
+// Checked before every browser command so a late call never re-attaches a
+// released tab (the extension attaches on demand for cdp_command).
+func (m *Manager) opEnded(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	ol, ok := ctx.Value(opLifeKey{}).(opLife)
+	if !ok {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.opErrLocked(ctx, ol.sessionID)
+}
+
+func (m *Manager) lifeLocked(sessionID string) uint64 {
+	if m.life == nil {
+		m.life = map[string]uint64{}
+	}
+	if l := m.life[sessionID]; l != 0 {
+		return l
+	}
+	l := m.nextSeqLocked()
+	m.life[sessionID] = l
+	return l
+}
+
+// opErrLocked is the stop gate plus, for a call started by startOp, the
+// check that its turn is still the session's current one. Contexts without
+// a lifetime (internal callers, tests) only get the stop gate.
+func (m *Manager) opErrLocked(ctx context.Context, sessionID string) error {
+	if err := m.stopErrLocked(sessionID); err != nil {
+		return err
+	}
+	if ctx == nil {
+		return nil
+	}
+	if ol, ok := ctx.Value(opLifeKey{}).(opLife); ok && ol.sessionID == sessionID && m.life[sessionID] != ol.life {
+		return errTurnEnded
+	}
+	return nil
 }
 
 func (a *sessionActivity) live() bool { return a.inflight > 0 || a.shown }
@@ -79,6 +149,10 @@ func (m *Manager) recomputeActiveLocked() {
 	}
 	m.active = best != ""
 	m.activeSession = best
+	m.activeLabel = ""
+	if best != "" {
+		m.activeLabel = m.activity[best].label
+	}
 }
 
 // liveSessionsLocked lists sessions currently counted as driving Chrome.
@@ -131,7 +205,7 @@ func (m *Manager) expireHold(sessionID string, a *sessionActivity, epoch uint64)
 	a.timer = nil
 	delete(m.activity, sessionID)
 	m.recomputeActiveLocked()
-	u := StatusUpdate{Active: false, SessionID: sessionID, ActiveSession: m.activeSession, Seq: m.nextSeqLocked()}
+	u := StatusUpdate{Active: false, SessionID: sessionID, ActiveSession: m.activeSession, ActiveLabel: m.activeLabel, Seq: m.nextSeqLocked()}
 	cb := m.onStatus
 	m.mu.Unlock()
 	if cb != nil {
@@ -144,6 +218,11 @@ func (m *Manager) expireHold(sessionID string, a *sessionActivity, epoch uint64)
 // indicators on even if it has not shown a frame yet in this turn.
 func (m *Manager) beginOp(sessionID string) func() {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.beginOpLocked(sessionID)
+}
+
+func (m *Manager) beginOpLocked(sessionID string) func() {
 	a := m.activityLocked(sessionID)
 	a.inflight++
 	a.epoch++
@@ -151,7 +230,6 @@ func (m *Manager) beginOp(sessionID string) func() {
 	a.stop()
 	m.bumpSessionGenLocked(sessionID)
 	m.recomputeActiveLocked()
-	m.mu.Unlock()
 	done := false
 	return func() {
 		if done {
@@ -183,7 +261,7 @@ func (m *Manager) endOp(sessionID string, a *sessionActivity) {
 	// idle now, which may end the global activity.
 	delete(m.activity, sessionID)
 	m.recomputeActiveLocked()
-	u := StatusUpdate{Active: false, SessionID: sessionID, ActiveSession: m.activeSession, Seq: m.nextSeqLocked()}
+	u := StatusUpdate{Active: false, SessionID: sessionID, ActiveSession: m.activeSession, ActiveLabel: m.activeLabel, Seq: m.nextSeqLocked()}
 	cb := m.onStatus
 	m.mu.Unlock()
 	if cb != nil {

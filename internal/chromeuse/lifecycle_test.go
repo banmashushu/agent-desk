@@ -458,8 +458,10 @@ func TestStopDuringSelectTabDoesNotRegisterOrPreview(t *testing.T) {
 	if active {
 		t.Fatalf("stopped session must not be shown active")
 	}
-	if got := ext.seen(); len(got) != 1 || got[0] != "attach_tab" {
-		t.Fatalf("no preview/metadata calls after the stop, got %v", got)
+	// The attach itself succeeded, so it is undone (nobody else holds
+	// fixture-Z); nothing else (metadata, preview) may follow.
+	if got := ext.seen(); len(got) != 2 || got[0] != "attach_tab" || got[1] != "detach_tab" {
+		t.Fatalf("expected attach then its cleanup only, got %v", got)
 	}
 }
 
@@ -467,11 +469,11 @@ func TestMarkActiveIgnoredForStoppedSession(t *testing.T) {
 	m := newFixtureManager(t)
 	addFixtureTabs(m)
 	m.handleBridgeDetach("fixture-A", "canceled_by_user")
-	m.markActive("task-A", "late", "fixture", "https://example.invalid/a", true, nil)
+	m.markActive(context.Background(), "task-A", "late", "fixture", "https://example.invalid/a", true, nil)
 	if m.IsActive() {
 		t.Fatalf("a late markActive must not revive a canceled session")
 	}
-	m.markActive("task-B", "read", "fixture", "https://example.invalid/b", true, nil)
+	m.markActive(context.Background(), "task-B", "read", "fixture", "https://example.invalid/b", true, nil)
 	if !m.IsActive() {
 		t.Fatalf("task-B must still be able to become active")
 	}

@@ -1,6 +1,7 @@
 package chromeuse
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -185,7 +186,7 @@ func TestConditionalReleaseSkipsSessionUsedAfterSnapshot(t *testing.T) {
 	}
 	// A call without a new binding also counts as newer use.
 	snap = m.BoundSessionGens()
-	done, err := m.startOp("task-A")
+	_, done, err := m.startOp(context.Background(), "task-A")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +286,7 @@ func newClockManager(t *testing.T) (*Manager, *fakeClock, *statusLog) {
 }
 
 func show(m *Manager, sid string) {
-	m.markActive(sid, "act", "fixture", "https://example.invalid/"+sid, true, nil)
+	m.markActive(context.Background(), sid, "act", "fixture", "https://example.invalid/"+sid, true, nil)
 }
 
 // B is in a slow navigation; A acts after it and finishes first.
