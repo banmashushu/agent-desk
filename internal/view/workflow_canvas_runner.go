@@ -195,28 +195,23 @@ func (m *Model) OpenWorkflowCanvas() {
 // setting cwd and task (used by agentdesk://workflow/<id> deep links).
 func (m *Model) OpenWorkflowByID(id, pathArg, task string) {
 	m.OpenWorkflowCanvas()
-	id = strings.TrimSpace(id)
-	if id != "" {
-		found := false
-		for _, g := range m.savedWorkflowGraphs() {
-			if g.ID == id || strings.EqualFold(g.Name, id) {
-				m.loadWorkflowGraph(g)
-				found = true
-				break
-			}
-		}
-		if !found {
-			for _, g := range m.builtInWorkflowGraphs() {
-				if g.ID == id || strings.TrimPrefix(g.ID, "builtin:") == id || strings.EqualFold(g.Name, id) {
-					m.loadWorkflowGraph(g)
-					break
-				}
-			}
+	cwd := m.wfCanvas.cwd
+	if strings.TrimSpace(pathArg) != "" {
+		cwd = m.resolveExistingDir(pathArg)
+		if cwd == "" {
+			m.toast(feedback.ToastProps{Title: locales.NewSessionFolder(), Description: locales.SettingsToolNotFound(), Type: feedback.ToastWarning})
+			return
 		}
 	}
-	if dir := m.resolveExistingDir(pathArg); dir != "" {
-		m.wfCanvas.cwd = dir
+	if strings.TrimSpace(id) != "" {
+		g, ok := m.workflowGraphByKey(id, cwd)
+		if !ok {
+			m.toast(feedback.ToastProps{Title: locales.WfCanvasTitle(), Description: locales.CodeSearchNoMatch(), Type: feedback.ToastWarning})
+			return
+		}
+		m.loadWorkflowGraph(g)
 	}
+	m.wfCanvas.cwd = cwd
 	if strings.TrimSpace(task) != "" {
 		m.wfCanvas.task = task
 	}
@@ -229,26 +224,6 @@ func (m *Model) builtInWorkflowGraphs() []config.WorkflowGraph {
 		names = append(names, string(p))
 	}
 	return config.BuiltInWorkflowGraphs(names)
-}
-
-func (m *Model) savedWorkflowGraphs() []config.WorkflowGraph {
-	var out []config.WorkflowGraph
-	seen := map[string]bool{}
-	if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
-		for _, g := range m.settings.hooks.Workflows.List() {
-			seen[g.ID] = true
-			out = append(out, g)
-		}
-	}
-	if m.wfCanvas.cwd != "" {
-		for _, g := range config.LoadProjectWorkflows(m.wfCanvas.cwd) {
-			if !seen[g.ID] {
-				seen[g.ID] = true
-				out = append(out, g)
-			}
-		}
-	}
-	return out
 }
 
 func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {
@@ -452,7 +427,7 @@ func (m *Model) saveCurrentWorkflow() {
 }
 
 func (m *Model) deleteCurrentWorkflow() {
-	if m.settings.hooks == nil || m.settings.hooks.Workflows == nil || m.wfCanvas.graph.BuiltIn {
+	if m.settings.hooks == nil || m.settings.hooks.Workflows == nil || m.wfCanvas.graph.BuiltIn || m.wfCanvas.graph.FromProject {
 		return
 	}
 	id := m.wfCanvas.graph.ID
@@ -467,7 +442,7 @@ func (m *Model) deleteCurrentWorkflow() {
 
 // startWorkflowCanvas initializes node runtime states and kicks off all entry
 // nodes in topological order.
-func (m *Model) startWorkflowCanvas() {
+func (m *Model) startWorkflowCanvas() error {
 	task := strings.TrimSpace(m.wfCanvas.task)
 	if task == "" {
 		m.toast(feedback.ToastProps{Title: locales.WfCanvasNeedTask(), Type: feedback.ToastWarning})
@@ -478,7 +453,7 @@ func (m *Model) startWorkflowCanvas() {
 				break
 			}
 		}
-		return
+		return agent.ErrEmptyMessage
 	}
 	m.stopWorkflowCanvas()
 	m.wfCanvas.running = true
@@ -516,7 +491,7 @@ func (m *Model) startWorkflowCanvas() {
 			post := m.post
 			m.wfCanvas.engineUnsub = subFn(func(rec wfengine.RunRecord) {
 				apply := func() {
-					if m.wfCanvas.engineRunID != "" && rec.ID != m.wfCanvas.engineRunID {
+					if m.wfCanvas.engineRunID == "" || rec.ID != m.wfCanvas.engineRunID {
 						return
 					}
 					m.applyEngineWorkflowRun(rec)
@@ -536,14 +511,15 @@ func (m *Model) startWorkflowCanvas() {
 			}
 			m.wfCanvas.running = false
 			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
-			return
+			return err
 		}
 		m.wfCanvas.engineRunID = rec.ID
 		m.applyEngineWorkflowRun(rec)
-		return
+		return nil
 	}
 
 	m.stepWorkflowCanvas()
+	return nil
 }
 
 func (m *Model) applyEngineWorkflowRun(rec wfengine.RunRecord) {
@@ -601,8 +577,8 @@ func (m *Model) stopWorkflowCanvas() {
 		m.wfCanvas.engineUnsub()
 		m.wfCanvas.engineUnsub = nil
 	}
-	if m.wfCanvas.engineRunID != "" {
-		runID := m.wfCanvas.engineRunID
+	runID := m.wfCanvas.engineRunID
+	if runID != "" {
 		m.wfCanvas.engineRunID = ""
 		if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Stop != nil {
 			m.settings.hooks.WorkflowsRun.Stop(runID)
@@ -613,7 +589,7 @@ func (m *Model) stopWorkflowCanvas() {
 			rt.cancel()
 			rt.cancel = nil
 		}
-		if rt.status == wfNodeRunning && rt.sessionID != "" {
+		if runID == "" && rt.status == wfNodeRunning && rt.sessionID != "" {
 			_ = m.core.Interrupt(rt.sessionID)
 		}
 		if rt.status == wfNodeRunning || rt.status == wfNodeWaitingGate {
@@ -658,7 +634,7 @@ func (m *Model) approveWorkflowGate(nodeID string) {
 // advanceWorkflowCanvas syncs running Agent nodes against live session
 // snapshots inside Model.Refresh() and triggers newly ready downstream nodes.
 func (m *Model) advanceWorkflowCanvas() {
-	if !m.wfCanvas.running || m.wfCanvas.advancing || len(m.wfCanvas.runtime) == 0 {
+	if m.wfCanvas.engineRunID != "" || !m.wfCanvas.running || m.wfCanvas.advancing || len(m.wfCanvas.runtime) == 0 {
 		return
 	}
 	m.wfCanvas.advancing = true

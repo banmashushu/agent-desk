@@ -260,7 +260,7 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 		return "", err
 	}
 	if job.WorkflowID != "" && s.wfEngine != nil {
-		graph, ok := s.resolveWorkflowGraph(job.WorkflowID)
+		graph, ok := s.resolveWorkflowGraph(job.WorkflowID, job.Cwd)
 		if !ok {
 			err := fmt.Errorf("workflow %q not found", job.WorkflowID)
 			if s.store != nil {
@@ -470,26 +470,12 @@ func lastAgentSummary(s agent.Snapshot) string {
 	return ""
 }
 
-func (s *automationScheduler) resolveWorkflowGraph(id string) (config.WorkflowGraph, bool) {
-	if s.wfStore != nil {
-		for _, g := range s.wfStore.List() {
-			if g.ID == id {
-				return g, true
-			}
-		}
-	}
-	var provs []string
+func (s *automationScheduler) resolveWorkflowGraph(id, cwd string) (config.WorkflowGraph, bool) {
+	var providers []agent.Provider
 	if rep, ok := s.core.(interface{ Providers() []agent.Provider }); ok {
-		for _, p := range rep.Providers() {
-			provs = append(provs, string(p))
-		}
+		providers = rep.Providers()
 	}
-	for _, g := range config.BuiltInWorkflowGraphs(provs) {
-		if g.ID == id {
-			return g, true
-		}
-	}
-	return config.WorkflowGraph{}, false
+	return s.wfStore.Catalog(cwd, providers).Find(id)
 }
 
 func (s *automationScheduler) watchWorkflowForCompanion(job config.Automation, runID string) {

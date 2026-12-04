@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
 )
 
@@ -30,7 +32,8 @@ const (
 	DefaultLoopMaxIterations = 3
 	MaxLoopIterations        = 20
 
-	maxWorkflowGraphs = 60
+	// The previous independent stores admitted 60 graphs and 50 prompt templates.
+	maxWorkflowGraphs = 60 + 50
 	maxWorkflowNodes  = 40
 	workflowsVersion  = 2
 )
@@ -79,6 +82,7 @@ type WorkflowGraph struct {
 	Description string         `json:"description,omitempty"`
 	Worktree    bool           `json:"worktree,omitempty"` // run entire workflow inside an isolated git worktree
 	BuiltIn     bool           `json:"-"`
+	FromProject bool           `json:"-"`
 	Nodes       []WorkflowNode `json:"nodes"`
 	Edges       []WorkflowEdge `json:"edges"`
 }
@@ -102,9 +106,16 @@ var (
 type Workflows struct {
 	path string
 
-	mu     sync.Mutex
-	list   []WorkflowGraph
-	broken bool
+	mu                    sync.Mutex
+	list                  []WorkflowGraph
+	broken                bool
+	legacyTemplatesDigest string
+}
+
+type workflowFile struct {
+	Version               int             `json:"version"`
+	Workflows             []WorkflowGraph `json:"workflows"`
+	LegacyTemplatesDigest string          `json:"legacyTemplatesDigest,omitempty"`
 }
 
 // OpenWorkflows loads saved workflow graphs from path; a missing file starts empty.
@@ -118,13 +129,12 @@ func OpenWorkflows(path string) (*Workflows, error) {
 		w.broken = true
 		return w, fmt.Errorf("config: read %s: %w", path, err)
 	}
-	var f struct {
-		Workflows []WorkflowGraph `json:"workflows"`
-	}
+	var f workflowFile
 	if err := json.Unmarshal(data, &f); err != nil {
 		w.broken = true
 		return w, fmt.Errorf("config: %s is unreadable: %w", path, err)
 	}
+	w.legacyTemplatesDigest = f.LegacyTemplatesDigest
 	for _, g := range f.Workflows {
 		if validWorkflowGraph(g) && len(w.list) < maxWorkflowGraphs {
 			if g.ID == "" {
@@ -165,9 +175,10 @@ func (w *Workflows) Save(g WorkflowGraph) (WorkflowGraph, error) {
 	if w.broken {
 		return WorkflowGraph{}, ErrWorkflowsUnreadable
 	}
-	if g.ID == "" || strings.HasPrefix(g.ID, "builtin:") {
+	if g.FromProject || g.ID == "" || strings.HasPrefix(g.ID, "builtin:") {
 		g.ID = newWorkflowID()
 	}
+	g.FromProject = false
 	next := slices.Clone(w.list)
 	idx := slices.IndexFunc(next, func(item WorkflowGraph) bool { return item.ID == g.ID })
 	if idx >= 0 {
@@ -178,7 +189,7 @@ func (w *Workflows) Save(g WorkflowGraph) (WorkflowGraph, error) {
 		}
 		next = append(next, g)
 	}
-	if err := w.saveLocked(next); err != nil {
+	if err := w.saveLocked(next, w.legacyTemplatesDigest); err != nil {
 		return WorkflowGraph{}, err
 	}
 	return g.Clone(), nil
@@ -196,14 +207,11 @@ func (w *Workflows) Delete(id string) error {
 		return nil
 	}
 	next := append(slices.Clone(w.list[:idx]), w.list[idx+1:]...)
-	return w.saveLocked(next)
+	return w.saveLocked(next, w.legacyTemplatesDigest)
 }
 
-func (w *Workflows) saveLocked(next []WorkflowGraph) error {
-	f := struct {
-		Version   int             `json:"version"`
-		Workflows []WorkflowGraph `json:"workflows"`
-	}{Version: workflowsVersion, Workflows: next}
+func (w *Workflows) saveLocked(next []WorkflowGraph, legacyDigest string) error {
+	f := workflowFile{Version: workflowsVersion, Workflows: next, LegacyTemplatesDigest: legacyDigest}
 	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -212,6 +220,7 @@ func (w *Workflows) saveLocked(next []WorkflowGraph) error {
 		return fmt.Errorf("config: save %s: %w", w.path, err)
 	}
 	w.list = next
+	w.legacyTemplatesDigest = legacyDigest
 	return nil
 }
 
@@ -580,11 +589,7 @@ func MigrateLegacyTemplates(templatesPath string, wf *Workflows) (int, error) {
 		return 0, nil
 	}
 	wf.mu.Lock()
-	broken := wf.broken
-	wf.mu.Unlock()
-	if broken {
-		return 0, nil
-	}
+	defer wf.mu.Unlock()
 	data, err := os.ReadFile(templatesPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -592,61 +597,125 @@ func MigrateLegacyTemplates(templatesPath string, wf *Workflows) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("config: read legacy templates %s: %w", templatesPath, err)
 	}
+	if wf.broken {
+		return 0, ErrWorkflowsUnreadable
+	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return 0, nil
 	}
-	var legacy struct {
-		Templates []struct {
-			Name string `json:"name"`
-			Text string `json:"text"`
-		} `json:"templates"`
-	}
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return 0, fmt.Errorf("config: parse legacy templates %s: %w", templatesPath, err)
-	}
-
-	existingNames := map[string]bool{}
-	for _, g := range wf.List() {
-		existingNames[strings.ToLower(strings.TrimSpace(g.Name))] = true
-	}
-
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	migrated := 0
-	for _, tm := range legacy.Templates {
-		name := strings.TrimSpace(tm.Name)
-		text := strings.TrimSpace(tm.Text)
-		if name == "" || text == "" {
-			continue
+	if digest != wf.legacyTemplatesDigest {
+		var legacy struct {
+			Templates []struct {
+				Name string `json:"name"`
+				Text string `json:"text"`
+			} `json:"templates"`
 		}
-		if existingNames[strings.ToLower(name)] {
-			continue
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return 0, fmt.Errorf("config: parse legacy templates %s: %w", templatesPath, err)
 		}
-		prompt := text
-		if strings.Contains(prompt, "{task}") {
-			prompt = strings.ReplaceAll(prompt, "{task}", "{{task}}")
-		} else if !strings.Contains(prompt, "{{task}}") {
-			prompt += "\n\n{{task}}"
+		// Earlier versions wrote one graph at a time. If that import stopped
+		// halfway, count each already converted template once, including twins.
+		imported := make(map[[2]string]int)
+		for _, g := range wf.list {
+			if g.Description == migratedTemplateDescription && len(g.Nodes) == 2 && g.Nodes[1].Kind == NodeAgent {
+				imported[[2]string{g.Name, g.Nodes[1].Prompt}]++
+			}
 		}
-		g := WorkflowGraph{
-			Name:        name,
-			Description: "Migrated from legacy prompt template",
-			Nodes: []WorkflowNode{
-				{ID: "in", Kind: NodeInput, Title: "Task Input"},
-				{ID: "step-1", Kind: NodeAgent, Title: name, Provider: "auto", Prompt: prompt},
-			},
-			Edges: []WorkflowEdge{
-				{ID: "e1", From: "in", To: "step-1"},
-			},
+		next := slices.Clone(wf.list)
+		for _, tm := range legacy.Templates {
+			name, text := strings.TrimSpace(tm.Name), strings.TrimSpace(tm.Text)
+			if name == "" || text == "" {
+				continue
+			}
+			g := workflowFromLegacyTemplate(name, text)
+			key := [2]string{name, g.Nodes[1].Prompt}
+			if imported[key] > 0 {
+				imported[key]--
+				continue
+			}
+			next = append(next, g)
 		}
-		AutoLayoutWorkflow(&g)
-		if _, err := wf.Save(g); err != nil {
-			return migrated, err
+		if len(next) > maxWorkflowGraphs {
+			return 0, fmt.Errorf("config: migration exceeds the limit of %d workflows", maxWorkflowGraphs)
 		}
-		existingNames[strings.ToLower(name)] = true
-		migrated++
+		migrated = len(next) - len(wf.list)
+		// Persist the source digest with the graphs. A failed archive can
+		// retry after restart even if the user edits or deletes an import.
+		if err := wf.saveLocked(next, digest); err != nil {
+			return 0, err
+		}
 	}
-
-	_ = os.Rename(templatesPath, templatesPath+".migrated")
+	backup := templatesPath + ".migrated"
+	if _, err := os.Lstat(backup); err == nil {
+		return migrated, fmt.Errorf("config: archive legacy templates to %s: %w", backup, fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return migrated, fmt.Errorf("config: check legacy templates backup %s: %w", backup, err)
+	}
+	if err := os.Rename(templatesPath, backup); err != nil {
+		return migrated, fmt.Errorf("config: archive legacy templates to %s: %w", backup, err)
+	}
 	return migrated, nil
+}
+
+const migratedTemplateDescription = "Migrated from legacy prompt template"
+
+func workflowFromLegacyTemplate(name, text string) WorkflowGraph {
+	prompt := strings.ReplaceAll(text, "{task}", "{{task}}")
+	if prompt == text {
+		prompt += "\n\n{{task}}"
+	}
+	g := WorkflowGraph{
+		ID: newWorkflowID(), Name: name, Description: migratedTemplateDescription,
+		Nodes: []WorkflowNode{
+			{ID: "in", Kind: NodeInput, Title: "Task Input"},
+			{ID: "step-1", Kind: NodeAgent, Title: name, Provider: "auto", Prompt: prompt},
+		},
+		Edges: []WorkflowEdge{{ID: "e1", From: "in", To: "step-1"}},
+	}
+	AutoLayoutWorkflow(&g)
+	return g
+}
+
+// WorkflowCatalog lists the built-in, personal and project graphs available
+// for a particular working directory. An ID appears only once in the catalog.
+type WorkflowCatalog []WorkflowGraph
+
+func (w *Workflows) Catalog(projectDir string, providers []agent.Provider) WorkflowCatalog {
+	slugs := make([]string, len(providers))
+	for i, p := range providers {
+		slugs[i] = string(p)
+	}
+	var catalog WorkflowCatalog
+	seen := make(map[string]bool)
+	for _, graphs := range [][]WorkflowGraph{BuiltInWorkflowGraphs(slugs), w.List(), LoadProjectWorkflows(projectDir)} {
+		for _, g := range graphs {
+			if g.ID != "" && !seen[g.ID] {
+				seen[g.ID] = true
+				catalog = append(catalog, g)
+			}
+		}
+	}
+	return catalog
+}
+
+// Find prefers exact IDs before built-in aliases and case-insensitive names.
+func (catalog WorkflowCatalog) Find(ref string) (WorkflowGraph, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref != "" {
+		for _, g := range catalog {
+			if g.ID == ref {
+				return g, true
+			}
+		}
+		for _, g := range catalog {
+			if (g.BuiltIn && strings.TrimPrefix(g.ID, "builtin:") == ref) || strings.EqualFold(g.Name, ref) {
+				return g, true
+			}
+		}
+	}
+	return WorkflowGraph{}, false
 }
 
 // LoadProjectWorkflows reads Git-tracked workflow definitions from
@@ -689,7 +758,7 @@ func LoadProjectWorkflows(projectDir string) []WorkflowGraph {
 			base := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 			g.ID = "proj:" + base
 		}
-		g.BuiltIn = false
+		g.FromProject = true
 		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

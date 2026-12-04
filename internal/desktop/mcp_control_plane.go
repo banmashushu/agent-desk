@@ -567,7 +567,7 @@ func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workf
 	if cwd == "" {
 		return mcpserver.WorkflowRunInfo{}, errors.New("cannot determine workspace directory")
 	}
-	graph, ok := w.findWorkflow(workflowID)
+	graph, ok := w.findWorkflow(workflowID, cwd)
 	if !ok {
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow %q not found", workflowID)
 	}
@@ -641,30 +641,15 @@ func (w *workspaceControlPlane) FailedCILogs(ctx context.Context, sessionID stri
 	return w.eng.worktrees.FailedCILogs(ctx, cwd, runID)
 }
 
-func (w *workspaceControlPlane) findWorkflow(ref string) (config.WorkflowGraph, bool) {
-	ref = strings.TrimSpace(ref)
+func (w *workspaceControlPlane) findWorkflow(ref, cwd string) (config.WorkflowGraph, bool) {
 	w.mu.RLock()
 	cat := w.wfCatalog
 	w.mu.RUnlock()
-	if cat != nil {
-		for _, g := range cat.List() {
-			if g.ID == ref || strings.EqualFold(g.Name, ref) {
-				return g, true
-			}
-		}
-	}
-	var provs []string
+	var providers []agent.Provider
 	if w.eng != nil && w.eng.sessions != nil {
-		for _, p := range w.eng.sessions.Providers() {
-			provs = append(provs, string(p))
-		}
+		providers = w.eng.sessions.Providers()
 	}
-	for _, g := range config.BuiltInWorkflowGraphs(provs) {
-		if g.ID == ref || strings.TrimPrefix(g.ID, "builtin:") == ref || strings.EqualFold(g.Name, ref) {
-			return g, true
-		}
-	}
-	return config.WorkflowGraph{}, false
+	return cat.Catalog(cwd, providers).Find(ref)
 }
 
 func toMCPWorkflowInfo(rec workflow.RunRecord) mcpserver.WorkflowRunInfo {

@@ -74,25 +74,17 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 			ui.Icon(c, lucide.Workflow()).FontSize(15).TextColor(tk.Primary).Shrink(0)
 
 			// Template & saved workflows dropdown.
-			builtIns := m.builtInWorkflowGraphs()
-			saved := m.savedWorkflowGraphs()
+			graphs := m.allWorkflowGraphs(m.wfCanvas.cwd)
 			var items []overlay.MenuItem
-			for _, g := range builtIns {
-				items = append(items, overlay.MenuItem{
-					Key:   "b:" + g.ID,
-					Label: g.Name,
-					Icon:  lucide.Sparkles(),
-				})
-			}
-			if len(saved) > 0 {
-				items = append(items, overlay.MenuItem{Divider: true})
-				for _, g := range saved {
-					items = append(items, overlay.MenuItem{
-						Key:   "s:" + g.ID,
-						Label: g.Name,
-						Icon:  lucide.Bookmark(),
-					})
+			for i, g := range graphs {
+				icon := lucide.Sparkles()
+				if !g.BuiltIn {
+					if i > 0 && graphs[i-1].BuiltIn {
+						items = append(items, overlay.MenuItem{Divider: true})
+					}
+					icon = lucide.Bookmark()
 				}
+				items = append(items, overlay.MenuItem{Key: g.ID, Label: g.Name, Icon: icon})
 			}
 			open := m.wfCanvas.menuOpen
 			chosen := overlay.DropdownMenu(c.Key(wfCanvasKey("wf-menu")), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
@@ -103,19 +95,8 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 				})
 			})
 			m.wfCanvas.menuOpen = open
-			if chosen != "" {
-				for _, g := range builtIns {
-					if "b:"+g.ID == chosen {
-						m.loadWorkflowGraph(g)
-						break
-					}
-				}
-				for _, g := range saved {
-					if "s:"+g.ID == chosen {
-						m.loadWorkflowGraph(g)
-						break
-					}
-				}
+			if g, ok := graphs.Find(chosen); ok {
+				m.loadWorkflowGraph(g)
 			}
 
 			// Editable workflow name.
@@ -130,7 +111,7 @@ func (m *Model) wfToolbar(c *ui.Context, tk *theme.Tokens) {
 				if action.ActionIcon(c, lucide.Save(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Clicked() {
 					m.saveCurrentWorkflow()
 				}
-				if !m.wfCanvas.graph.BuiltIn && m.wfCanvas.graph.ID != "" {
+				if !m.wfCanvas.graph.BuiltIn && !m.wfCanvas.graph.FromProject && m.wfCanvas.graph.ID != "" {
 					if action.ActionIcon(c, lucide.Trash2(), small(locales.WfCanvasDelete())).Label(locales.WfCanvasDelete()).Clicked() {
 						m.deleteCurrentWorkflow()
 					}

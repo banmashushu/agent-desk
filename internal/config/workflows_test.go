@@ -2,11 +2,110 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLegacyMigrationKeepsEachTemplateAcrossAnArchiveRetry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workflows.json")
+	wf, err := OpenWorkflows(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := wf.Save(WorkflowGraph{Name: "Review", Nodes: []WorkflowNode{{ID: "input", Kind: NodeInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(dir, "templates.json")
+	raw := `{"templates":[{"name":"Review","text":"Review {task}"},{"name":"review","text":"Explain {task}"},{"name":"Review","text":"Review {task}"}]}`
+	if err := os.WriteFile(legacy, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backup := legacy + ".migrated"
+	if err := os.Mkdir(backup, 0700); err != nil {
+		t.Fatal(err)
+	}
+	n, err := MigrateLegacyTemplates(legacy, wf)
+	if err == nil || n != 3 {
+		t.Fatalf("first migration = %d, %v; want 3 saved and an archive error", n, err)
+	}
+	stored := wf.List()
+	if len(stored) != 4 || stored[0].ID != personal.ID || len(stored[0].Nodes) != 1 {
+		t.Fatalf("personal workflow was replaced or a template was lost: %+v", stored)
+	}
+	ids := map[string]bool{personal.ID: true}
+	for i, want := range []string{"Review {{task}}", "Explain {{task}}", "Review {{task}}"} {
+		g := stored[i+1]
+		if ids[g.ID] || len(g.Nodes) != 2 || g.Nodes[1].Prompt != want {
+			t.Fatalf("template %d: %+v", i, g)
+		}
+		ids[g.ID] = true
+	}
+	stored[1].Name = "Edited before retry"
+	if _, err := wf.Save(stored[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	wf, err = OpenWorkflows(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := MigrateLegacyTemplates(legacy, wf); err != nil || n != 0 {
+		t.Fatalf("retry = %d, %v; want only the archive step", n, err)
+	}
+	if saved := wf.List(); len(saved) != 4 || saved[1].Name != "Edited before retry" {
+		t.Fatalf("retry changed saved workflows: %+v", saved)
+	}
+	if archived, err := os.ReadFile(backup); err != nil || string(archived) != raw {
+		t.Fatalf("backup = %q, %v", archived, err)
+	}
+}
+
+func TestLegacyMigrationReloadsTheCombinedCapacityOfBothOldStores(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workflows.json")
+	var graphs []WorkflowGraph
+	for i := range 60 {
+		id := fmt.Sprintf("existing-%d", i)
+		graphs = append(graphs, WorkflowGraph{ID: id, Name: id, Nodes: []WorkflowNode{{ID: "in", Kind: NodeInput}}})
+	}
+	raw, err := json.Marshal(map[string]any{"workflows": graphs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var templates []map[string]string
+	for i := range 50 {
+		templates = append(templates, map[string]string{"name": fmt.Sprintf("legacy-%d", i), "text": "Task {task}"})
+	}
+	raw, err = json.Marshal(map[string]any{"templates": templates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(dir, "templates.json")
+	if err := os.WriteFile(legacy, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wf, err := OpenWorkflows(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := MigrateLegacyTemplates(legacy, wf); err != nil || n != 50 {
+		t.Fatalf("migration = %d, %v; want 50 templates", n, err)
+	}
+	reopened, err := OpenWorkflows(path)
+	if err != nil || len(reopened.List()) != 110 {
+		t.Fatalf("reload = %d workflows, %v; want all 110", len(reopened.List()), err)
+	}
+}
 
 func TestWorkflowsStoreSaveLoadDeleteAndCycleCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "workflows.json")
@@ -165,5 +264,9 @@ func TestMigrateLegacyTemplatesAndLoadProjectWorkflows(t *testing.T) {
 	loaded := LoadProjectWorkflows(proj)
 	if len(loaded) != 1 || loaded[0].Name != "Repo Lint Loop" || loaded[0].ID != "proj:lint-loop" {
 		t.Fatalf("LoadProjectWorkflows = %+v", loaded)
+	}
+	copy, err := wf.Save(loaded[0])
+	if err != nil || copy.ID == loaded[0].ID || copy.FromProject {
+		t.Fatalf("saving a local copy shadows the repository workflow: %+v, %v", copy, err)
 	}
 }

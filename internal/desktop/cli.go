@@ -68,7 +68,7 @@ Usage:
   agent-desk run --workflow <id|file.json> --cwd <dir> --task <prompt> [--worktree] [--timeout 30m] [--json]
   agent-desk ci-fix --cwd <dir> [--branch <name>] [--run-id <id>] [--provider <slug>] [--verify <cmd>] [--max-loops 3] [--worktree] [--json]
   agent-desk agents [--json]
-  agent-desk workflows [--json]
+  agent-desk workflows [--cwd <dir>] [--json]
   agent-desk version`)
 }
 
@@ -151,15 +151,16 @@ func runCLIWorkflows(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("workflows", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "output JSON")
+	cwd := fs.String("cwd", ".", "project directory to list workflows from")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	list := config.BuiltInWorkflowGraphs([]string{"claude", "codex", "antigravity"})
+	var workflows *config.Workflows
 	if dir, err := dataDir(); err == nil {
-		wfs := openWorkflows(dir, logger)
-		list = append(list, wfs.List()...)
+		workflows = openWorkflows(dir, logger)
 	}
+	list := workflows.Catalog(*cwd, []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity})
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -207,7 +208,7 @@ func runCLIWorkflow(args []string, stdout, stderr io.Writer) int {
 	}
 	defer cleanup()
 
-	graph, err := loadWorkflowByRef(*wfRef, dir, eng.sessions.Providers())
+	graph, err := loadWorkflowByRef(*wfRef, dir, cwd, eng.sessions.Providers())
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -335,7 +336,7 @@ func bootHeadlessEngine(stderr io.Writer) (*engine, string, func(), error) {
 	return eng, dir, eng.shutdown, nil
 }
 
-func loadWorkflowByRef(ref, dir string, providers []agent.Provider) (config.WorkflowGraph, error) {
+func loadWorkflowByRef(ref, dir, cwd string, providers []agent.Provider) (config.WorkflowGraph, error) {
 	ref = strings.TrimSpace(ref)
 	if raw, err := os.ReadFile(ref); err == nil {
 		var g config.WorkflowGraph
@@ -347,22 +348,12 @@ func loadWorkflowByRef(ref, dir string, providers []agent.Provider) (config.Work
 		}
 		return g, nil
 	}
+	var workflows *config.Workflows
 	if dir != "" {
-		wfs := openWorkflows(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		for _, g := range wfs.List() {
-			if g.ID == ref || strings.EqualFold(g.Name, ref) {
-				return g, nil
-			}
-		}
+		workflows = openWorkflows(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}
-	pNames := make([]string, 0, len(providers))
-	for _, p := range providers {
-		pNames = append(pNames, string(p))
-	}
-	for _, g := range config.BuiltInWorkflowGraphs(pNames) {
-		if g.ID == ref || strings.TrimPrefix(g.ID, "builtin:") == ref || strings.EqualFold(g.Name, ref) {
-			return g, nil
-		}
+	if g, ok := workflows.Catalog(cwd, providers).Find(ref); ok {
+		return g, nil
 	}
 	return config.WorkflowGraph{}, fmt.Errorf("workflow %q not found", ref)
 }

@@ -601,6 +601,8 @@ func (m *Model) transcript(id string) *ui.ListState {
 // they can carry paths or parts of an agent's output.
 func sendFailureMessage(err error) string {
 	switch {
+	case errors.Is(err, errWorkflowRunning):
+		return locales.WfCanvasTitle() + " · " + locales.WfCanvasStatusRunning()
 	case errors.Is(err, ErrNoSession):
 		return locales.ComposerNoSession()
 	case errors.Is(err, app.ErrUnknownSession):
