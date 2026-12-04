@@ -206,7 +206,9 @@ func (s *Service) refreshClaude(ctx context.Context) {
 		s.claude.Failed = true
 		return
 	}
-	s.claude.Plan = snap.Plan
+	if snap.Plan != "" {
+		s.claude.Plan = snap.Plan
+	}
 	s.claude.Windows = snap.Windows
 	s.claude.Available, s.claude.Failed = true, false
 	s.claude.UpdatedAt = s.opts.Now()
