@@ -8,6 +8,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/orchestrator"
+	"agent-desk/internal/router"
 	"agent-desk/internal/session"
 )
 
@@ -47,7 +48,25 @@ func startOrchestration(logger *slog.Logger, workspace mcpserver.WorkspaceContro
 // children of a session in a repository get their own. model is the model
 // the user chose for each agent's children.
 func (o *orchestration) attach(sessions *session.Manager, logger *slog.Logger, worktrees orchestrator.Worktrees, model func(agent.Provider) string) {
-	o.orch.Store(orchestrator.New(orchestrator.Options{Sessions: sessions, Logger: logger, Worktrees: worktrees, ChildModel: model}))
+	o.attachWithRouting(sessions, logger, worktrees, model, nil, nil)
+}
+
+func (o *orchestration) attachWithRouting(
+	sessions *session.Manager,
+	logger *slog.Logger,
+	worktrees orchestrator.Worktrees,
+	model func(agent.Provider) string,
+	route func(preferred agent.Provider, allowFallback bool) (router.Decision, error),
+	treeMaxCost func() float64,
+) {
+	o.orch.Store(orchestrator.New(orchestrator.Options{
+		Sessions:       sessions,
+		Logger:         logger,
+		Worktrees:      worktrees,
+		ChildModel:     model,
+		Route:          route,
+		TreeMaxCostUSD: treeMaxCost,
+	}))
 }
 
 // CreateAgent serves the MCP server's create_agent.

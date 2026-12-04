@@ -1,6 +1,9 @@
 package view
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -11,6 +14,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
 	"agent-desk/locales"
 )
 
@@ -95,14 +99,17 @@ func languageOptions() []field.SelectOption {
 	return options
 }
 
-// choiceSettings keeps global New Sessions defaults and notification switches.
-// Per-agent permissions and child models live inside each agent card under AI Agents.
+// choiceSettings keeps global New Sessions defaults, quota-aware routing, and
+// notification switches. Per-agent permissions and child models live inside
+// each agent card under AI Agents.
 func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	cur := m.settings.hooks.Store.Get()
 	next := cur.Clone()
 	settingsSection(c, tk, locales.SettingsNewSessions(), func() {
 		switchRow(c, tk, &next.Worktree, locales.SettingsWorktree(), locales.SettingsWorktreeDesc())
 		ui.Text(c, locales.SettingsNewSessionsAgentHint()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		ui.Box(c).Height(1).Background(tk.BorderSecondary)
+		m.routingSettingsBlock(c, tk, &next.Routing)
 	})
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
@@ -113,6 +120,137 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	if !next.Equal(cur) {
 		m.saveChoices(next)
 	}
+}
+
+func (m *Model) routingSettingsBlock(c *ui.Context, tk *theme.Tokens, rt *config.RoutingSettings) {
+	ui.Column(c).Gap(10).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			ui.Text(c, locales.SettingsRoutingTitle()).FontSize(13).FontWeight(600).TextColor(tk.Text)
+			ui.Text(c, locales.SettingsRoutingDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		})
+		switchRow(c, tk, &rt.AutoFallback, locales.SettingsRoutingAutoFallback(), "")
+
+		// Ordered fallback chain across all active providers.
+		var active []agent.Provider
+		if m.core != nil {
+			active = m.core.Providers()
+		}
+		order := rt.EffectiveOrder(active)
+		if len(order) > 1 {
+			ui.Column(c).Gap(6).Children(func() {
+				formLabel(c, tk, locales.SettingsRoutingOrder())
+				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					for i, p := range order {
+						ui.Row(c.Key(itemKey("rt-ord:"+string(p)))).Gap(4).Padding(4, 6, 4, 8).
+							Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Background(tk.BgElevated).
+							AlignItems(ui.Center).Children(func() {
+							ui.Text(c, strconv.Itoa(i+1)+".").Font("monospace").FontSize(11).TextColor(tk.TextQuaternary)
+							providerAvatar(c, tk, p, agent.StatusIdle, 16)
+							ui.Text(c, providerName(p)).FontSize(12).FontWeight(500).TextColor(tk.Text)
+							if i > 0 {
+								if action.ActionIcon(c.Key(itemKey("rt-up:"+string(p))), lucide.ChevronLeft(), small(locales.SettingsRoutingMoveUp())).
+									Label(locales.SettingsRoutingMoveUp() + " " + providerName(p)).Clicked() {
+									nextOrder := append([]agent.Provider(nil), order...)
+									nextOrder[i-1], nextOrder[i] = nextOrder[i], nextOrder[i-1]
+									rt.FallbackOrder = nextOrder
+								}
+							}
+							if i < len(order)-1 {
+								if action.ActionIcon(c.Key(itemKey("rt-dn:"+string(p))), lucide.ChevronRight(), small(locales.SettingsRoutingMoveDown())).
+									Label(locales.SettingsRoutingMoveDown() + " " + providerName(p)).Clicked() {
+									nextOrder := append([]agent.Provider(nil), order...)
+									nextOrder[i+1], nextOrder[i] = nextOrder[i], nextOrder[i+1]
+									rt.FallbackOrder = nextOrder
+								}
+							}
+						})
+					}
+				})
+			})
+		}
+
+		// Threshold selects: switch headroom % + background reserve %.
+		minStr := strconv.Itoa(rt.Normalized().MinHeadroomPercent)
+		bgStr := strconv.Itoa(rt.Normalized().BackgroundReservePercent)
+		ui.Row(c).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRoutingMinHeadroom())
+				field.Select(c.Key(itemKey("rt-min")), &minStr, field.SelectProps{
+					Size: theme.Small,
+					Options: []field.SelectOption{
+						{Value: "5", Label: "5%"},
+						{Value: "10", Label: "10%"},
+						{Value: "15", Label: "15%"},
+						{Value: "20", Label: "20%"},
+					},
+				}).Label(locales.SettingsRoutingMinHeadroom())
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRoutingBgReserve())
+				field.Select(c.Key(itemKey("rt-bg")), &bgStr, field.SelectProps{
+					Size: theme.Small,
+					Options: []field.SelectOption{
+						{Value: "10", Label: "10%"},
+						{Value: "15", Label: "15%"},
+						{Value: "20", Label: "20%"},
+						{Value: "30", Label: "30%"},
+					},
+				}).Label(locales.SettingsRoutingBgReserve())
+			})
+		})
+		if v, err := strconv.Atoi(minStr); err == nil && v != rt.MinHeadroomPercent {
+			rt.MinHeadroomPercent = v
+			if rt.BackgroundReservePercent < v {
+				rt.BackgroundReservePercent = v
+			}
+		}
+		if v, err := strconv.Atoi(bgStr); err == nil && v != rt.BackgroundReservePercent {
+			rt.BackgroundReservePercent = v
+		}
+
+		// Optional USD guardrails: per-tree cap & daily background budget.
+		ui.Row(c).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRoutingTreeCap())
+				field.Input(c.Key(itemKey("rt-tree-cap")), &m.settings.routingTreeCapText, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: "0",
+				}).Label(locales.SettingsRoutingTreeCap())
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRoutingDailyCap())
+				field.Input(c.Key(itemKey("rt-daily-cap")), &m.settings.routingDailyCapText, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: "0",
+				}).Label(locales.SettingsRoutingDailyCap())
+			})
+		})
+		if v, ok := parseBudgetInput(m.settings.routingTreeCapText); ok && v != rt.TreeMaxCostUSD {
+			rt.TreeMaxCostUSD = v
+		}
+		if v, ok := parseBudgetInput(m.settings.routingDailyCapText); ok && v != rt.DailyBudgetUSD {
+			rt.DailyBudgetUSD = v
+		}
+	})
+}
+
+func formatBudgetInput(v float64) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func parseBudgetInput(raw string) (float64, bool) {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "$"))
+	if s == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 func agentPermissionLabel(p agent.Provider) string {

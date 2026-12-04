@@ -15,6 +15,7 @@ import (
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/remote"
+	"agent-desk/internal/router"
 	"agent-desk/internal/view"
 	"agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -268,7 +269,11 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			}
 		})
 	}
-	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
+	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs).withRouter(
+		func(preferred agent.Provider, background bool) (router.Decision, error) {
+			return eng.routeProvider(preferred, true, background, nil)
+		},
+	)
 	if eng.worktrees != nil {
 		s.automations.withWorkflows(workflows, eng.workflows, eng.worktrees)
 	} else {

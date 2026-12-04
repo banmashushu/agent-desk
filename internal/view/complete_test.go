@@ -50,9 +50,9 @@ func TestFileMentionAutocompleteWithKeyboard(t *testing.T) {
 		t.Fatalf("draft after @ button = %q", got)
 	}
 	// Down arrow moves selection, Enter accepts it without sending. The
-	// agents to hand the message to come first (Codex, Claude, all), so the
-	// second file is four steps down.
-	for range 4 {
+	// agents to hand the message to come first (Codex, Claude, all, auto), so
+	// the second file is five steps down.
+	for range 5 {
 		tt.Key(0, ui.KeyDown)
 	}
 	tt.Key(0, ui.KeyEnter)

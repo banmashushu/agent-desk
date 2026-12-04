@@ -37,15 +37,17 @@ func (m *Model) OpenAnalytics() {
 }
 
 type providerAnalytics struct {
-	provider  agent.Provider
-	sessions  int
-	input     int64
-	cached    int64
-	output    int64
-	total     int64
-	work      time.Duration
-	streamOut int64
-	streamDur time.Duration
+	provider        agent.Provider
+	sessions        int
+	input           int64
+	cached          int64
+	output          int64
+	total           int64
+	costUSD         float64
+	cacheSavingsUSD float64
+	work            time.Duration
+	streamOut       int64
+	streamDur       time.Duration
 }
 
 type sessionAnalytics struct {
@@ -74,19 +76,21 @@ type dayAnalytics struct {
 }
 
 type usageAnalytics struct {
-	sessions    int
-	input       int64
-	cached      int64
-	output      int64
-	total       int64
-	cacheHitPct int
-	work        time.Duration
-	streamOut   int64
-	streamDur   time.Duration
-	byProvider  []providerAnalytics
-	byProject   []projectAnalytics
-	bySession   []sessionAnalytics
-	byDay       []dayAnalytics
+	sessions        int
+	input           int64
+	cached          int64
+	output          int64
+	total           int64
+	costUSD         float64
+	cacheSavingsUSD float64
+	cacheHitPct     int
+	work            time.Duration
+	streamOut       int64
+	streamDur       time.Duration
+	byProvider      []providerAnalytics
+	byProject       []projectAnalytics
+	bySession       []sessionAnalytics
+	byDay           []dayAnalytics
 }
 
 func (u usageAnalytics) avgSpeed() (float64, bool) {
@@ -129,11 +133,7 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		firstDay = today.AddDate(0, 0, 1-rangeDays).Format(agent.DayLayout)
 	}
 
-	provMap := map[agent.Provider]*providerAnalytics{
-		agent.Claude:      {provider: agent.Claude},
-		agent.Codex:       {provider: agent.Codex},
-		agent.Antigravity: {provider: agent.Antigravity},
-	}
+	provMap := map[agent.Provider]*providerAnalytics{}
 	projMap := map[string]*projectAnalytics{}
 
 	// Prepare trailing 7-day buckets.
@@ -153,11 +153,15 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		// Input already holds the cached tokens: count them once.
 		u := usageSince(s.Usage, firstDay)
 		tok := u.Tokens()
+		cost := agent.EstimateCostUSD(s.Provider, s.Model, u)
+		saved := agent.EstimateCacheSavingsUSD(s.Provider, s.Model, u)
 		res.sessions++
 		res.input += u.Input
 		res.cached += u.Cached
 		res.output += u.Output
 		res.total += tok
+		res.costUSD += cost
+		res.cacheSavingsUSD += saved
 		res.work += u.Work
 		res.streamOut += u.StreamOutput
 		res.streamDur += u.StreamDuration
@@ -172,6 +176,8 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		pa.cached += u.Cached
 		pa.output += u.Output
 		pa.total += tok
+		pa.costUSD += cost
+		pa.cacheSavingsUSD += saved
 		pa.work += u.Work
 		pa.streamOut += u.StreamOutput
 		pa.streamDur += u.StreamDuration
@@ -220,19 +226,18 @@ func computeUsageAnalytics(active, archived []agent.Snapshot, rangeDays int, now
 		res.cacheHitPct = int(min(res.cached, res.input) * 100 / res.input)
 	}
 
-	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
-		res.byProvider = append(res.byProvider, *provMap[p])
+	for _, pa := range provMap {
+		res.byProvider = append(res.byProvider, *pa)
 	}
-	var extraProvs []agent.Provider
-	for p := range provMap {
-		if !p.BuiltIn() {
-			extraProvs = append(extraProvs, p)
+	slices.SortFunc(res.byProvider, func(a, b providerAnalytics) int {
+		if c := cmp.Compare(b.total, a.total); c != 0 {
+			return c
 		}
-	}
-	slices.Sort(extraProvs)
-	for _, p := range extraProvs {
-		res.byProvider = append(res.byProvider, *provMap[p])
-	}
+		if c := cmp.Compare(b.sessions, a.sessions); c != 0 {
+			return c
+		}
+		return cmp.Compare(string(a.provider), string(b.provider))
+	})
 	for _, prj := range projMap {
 		res.byProject = append(res.byProject, *prj)
 	}
@@ -335,13 +340,17 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 					// 1. Top KPI summary cards.
 					ui.Row(c).Gap(8).Children(func() {
 						analyticsKPI(c, tk, locales.AnalyticsTotalTokens(), compactCount(stats.total), fmt.Sprintf("In %s · Out %s", compactCount(stats.input), compactCount(stats.output)))
+						costSub := locales.AnalyticsSessionsCount(strconv.Itoa(stats.sessions))
+						if stats.cacheSavingsUSD > 0 {
+							costSub = locales.AnalyticsCacheSaved(agent.FormatCostUSD(stats.cacheSavingsUSD))
+						}
+						analyticsKPI(c, tk, locales.AnalyticsEstCost(), agent.FormatCostUSD(stats.costUSD), costSub)
 						analyticsKPI(c, tk, locales.AnalyticsCacheHit(), strconv.Itoa(stats.cacheHitPct)+"%", compactCount(stats.cached)+" cached")
 						speedStr := "—"
 						if tps, ok := stats.avgSpeed(); ok {
 							speedStr = formatSpeed(tps)
 						}
 						analyticsKPI(c, tk, locales.AnalyticsAvgSpeed(), speedStr, locales.AnalyticsWorkTime()+" "+humanDuration(stats.work))
-						analyticsKPI(c, tk, locales.AnalyticsSessions(), strconv.Itoa(stats.sessions), "Claude · Codex · Antigravity")
 					})
 
 					// 2. 7-Day Daily Trend Chart.
@@ -389,6 +398,9 @@ func (m *Model) analyticsModal(c *ui.Context, tk *theme.Tokens) {
 									ui.Text(c, locales.AnalyticsSessionsCount(strconv.Itoa(pa.sessions))).FontSize(11).TextColor(tk.TextDescription)
 									ui.Spacer(c)
 									ui.Text(c, compactCount(pa.total)+" tokens").Font("monospace").FontSize(12).TextColor(tk.Text)
+									if pa.costUSD > 0 {
+										ui.Text(c, "· "+agent.FormatCostUSD(pa.costUSD)).Font("monospace").FontSize(11).TextColor(tk.TextSecondary)
+									}
 									if tps, ok := pa.avgSpeed(); ok {
 										ui.Text(c, "· "+formatSpeed(tps)).Font("monospace").FontSize(11).TextColor(tk.Primary)
 									}

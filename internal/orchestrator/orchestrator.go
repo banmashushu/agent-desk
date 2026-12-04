@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/router"
 	"agent-desk/internal/session"
 )
 
@@ -76,15 +77,21 @@ type Options struct {
 	// ChildModel is the model the user chose for the children of an agent:
 	// the agent's default when it returns "" or is nil.
 	ChildModel func(agent.Provider) string
+	// Route optionally resolves "auto" or quota-exhausted provider requests.
+	Route func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
+	// TreeMaxCostUSD optionally returns the max estimated USD spend per tree (0 = unlimited).
+	TreeMaxCostUSD func() float64
 }
 
 // Orchestrator tracks which children report to which parent.
 type Orchestrator struct {
-	s     Sessions
-	wt    Worktrees
-	log   *slog.Logger
-	after func(time.Duration, func())
-	model func(agent.Provider) string
+	s           Sessions
+	wt          Worktrees
+	log         *slog.Logger
+	after       func(time.Duration, func())
+	model       func(agent.Provider) string
+	route       func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
+	treeMaxCost func() float64
 
 	// createMu makes checking the limits and creating a child one step, so
 	// calls at the same time cannot all pass the check.
@@ -145,6 +152,7 @@ type report struct {
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
 		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, model: opts.ChildModel,
+		route: opts.Route, treeMaxCost: opts.TreeMaxCostUSD,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},

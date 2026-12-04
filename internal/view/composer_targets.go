@@ -12,6 +12,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/router"
 	"agent-desk/locales"
 )
 
@@ -106,7 +107,15 @@ func (m *Model) sendComposed(id string) error {
 func (m *Model) sendLabel(id string) string {
 	tg := m.composerTargets[id]
 	if len(tg.agents) > 0 {
-		return locales.DelegateTo(strings.Join(providerNames(tg.agents), " · "))
+		names := make([]string, len(tg.agents))
+		for i, p := range tg.agents {
+			if p == router.AutoProvider {
+				names[i] = locales.DelegateAutoTag()
+			} else {
+				names[i] = providerName(p)
+			}
+		}
+		return locales.DelegateTo(strings.Join(names, " · "))
 	}
 	if w, ok := m.workflowByKey(tg.workflow); ok {
 		return w.name
@@ -204,7 +213,17 @@ func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 	}
 	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
 		for _, p := range tg.agents {
-			if targetChip(c.Key(itemKey("to:"+string(p))), tk, lucide.GitFork(), locales.DelegateTo(providerName(p))) {
+			icon := lucide.GitFork()
+			label := locales.DelegateTo(providerName(p))
+			if p == router.AutoProvider {
+				icon = lucide.Sparkles()
+				if dec, ok := m.previewAutoRoute(); ok {
+					label = locales.DelegateAutoDesc(dec.Summary())
+				} else {
+					label = locales.DelegateTo(locales.DelegateAutoTag())
+				}
+			}
+			if targetChip(c.Key(itemKey("to:"+string(p))), tk, icon, label) {
 				m.dropAgentTarget(id, p)
 			}
 		}
@@ -253,6 +272,17 @@ func (m *Model) agentCompletions(query string) []completionItem {
 		out = append(out, completionItem{
 			key: "agent:all", label: "@all", desc: desc,
 			icon: lucide.Users(), pick: &composerTarget{agents: providers},
+		})
+	}
+	// @auto picks the healthiest available engine via the quota-aware router.
+	if len(providers) > 1 && (q == "" || (len(q) > 1 && strings.HasPrefix("auto", q))) {
+		desc := locales.DelegateAutoTag()
+		if dec, ok := m.previewAutoRoute(); ok {
+			desc = locales.DelegateAutoDesc(dec.Summary())
+		}
+		out = append(out, completionItem{
+			key: "agent:auto", label: locales.DelegateAutoLabel(), desc: desc,
+			icon: lucide.Sparkles(), pick: &composerTarget{agents: []agent.Provider{router.AutoProvider}},
 		})
 	}
 	return out

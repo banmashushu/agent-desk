@@ -10,6 +10,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/router"
 	"agent-desk/internal/session"
 )
 
@@ -24,6 +25,8 @@ type Worktrees interface {
 // worktree, and whether the parent's uncommitted changes stayed behind.
 type CreateResult struct {
 	ID               string
+	Provider         agent.Provider
+	RoutedFrom       agent.Provider
 	Worktree, Branch string
 	SourceDirty      bool
 }
@@ -73,18 +76,23 @@ func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (CreateRe
 // createAgent starts the child; byUser marks a task the user handed on,
 // which the child is told comes from the user.
 func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bool) (CreateResult, error) {
-	provider, err := o.checkRequest(req)
+	dec, err := o.checkRequest(req, byUser)
 	if err != nil {
 		return CreateResult{}, err
 	}
+	provider := dec.Provider
+	if dec.FallbackFrom != "" && dec.FallbackFrom != provider {
+		o.log.Info("orchestrator: quota-routed child agent", "from", dec.FallbackFrom, "to", provider, "reason", dec.Reason, "headroom", dec.Headroom)
+	}
 	o.createMu.Lock()
 	defer o.createMu.Unlock()
-	tree := index(o.s.Sessions())
+	snaps := o.s.Sessions()
+	tree := index(snaps)
 	caller, ok := tree[callerID]
 	if !ok {
 		return CreateResult{}, fmt.Errorf("%w: %q", agent.ErrUnknownSession, callerID)
 	}
-	if err := o.mayCreate(tree, callerID); err != nil {
+	if err := o.mayCreate(tree, snaps, callerID); err != nil {
 		return CreateResult{}, err
 	}
 	title := tidyTitle(req.Title, req.Prompt)
@@ -127,7 +135,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		o.unassign(id)
 		return CreateResult{}, err
 	}
-	return CreateResult{ID: id, Worktree: wt.Path, Branch: wt.Branch, SourceDirty: wt.SourceDirty}, nil
+	return CreateResult{ID: id, Provider: provider, RoutedFrom: dec.FallbackFrom, Worktree: wt.Path, Branch: wt.Branch, SourceDirty: wt.SourceDirty}, nil
 }
 
 // adoptChild makes the new child owe its caller its task's result, and
@@ -143,8 +151,9 @@ func (o *Orchestrator) adoptChild(tree map[string]agent.Snapshot, callerID, id, 
 }
 
 // mayCreate checks that the caller may have another child: not too deep,
-// not too many in its tree, and the tree still has time.
-func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, callerID string) error {
+// not too many in its tree, the tree still has time, and estimated spend is
+// within any configured USD guardrail.
+func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, snaps []agent.Snapshot, callerID string) error {
 	if depth(tree, callerID)+1 > MaxDepth {
 		return ErrTooDeep
 	}
@@ -154,6 +163,13 @@ func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, callerID string
 	}
 	if err := o.stillGoing(callerID); err != nil {
 		return err
+	}
+	if o.treeMaxCost != nil {
+		if capUSD := o.treeMaxCost(); capUSD > 0 {
+			if spent := router.TreeSpendUSD(snaps, rootID); spent >= capUSD {
+				return fmt.Errorf("%w (%s / %s)", ErrBudgetExceeded, agent.FormatCostUSD(spent), agent.FormatCostUSD(capUSD))
+			}
+		}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -269,15 +285,34 @@ func (o *Orchestrator) childModel(p agent.Provider) string {
 	return strings.TrimSpace(o.model(p))
 }
 
-func (o *Orchestrator) checkRequest(req CreateRequest) (agent.Provider, error) {
+func (o *Orchestrator) checkRequest(req CreateRequest, byUser bool) (router.Decision, error) {
 	if err := checkPrompt(req.Prompt); err != nil {
-		return "", err
+		return router.Decision{}, err
 	}
 	p := agent.Provider(strings.ToLower(strings.TrimSpace(req.Agent)))
-	if !slices.Contains(o.s.Providers(), p) {
-		return "", fmt.Errorf("orchestrator: agent %q is not available", req.Agent)
+	isAuto := p == "" || p == router.AutoProvider
+	allowFallback := !byUser || isAuto
+	if o.route != nil && allowFallback {
+		dec, err := o.route(p, true)
+		if err != nil {
+			return router.Decision{}, err
+		}
+		if !slices.Contains(o.s.Providers(), dec.Provider) {
+			return router.Decision{}, fmt.Errorf("orchestrator: agent %q is not available", dec.Provider)
+		}
+		return dec, nil
 	}
-	return p, nil
+	if isAuto {
+		ps := o.s.Providers()
+		if len(ps) == 0 {
+			return router.Decision{}, fmt.Errorf("orchestrator: agent %q is not available", req.Agent)
+		}
+		return router.Decision{Provider: ps[0], Reason: router.ReasonBestHeadroom}, nil
+	}
+	if !slices.Contains(o.s.Providers(), p) {
+		return router.Decision{}, fmt.Errorf("orchestrator: agent %q is not available", req.Agent)
+	}
+	return router.Decision{Provider: p, Reason: router.ReasonRequested}, nil
 }
 
 func checkPrompt(prompt string) error {

@@ -31,6 +31,20 @@ func EstimateCostUSD(p Provider, model string, u Usage) float64 {
 	return cost
 }
 
+// EstimateCacheSavingsUSD estimates how much USD prompt caching saved compared
+// to paying full uncached input token rates for the cached tokens.
+func EstimateCacheSavingsUSD(p Provider, model string, u Usage) float64 {
+	if u.Cached <= 0 {
+		return 0
+	}
+	r := ratesFor(p, model)
+	diff := r.inputPerM - r.cachedPerM
+	if diff <= 0 {
+		return 0
+	}
+	return float64(u.Cached) * diff / 1_000_000
+}
+
 // CacheHitPercent returns the percentage of input tokens served from cache
 // (0..100), and reports whether cached input data is present.
 func CacheHitPercent(u Usage) (int, bool) {

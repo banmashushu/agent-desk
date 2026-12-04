@@ -23,6 +23,7 @@ import (
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/remote"
+	"agent-desk/internal/router"
 	"agent-desk/internal/session"
 	"agent-desk/internal/workflow"
 )
@@ -290,11 +291,15 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	childModel := func(p agent.Provider) string { return settings.Get().ChildModel(p) }
+	orchRoute := func(preferred agent.Provider, allowFallback bool) (router.Decision, error) {
+		return e.routeProvider(preferred, allowFallback, false, nil)
+	}
+	treeMaxCost := func() float64 { return settings.Get().Routing.TreeMaxCostUSD }
 	if e.worktrees != nil {
-		e.agents.attach(e.sessions, logger, e.worktrees, childModel)
+		e.agents.attachWithRouting(e.sessions, logger, e.worktrees, childModel, orchRoute, treeMaxCost)
 		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(changes.New(e.worktrees.Git, time.Now))
 	} else {
-		e.agents.attach(e.sessions, logger, nil, childModel)
+		e.agents.attachWithRouting(e.sessions, logger, nil, childModel, orchRoute, treeMaxCost)
 	}
 	var wfRuns *workflow.RunStore
 	if dir, err := dataDir(); err == nil {
@@ -309,10 +314,42 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		Worktrees:         wfWT,
 		Store:             wfRuns,
 		DefaultPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
-		Logger:            logger,
+		Route: func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error) {
+			return e.routeProvider(preferred, true, background, exclude)
+		},
+		Logger: logger,
 	})
 	e.remote = remote.NewBridge(e.desk, logger)
 	return e, nil
+}
+
+// routeProvider resolves the healthiest eligible provider using live quotas,
+// configured fallback chains, and today's estimated local USD spend.
+func (e *engine) routeProvider(preferred agent.Provider, allowFallback, background bool, exclude []agent.Provider) (router.Decision, error) {
+	var avail []agent.Provider
+	var sessions []agent.Snapshot
+	if e.sessions != nil {
+		avail = e.sessions.Providers()
+		sessions = e.sessions.Sessions()
+	}
+	var quotas []quota.Snapshot
+	if e.quotas != nil {
+		quotas = e.quotas.Snapshots()
+	}
+	cfg := config.DefaultRoutingSettings()
+	if e.settings != nil {
+		cfg = e.settings.Get().Routing
+	}
+	return router.Select(router.Request{
+		Preferred:     preferred,
+		AllowFallback: allowFallback,
+		Background:    background,
+		Exclude:       exclude,
+		Available:     avail,
+		Quotas:        quotas,
+		Settings:      cfg,
+		DailySpendUSD: router.DailySpendUSD(sessions, time.Now()),
+	})
 }
 
 // findAgents makes a driver for each agent whose program is found, and

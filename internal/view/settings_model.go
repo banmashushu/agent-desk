@@ -190,6 +190,10 @@ type settingsState struct {
 	remoteStatusErr  bool
 	remoteQRURL      string
 	remoteQRCode     *qr.Code
+
+	// routing draft budget text inputs (parsed into config.RoutingSettings).
+	routingTreeCapText  string
+	routingDailyCapText string
 }
 
 // UseSettings gives the window a settings page.
@@ -218,6 +222,8 @@ func (m *Model) OpenSettings() {
 	m.settings.remoteWebhookURL = cur.Remote.WebhookURL
 	m.settings.remoteStatusMsg = ""
 	m.settings.chromeStatus = ""
+	m.settings.routingTreeCapText = formatBudgetInput(cur.Routing.TreeMaxCostUSD)
+	m.settings.routingDailyCapText = formatBudgetInput(cur.Routing.DailyBudgetUSD)
 	m.settings.builtInDisabled = map[agent.Provider]bool{}
 	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
 		if info, ok := agent.LookupProviderInfo(p); ok && !info.Enabled {

@@ -48,8 +48,8 @@ func TestAtListsAgentsBeforeFiles(t *testing.T) {
 	typeInComposer(t, tt, "fix the login @")
 	tt.Advance(time.Second)
 	keys := completionKeys(t, m, "s-claude")
-	want := []string{"agent:codex", "agent:claude", "agent:all"}
-	if len(keys) < 4 || !slices.Equal(keys[:3], want) || keys[3] != "@codex_notes.md" {
+	want := []string{"agent:codex", "agent:claude", "agent:all", "agent:auto"}
+	if len(keys) < 5 || !slices.Equal(keys[:4], want) || keys[4] != "@codex_notes.md" {
 		t.Fatalf("@ items = %v", keys)
 	}
 

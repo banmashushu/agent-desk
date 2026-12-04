@@ -3,7 +3,6 @@ package view
 import (
 	"fmt"
 	"log/slog"
-	"math"
 	"strconv"
 	"strings"
 
@@ -18,6 +17,8 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/config"
+	"agent-desk/internal/router"
 	"agent-desk/locales"
 )
 
@@ -34,41 +35,49 @@ type handoffDialogState struct {
 	problem        string
 }
 
+func (m *Model) routingSettings() config.RoutingSettings {
+	if m.settings.hooks != nil && m.settings.hooks.Store != nil {
+		return m.settings.hooks.Store.Get().Routing.Normalized()
+	}
+	return config.DefaultRoutingSettings()
+}
+
 // providerHeadroom returns the tightest remaining quota percentage (0..100)
 // among the live quota windows for p.
 func (m *Model) providerHeadroom(p agent.Provider) (int, bool) {
-	for _, snap := range m.quotas {
-		wins := snap.PrimaryWindows()
-		if snap.Provider != p || !snap.Available || len(wins) == 0 {
-			continue
-		}
-		minRem := 100.0
-		for _, w := range wins {
-			rem := 100.0 - w.UsedPercent
-			if rem < 0 {
-				rem = 0
-			}
-			if rem < minRem {
-				minRem = rem
-			}
-		}
-		return int(math.Round(minRem)), true
-	}
-	return 0, false
+	return router.Headroom(p, m.quotas)
 }
 
-// bestQuotaProvider returns the provider from list with the most remaining
-// quota headroom (when at least one provider reports live quota).
+// bestQuotaProvider returns the healthiest provider from list using the shared
+// backend router (remaining headroom + fallback priority order).
 func (m *Model) bestQuotaProvider(list []agent.Provider) (agent.Provider, bool) {
-	var best agent.Provider
-	bestRem := -1
-	for _, p := range list {
-		if rem, ok := m.providerHeadroom(p); ok && rem > bestRem {
-			best = p
-			bestRem = rem
-		}
+	dec, err := router.Select(router.Request{
+		Preferred:     router.AutoProvider,
+		AllowFallback: true,
+		Available:     list,
+		Quotas:        m.quotas,
+		Settings:      m.routingSettings(),
+	})
+	if err != nil {
+		return "", false
 	}
-	return best, bestRem >= 0
+	return dec.Provider, dec.HasQuota || dec.Provider != ""
+}
+
+// previewAutoRoute returns the current live decision for @auto across all
+// registered providers.
+func (m *Model) previewAutoRoute() (router.Decision, bool) {
+	dec, err := router.Select(router.Request{
+		Preferred:     router.AutoProvider,
+		AllowFallback: true,
+		Available:     m.core.Providers(),
+		Quotas:        m.quotas,
+		Settings:      m.routingSettings(),
+	})
+	if err != nil {
+		return router.Decision{}, false
+	}
+	return dec, true
 }
 
 func (m *Model) handoffCandidates(exclude agent.Provider) []agent.Provider {

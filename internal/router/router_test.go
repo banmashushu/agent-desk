@@ -1,0 +1,211 @@
+package router
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+	"agent-desk/internal/quota"
+)
+
+func snap(p agent.Provider, used ...float64) quota.Snapshot {
+	wins := make([]quota.Window, len(used))
+	for i, u := range used {
+		wins[i] = quota.Window{Kind: quota.FiveHour, UsedPercent: u}
+	}
+	return quota.Snapshot{
+		Provider:   p,
+		Configured: true,
+		Available:  true,
+		Windows:    wins,
+	}
+}
+
+func TestSelectAutoPicksHighestHeadroomAndBreaksTiesByOrder(t *testing.T) {
+	cfg := config.DefaultRoutingSettings()
+	quotas := []quota.Snapshot{
+		snap(agent.Claude, 80),      // 20% left
+		snap(agent.Codex, 20),       // 80% left
+		snap(agent.Antigravity, 50), // 50% left
+	}
+	dec, err := Select(Request{
+		Preferred:     AutoProvider,
+		AllowFallback: true,
+		Available:     []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity},
+		Quotas:        quotas,
+		Settings:      cfg,
+	})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if dec.Provider != agent.Codex || dec.Headroom != 80 || dec.Reason != ReasonBestHeadroom {
+		t.Fatalf("dec = %+v, want Codex 80%% best_headroom", dec)
+	}
+
+	// Equal headroom breaks ties by FallbackOrder (Claude before Codex).
+	tied := []quota.Snapshot{snap(agent.Claude, 40), snap(agent.Codex, 40)}
+	dec2, err := Select(Request{
+		Preferred:     AutoProvider,
+		AllowFallback: true,
+		Available:     []agent.Provider{agent.Codex, agent.Claude},
+		Quotas:        tied,
+		Settings:      cfg,
+	})
+	if err != nil || dec2.Provider != agent.Claude {
+		t.Fatalf("tie-break = (%+v, %v), want Claude", dec2, err)
+	}
+}
+
+func TestSelectFallsBackWhenPreferredExhaustedOrBackgroundReserveHit(t *testing.T) {
+	cfg := config.DefaultRoutingSettings() // Min=5%, BackgroundReserve=15%
+	quotas := []quota.Snapshot{
+		snap(agent.Claude, 97),      // 3% left -> below 5%
+		snap(agent.Codex, 100),      // 0% left
+		snap(agent.Antigravity, 30), // 70% left
+	}
+	dec, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: true,
+		Available:     []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity},
+		Quotas:        quotas,
+		Settings:      cfg,
+	})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if dec.Provider != agent.Antigravity || dec.FallbackFrom != agent.Claude || dec.Reason != ReasonQuotaFallback {
+		t.Fatalf("dec = %+v, want Antigravity fallback from Claude", dec)
+	}
+
+	// Explicit user choice (AllowFallback=false) keeps preferred even when exhausted.
+	decPinned, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: false,
+		Available:     []agent.Provider{agent.Claude, agent.Antigravity},
+		Quotas:        quotas,
+		Settings:      cfg,
+	})
+	if err != nil || decPinned.Provider != agent.Claude || !decPinned.Exhausted {
+		t.Fatalf("pinned dec = (%+v, %v), want Claude exhausted", decPinned, err)
+	}
+
+	// Background job respects 15% reserve floor: Claude has 10% left (OK interactively, too low for cron).
+	bgQuotas := []quota.Snapshot{
+		snap(agent.Claude, 90), // 10% left
+		snap(agent.Codex, 25),  // 75% left
+	}
+	decBG, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: true,
+		Background:    true,
+		Available:     []agent.Provider{agent.Claude, agent.Codex},
+		Quotas:        bgQuotas,
+		Settings:      cfg,
+	})
+	if err != nil {
+		t.Fatalf("bg Select: %v", err)
+	}
+	if decBG.Provider != agent.Codex || decBG.Reason != ReasonReserveFallback {
+		t.Fatalf("bg dec = %+v, want Codex reserve_fallback", decBG)
+	}
+}
+
+func TestSelectFallsBackToDiscoveredAgentWhenQuotaEnginesExhausted(t *testing.T) {
+	cfg := config.DefaultRoutingSettings()
+	quotas := []quota.Snapshot{
+		snap(agent.Claude, 99),
+		snap(agent.Codex, 100),
+	}
+	dec, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: true,
+		Available:     []agent.Provider{agent.Claude, agent.Codex, "opencode"},
+		Quotas:        quotas,
+		Settings:      cfg,
+	})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if dec.Provider != "opencode" || dec.FallbackFrom != agent.Claude {
+		t.Fatalf("dec = %+v, want opencode fallback", dec)
+	}
+}
+
+func TestSelectExcludeAfterRateLimitAndDailyBudgetGuardrail(t *testing.T) {
+	cfg := config.DefaultRoutingSettings()
+	cfg.DailyBudgetUSD = 10.0
+
+	// Background job blocked once daily spend reaches budget.
+	_, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: true,
+		Background:    true,
+		Available:     []agent.Provider{agent.Claude, agent.Codex},
+		Settings:      cfg,
+		DailySpendUSD: 10.50,
+	})
+	if !errors.Is(err, ErrDailyBudgetExceeded) {
+		t.Fatalf("err = %v, want ErrDailyBudgetExceeded", err)
+	}
+
+	// Retry excluding Claude after 429 switches to Codex with ReasonRateLimitFallback.
+	dec, err := Select(Request{
+		Preferred:     agent.Claude,
+		AllowFallback: true,
+		Exclude:       []agent.Provider{agent.Claude},
+		Available:     []agent.Provider{agent.Claude, agent.Codex},
+		Quotas:        []quota.Snapshot{snap(agent.Codex, 20)},
+		Settings:      cfg,
+	})
+	if err != nil || dec.Provider != agent.Codex || dec.Reason != ReasonRateLimitFallback {
+		t.Fatalf("retry dec = (%+v, %v), want Codex rate_limit_fallback", dec, err)
+	}
+
+	if !IsQuotaErrorText("HTTP 429 Too Many Requests: rate_limit_exceeded") {
+		t.Fatal("expected IsQuotaErrorText true for 429")
+	}
+	if IsQuotaErrorText("syntax error: unexpected EOF") {
+		t.Fatal("expected IsQuotaErrorText false for compile error")
+	}
+}
+
+func TestDailyAndTreeSpendUSD(t *testing.T) {
+	now := time.Date(2026, 12, 4, 14, 0, 0, 0, time.Local)
+	today := now.Format(agent.DayLayout)
+	yesterday := now.AddDate(0, 0, -1).Format(agent.DayLayout)
+
+	sessions := []agent.Snapshot{
+		{
+			ID: "root", Provider: agent.Claude, Model: "claude-sonnet-4",
+			Usage: agent.Usage{
+				Input:  1_000_000,
+				Output: 100_000,
+				Daily:  yesterday + "=550000;" + today + "=550000",
+			},
+		},
+		{
+			ID: "child", ParentID: "root", Provider: agent.Codex, Model: "gpt-5-codex",
+			Usage:     agent.Usage{Input: 1_000_000, Output: 100_000},
+			UpdatedAt: now,
+		},
+		{
+			ID: "other", Provider: agent.Claude, Model: "claude-opus-4",
+			Usage:     agent.Usage{Input: 1_000_000, Output: 100_000},
+			UpdatedAt: now.AddDate(0, 0, -2),
+		},
+	}
+
+	daily := DailySpendUSD(sessions, now)
+	// root today (0.5M*3 + 0.05M*15 = $2.25) + child today (1M*2.5 + 0.1M*10 = $3.50) = $5.75
+	if daily < 5.70 || daily > 5.80 {
+		t.Fatalf("DailySpendUSD = %.4f, want ~5.75", daily)
+	}
+
+	tree := TreeSpendUSD(sessions, "root")
+	// root total (1M*3 + 0.1M*15 = $4.50) + child total ($3.50) = $8.00
+	if tree < 7.95 || tree > 8.05 {
+		t.Fatalf("TreeSpendUSD = %.4f, want ~8.00", tree)
+	}
+}

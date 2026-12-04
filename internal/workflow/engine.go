@@ -16,6 +16,7 @@ import (
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/router"
 )
 
 // AgentRunner is the session backend used by Engine to drive Agent nodes
@@ -43,8 +44,12 @@ type EngineOptions struct {
 	Store             *RunStore
 	Shell             ShellRunner
 	DefaultPermission func(agent.Provider) agent.Permission
-	Logger            *slog.Logger
-	Now               func() time.Time
+	// Route optionally chooses or falls back to a healthy provider using live
+	// quota headroom and fallback chains (called for "auto", exhausted nodes,
+	// and once after a 429/quota Send failure).
+	Route  func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
+	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 // Engine orchestrates concurrent headless and interactive workflow runs.
@@ -54,6 +59,7 @@ type Engine struct {
 	store     *RunStore
 	shell     ShellRunner
 	permFn    func(agent.Provider) agent.Permission
+	route     func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
 	logger    *slog.Logger
 	now       func() time.Time
 
@@ -84,6 +90,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		store:     opts.Store,
 		shell:     shell,
 		permFn:    opts.DefaultPermission,
+		route:     opts.Route,
 		logger:    logger,
 		now:       now,
 		runs:      map[string]*activeRun{},
@@ -934,21 +941,26 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 
 	sid := op.sessionID
 	beforeItems := 0
-	if sid != "" {
-		// Reusing an existing agent session on loop retry keeps context intact!
-		for _, s := range r.eng.agents.Sessions() {
-			if s.ID == sid {
-				beforeItems = countAgentItems(s)
-				break
+	var chosenProvider agent.Provider
+	isBackground := r.rec.Trigger == config.TriggerCron || r.rec.Trigger == config.TriggerGitHubCIFailure
+	createNodeSession := func(preferred agent.Provider, exclude []agent.Provider) (string, agent.Provider, error) {
+		p := preferred
+		if r.eng.route != nil {
+			dec, err := r.eng.route(preferred, isBackground, exclude)
+			if err != nil {
+				return "", "", err
 			}
-		}
-	} else {
-		p := agent.Provider(op.node.Provider)
-		if !p.Valid() {
-			if ps := r.eng.agents.Providers(); len(ps) > 0 {
-				p = ps[0]
-			} else {
-				p = agent.Claude
+			p = dec.Provider
+			if dec.FallbackFrom != "" && dec.FallbackFrom != p {
+				r.eng.logger.Info("workflow: quota-routed node", "node", op.node.ID, "from", dec.FallbackFrom, "to", p, "reason", dec.Reason)
+			}
+		} else {
+			if p == router.AutoProvider || !p.Valid() {
+				if ps := r.eng.agents.Providers(); len(ps) > 0 {
+					p = ps[0]
+				} else {
+					p = agent.Claude
+				}
 			}
 		}
 		perm := agent.FitPermission(p, agent.Permission(op.node.Permission))
@@ -968,13 +980,31 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 		}
 		newID, err := r.eng.agents.NewSession(req)
 		if err != nil {
+			return "", p, err
+		}
+		if title := strings.TrimSpace(op.node.Title); title != "" {
+			_ = r.eng.agents.Rename(newID, "[WF] "+title)
+		}
+		return newID, p, nil
+	}
+
+	if sid != "" {
+		// Reusing an existing agent session on loop retry keeps context intact!
+		for _, s := range r.eng.agents.Sessions() {
+			if s.ID == sid {
+				beforeItems = countAgentItems(s)
+				chosenProvider = s.Provider
+				break
+			}
+		}
+	} else {
+		newID, p, err := createNodeSession(agent.Provider(op.node.Provider), nil)
+		if err != nil {
 			r.failNode(op.node.ID, err.Error())
 			return
 		}
 		sid = newID
-		if title := strings.TrimSpace(op.node.Title); title != "" {
-			_ = r.eng.agents.Rename(sid, "[WF] "+title)
-		}
+		chosenProvider = p
 	}
 
 	r.mu.Lock()
@@ -995,10 +1025,35 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	r.eng.publish(snap)
 
 	if err := r.eng.agents.Send(sid, op.prompt); err != nil {
+		// On rate-limit / quota failure, automatically fall back once to the
+		// next healthy provider in the configured fallback chain.
+		if router.IsQuotaError(err) && r.eng.route != nil && chosenProvider != "" {
+			if fbID, fbProv, fbErr := createNodeSession(chosenProvider, []agent.Provider{chosenProvider}); fbErr == nil && fbProv != chosenProvider {
+				r.mu.Lock()
+				if !r.stopped {
+					if st := r.rec.Nodes[op.node.ID]; st != nil {
+						st.SessionID = fbID
+					}
+					r.agentWatch[op.node.ID] = &agentWatchState{
+						sessionID:   fbID,
+						beforeItems: 0,
+					}
+					snap = r.rec.Clone()
+				}
+				r.mu.Unlock()
+				r.eng.publish(snap)
+				if retryErr := r.eng.agents.Send(fbID, op.prompt); retryErr == nil {
+					goto syncAfterSend
+				} else {
+					err = retryErr
+				}
+			}
+		}
 		r.failNode(op.node.ID, err.Error())
 		return
 	}
 
+syncAfterSend:
 	// Sync once immediately in case the agent runner completed synchronously (e.g. demo/tests).
 	snaps := r.eng.agents.Sessions()
 	byID := make(map[string]agent.Snapshot, len(snaps))

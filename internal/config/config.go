@@ -62,6 +62,8 @@ type Settings struct {
 	ComputerUse ComputerUseSettings `json:"computerUse"`
 	// Remote configures the opt-in mobile/LAN Remote Approval & Webhook bridge.
 	Remote RemoteSettings `json:"remote"`
+	// Routing configures quota-aware engine selection, fallback chains, and USD guardrails.
+	Routing RoutingSettings `json:"routing"`
 	// OnboardingDone records that the first-run getting started guide was completed or dismissed.
 	OnboardingDone bool `json:"onboardingDone,omitempty"`
 }
@@ -95,6 +97,7 @@ func Defaults() Settings {
 		BrowserUse:            DefaultBrowserUse(),
 		ComputerUse:           DefaultComputerUse(),
 		Remote:                DefaultRemoteSettings(),
+		Routing:               DefaultRoutingSettings(),
 	}
 }
 
@@ -157,6 +160,7 @@ func (s Settings) Clone() Settings {
 	} else {
 		s.SidebarPinnedProjects = nil
 	}
+	s.Routing = s.Routing.Clone()
 	return s
 }
 
@@ -165,13 +169,15 @@ func (s Settings) Equal(other Settings) bool {
 	if !maps.Equal(s.ProviderPermissions, other.ProviderPermissions) ||
 		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) ||
 		!slices.Equal(s.SidebarFoldedProjects, other.SidebarFoldedProjects) ||
-		!slices.Equal(s.SidebarPinnedProjects, other.SidebarPinnedProjects) {
+		!slices.Equal(s.SidebarPinnedProjects, other.SidebarPinnedProjects) ||
+		!s.Routing.Equal(other.Routing) {
 		return false
 	}
 	s.ProviderPermissions, other.ProviderPermissions = nil, nil
 	s.ChildModels.Extra, other.ChildModels.Extra = nil, nil
 	s.SidebarFoldedProjects, other.SidebarFoldedProjects = nil, nil
 	s.SidebarPinnedProjects, other.SidebarPinnedProjects = nil, nil
+	s.Routing.FallbackOrder, other.Routing.FallbackOrder = nil, nil
 	return reflect.DeepEqual(s, other)
 }
 

@@ -17,6 +17,10 @@ const MaxTreeTime = 2 * time.Hour
 var ErrOutOfTime = errors.New("orchestrator: the agents of this session tree have used up their time; " +
 	"they may hand on more work once the user writes to a session")
 
+// ErrBudgetExceeded is returned when a tree reached its configured estimated
+// USD spend guardrail.
+var ErrBudgetExceeded = errors.New("orchestrator: this session tree reached its estimated USD budget")
+
 // budget is a tree's clock. gen tells its timers apart, so one set before
 // the user wound the clock back does nothing.
 type budget struct {

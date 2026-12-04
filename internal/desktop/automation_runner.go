@@ -12,6 +12,7 @@ import (
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/router"
 	"agent-desk/internal/workflow"
 )
 
@@ -43,9 +44,10 @@ type automationScheduler struct {
 	now       func() time.Time
 	settings  *config.Store        // the user's per-agent default permissions
 	envs      *config.Environments // saved projects, which may set their own
-	wfStore   *config.Workflows
-	wfEngine  *workflow.Engine
-	ciSource  ciRunSource
+	wfStore  *config.Workflows
+	wfEngine *workflow.Engine
+	ciSource ciRunSource
+	route    func(preferred agent.Provider, background bool) (router.Decision, error)
 
 	mu        sync.Mutex
 	lastFired map[string]time.Time // automation ID -> minute truncated timestamp
@@ -73,6 +75,11 @@ func (s *automationScheduler) withWorkflows(wfStore *config.Workflows, wfEngine 
 	s.wfStore = wfStore
 	s.wfEngine = wfEngine
 	s.ciSource = ci
+	return s
+}
+
+func (s *automationScheduler) withRouter(fn func(preferred agent.Provider, background bool) (router.Decision, error)) *automationScheduler {
+	s.route = fn
 	return s
 }
 
@@ -176,7 +183,21 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 	if verifyCmd == "" {
 		verifyCmd = DetectVerifyCommand(job.Cwd)
 	}
-	graph := BuildCIAutoFixGraph(job.Provider, verifyCmd, config.DefaultLoopMaxIterations)
+	provider := job.Provider
+	if s.route != nil {
+		dec, err := s.route(job.Provider, true)
+		if err != nil {
+			if s.store != nil {
+				_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
+			}
+			return "", err
+		}
+		provider = dec.Provider
+		if dec.FallbackFrom != "" && dec.FallbackFrom != provider {
+			s.logger.Info("CI auto-fix quota-routed", "id", job.ID, "from", dec.FallbackFrom, "to", provider, "reason", dec.Reason)
+		}
+	}
+	graph := BuildCIAutoFixGraph(provider, verifyCmd, config.DefaultLoopMaxIterations)
 	task := FormatCIFixTask(target, logs)
 	if extra := strings.TrimSpace(job.Prompt); extra != "" {
 		task += "\n\n### Additional Instructions\n" + extra
@@ -267,8 +288,22 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 		s.watchWorkflowForCompanion(job, rec.ID)
 		return rec.ID, nil
 	}
+	provider := job.Provider
+	if s.route != nil {
+		dec, err := s.route(job.Provider, true)
+		if err != nil {
+			if s.store != nil {
+				_ = s.store.RecordRun(job.ID, now, "", err)
+			}
+			return "", err
+		}
+		provider = dec.Provider
+		if dec.FallbackFrom != "" && dec.FallbackFrom != provider {
+			s.logger.Info("automation quota-routed", "id", job.ID, "from", dec.FallbackFrom, "to", provider, "reason", dec.Reason)
+		}
+	}
 	sessionID, err := s.core.NewSession(app.NewSessionRequest{
-		Provider:   job.Provider,
+		Provider:   provider,
 		Cwd:        job.Cwd,
 		Worktree:   job.Worktree,
 		Permission: s.permission(job),

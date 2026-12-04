@@ -8454,6 +8454,26 @@ func (msgs Messages) AnalyticsByProject() string {
 	return Catalog.Format(msgs.locale, "analyticsByProject", nil)
 }
 
+// AnalyticsEstCost says "Est. Cost"
+// in the language the app shows.
+func AnalyticsEstCost() string { return In(i18n.Locale()).AnalyticsEstCost() }
+
+// AnalyticsEstCost says "Est. Cost"
+// in the language of msgs.
+func (msgs Messages) AnalyticsEstCost() string {
+	return Catalog.Format(msgs.locale, "analyticsEstCost", nil)
+}
+
+// AnalyticsCacheSaved says "Saved {amount} via cache"
+// in the language the app shows.
+func AnalyticsCacheSaved(amount string) string { return In(i18n.Locale()).AnalyticsCacheSaved(amount) }
+
+// AnalyticsCacheSaved says "Saved {amount} via cache"
+// in the language of msgs.
+func (msgs Messages) AnalyticsCacheSaved(amount string) string {
+	return Catalog.Format(msgs.locale, "analyticsCacheSaved", map[string]any{"amount": amount})
+}
+
 // MemoryTitle says "Knowledge Base"
 // in the language the app shows.
 func MemoryTitle() string { return In(i18n.Locale()).MemoryTitle() }
@@ -12976,6 +12996,136 @@ func SettingsNewSessionsAgentHint() string { return In(i18n.Locale()).SettingsNe
 // in the language of msgs.
 func (msgs Messages) SettingsNewSessionsAgentHint() string {
 	return Catalog.Format(msgs.locale, "settingsNewSessionsAgentHint", nil)
+}
+
+// SettingsRoutingTitle says "Quota-Aware Auto Routing"
+// in the language the app shows.
+func SettingsRoutingTitle() string { return In(i18n.Locale()).SettingsRoutingTitle() }
+
+// SettingsRoutingTitle says "Quota-Aware Auto Routing"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingTitle", nil)
+}
+
+// SettingsRoutingDesc says "Automatically switch to the next healthy engine for @auto, child delegations, workflows, and background automations."
+// in the language the app shows.
+func SettingsRoutingDesc() string { return In(i18n.Locale()).SettingsRoutingDesc() }
+
+// SettingsRoutingDesc says "Automatically switch to the next healthy engine for @auto, child delegations, workflows, and background automations."
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingDesc() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingDesc", nil)
+}
+
+// SettingsRoutingAutoFallback says "Auto-fallback when quota is low"
+// in the language the app shows.
+func SettingsRoutingAutoFallback() string { return In(i18n.Locale()).SettingsRoutingAutoFallback() }
+
+// SettingsRoutingAutoFallback says "Auto-fallback when quota is low"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingAutoFallback() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingAutoFallback", nil)
+}
+
+// SettingsRoutingOrder says "Fallback priority order"
+// in the language the app shows.
+func SettingsRoutingOrder() string { return In(i18n.Locale()).SettingsRoutingOrder() }
+
+// SettingsRoutingOrder says "Fallback priority order"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingOrder() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingOrder", nil)
+}
+
+// SettingsRoutingMinHeadroom says "Auto-switch threshold"
+// in the language the app shows.
+func SettingsRoutingMinHeadroom() string { return In(i18n.Locale()).SettingsRoutingMinHeadroom() }
+
+// SettingsRoutingMinHeadroom says "Auto-switch threshold"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingMinHeadroom() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingMinHeadroom", nil)
+}
+
+// SettingsRoutingBgReserve says "Background reserve"
+// in the language the app shows.
+func SettingsRoutingBgReserve() string { return In(i18n.Locale()).SettingsRoutingBgReserve() }
+
+// SettingsRoutingBgReserve says "Background reserve"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingBgReserve() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingBgReserve", nil)
+}
+
+// SettingsRoutingTreeCap says "Per-tree spend cap (USD)"
+// in the language the app shows.
+func SettingsRoutingTreeCap() string { return In(i18n.Locale()).SettingsRoutingTreeCap() }
+
+// SettingsRoutingTreeCap says "Per-tree spend cap (USD)"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingTreeCap() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingTreeCap", nil)
+}
+
+// SettingsRoutingDailyCap says "Daily background budget (USD)"
+// in the language the app shows.
+func SettingsRoutingDailyCap() string { return In(i18n.Locale()).SettingsRoutingDailyCap() }
+
+// SettingsRoutingDailyCap says "Daily background budget (USD)"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingDailyCap() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingDailyCap", nil)
+}
+
+// SettingsRoutingMoveUp says "Move up"
+// in the language the app shows.
+func SettingsRoutingMoveUp() string { return In(i18n.Locale()).SettingsRoutingMoveUp() }
+
+// SettingsRoutingMoveUp says "Move up"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingMoveUp() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingMoveUp", nil)
+}
+
+// SettingsRoutingMoveDown says "Move down"
+// in the language the app shows.
+func SettingsRoutingMoveDown() string { return In(i18n.Locale()).SettingsRoutingMoveDown() }
+
+// SettingsRoutingMoveDown says "Move down"
+// in the language of msgs.
+func (msgs Messages) SettingsRoutingMoveDown() string {
+	return Catalog.Format(msgs.locale, "settingsRoutingMoveDown", nil)
+}
+
+// DelegateAutoLabel says "@auto"
+// in the language the app shows.
+func DelegateAutoLabel() string { return In(i18n.Locale()).DelegateAutoLabel() }
+
+// DelegateAutoLabel says "@auto"
+// in the language of msgs.
+func (msgs Messages) DelegateAutoLabel() string {
+	return Catalog.Format(msgs.locale, "delegateAutoLabel", nil)
+}
+
+// DelegateAutoDesc says "Auto-route → {target}"
+// in the language the app shows.
+func DelegateAutoDesc(target string) string { return In(i18n.Locale()).DelegateAutoDesc(target) }
+
+// DelegateAutoDesc says "Auto-route → {target}"
+// in the language of msgs.
+func (msgs Messages) DelegateAutoDesc(target string) string {
+	return Catalog.Format(msgs.locale, "delegateAutoDesc", map[string]any{"target": target})
+}
+
+// DelegateAutoTag says "Auto"
+// in the language the app shows.
+func DelegateAutoTag() string { return In(i18n.Locale()).DelegateAutoTag() }
+
+// DelegateAutoTag says "Auto"
+// in the language of msgs.
+func (msgs Messages) DelegateAutoTag() string {
+	return Catalog.Format(msgs.locale, "delegateAutoTag", nil)
 }
 
 // SettingsAgentsRescan says "Rescan Installed Agents"
