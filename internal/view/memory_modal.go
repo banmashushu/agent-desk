@@ -40,6 +40,12 @@ type memoryModalState struct {
 	distilling   bool
 	editID       string
 	editingDraft bool
+	// editBaseHash / editBaseSync identify the Markdown file version the form
+	// was opened from (only for Markdown-backed entries). They are sent with
+	// the save so a teammate's change made while the form was open surfaces
+	// as a conflict instead of being overwritten by the next export.
+	editBaseHash string
+	editBaseSync string
 	category     config.MemoryCategory
 	title        string
 	content      string
@@ -345,7 +351,10 @@ func (m *Model) memoryDraftCard(c *ui.Context, tk *theme.Tokens, st *config.Memo
 				m.openEditMemoryForm(e, true)
 			}
 			if action.Button(c.Key(memoryModalKey("ignore:"+e.ID)), locales.MemoryDraftIgnore(), action.ButtonProps{Size: theme.Small}).Label("ignore " + e.ID).Shrink(0).Clicked() {
-				if err := st.DismissDraft(e.ID, true); err == nil {
+				if err := st.DismissDraft(e.ID, true); err != nil {
+					// The draft stays in the inbox so the user can retry.
+					m.toast(feedback.ToastProps{Title: locales.MemorySaveFailed(), Description: err.Error(), Type: feedback.ToastError})
+				} else {
 					m.toast(feedback.ToastProps{Title: locales.MemoryDraftIgnored(), Type: feedback.ToastInfo})
 				}
 			}
@@ -359,6 +368,8 @@ func (m *Model) openNewMemoryForm() {
 	m.memDlg.adding = true
 	m.memDlg.editingDraft = false
 	m.memDlg.editID = ""
+	m.memDlg.editBaseHash = ""
+	m.memDlg.editBaseSync = ""
 	m.memDlg.title = ""
 	m.memDlg.content = ""
 	m.memDlg.pathsText = ""
@@ -372,6 +383,11 @@ func (m *Model) openEditMemoryForm(e config.MemoryEntry, fromDraft bool) {
 	m.memDlg.adding = true
 	m.memDlg.editingDraft = fromDraft
 	m.memDlg.editID = e.ID
+	m.memDlg.editBaseHash, m.memDlg.editBaseSync = "", ""
+	if e.FilePath != "" {
+		m.memDlg.editBaseHash = e.KBFileHash
+		m.memDlg.editBaseSync = e.KBSyncFingerprint
+	}
 	m.memDlg.category = e.Category
 	m.memDlg.title = e.Title
 	m.memDlg.content = e.Content
@@ -386,6 +402,8 @@ func (m *Model) resetMemoryForm() {
 	m.memDlg.adding = false
 	m.memDlg.editingDraft = false
 	m.memDlg.editID = ""
+	m.memDlg.editBaseHash = ""
+	m.memDlg.editBaseSync = ""
 	m.memDlg.title = ""
 	m.memDlg.content = ""
 	m.memDlg.pathsText = ""
@@ -509,6 +527,10 @@ func (m *Model) saveMemoryEntry() {
 		Tags:     splitCommaList(m.memDlg.tagsText),
 		Pinned:   m.memDlg.pinned,
 		Source:   src,
+		// Only meaningful for Markdown-backed entries; the store keeps its
+		// own link fields for JSON entries.
+		KBFileHash:        m.memDlg.editBaseHash,
+		KBSyncFingerprint: m.memDlg.editBaseSync,
 	})
 	if err != nil {
 		m.memDlg.problem = err.Error()

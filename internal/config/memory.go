@@ -68,7 +68,54 @@ type MemoryEntry struct {
 	Hits        int            `json:"hits,omitempty"`        // retrieval/injection hit counter
 	Fingerprint string         `json:"fingerprint,omitempty"` // stable dedup key for auto-captured drafts
 	UpdatedAt   time.Time      `json:"updatedAt"`
-	FilePath    string         `json:"-"` // non-empty when overlaid from a local Markdown KB file
+	// KBPath is the slash-separated path, relative to the KB root, of the
+	// Markdown file this JSON entry was last exported to (or adopted from).
+	KBPath string `json:"kbPath,omitempty"`
+	// KBSyncFingerprint is kbSyncFingerprint() of the entry as it was written
+	// to (or read from) KBPath at the last sync. It is the common baseline that
+	// tells a local JSON edit apart from an external Markdown edit.
+	KBSyncFingerprint string `json:"kbSyncFingerprint,omitempty"`
+	// KBFileHash is the digest of the exact bytes Agent Desk last wrote to
+	// KBPath (empty when the file's author is unknown). Any byte-level change
+	// to the file — custom frontmatter, comments, whitespace — no longer
+	// matches it, so the file is never treated as "still ours" and rewritten.
+	// On entries loaded from Markdown it is the digest of the file as read.
+	KBFileHash string `json:"kbFileHash,omitempty"`
+	FilePath   string `json:"-"` // non-empty when overlaid from a local Markdown KB file
+	// Conflict marks an entry whose JSON copy and Markdown copy were both
+	// changed (or cannot be told apart); both copies are listed so neither is lost.
+	Conflict bool `json:"-"`
+}
+
+// NormalizeMemoryCategory maps a category name or a known alias ("arch",
+// "ci", "gotcha", …) to one of the four supported categories. ok is false for
+// unknown values; "" is reported as unknown too.
+func NormalizeMemoryCategory(s string) (MemoryCategory, bool) {
+	cat := normalizeCategory(s)
+	return cat, cat != ""
+}
+
+// safeMemoryCategory returns a supported category for any stored value, so
+// legacy or hand-edited JSON with an unknown category is shown and exported as
+// a pitfall instead of being trusted as a directory name.
+func safeMemoryCategory(cat MemoryCategory) MemoryCategory {
+	if norm, ok := NormalizeMemoryCategory(string(cat)); ok {
+		return norm
+	}
+	return MemoryCategoryPitfall
+}
+
+// validateMemoryCategory defaults "" to pitfall, resolves aliases, and
+// rejects unknown categories at the storage boundary.
+func validateMemoryCategory(cat MemoryCategory) (MemoryCategory, error) {
+	if strings.TrimSpace(string(cat)) == "" {
+		return MemoryCategoryPitfall, nil
+	}
+	norm, ok := NormalizeMemoryCategory(string(cat))
+	if !ok {
+		return "", fmt.Errorf("memory: unknown category %q (want architecture, build, pitfall, or convention)", string(cat))
+	}
+	return norm, nil
 }
 
 // IsDraft reports whether the entry is waiting for user approval.
@@ -151,7 +198,7 @@ func (s *MemoryStore) ListForProject(project string) []MemoryEntry {
 	if project == "" {
 		for _, m := range s.list {
 			if m.IsActive() {
-				out = append(out, cloneMemoryEntry(m))
+				out = append(out, cloneListedEntry(m))
 			}
 		}
 		s.mu.Unlock()
@@ -164,13 +211,13 @@ func (s *MemoryStore) ListForProject(project string) []MemoryEntry {
 			continue
 		}
 		if m.Project != "" && filepath.Clean(m.Project) == norm {
-			out = append(out, cloneMemoryEntry(m))
+			out = append(out, cloneListedEntry(m))
 		}
 	}
 	s.mu.Unlock()
 
-	kbEntries := LoadMarkdownKB(filepath.Join(norm, ".agent-desk", "kb"), norm, MemoryScopeProject)
-	out = mergeKBOverlay(out, kbEntries)
+	kbEntries := LoadMarkdownKB(projectKBRoot(norm), norm, MemoryScopeProject)
+	out = mergeJSONWithKB(out, kbEntries).listed
 	sortMemoryEntries(out)
 	return out
 }
@@ -184,7 +231,7 @@ func (s *MemoryStore) ListGlobal() []MemoryEntry {
 	var out []MemoryEntry
 	for _, m := range s.list {
 		if m.IsActive() && m.IsGlobal() {
-			out = append(out, cloneMemoryEntry(m))
+			out = append(out, cloneListedEntry(m))
 		}
 	}
 	globalDir := s.globalKBDir
@@ -192,7 +239,7 @@ func (s *MemoryStore) ListGlobal() []MemoryEntry {
 
 	if globalDir != "" {
 		kbEntries := LoadMarkdownKB(globalDir, "", MemoryScopeGlobal)
-		out = mergeKBOverlay(out, kbEntries)
+		out = mergeJSONWithKB(out, kbEntries).listed
 	}
 	sortMemoryEntries(out)
 	return out
@@ -219,7 +266,7 @@ func (s *MemoryStore) ListDraftsForProject(project string) []MemoryEntry {
 		if norm != "" && filepath.Clean(m.Project) != norm {
 			continue
 		}
-		out = append(out, cloneMemoryEntry(m))
+		out = append(out, cloneListedEntry(m))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].UpdatedAt.After(out[j].UpdatedAt)
@@ -266,9 +313,11 @@ func (s *MemoryStore) AddDraft(entry MemoryEntry) (MemoryEntry, bool, error) {
 	if entry.Project == "" || entry.Title == "" || entry.Content == "" {
 		return MemoryEntry{}, false, errors.New("memory: project, title, and content are required")
 	}
-	if entry.Category == "" {
-		entry.Category = MemoryCategoryPitfall
+	cat, err := validateMemoryCategory(entry.Category)
+	if err != nil {
+		return MemoryEntry{}, false, err
 	}
+	entry.Category = cat
 	entry.Status = MemoryStatusDraft
 	entry.Scope = MemoryScopeProject
 	entry.Paths = normalizeStringSlice(entry.Paths)
@@ -288,10 +337,18 @@ func (s *MemoryStore) AddDraft(entry MemoryEntry) (MemoryEntry, bool, error) {
 		if existing.IsGlobal() || filepath.Clean(existing.Project) != entry.Project {
 			continue
 		}
-		if existing.Fingerprint != "" && existing.Fingerprint == entry.Fingerprint {
-			return cloneMemoryEntry(existing), false, nil
+		if existing.Fingerprint != "" {
+			// Fingerprinted entries dedupe only on a replay of the same
+			// fingerprint: detectors reuse one title for different failures.
+			if existing.Fingerprint == entry.Fingerprint {
+				return cloneMemoryEntry(existing), false, nil
+			}
+			continue
 		}
-		if strings.ToLower(strings.TrimSpace(existing.Title)) == titleKey {
+		// Legacy entries saved before fingerprints existed: fall back to the
+		// title, or to the fingerprint derived from their content.
+		if strings.ToLower(strings.TrimSpace(existing.Title)) == titleKey ||
+			MemoryFingerprint(existing.Category, existing.Title, existing.Content) == entry.Fingerprint {
 			return cloneMemoryEntry(existing), false, nil
 		}
 	}
@@ -356,19 +413,46 @@ func (s *MemoryStore) DismissDraft(id string, rememberIgnore bool) error {
 	if fp == "" {
 		fp = MemoryFingerprint(s.list[idx].Category, s.list[idx].Title, s.list[idx].Content)
 	}
-	s.list = slices.Delete(slices.Clone(s.list), idx, idx+1)
+	prevList := s.list
+	prevIgnored := s.ignored
 	if rememberIgnore && fp != "" {
-		if s.ignored == nil {
-			s.ignored = map[string]time.Time{}
+		// Persist the ignore record first: if the draft were removed from the
+		// main file while the ignore record failed to save, the same pattern
+		// would silently come back as a new draft later.
+		next := make(map[string]time.Time, len(prevIgnored)+1)
+		for k, v := range prevIgnored {
+			next[k] = v
 		}
-		s.ignored[fp] = time.Now().UTC()
+		next[fp] = time.Now().UTC()
+		s.ignored = next
 		s.pruneIgnoredLocked()
-		_ = s.saveIgnoredLocked()
+		if err := s.saveIgnoredLocked(); err != nil {
+			s.ignored = prevIgnored
+			return fmt.Errorf("memory: save ignore list: %w", err)
+		}
 	}
-	return s.saveLocked()
+	s.list = slices.Delete(slices.Clone(prevList), idx, idx+1)
+	if err := s.saveLocked(); err != nil {
+		// Keep the draft visible so the user can retry; the ignore record (if
+		// written) is idempotent and also hides the draft after a restart.
+		s.list = prevList
+		return fmt.Errorf("memory: save memories: %w", err)
+	}
+	return nil
 }
 
 // Upsert saves or updates a memory entry.
+//
+// Knowledge-base link fields (KBPath, KBSyncFingerprint, KBFileHash) are owned
+// by the store: for an existing JSON entry they are always kept from the
+// stored copy. The only exception is an edit of a Markdown-backed entry
+// (ID "kb:<rel>"), where the caller passes the KBFileHash/KBSyncFingerprint of
+// the file version it opened, so a teammate's later change to that file is
+// detected as a conflict instead of being overwritten on the next export.
+//
+// The dedup Fingerprint of an existing entry is kept when the caller passes
+// none, so editing/approving an auto-captured draft keeps its detection
+// identity separate from the editable text.
 func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	if entry.Scope == MemoryScopeGlobal {
 		entry.Project = ""
@@ -381,31 +465,72 @@ func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	if (entry.Scope != MemoryScopeGlobal && entry.Project == "") || entry.Title == "" || entry.Content == "" {
 		return MemoryEntry{}, errors.New("memory: project, title, and content are required")
 	}
-	if entry.Category == "" {
-		entry.Category = MemoryCategoryPitfall
+	cat, err := validateMemoryCategory(entry.Category)
+	if err != nil {
+		return MemoryEntry{}, err
 	}
+	entry.Category = cat
 	entry.Paths = normalizeStringSlice(entry.Paths)
 	entry.Tags = normalizeStringSlice(entry.Tags)
-	if entry.Fingerprint == "" {
-		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
-	}
 	entry.UpdatedAt = time.Now().UTC()
+	entry.FilePath = ""
+	entry.Conflict = false
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry.ID == "" || strings.HasPrefix(entry.ID, "kb:") {
+	fromKB := strings.HasPrefix(entry.ID, "kb:")
+	if fromKB {
+		rel, ok := cleanKBRelPath(strings.TrimPrefix(entry.ID, "kb:"))
+		entry.ID = ""
+		if ok {
+			// Reuse the JSON entry already linked to this file, if any, so one
+			// file never has two JSON owners competing on export.
+			if i := s.linkedEntryIndexLocked(entry, rel); i >= 0 {
+				entry.ID = s.list[i].ID
+			}
+			entry.KBPath = rel // baseline fields come from the opened version
+		} else {
+			entry.KBPath, entry.KBSyncFingerprint, entry.KBFileHash = "", "", ""
+		}
+	}
+	if entry.ID == "" {
 		entry.ID = fmt.Sprintf("mem-%d", time.Now().UnixNano())
 	}
 	idx := slices.IndexFunc(s.list, func(x MemoryEntry) bool { return x.ID == entry.ID })
 	if idx >= 0 {
+		prev := s.list[idx]
 		if entry.Hits == 0 {
-			entry.Hits = s.list[idx].Hits
+			entry.Hits = prev.Hits
 		}
-		s.list[idx] = entry
-	} else {
-		s.list = append([]MemoryEntry{entry}, s.list...)
+		if entry.Fingerprint == "" {
+			entry.Fingerprint = prev.Fingerprint
+		}
+		if !fromKB {
+			entry.KBPath = prev.KBPath
+			entry.KBSyncFingerprint = prev.KBSyncFingerprint
+			entry.KBFileHash = prev.KBFileHash
+		}
+	} else if !fromKB {
+		entry.KBPath, entry.KBSyncFingerprint, entry.KBFileHash = "", "", ""
 	}
+	if entry.Fingerprint == "" {
+		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
+	}
+	if idx >= 0 {
+		next := slices.Clone(s.list)
+		next[idx] = entry
+		prevList := s.list
+		s.list = next
+		if err := s.saveLocked(); err != nil {
+			s.list = prevList
+			return MemoryEntry{}, err
+		}
+		return cloneMemoryEntry(entry), nil
+	}
+	prevList := s.list
+	s.list = append([]MemoryEntry{entry}, s.list...)
 	if err := s.saveLocked(); err != nil {
+		s.list = prevList
 		return MemoryEntry{}, err
 	}
 	return cloneMemoryEntry(entry), nil
@@ -603,6 +728,15 @@ func cloneMemoryEntry(m MemoryEntry) MemoryEntry {
 	m.Paths = slices.Clone(m.Paths)
 	m.Tags = slices.Clone(m.Tags)
 	return m
+}
+
+// cloneListedEntry clones a stored entry for callers outside the store and
+// presents unknown legacy categories as a supported one. The stored JSON keeps
+// the original value until the entry is edited.
+func cloneListedEntry(m MemoryEntry) MemoryEntry {
+	out := cloneMemoryEntry(m)
+	out.Category = safeMemoryCategory(out.Category)
+	return out
 }
 
 func normalizeStringSlice(in []string) []string {

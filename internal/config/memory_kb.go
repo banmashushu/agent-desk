@@ -8,11 +8,11 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
-
-	"agent-desk/internal/store"
+	"unicode/utf8"
 )
 
 const (
@@ -34,6 +34,7 @@ func LoadMarkdownKB(rootDir, project string, scope MemoryScope) []MemoryEntry {
 		return nil
 	}
 	var out []MemoryEntry
+	asideShown := map[string]struct{}{}
 	_ = filepath.WalkDir(rootDir, func(full string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -55,7 +56,20 @@ func LoadMarkdownKB(rootDir, project string, scope MemoryScope) []MemoryEntry {
 			return filepath.SkipAll
 		}
 		name := d.Name()
-		if !strings.HasSuffix(strings.ToLower(name), ".md") {
+		if base, ok := kbAsideTarget(name); ok {
+			// A previous version left aside by an interrupted export: show it
+			// at its original path while that path is empty, so the note and
+			// its link survive until the next export restores the file.
+			targetRel := path.Join(path.Dir(relSlash), base)
+			if _, dup := asideShown[targetRel]; dup {
+				return nil
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(full), base)); !errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			asideShown[targetRel] = struct{}{}
+			relSlash, name = targetRel, base
+		} else if !strings.HasSuffix(strings.ToLower(name), ".md") {
 			return nil
 		}
 		upper := strings.ToUpper(name)
@@ -137,7 +151,9 @@ func parseMarkdownKBEntry(raw, relSlash, fullPath, project string, scope MemoryS
 		Fingerprint: MemoryFingerprint(cat, title, body),
 		UpdatedAt:   updatedAt,
 		FilePath:    fullPath,
+		KBFileHash:  kbFileHash([]byte(raw)),
 	}
+	e.KBSyncFingerprint = kbSyncFingerprint(e)
 	return e, true
 }
 
@@ -151,24 +167,31 @@ type kbFrontmatter struct {
 	tags      []string
 }
 
-func splitYAMLFrontmatter(raw string) (kbFrontmatter, string) {
+// splitFrontmatterRaw splits raw (with CRLF normalized) into the YAML
+// frontmatter header lines and the body. ok is false without frontmatter.
+func splitFrontmatterRaw(raw string) (header, body string, ok bool) {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	if !strings.HasPrefix(raw, "---\n") {
-		return kbFrontmatter{}, raw
+		return "", raw, false
 	}
 	rest := raw[4:]
 	end := strings.Index(rest, "\n---\n")
 	endLen := 5
 	if end < 0 {
-		if strings.HasSuffix(rest, "\n---") {
-			end = len(rest) - 4
-			endLen = 4
-		} else {
-			return kbFrontmatter{}, raw
+		if !strings.HasSuffix(rest, "\n---") {
+			return "", raw, false
 		}
+		end = len(rest) - 4
+		endLen = 4
 	}
-	header := rest[:end]
-	body := rest[end+endLen:]
+	return rest[:end], rest[end+endLen:], true
+}
+
+func splitYAMLFrontmatter(raw string) (kbFrontmatter, string) {
+	header, body, ok := splitFrontmatterRaw(raw)
+	if !ok {
+		return kbFrontmatter{}, body
+	}
 
 	var fm kbFrontmatter
 	var activeList string
@@ -226,7 +249,15 @@ func splitYAMLFrontmatter(raw string) (kbFrontmatter, string) {
 
 func trimYAMLQuotes(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		// Exported files quote with Go/JSON-style escapes (%q); decode them so
+		// a title like `say "hi"` round-trips unchanged.
+		if unq, err := strconv.Unquote(s); err == nil {
+			return unq
+		}
+		return s[1 : len(s)-1]
+	}
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
 		return s[1 : len(s)-1]
 	}
 	return s
@@ -276,101 +307,86 @@ func inferCategoryFromPath(relSlash string) MemoryCategory {
 	return MemoryCategoryPitfall
 }
 
-// ExportProjectKB writes all active memories for projectDir into Git-friendly
-// Markdown files under <projectDir>/.agent-desk/kb/<category>/<slug>.md plus
-// an INDEX.md summary.
-func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
-	projectDir = cleanProjectPath(projectDir)
-	if projectDir == "" {
-		return 0, errors.New("memory: project directory is required")
-	}
-	entries := s.ListForProject(projectDir)
-	kbRoot := filepath.Join(projectDir, ".agent-desk", "kb")
-	if err := os.MkdirAll(kbRoot, 0o755); err != nil {
-		return 0, err
-	}
-
-	written := 0
-	var indexLines []string
-	indexLines = append(indexLines, "# Project Knowledge Base", "", "_Managed by Agent Desk. Commit `.agent-desk/kb/` to share pitfalls, architecture notes, and conventions across your team and all AI coding agents._", "")
-
-	usedSlugs := map[string]int{}
-	for _, e := range entries {
-		catDir := string(e.Category)
-		if catDir == "" {
-			catDir = string(MemoryCategoryPitfall)
-		}
-		var rel, full string
-		if e.FilePath != "" {
-			if existingRel, err := filepath.Rel(kbRoot, e.FilePath); err == nil && !strings.HasPrefix(existingRel, "..") {
-				rel = filepath.ToSlash(existingRel)
-				full = e.FilePath
-			}
-		}
-		if rel == "" {
-			slug := slugifyKBTitle(e.Title)
-			key := catDir + "/" + slug
-			usedSlugs[key]++
-			if usedSlugs[key] > 1 {
-				slug = fmt.Sprintf("%s-%d", slug, usedSlugs[key])
-			}
-			rel = path.Join(catDir, slug+".md")
-			full = filepath.Join(kbRoot, filepath.FromSlash(rel))
-		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return written, err
-		}
-		content := renderMarkdownKBFile(e)
-		if err := store.WriteFileAtomic(full, []byte(content)); err != nil {
-			return written, err
-		}
-		written++
-		pin := ""
-		if e.Pinned {
-			pin = " [CORE]"
-		}
-		indexLines = append(indexLines, fmt.Sprintf("- [%s](%s)%s — `%s`", e.Title, rel, pin, catDir))
-	}
-	if len(entries) == 0 {
-		indexLines = append(indexLines, "_No active knowledge entries yet._")
-	}
-	indexContent := strings.Join(indexLines, "\n") + "\n"
-	if err := store.WriteFileAtomic(filepath.Join(kbRoot, "INDEX.md"), []byte(indexContent)); err != nil {
-		return written, err
-	}
-	return written, nil
-}
-
 func renderMarkdownKBFile(e MemoryEntry) string {
 	var b strings.Builder
 	b.WriteString("---\n")
-	fmt.Fprintf(&b, "title: %q\n", e.Title)
-	fmt.Fprintf(&b, "category: %s\n", e.Category)
+	writeKBFrontmatterKeys(&b, e)
+	b.WriteString("---\n\n")
+	b.WriteString(strings.TrimSpace(e.Content))
+	b.WriteString("\n")
+	return b.String()
+}
+
+// knownKBFrontmatterKeys are the keys renderMarkdownKBFile owns; any other
+// frontmatter line is someone else's and must survive a rewrite.
+var knownKBFrontmatterKeys = map[string]bool{
+	"title": true, "category": true, "source": true,
+	"updatedat": true, "updated_at": true, "updated": true,
+	"pinned": true, "core": true,
+	"paths": true, "globs": true, "tags": true, "keywords": true,
+}
+
+// patchMarkdownKBFile rewrites the fields Agent Desk owns in an existing KB
+// file and its body, keeping every other frontmatter line (custom keys, their
+// nested values, comments) in its original order.
+func patchMarkdownKBFile(raw string, e MemoryEntry) string {
+	header, _, ok := splitFrontmatterRaw(raw)
+	if !ok {
+		return renderMarkdownKBFile(e)
+	}
+	var kept []string
+	skipNested := false
+	for _, line := range strings.Split(header, "\n") {
+		indented := line != strings.TrimLeft(line, " \t")
+		trimmed := strings.TrimSpace(line)
+		if skipNested && (indented || strings.HasPrefix(trimmed, "- ")) {
+			continue // list item / nested value of a key we own
+		}
+		skipNested = false
+		if !indented && !strings.HasPrefix(trimmed, "#") {
+			if k, v, found := strings.Cut(trimmed, ":"); found && knownKBFrontmatterKeys[strings.ToLower(strings.TrimSpace(k))] {
+				skipNested = strings.TrimSpace(v) == ""
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	var b strings.Builder
+	b.WriteString("---\n")
+	writeKBFrontmatterKeys(&b, e)
+	for _, line := range kept {
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("---\n\n")
+	b.WriteString(strings.TrimSpace(e.Content))
+	b.WriteString("\n")
+	return b.String()
+}
+
+func writeKBFrontmatterKeys(b *strings.Builder, e MemoryEntry) {
+	fmt.Fprintf(b, "title: %q\n", e.Title)
+	fmt.Fprintf(b, "category: %s\n", safeMemoryCategory(e.Category))
 	if e.Pinned {
 		b.WriteString("pinned: true\n")
 	}
 	if len(e.Paths) > 0 {
 		b.WriteString("paths:\n")
 		for _, p := range e.Paths {
-			fmt.Fprintf(&b, "  - %q\n", p)
+			fmt.Fprintf(b, "  - %q\n", p)
 		}
 	}
 	if len(e.Tags) > 0 {
 		b.WriteString("tags:\n")
 		for _, t := range e.Tags {
-			fmt.Fprintf(&b, "  - %q\n", t)
+			fmt.Fprintf(b, "  - %q\n", t)
 		}
 	}
 	if e.Source != "" {
-		fmt.Fprintf(&b, "source: %q\n", e.Source)
+		fmt.Fprintf(b, "source: %q\n", e.Source)
 	}
 	if !e.UpdatedAt.IsZero() {
-		fmt.Fprintf(&b, "updatedAt: %s\n", e.UpdatedAt.UTC().Format(time.RFC3339))
+		fmt.Fprintf(b, "updatedAt: %s\n", e.UpdatedAt.UTC().Format(time.RFC3339))
 	}
-	b.WriteString("---\n\n")
-	b.WriteString(strings.TrimSpace(e.Content))
-	b.WriteString("\n")
-	return b.String()
 }
 
 func slugifyKBTitle(title string) string {
@@ -758,60 +774,108 @@ func (s *MemoryStore) BuildSessionContext(project, userText string, files []stri
 		}
 	}
 
-	var b strings.Builder
-	b.WriteString("<project_knowledge>\n")
-	b.WriteString("Key project rules & pitfalls from Agent Desk Knowledge Base (follow automatically):\n")
+	// Budget the final Unicode text actually sent: header, section headings,
+	// lines, the L2 pointer, and the closing tag. Room for the shortest L2
+	// pointer is reserved up front; core rules are placed before notes.
+	budget := maxSessionCtxRunes - runeLen(sessionCtxHeader) - runeLen(sessionCtxFooter)
+	pointerReserve := runeLen(sessionMorePointer(len(pool), nil))
+	budget -= pointerReserve
 
+	var body strings.Builder
+	displayed := map[string]struct{}{}
 	var hitIDs []string
 	appendSection := func(heading string, entries []MemoryEntry) {
-		if len(entries) == 0 {
-			return
-		}
-		b.WriteString(heading + "\n")
+		headed := false
 		for _, e := range entries {
 			line := formatCompactMemoryLine(e)
-			if len([]rune(b.String()))+len([]rune(line)) > maxSessionCtxRunes-160 {
-				return
+			cost := runeLen(line)
+			if !headed {
+				cost += runeLen(heading) + 1
 			}
-			b.WriteString(line)
+			if cost > budget {
+				continue
+			}
+			if !headed {
+				body.WriteString(heading + "\n")
+				headed = true
+			}
+			body.WriteString(line)
+			budget -= cost
+			displayed[e.ID] = struct{}{}
 			hitIDs = append(hitIDs, e.ID)
 		}
 	}
-
 	appendSection("Core rules:", l0)
 	appendSection("Relevant notes:", l1)
 
-	remaining := len(pool) - len(included)
-	if remaining > 0 {
+	// L2 pointer: count and name only entries that were not displayed.
+	pointer := ""
+	if remaining := len(pool) - len(displayed); remaining > 0 {
+		budget += pointerReserve
+		pointer = sessionMorePointer(remaining, nil)
 		var titles []string
 		for _, e := range pool {
-			if _, ok := included[e.ID]; ok {
-				continue
-			}
-			titles = append(titles, e.Title)
-			if len(titles) >= 4 {
+			if len(titles) >= maxSessionHintTitles {
 				break
 			}
+			if _, ok := displayed[e.ID]; ok {
+				continue
+			}
+			next := append(append([]string(nil), titles...), truncateRunes(singleLine(e.Title), maxSessionHintTitleRunes))
+			candidate := sessionMorePointer(remaining, next)
+			if runeLen(candidate) > budget {
+				break
+			}
+			titles = next
+			pointer = candidate
 		}
-		fmt.Fprintf(&b, "More KB notes (%d more, e.g. %s): call MCP `memory_search` if needed.\n", remaining, strings.Join(titles, ", "))
 	}
-	b.WriteString("</project_knowledge>")
+	out := sessionCtxHeader + body.String() + pointer + sessionCtxFooter
 
 	if len(hitIDs) > 0 {
 		s.RecordHits(hitIDs)
 	}
-	return b.String()
+	return out
+}
+
+const (
+	sessionCtxHeader         = "<project_knowledge>\nKey project rules & pitfalls from Agent Desk Knowledge Base (follow automatically):\n"
+	sessionCtxFooter         = "</project_knowledge>"
+	maxSessionTitleRunes     = 120
+	maxSessionPathsRunes     = 120
+	maxSessionHintTitleRunes = 40
+	maxSessionHintTitles     = 4
+)
+
+func sessionMorePointer(remaining int, titles []string) string {
+	if len(titles) == 0 {
+		return fmt.Sprintf("More KB notes (%d more): call MCP `memory_search` if needed.\n", remaining)
+	}
+	return fmt.Sprintf("More KB notes (%d more, e.g. %s): call MCP `memory_search` if needed.\n", remaining, strings.Join(titles, ", "))
+}
+
+func runeLen(s string) int { return utf8.RuneCountInString(s) }
+
+func singleLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// truncateRunes shortens s to at most n runes, ending with "…" when cut.
+func truncateRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func formatCompactMemoryLine(e MemoryEntry) string {
-	body := strings.Join(strings.Fields(strings.TrimSpace(e.Content)), " ")
-	runes := []rune(body)
-	if len(runes) > maxSessionEntryRunes {
-		body = string(runes[:maxSessionEntryRunes]) + "…"
-	}
+	body := truncateRunes(singleLine(e.Content), maxSessionEntryRunes+1)
+	title := truncateRunes(singleLine(e.Title), maxSessionTitleRunes)
 	scopeHint := ""
 	if len(e.Paths) > 0 {
-		scopeHint = " [" + strings.Join(e.Paths, ", ") + "]"
+		scopeHint = " [" + truncateRunes(singleLine(strings.Join(e.Paths, ", ")), maxSessionPathsRunes) + "]"
 	}
-	return fmt.Sprintf("- [%s] %s%s: %s\n", e.Category, e.Title, scopeHint, body)
+	return fmt.Sprintf("- [%s] %s%s: %s\n", safeMemoryCategory(e.Category), title, scopeHint, body)
 }
