@@ -258,13 +258,13 @@ func (e *engine) reconcileDiscoveredAgents(merged []agent.ProviderInfo) ([]agent
 	}
 	nextIDs := make(map[agent.Provider]bool, len(merged))
 
-	for _, info := range merged {
+	for i := range merged {
+		info := agent.RegisterProviderInfo(merged[i])
+		merged[i] = info
 		nextIDs[info.ID] = true
 		if !prevIDs[info.ID] {
 			newlyAdded++
 		}
-		agent.RegisterProviderInfo(info)
-
 		resolved := discovery.ResolveExecutable(info.Binary, e.env)
 		// Only a protocol a driver here speaks runs: not one a probe has
 		// yet to settle, nor Codex's app-server, which only the built-in
