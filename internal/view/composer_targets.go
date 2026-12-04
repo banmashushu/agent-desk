@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -16,6 +17,8 @@ import (
 	"agent-desk/internal/router"
 	"agent-desk/locales"
 )
+
+var errWorkflowMissing = errors.New("the selected workflow is no longer available")
 
 // composerTarget is where the composer's next message goes instead of the
 // session's own agent: the agents to hand it to, picked with @, or the
@@ -59,8 +62,17 @@ func (m *Model) setTarget(id string, tg composerTarget) {
 	m.composerTargets[id] = tg
 }
 
+// Composer tags store exact graph IDs. A name or alias cannot replace a missing tag.
 func (m *Model) workflowByKey(id, key string) (config.WorkflowGraph, bool) {
-	return m.workflowGraphByKey(key, m.sessionProjectDir(id))
+	g, ok := m.workflowGraphByKey(key, m.sessionProjectDir(id))
+	return g, ok && g.ID == key
+}
+
+func (m *Model) workflowTargetLabel(id, key string) string {
+	if g, ok := m.workflowByKey(id, key); ok {
+		return g.Name
+	}
+	return key
 }
 
 // sendComposed sends session id's draft where its tags say: to the agents
@@ -68,9 +80,20 @@ func (m *Model) workflowByKey(id, key string) (config.WorkflowGraph, bool) {
 // agent. Agent tags go once the task was handed on; a workflow's once sent.
 func (m *Model) sendComposed(id string) error {
 	tg := m.composerTargets[id]
+	if len(tg.agents) == 0 && tg.workflow == "" {
+		return m.sendFrom(id)
+	}
+	var graph config.WorkflowGraph
+	if tg.workflow != "" {
+		var ok bool
+		graph, ok = m.workflowByKey(id, tg.workflow)
+		if !ok {
+			return errWorkflowMissing
+		}
+	}
 	// A command of the composer's own runs as ever; the tags wait for the
 	// next message.
-	if (len(tg.agents) > 0 || tg.workflow != "") && m.runSlash(id) {
+	if m.runSlash(id) {
 		return nil
 	}
 	if len(tg.agents) > 0 {
@@ -88,11 +111,7 @@ func (m *Model) sendComposed(id string) error {
 		m.delegateFrom(s, tg.agents, tg)
 		return nil
 	}
-	g, ok := m.workflowByKey(id, tg.workflow)
-	if !ok {
-		return m.sendFrom(id)
-	}
-	if err := m.launchWorkflowFromComposer(id, g); err != nil {
+	if err := m.launchWorkflowFromComposer(id, graph); err != nil {
 		return err
 	}
 	m.setTarget(id, composerTarget{})
@@ -113,8 +132,8 @@ func (m *Model) sendLabel(id string) string {
 		}
 		return locales.DelegateTo(strings.Join(names, " · "))
 	}
-	if g, ok := m.workflowByKey(id, tg.workflow); ok {
-		return g.Name
+	if tg.workflow != "" {
+		return m.workflowTargetLabel(id, tg.workflow)
 	}
 	return locales.ComposerSend()
 }
@@ -203,8 +222,7 @@ func (m *Model) composerSuggestionBar(c *ui.Context, tk *theme.Tokens, s agent.S
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 	tg := m.composerTargets[id]
-	g, hasWorkflow := m.workflowByKey(id, tg.workflow)
-	if len(tg.agents) == 0 && !hasWorkflow {
+	if len(tg.agents) == 0 && tg.workflow == "" {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
@@ -223,7 +241,7 @@ func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 				m.dropAgentTarget(id, p)
 			}
 		}
-		if hasWorkflow && targetChip(c.Key(itemKey("wf:"+g.ID)), tk, lucide.Workflow(), g.Name) {
+		if tg.workflow != "" && targetChip(c.Key(itemKey("wf:"+tg.workflow)), tk, lucide.Workflow(), m.workflowTargetLabel(id, tg.workflow)) {
 			m.setTarget(id, composerTarget{})
 		}
 	})

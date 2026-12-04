@@ -536,7 +536,7 @@ func (m *Model) SendDraft() error {
 	if !ok {
 		return ErrNoSession
 	}
-	return m.sendFrom(s.ID)
+	return m.sendComposed(s.ID)
 }
 
 func (m *Model) sendFrom(id string) error {
@@ -601,6 +601,8 @@ func (m *Model) transcript(id string) *ui.ListState {
 // they can carry paths or parts of an agent's output.
 func sendFailureMessage(err error) string {
 	switch {
+	case errors.Is(err, errWorkflowMissing):
+		return locales.WorkflowMenu() + " · " + locales.SettingsToolNotFound()
 	case errors.Is(err, errWorkflowRunning):
 		return locales.WfCanvasTitle() + " · " + locales.WfCanvasStatusRunning()
 	case errors.Is(err, ErrNoSession):
