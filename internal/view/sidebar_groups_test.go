@@ -240,7 +240,7 @@ func TestSidebarProjectFoldPinPersistenceLimitAndChildToggle(t *testing.T) {
 
 	// 4) Archive finished in project archives all idle trees (7 roots + 1 child)
 	// while keeping the active session and other projects untouched.
-	m.archiveCompletedInProject("/src/alpha")
+	m.archiveCompletedInProject("/src/alpha", headingStats(t, m, "/src/alpha").archivableIDs)
 	if len(core.archived) != 8 {
 		t.Fatalf("archived %d sessions, want 8 (7 finished roots + 1 child)", len(core.archived))
 	}

@@ -32,6 +32,9 @@ type projectGroupStats struct {
 	working    int
 	waiting    int
 	archivable int
+	// archivableIDs are the top-level sessions the group shows that its
+	// "Archive finished" action archives: exactly the ones archivable counts.
+	archivableIDs []string
 }
 
 // sidebarItem is one virtualized row of the sidebar: a project heading, a
@@ -169,17 +172,33 @@ func (m *Model) setAllProjectsFolded(folded bool) {
 	m.saveSidebarProjects()
 }
 
-func (m *Model) archiveCompletedInProject(project string) {
+// archiveCompletedInProject archives the sessions ids names, the ones the
+// project's menu counted under the sidebar's search and filter, each only if
+// it may still be archived as it is now: still a top-level session of the
+// project, not pinned, not the personal assistant, its tree not at work.
+// Sessions the menu did not count, filtered out or hidden, are never touched.
+func (m *Model) archiveCompletedInProject(project string, ids []string) {
 	clean := filepath.Clean(project)
-	for _, s := range m.sessions {
-		if s.ParentID != "" || s.Pinned || projectOf(s) != clean {
-			continue
-		}
-		if treeBusy(m.sessions, s.ID) {
+	for _, id := range ids {
+		s, ok := m.session(id)
+		if !ok || isDraftSession(s.ID) || projectOf(s) != clean || !m.archivableRoot(s) {
 			continue
 		}
 		m.archive(s)
 	}
+}
+
+// archivableRoot reports whether a project's "Archive finished" may put s
+// away: a top-level session, not pinned, not the personal assistant, and
+// nothing in its tree at work.
+func (m *Model) archivableRoot(s agent.Snapshot) bool {
+	if s.ParentID != "" || s.Pinned {
+		return false
+	}
+	if comp := m.companionSessionID(); comp != "" && s.ID == comp {
+		return false
+	}
+	return !treeBusy(m.sessions, s.ID)
 }
 
 // allSidebarProjects returns all known project folders currently represented by
@@ -261,11 +280,19 @@ func (m *Model) treeExpanded(rootID string, children []sessionRow, searching boo
 	if searching || m.sidebarFilter != filterAll {
 		return true
 	}
+	// The session shown, or in the split, is always listed: a tree folded
+	// by hand opens while one of its sessions is open, and folds again,
+	// as it was set, once the user moves elsewhere.
+	for _, ch := range children {
+		if ch.ID == m.selected || (m.splitID != "" && ch.ID == m.splitID) {
+			return true
+		}
+	}
 	if ov, ok := m.childTreeOverride[rootID]; ok {
 		return ov
 	}
 	for _, ch := range children {
-		if ch.Status.Busy() || ch.ID == m.selected || (m.splitID != "" && ch.ID == m.splitID) {
+		if ch.Status.Busy() {
 			return true
 		}
 	}
@@ -298,8 +325,9 @@ func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
 		}
 		if r.depth == 0 {
 			st.roots++
-			if !r.Pinned && !treeBusy(m.sessions, r.ID) {
+			if m.archivableRoot(r.Snapshot) {
 				st.archivable++
+				st.archivableIDs = append(st.archivableIDs, r.ID)
 			}
 		}
 		if len(r.Approvals) > 0 || r.Status == agent.StatusWaiting {
@@ -362,11 +390,17 @@ func (m *Model) sidebarItems() []sidebarItem {
 	}
 	order = m.sortPinnedProjects(order)
 
-	// Optional single-project filter from the top dropdown.
+	// Optional single-project filter from the top dropdown. It holds while
+	// the project is one the dropdown offers: a filter or search that only
+	// finds nothing in it shows nothing (the empty state), not another
+	// project, and keeps the choice for when matches come back.
 	if m.sidebarProject != "" && !searching {
-		if slices.Contains(order, m.sidebarProject) {
+		switch {
+		case slices.Contains(order, m.sidebarProject):
 			order = []string{m.sidebarProject}
-		} else {
+		case slices.Contains(m.allSidebarProjects(), m.sidebarProject):
+			order = nil
+		default:
 			m.sidebarProject = ""
 		}
 	}
@@ -553,7 +587,7 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 	case "expand-all":
 		m.setAllProjectsFolded(false)
 	case "archive-done":
-		m.archiveCompletedInProject(project)
+		m.archiveCompletedInProject(project, stats.archivableIDs)
 	}
 }
 
