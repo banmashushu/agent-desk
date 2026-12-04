@@ -3270,6 +3270,16 @@ func (msgs Messages) ApprovalQuestion() string {
 	return Catalog.Format(msgs.locale, "approvalQuestion", nil)
 }
 
+// QuestionMultiSelect says "Multi-select"
+// in the language the app shows.
+func QuestionMultiSelect() string { return In(i18n.Locale()).QuestionMultiSelect() }
+
+// QuestionMultiSelect says "Multi-select"
+// in the language of msgs.
+func (msgs Messages) QuestionMultiSelect() string {
+	return Catalog.Format(msgs.locale, "questionMultiSelect", nil)
+}
+
 // QuestionSubmit says "Submit"
 // in the language the app shows.
 func QuestionSubmit() string { return In(i18n.Locale()).QuestionSubmit() }

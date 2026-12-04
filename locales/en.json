@@ -355,6 +355,7 @@
   "thinkingLabel": "Thought",
   "thinkingActive": "Thinking…",
   "approvalQuestion": "Question",
+  "questionMultiSelect": "Multi-select",
   "questionSubmit": "Submit",
   "questionDismiss": "Dismiss",
   "questionOtherPlaceholder": "Or type your own answer…",

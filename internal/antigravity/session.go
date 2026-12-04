@@ -66,9 +66,11 @@ type acpSession struct {
 	pollRunning   bool
 	pollInterval  time.Duration
 
-	approvals      map[string]chan agent.Decision
-	perm           agent.Permission
-	sessionAllowed map[string]bool
+	approvals       map[string]chan agent.Decision
+	pendingQuestion *acpPendingQuestion
+	questionWaiters map[string]*acpQuestionWaiter
+	perm            agent.Permission
+	sessionAllowed  map[string]bool
 }
 
 type toolState struct {
@@ -82,17 +84,19 @@ var (
 	_ agent.ModelSwitcher    = (*acpSession)(nil)
 	_ agent.PermissionSetter = (*acpSession)(nil)
 	_ agent.Compacter        = (*acpSession)(nil)
+	_ agent.AnswerResponder  = (*acpSession)(nil)
 )
 
 func newACPSession(c *Client, id string, onEvent func(agent.Event)) *acpSession {
 	return &acpSession{
-		client:         c,
-		id:             id,
-		onEvent:        onEvent,
-		tools:          map[string]toolState{},
-		subagents:      map[string]subagentTask{},
-		approvals:      map[string]chan agent.Decision{},
-		sessionAllowed: map[string]bool{},
+		client:          c,
+		id:              id,
+		onEvent:         onEvent,
+		tools:           map[string]toolState{},
+		subagents:       map[string]subagentTask{},
+		approvals:       map[string]chan agent.Decision{},
+		questionWaiters: map[string]*acpQuestionWaiter{},
+		sessionAllowed:  map[string]bool{},
 	}
 }
 
@@ -130,6 +134,7 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 	s.turnID = turnID
 	s.liveID = ""
 	s.liveText.Reset()
+	s.pendingQuestion = nil
 	clear(s.tools)
 	s.forgetEndedTasksLocked()
 	bgEvs := s.drainPendingEventsLocked()
@@ -145,73 +150,122 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 }
 
 func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
-	var res struct {
-		StopReason string `json:"stopReason"`
-		Usage      *struct {
-			InputTokens      int64 `json:"inputTokens"`
-			OutputTokens     int64 `json:"outputTokens"`
-			CachedReadTokens int64 `json:"cachedReadTokens"`
-			TotalTokens      int64 `json:"totalTokens"`
-		} `json:"usage"`
+	finishTurn := func(status agent.Status, msg string) {
+		s.mu.Lock()
+		closed := s.closed
+		s.pendingQuestion = nil
+		s.turnActive = false
+		if s.turnCancel != nil {
+			s.turnCancel()
+			s.turnCancel = nil
+		}
+		s.mu.Unlock()
+		if closed {
+			return
+		}
+		s.finishTurnTasks(status)
+		s.emit(agent.TurnEnded{Status: status, Message: msg})
 	}
-	err := s.client.call(ctx, "session/prompt", map[string]any{
-		"sessionId": s.id,
-		"prompt":    blocks,
-	}, &res)
 
-	s.mu.Lock()
-	liveItem, hasLive := s.takeLiveLocked()
-	closed := s.closed
-	s.turnActive = false
-	if s.turnCancel != nil {
-		s.turnCancel()
-		s.turnCancel = nil
-	}
-	s.mu.Unlock()
+	for {
+		var res struct {
+			StopReason string `json:"stopReason"`
+			Usage      *struct {
+				InputTokens      int64 `json:"inputTokens"`
+				OutputTokens     int64 `json:"outputTokens"`
+				CachedReadTokens int64 `json:"cachedReadTokens"`
+				TotalTokens      int64 `json:"totalTokens"`
+			} `json:"usage"`
+		}
+		err := s.client.call(ctx, "session/prompt", map[string]any{
+			"sessionId": s.id,
+			"prompt":    blocks,
+		}, &res)
 
-	if closed {
-		return
-	}
-	if hasLive {
-		s.emit(agent.ItemCompleted{Item: liveItem})
-	}
-	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0) {
-		s.emit(agent.UsageReported{
-			Usage: agent.Usage{
-				Input:  res.Usage.InputTokens,
-				Cached: res.Usage.CachedReadTokens,
-				Output: res.Usage.OutputTokens,
-			},
-		})
-	}
-	switch {
-	case err != nil:
-		if errors.Is(err, context.Canceled) {
+		s.mu.Lock()
+		liveItem, hasLive := s.takeLiveLocked()
+		closed := s.closed
+		pq := s.pendingQuestion
+		askNow := !closed && err == nil && res.StopReason != "cancelled" && pq != nil && len(pq.questions) > 0
+		s.pendingQuestion = nil
+		if !askNow {
+			s.turnActive = false
+			if s.turnCancel != nil {
+				s.turnCancel()
+				s.turnCancel = nil
+			}
+		}
+		s.mu.Unlock()
+
+		if closed {
+			return
+		}
+		if hasLive {
+			s.emit(agent.ItemCompleted{Item: liveItem})
+		}
+		if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0) {
+			s.emit(agent.UsageReported{
+				Usage: agent.Usage{
+					Input:  res.Usage.InputTokens,
+					Cached: res.Usage.CachedReadTokens,
+					Output: res.Usage.OutputTokens,
+				},
+			})
+		}
+		if askNow {
+			answerText, decision, ok := s.awaitQuestion(ctx, pq.questions)
+			if !ok {
+				finishTurn(agent.StatusInterrupted, "")
+				return
+			}
+			if answerText == "" {
+				status := agent.StatusDone
+				if decision == agent.DenyAndStop {
+					status = agent.StatusInterrupted
+				}
+				finishTurn(status, "")
+				return
+			}
+			blocks = []map[string]any{{"type": "text", "text": answerText}}
+			continue
+		}
+		switch {
+		case err != nil:
+			if errors.Is(err, context.Canceled) {
+				s.finishTurnTasks(agent.StatusInterrupted)
+				s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+				return
+			}
+			if errors.Is(err, agent.ErrClosed) {
+				return
+			}
+			s.finishTurnTasks(agent.StatusFailed)
+			s.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: err.Error()})
+		case res.StopReason == "cancelled":
 			s.finishTurnTasks(agent.StatusInterrupted)
 			s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
-			return
+		default:
+			s.finishTurnTasks(agent.StatusDone)
+			s.emit(agent.TurnEnded{Status: agent.StatusDone})
 		}
-		if errors.Is(err, agent.ErrClosed) {
-			return
-		}
-		s.finishTurnTasks(agent.StatusFailed)
-		s.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: err.Error()})
-	case res.StopReason == "cancelled":
-		s.finishTurnTasks(agent.StatusInterrupted)
-		s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
-	default:
-		s.finishTurnTasks(agent.StatusDone)
-		s.emit(agent.TurnEnded{Status: agent.StatusDone})
+		return
 	}
 }
 
-// Interrupt cancels the running turn via ACP session/cancel.
+// Interrupt cancels the running turn via ACP session/cancel, or cancels a
+// pending ask_question wait if the server already yielded for user input.
 func (s *acpSession) Interrupt(ctx context.Context) error {
 	s.mu.Lock()
 	closed := s.closed
+	waitingQuestion := len(s.questionWaiters) > 0
+	cancel := s.turnCancel
 	s.mu.Unlock()
 	if closed {
 		return agent.ErrClosed
+	}
+	if waitingQuestion && cancel != nil {
+		cancel()
+		return nil
 	}
 	return s.client.notify("session/cancel", map[string]any{"sessionId": s.id})
 }
@@ -293,22 +347,30 @@ func modeToPermission(mode string) (agent.Permission, bool) {
 	}
 }
 
-// Respond resolves a pending session/request_permission approval.
+// Respond resolves a pending session/request_permission approval or dismisses
+// a waiting ask_question card.
 func (s *acpSession) Respond(approvalID string, d agent.Decision) error {
 	s.mu.Lock()
-	ch, ok := s.approvals[approvalID]
-	if ok {
+	if ch, ok := s.approvals[approvalID]; ok {
 		delete(s.approvals, approvalID)
+		s.mu.Unlock()
+		select {
+		case ch <- d:
+		default:
+		}
+		return nil
+	}
+	if w, ok := s.questionWaiters[approvalID]; ok {
+		delete(s.questionWaiters, approvalID)
+		s.mu.Unlock()
+		select {
+		case w.ch <- acpQuestionReply{decision: d}:
+		default:
+		}
+		return nil
 	}
 	s.mu.Unlock()
-	if !ok {
-		return agent.ErrNoApproval
-	}
-	select {
-	case ch <- d:
-	default:
-	}
-	return nil
+	return agent.ErrNoApproval
 }
 
 // Close closes the session and cancels any pending approvals or running turn.
@@ -324,6 +386,9 @@ func (s *acpSession) Close() error {
 	s.turnCancel = nil
 	pending := s.approvals
 	s.approvals = map[string]chan agent.Decision{}
+	qPending := s.questionWaiters
+	s.questionWaiters = map[string]*acpQuestionWaiter{}
+	s.pendingQuestion = nil
 	s.mu.Unlock()
 
 	if cancel != nil {
@@ -331,6 +396,10 @@ func (s *acpSession) Close() error {
 	}
 	for id, ch := range pending {
 		close(ch)
+		s.emit(agent.ApprovalResolved{ID: id})
+	}
+	for id, w := range qPending {
+		close(w.ch)
 		s.emit(agent.ApprovalResolved{ID: id})
 	}
 	s.client.unregister(s)
@@ -355,6 +424,9 @@ func (s *acpSession) disconnected(cause error) {
 	s.turnCancel = nil
 	pending := s.approvals
 	s.approvals = map[string]chan agent.Decision{}
+	qPending := s.questionWaiters
+	s.questionWaiters = map[string]*acpQuestionWaiter{}
+	s.pendingQuestion = nil
 	s.mu.Unlock()
 
 	if cancel != nil {
@@ -362,6 +434,10 @@ func (s *acpSession) disconnected(cause error) {
 	}
 	for id, ch := range pending {
 		close(ch)
+		s.emit(agent.ApprovalResolved{ID: id})
+	}
+	for id, w := range qPending {
+		close(w.ch)
 		s.emit(agent.ApprovalResolved{ID: id})
 	}
 	s.emit(agent.Disconnected{Err: cause})
@@ -466,6 +542,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		Name       string          `json:"name"`
 		Title      string          `json:"title"`
 		Status     string          `json:"status"`
+		Args       json.RawMessage `json:"args"`
 		RawInput   json.RawMessage `json:"rawInput"`
 		RawOutput  json.RawMessage `json:"rawOutput"`
 	}
@@ -492,6 +569,18 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		}}
 	}
 	s.tools[p.ToolCallID] = st
+	if isQuestionTool(p.Name, st.title) {
+		if p.Status == "completed" || p.Status == "failed" {
+			if s.pendingQuestion != nil && s.pendingQuestion.toolCallID == p.ToolCallID {
+				s.pendingQuestion = nil
+			}
+		} else if qs, ok := parseACPQuestions(p.RawInput, p.Args); ok {
+			s.pendingQuestion = &acpPendingQuestion{
+				toolCallID: p.ToolCallID,
+				questions:  qs,
+			}
+		}
+	}
 	if p.Status == "completed" || p.Status == "failed" {
 		doneEv = agent.ItemCompleted{Item: agent.Item{
 			ID:     p.ToolCallID,

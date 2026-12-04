@@ -103,3 +103,48 @@ func TestQuestionCardDismisses(t *testing.T) {
 		t.Fatalf("responses = %+v", resps)
 	}
 }
+
+func TestQuestionCardSingleSelectAndMultiSelectAntigravityShape(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Provider = agent.Antigravity
+	sessions[0].Status = agent.StatusWaiting
+	sessions[0].Approvals = []agent.Approval{{
+		ID:      "acp-q-1",
+		Kind:    agent.ApprovalQuestion,
+		Title:   "你说的「加一下版本号」是指哪种？",
+		Options: []agent.Decision{agent.Deny, agent.DenyAndStop},
+		Questions: []agent.Question{
+			{
+				ID:         "q-1",
+				Text:       "你说的「加一下版本号」是指哪种？",
+				AllowOther: true,
+				Options: []agent.QuestionOption{
+					{Label: "(Recommended) 两者都做"},
+					{Label: "只递增发版版本号"},
+				},
+			},
+		},
+	}}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	if err := tt.Click("(Recommended) 两者都做"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("只递增发版版本号"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.QuestionSubmit()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	got := core.control().answers
+	if len(got) != 1 || got[0].approvalID != "acp-q-1" || !slices.Equal(got[0].answers["q-1"], []string{"只递增发版版本号"}) {
+		t.Fatalf("answers = %+v", got)
+	}
+}

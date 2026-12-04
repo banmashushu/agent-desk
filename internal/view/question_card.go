@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -139,12 +140,15 @@ func (m *Model) questionBlock(c *ui.Context, tk *theme.Tokens, draft *questionDr
 			if q.Header != "" {
 				display.Tag(c, q.Header, display.TagProps{Size: theme.Small})
 			}
+			if q.MultiSelect {
+				display.Tag(c, locales.QuestionMultiSelect(), display.TagProps{Size: theme.Small, Color: display.TagInfo})
+			}
 			ui.Text(c, q.Text).FontWeight(500).TextColor(tk.Text).Selectable()
 		})
 		if len(q.Options) > 0 {
-			ui.Column(c).Gap(4).Children(func() {
-				for _, opt := range q.Options {
-					m.questionOption(c.Key(optionKey(opt.Label)), tk, draft, q, opt)
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				for i, opt := range q.Options {
+					m.questionOption(c.Key(optionKey(fmt.Sprintf("%d:%s", i, opt.Label))), tk, draft, q, opt)
 				}
 			})
 		}
@@ -172,7 +176,7 @@ func (m *Model) questionBlock(c *ui.Context, tk *theme.Tokens, draft *questionDr
 
 func (m *Model) questionOption(c *ui.Context, tk *theme.Tokens, draft *questionDraft, q agent.Question, opt agent.QuestionOption) {
 	chosen := draft.isSelected(q.ID, opt.Label)
-	row := ui.ButtonBase(c).Label(opt.Label).Row().Padding(6, 8).Gap(8).AlignItems(ui.Start).
+	row := ui.ButtonBase(c).Label(opt.Label).Row().FillWidth().Padding(6, 8).Gap(8).AlignItems(ui.Start).
 		Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
 	if chosen {
 		row.Background(tk.FillSecondary).Border(1, tk.Primary)
@@ -181,9 +185,16 @@ func (m *Model) questionOption(c *ui.Context, tk *theme.Tokens, draft *questionD
 	}
 	row.Children(func() {
 		icon := lucide.Circle()
+		if q.MultiSelect {
+			icon = lucide.Square()
+		}
 		color := tk.TextDescription
 		if chosen {
-			icon = lucide.Check()
+			if q.MultiSelect {
+				icon = lucide.CheckSquare()
+			} else {
+				icon = lucide.CircleCheck()
+			}
 			color = tk.Primary
 		}
 		ui.Icon(c, icon).FontSize(14).TextColor(color).Shrink(0)
