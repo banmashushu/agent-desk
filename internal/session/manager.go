@@ -46,6 +46,13 @@ type Options struct {
 	// ended: done, failed, stopped or cut off. It runs on the session's
 	// goroutine and must not block.
 	OnTurnEnded func(agent.Snapshot)
+	// OnTurnFinished sees a session once each time a turn of it really
+	// ended, with the snapshot of that turn, before anything waiting starts
+	// the next one: also when a queued follow-up goes at once, where
+	// OnTurnEnded does not run (the session is not idle then). It runs on
+	// the session's goroutine, so the next turn waits for it: it must not
+	// block.
+	OnTurnFinished func(agent.Snapshot)
 	// OnSend and OnInterrupt see the user write to, or stop, a session.
 	// They must not block.
 	OnSend      func(sessionID string)
@@ -343,6 +350,7 @@ func (m *Manager) Create(spec Spec) (string, error) {
 		ParentID: spec.ParentID, Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
 		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo, EnvText: strings.Join(spec.Env, "\n"),
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
+		ContextPending: true, // its first real message gets the project's knowledge
 	}
 	if !m.addChild(meta) {
 		return "", fmt.Errorf("session: new session: %w", agent.ErrClosed)

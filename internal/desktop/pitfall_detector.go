@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -111,19 +114,27 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		}
 	}
 
+	// The first success that closes the loop: a related command that
+	// verifies all the failure covered (no narrower target or test filter),
+	// with a fix to stand on: an edit since the failure, or the failing
+	// command itself corrected (settings or flags added). A success that
+	// does not close it (another package, a narrowed run, a bare rerun) is
+	// passed over, not taken for the end: a real fix may follow it.
+	edited := false
 	for i := failIdx + 1; i < len(turn); i++ {
 		it := turn[i]
-		if it.Kind != agent.ItemTool {
+		if it.Kind != agent.ItemTool || it.Failed {
 			continue
 		}
-		if !it.Failed {
-			if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) {
-				passIdx = i
-				passItem = it
-				break
-			}
+		if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) &&
+			verifies(failItem.Title, it.Title) && checksFailure(failItem, it) &&
+			(edited || correctedInvocation(failItem.Title, it.Title)) {
+			passIdx = i
+			passItem = it
+			break
 		}
-		if isEditToolTitle(it.Title) {
+		if isEditItem(it) {
+			edited = true
 			for _, f := range extractPathsFromText(it.Title + " " + it.Text) {
 				addFile(f)
 			}
@@ -314,6 +325,11 @@ func commandStem(title string) string {
 	return strings.ToLower(bin)
 }
 
+// stemsRelated reports whether a succeeding command b verifies what the
+// failing command a did: the same command (stem), or, for build and test
+// commands of one tool, another of them (a failed `go build` verified by
+// `go test`). Merely sharing the program is not enough: `go version`
+// passing says nothing about a failed `go test`.
 func stemsRelated(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -323,7 +339,43 @@ func stemsRelated(a, b string) bool {
 	}
 	af := strings.Fields(a)
 	bf := strings.Fields(b)
-	return len(af) > 0 && len(bf) > 0 && af[0] == bf[0]
+	if len(af) == 0 || len(bf) == 0 || af[0] != bf[0] {
+		return false
+	}
+	return len(af) > 1 && len(bf) > 1 && isBuildOrTestStem(a) && isBuildOrTestStem(b)
+}
+
+// correctedInvocation reports whether pass is fail run again with something
+// added (an environment setting, a flag), every word of fail kept: the
+// command itself was the fix, as `go build` failing and `CGO_ENABLED=0 go
+// build` passing.
+func correctedInvocation(fail, pass string) bool {
+	ff := strings.Fields(stripToolPrefix(fail))
+	pf := strings.Fields(stripToolPrefix(pass))
+	if len(pf) <= len(ff) {
+		return false
+	}
+	have := map[string]int{}
+	for _, w := range pf {
+		have[w]++
+	}
+	for _, w := range ff {
+		if have[w] == 0 {
+			return false
+		}
+		have[w]--
+	}
+	return true
+}
+
+func stripToolPrefix(s string) string {
+	s = strings.TrimSpace(s)
+	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:"} {
+		if strings.HasPrefix(s, p) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, p))
+		}
+	}
+	return s
 }
 
 func isBuildOrTestStem(stem string) bool {
@@ -525,4 +577,335 @@ func truncateRunes(s string, maxLen int) string {
 		return string(r)
 	}
 	return string(r[:maxLen]) + "…"
+}
+
+// isEditItem reports whether a tool item changed files: a tool named for
+// editing, or a file change as Codex reports one (its title the changed
+// paths, its text their diff).
+func isEditItem(it agent.Item) bool {
+	return isEditToolTitle(it.Title) || isFileChangeItem(it)
+}
+
+// isFileChangeItem reports whether it looks like a file change with no tool
+// name in its title: every part of the title a path, and the text a diff
+// (hunks, or the added lines of a new file).
+func isFileChangeItem(it agent.Item) bool {
+	title := strings.TrimSpace(it.Title)
+	text := strings.TrimSpace(it.Text)
+	if title == "" || text == "" {
+		return false
+	}
+	for _, part := range strings.Split(title, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" || strings.ContainsAny(part, " \t") {
+			return false
+		}
+		if !strings.Contains(part, "/") && path.Ext(part) == "" {
+			return false
+		}
+	}
+	if strings.Contains(text, "@@ ") {
+		return true
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(line, "+") {
+			return false
+		}
+	}
+	return true
+}
+
+// invocation is a command's targets and its test filters, past its stem.
+type invocation struct {
+	targets []string
+	filters map[string]string
+}
+
+// testFilters are flags that run only part of what the command covers.
+var testFilters = map[string]string{
+	"-run": "-run", "--run": "-run", "-skip": "-skip", "--skip": "-skip",
+	"-k": "-k", "--grep": "--grep", "-g": "--grep", "-t": "-t",
+	"--testNamePattern": "-t", "--test-name-pattern": "-t", "--filter": "--filter", "-m": "-m",
+}
+
+// valueFlags take the next word as their value.
+var valueFlags = map[string]bool{
+	"-timeout": true, "-count": true, "-tags": true, "-p": true, "-parallel": true,
+	"-coverprofile": true, "-o": true, "-C": true, "-exec": true, "--config": true,
+}
+
+func parseInvocation(title string) invocation {
+	inv := invocation{filters: map[string]string{}}
+	fields := strings.Fields(stripToolPrefix(title))
+	i := 0
+	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") {
+		i++
+	}
+	i += len(strings.Fields(commandStem(title)))
+	for ; i < len(fields); i++ {
+		f := fields[i]
+		if f == "&&" || f == "||" || f == ";" || f == "|" {
+			break // only the command itself
+		}
+		if !strings.HasPrefix(f, "-") {
+			inv.targets = append(inv.targets, f)
+			continue
+		}
+		name, value, hasValue := strings.Cut(f, "=")
+		if canon, ok := testFilters[name]; ok {
+			if !hasValue && i+1 < len(fields) {
+				i++
+				value = fields[i]
+			}
+			inv.filters[canon] = value
+			continue
+		}
+		if valueFlags[name] && !hasValue && i+1 < len(fields) {
+			i++
+		}
+	}
+	return inv
+}
+
+// verifies reports whether the passing command checks all the failing one
+// did: every target it failed on, the same or within a broader pattern
+// (./...), and no test filter it did not have.
+func verifies(fail, pass string) bool {
+	f, p := parseInvocation(fail), parseInvocation(pass)
+	for name, value := range p.filters {
+		if fv, ok := f.filters[name]; !ok || fv != value {
+			return false
+		}
+	}
+	failTargets := f.targets
+	if len(failTargets) == 0 {
+		failTargets = []string{"."}
+	}
+	passTargets := p.targets
+	if len(passTargets) == 0 {
+		passTargets = []string{"."}
+	}
+	for _, t := range failTargets {
+		if !slices.ContainsFunc(passTargets, func(pt string) bool { return targetCovers(pt, t) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// targetCovers reports whether target p takes in target t.
+func targetCovers(p, t string) bool {
+	norm := func(s string) string {
+		s = strings.TrimPrefix(s, "./")
+		s = strings.TrimSuffix(s, "/")
+		if s == "" {
+			return "."
+		}
+		return s
+	}
+	np, nt := norm(p), norm(t)
+	if np == nt {
+		return true
+	}
+	if base, ok := strings.CutSuffix(np, "..."); ok {
+		base = strings.TrimSuffix(base, "/")
+		if base == "" || base == "." {
+			return true
+		}
+		return nt == base || strings.HasPrefix(nt, base+"/")
+	}
+	// A bare directory is not taken to cover what lies under it: for Go
+	// it names one package only.
+	return false
+}
+
+// checksFailure reports whether pass checks the kind of failure fail was.
+// A test that failed its assertions is checked only by running tests again
+// (over its targets, which verifies sees to): a build, a test binary only
+// compiled, tests only listed, or a run that selected no test never ran it.
+// When that is not certain the success is passed over, and no "fixed"
+// draft is made from it. Other failures (as a build failing to compile)
+// are checked by any related build or test command that succeeds.
+//
+// Output that shows a failure wins over the process's success (a test run
+// piped through tee exits 0 though its tests failed).
+func checksFailure(fail, pass agent.Item) bool {
+	if showsFailure(pass.Text) {
+		return false
+	}
+	if !isTestAssertionFailure(fail) {
+		return true
+	}
+	return runsTests(fail, pass)
+}
+
+var (
+	// failedCount matches a summary counting failures ("1 failed", "2
+	// failing", "3 errors"); a count of 0 is none.
+	failedCount = regexp.MustCompile(`(?i)\b(\d+)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b`)
+	// passedCount matches a summary counting tests that passed ("10
+	// passed", "5 passing", "10 tests passed").
+	passedCount = regexp.MustCompile(`(?i)\b(\d+)\s+(?:tests?\s+)?(?:passed|passing)\b`)
+)
+
+// showsFailure reports whether a test run's output says something failed:
+// a Go "--- FAIL" or "FAIL" result line, a pytest "FAILED" line, or a
+// summary counting at least one failure.
+func showsFailure(out string) bool {
+	for _, line := range outputLines(out) {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "--- FAIL") || t == "FAIL" || strings.HasPrefix(t, "FAIL\t") ||
+			strings.HasPrefix(t, "FAIL ") || strings.HasPrefix(t, "FAILED ") {
+			return true
+		}
+	}
+	return anyCount(failedCount, out)
+}
+
+// anyCount reports whether re finds a count above zero in out.
+func anyCount(re *regexp.Regexp, out string) bool {
+	for _, m := range re.FindAllStringSubmatch(out, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func outputLines(out string) []string {
+	return strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+}
+
+// testFailureMarkers show tests that ran and failed, not a build that did.
+var testFailureMarkers = []string{
+	"--- fail:", "assertionerror", "assertion failed", "assert.", "expected:", "✕", "✗", " failing", "failed tests", "failures:",
+}
+
+// isTestAssertionFailure reports whether a failed test command ran its
+// tests and some failed (rather than failing to build them).
+func isTestAssertionFailure(it agent.Item) bool {
+	if !isTestStem(commandStem(it.Title)) {
+		return false
+	}
+	low := strings.ToLower(it.Text)
+	for _, m := range testFailureMarkers {
+		if strings.Contains(low, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTestStem(stem string) bool {
+	for _, kw := range []string{"test", "jest", "vitest", "mocha"} {
+		if strings.Contains(stem, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// noRunFlags make a test command build, list or skip its tests, not run
+// them.
+var noRunFlags = map[string]bool{
+	"-list": true, "--list": true, "--collect-only": true, "--co": true,
+	"--listTests": true, "--list-tests": true, "--no-run": true,
+}
+
+// runsTests reports whether a successful command certainly ran the tests
+// that failed in fail: a test command with no flag that only builds or
+// lists them and no filter that selects none, whose output shows them run.
+// For Go, that is an "ok" line for each package the failure was in that
+// does not say "[no tests to run]" (packages with "[no test files]" have
+// no test that could have failed, and other packages say nothing about
+// it); with the package unknown, every "ok" line must have run tests. For
+// other tools, a summary counting tests passed. Output not understood is
+// no evidence.
+func runsTests(fail, it agent.Item) bool {
+	stem := commandStem(it.Title)
+	if !isTestStem(stem) {
+		return false
+	}
+	for _, f := range strings.Fields(stripToolPrefix(it.Title)) {
+		name, _, _ := strings.Cut(f, "=")
+		if noRunFlags[name] || name == "-c" && strings.HasPrefix(stem, "go ") { // go test -c only compiles
+			return false
+		}
+	}
+	for _, v := range parseInvocation(it.Title).filters {
+		if v := strings.Trim(v, `'"`); v == "^$" || v == "" {
+			return false
+		}
+	}
+	if strings.HasPrefix(stem, "go ") {
+		return goRanFailedPackages(fail.Text, it.Text)
+	}
+	return anyCount(passedCount, it.Text)
+}
+
+// goRanFailedPackages reads Go test output: whether every package of the
+// failure has an "ok" line that ran tests.
+func goRanFailedPackages(failOut, passOut string) bool {
+	type result struct {
+		pkg string
+		ran bool
+	}
+	var oks []result
+	for _, line := range outputLines(passOut) {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "ok" {
+			oks = append(oks, result{pkg: f[1], ran: !strings.Contains(line, "[no tests to run]")})
+		}
+	}
+	if len(oks) == 0 {
+		return false
+	}
+	targets := goFailedPackages(failOut)
+	if len(targets) == 0 {
+		for _, r := range oks {
+			if !r.ran {
+				return false // it may be the package that failed
+			}
+		}
+		return true
+	}
+	for _, target := range targets {
+		if !slices.ContainsFunc(oks, func(r result) bool { return r.ran && samePackage(r.pkg, target) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// goFailedPackages are the packages a Go test failure names: its "FAIL
+// <package>" lines, or else the directories of the _test.go files it cites.
+func goFailedPackages(out string) []string {
+	var pkgs []string
+	for _, line := range outputLines(out) {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "FAIL" && !strings.HasPrefix(f[1], "[") {
+			pkgs = append(pkgs, f[1])
+		}
+	}
+	if len(pkgs) > 0 {
+		return pkgs
+	}
+	seen := map[string]bool{}
+	for _, p := range extractPathsFromText(out) {
+		if strings.HasSuffix(p, "_test.go") {
+			dir := path.Dir(filepath.ToSlash(p))
+			if !seen[dir] {
+				seen[dir] = true
+				pkgs = append(pkgs, dir)
+			}
+		}
+	}
+	return pkgs
+}
+
+// samePackage reports whether import path pkg is the package target names:
+// the same import path, or the directory it ends in.
+func samePackage(pkg, target string) bool {
+	target = strings.TrimSuffix(strings.TrimPrefix(target, "./"), "/")
+	return pkg == target || strings.HasSuffix(pkg, "/"+target)
 }

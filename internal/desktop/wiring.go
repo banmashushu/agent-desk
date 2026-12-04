@@ -271,11 +271,12 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	e.agents = startOrchestration(logger, e.workspace, e.chrome, e.computer, policy)
 	e.sessions = session.NewManager(session.Options{
 		Store: sessions, Drivers: drivers, Logger: logger,
-		MCP: e.agents.issue,
-		OnTurnEnded: func(snap agent.Snapshot) {
-			e.agents.turnEnded(snap)
-			go e.workspace.captureTurnPitfalls(snap)
-		},
+		MCP:         e.agents.issue,
+		OnTurnEnded: e.agents.turnEnded,
+		// The finished turn's own snapshot, before a queued follow-up starts
+		// the next turn: its pitfalls are captured from it, and the Chrome
+		// control and preview it held are let go.
+		OnTurnFinished: e.boundary().finished,
 		OnSend: func(id string) {
 			e.computer.ClearEmergencyStop()
 			e.chrome.ClearEmergencyStop()
@@ -537,5 +538,34 @@ func (e *engine) shutdown() {
 	case <-done:
 	case <-time.After(shutdownTimeout):
 		e.logger.Warn("shutdown timed out; exiting immediately")
+	}
+}
+
+// turnBoundary is what the end of a session's turn sets off, before any
+// queued follow-up starts the next turn: the turn's pitfalls are captured
+// from its own snapshot, and the Chrome debugger control and live preview it
+// held are released. It never delivers anything (a parent's result goes on
+// OnTurnEnded, as ever).
+type turnBoundary struct {
+	capture func(agent.Snapshot)
+	chrome  interface{ ReleaseSession(sessionID string) }
+}
+
+func (e *engine) boundary() turnBoundary {
+	b := turnBoundary{capture: e.workspace.captureTurnPitfalls}
+	if e.chrome != nil {
+		b.chrome = e.chrome
+	}
+	return b
+}
+
+// finished runs on the session's goroutine: capture writes a draft or
+// two, and ReleaseSession hands its detaching to goroutines of its own.
+func (b turnBoundary) finished(snap agent.Snapshot) {
+	if b.capture != nil {
+		b.capture(snap)
+	}
+	if b.chrome != nil {
+		b.chrome.ReleaseSession(snap.ID)
 	}
 }

@@ -25,6 +25,10 @@ type outgoing struct {
 	text    string
 	files   []string
 	compact bool
+	// control marks a command agent-desk sends for a session action (as
+	// "/compact" for Claude and Antigravity): it goes as it is, and the
+	// project's knowledge waits for the first real message.
+	control bool
 	// prefix is transient Turn-1 context (e.g. proactive project knowledge)
 	// prepended only on the wire to the agent, never recorded in transcript.
 	prefix string
@@ -57,6 +61,10 @@ func newOutgoing(text string, files []string) (outgoing, error) {
 }
 
 func (o outgoing) empty() bool { return o.text == "" && len(o.files) == 0 }
+
+// real reports whether o is a message for the agent's work: not a
+// compaction, nor a control command.
+func (o outgoing) real() bool { return !o.empty() && !o.compact && !o.control }
 
 // title is what names a session first sent this: its text, or else the
 // first file's name.

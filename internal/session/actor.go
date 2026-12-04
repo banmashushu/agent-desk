@@ -189,6 +189,9 @@ type actor struct {
 	nextTurnSettings bool
 	// startedServiceTier is the speed tier the agent was started with.
 	startedServiceTier string
+	// turnFinishedSent is set once OnTurnFinished saw the turn that ran;
+	// a new turn clears it.
+	turnFinishedSent bool
 	// permitSeq is the last permission change taken up since the last
 	// publish, which the manager may forget once it shows.
 	permitSeq uint64
@@ -227,6 +230,11 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 		a.ids[it.ID] = true
 	}
 	a.pendingQueue = a.restoreResends()
+	if len(items) == 0 && meta.ProviderID == "" {
+		// A session never started (as one made before ContextPending was
+		// kept): its first real message still gets the project's knowledge.
+		a.meta.ContextPending = true
+	}
 	snap := a.snapshot()
 	a.published.Store(&snap)
 	return a
@@ -537,15 +545,6 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	if a.meta.Title == "" {
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
-	if len(a.items) == 0 && a.meta.ProviderID == "" && !out.empty() && !out.compact && out.prefix == "" && a.m.opts.PromptContext != nil {
-		projDir := a.meta.Repo
-		if projDir == "" {
-			projDir = a.meta.Cwd
-		}
-		if projDir != "" {
-			out.prefix = strings.TrimSpace(a.m.opts.PromptContext(projDir, out.text, out.files))
-		}
-	}
 	carrier := carrierNote(items, out)
 	// onDisk: every item is one the transcript already holds (read from
 	// disk, or written before), as a kept message posted again.
@@ -637,10 +636,16 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	out = a.withContext(out)
 	err := out.sendTo(sctx, a.sess)
 	switch {
 	case err == nil:
 		a.resendTaken(out) // the agent has it: its record may go
+		if out.real() {
+			// The agent took the session's first real message, with the
+			// project's knowledge: no later one gets it.
+			a.meta.ContextPending = false
+		}
 		return true
 	case errors.Is(err, agent.ErrClosed):
 		a.dropSession()
@@ -651,6 +656,30 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 		a.fail(ctx, "send", err)
 	}
 	return false
+}
+
+// withContext puts the project's knowledge in front of out, on the wire
+// only, when out is the session's first real message to reach the agent:
+// not a control command ("/compact"), which goes byte for byte, and only
+// until the agent took one (see deliver). A message waiting for the agent
+// to start, held, or one whose start or send failed uses nothing up, so of
+// several waiting for a start only the first the agent takes gets it.
+//
+// The agent taking it and ContextPending being written down are not one
+// step: should agent-desk stop between them, or a send fail after the agent
+// got it, the next real message carries the knowledge once more.
+func (a *actor) withContext(out outgoing) outgoing {
+	if !a.meta.ContextPending || !out.real() || out.prefix != "" || a.m.opts.PromptContext == nil {
+		return out
+	}
+	projDir := a.meta.Repo
+	if projDir == "" {
+		projDir = a.meta.Cwd
+	}
+	if projDir != "" {
+		out.prefix = strings.TrimSpace(a.m.opts.PromptContext(projDir, out.text, out.files))
+	}
+	return out
 }
 
 func (a *actor) interrupt(ctx context.Context) {
@@ -774,8 +803,21 @@ func (a *actor) fail(ctx context.Context, what string, err error) {
 	a.turnOver()
 }
 
+// turnFinished tells OnTurnFinished, once per turn, that the turn that ran
+// ended, with its snapshot: before what waits starts the next turn.
+func (a *actor) turnFinished() {
+	if a.turnFinishedSent {
+		return
+	}
+	a.turnFinishedSent = true
+	if a.m.opts.OnTurnFinished != nil {
+		a.m.opts.OnTurnFinished(a.snapshot())
+	}
+}
+
 // turnOver tells whoever watches turns that this session's turn is over.
 func (a *actor) turnOver() {
+	a.turnFinished()
 	if a.m.opts.OnTurnEnded != nil {
 		a.m.opts.OnTurnEnded(a.snapshot())
 	}

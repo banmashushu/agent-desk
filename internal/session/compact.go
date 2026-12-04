@@ -18,7 +18,7 @@ func (a *actor) compact(ctx context.Context) {
 	case a.queuesWhileBusy(), a.sess != nil && !isCompacter:
 		// Claude and Antigravity compact on a "/compact" message, which
 		// waits behind a running turn as any message does.
-		a.send(ctx, outgoing{text: "/compact"})
+		a.send(ctx, outgoing{text: "/compact", control: true})
 	case a.sess == nil:
 		// Codex compacts via an RPC on the resumed thread: start or resume
 		// it first, then compact after the messages already waiting.
