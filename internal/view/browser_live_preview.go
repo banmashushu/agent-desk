@@ -13,6 +13,7 @@ import (
 // scoped to the session driving Chrome.
 type ChromeLiveFrame struct {
 	Active    bool
+	Released  bool
 	SessionID string
 	Title     string
 	Host      string
@@ -80,8 +81,16 @@ func (m *Model) UpdateChromePreview(frame ChromeLiveFrame) {
 		e.viaBridge = frame.ViaBridge
 		return
 	}
-	// Keep the last frame visible for its owning session so the user can inspect
-	// what the agent did, unless no frame was ever captured.
+	if frame.Released {
+		if frame.SessionID != "" {
+			delete(m.chromePreview.bySession, frame.SessionID)
+		} else {
+			m.chromePreview.bySession = nil
+		}
+		return
+	}
+	// Keep the last frame visible while the turn is still running (idle pause
+	// between Chrome actions), unless no frame was ever captured.
 	markIdle := func(e *chromePreviewEntry) {
 		e.active = false
 		if e.img == nil {
@@ -109,17 +118,28 @@ func (m *Model) visibleChromePreview() *chromePreviewEntry {
 	if len(m.chromePreview.bySession) == 0 {
 		return nil
 	}
+	canShow := func(e *chromePreviewEntry) bool {
+		if e == nil || !e.visible {
+			return false
+		}
+		if e.sessionID != "" {
+			if snap, ok := m.session(e.sessionID); !ok || !snap.Status.Busy() {
+				return false
+			}
+		}
+		return true
+	}
 	if m.selected != "" {
-		if e := m.chromePreview.bySession[m.selected]; e != nil && e.visible {
+		if e := m.chromePreview.bySession[m.selected]; canShow(e) {
 			return e
 		}
 	}
 	if m.splitID != "" && m.splitID != m.selected {
-		if e := m.chromePreview.bySession[m.splitID]; e != nil && e.visible {
+		if e := m.chromePreview.bySession[m.splitID]; canShow(e) {
 			return e
 		}
 	}
-	if e := m.chromePreview.bySession[""]; e != nil && e.visible {
+	if e := m.chromePreview.bySession[""]; canShow(e) {
 		return e
 	}
 	return nil

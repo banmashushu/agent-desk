@@ -163,6 +163,95 @@ func TestExtensionBridgeTakeoverCursorAndNativeCancel(t *testing.T) {
 	}
 }
 
+func TestReleaseSessionDetachesTabAndEmitsReleasedStatus(t *testing.T) {
+	mgr := NewManager(func() config.BrowserUseSettings {
+		return config.BrowserUseSettings{Enabled: true, AllowedOrigins: "http://127.0.0.1:*"}
+	}, nil)
+	defer mgr.Close()
+
+	port, err := mgr.StartBridgeOn(0)
+	if err != nil {
+		t.Fatalf("StartBridgeOn: %v", err)
+	}
+	var (
+		mu          sync.Mutex
+		detachedTab string
+		releasedSID string
+	)
+	mgr.SetOnStatus(func(u StatusUpdate) {
+		if u.Released {
+			mu.Lock()
+			releasedSID = u.SessionID
+			mu.Unlock()
+		}
+	})
+	mockExt := connectMockExtension(t, mgr, port, func(action string, raw json.RawMessage) (any, error) {
+		var params map[string]any
+		_ = json.Unmarshal(raw, &params)
+		switch action {
+		case "list_tabs":
+			return map[string]any{"tabs": []map[string]any{
+				{"tabId": "tab-8766", "title": "Local App", "url": "http://127.0.0.1:8766/"},
+			}}, nil
+		case "attach_tab":
+			return map[string]any{"ok": true}, nil
+		case "detach_tab":
+			mu.Lock()
+			detachedTab, _ = params["tabId"].(string)
+			mu.Unlock()
+			return map[string]any{"ok": true}, nil
+		case "cdp":
+			method, _ := params["method"].(string)
+			if method == "Page.captureScreenshot" {
+				return map[string]any{"data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="}, nil
+			}
+			return map[string]any{}, nil
+		default:
+			return map[string]any{"ok": true}, nil
+		}
+	})
+	_ = mockExt
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !mgr.BridgeConnected() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := mgr.SelectTab(ctx, "s-local", "tab-8766"); err != nil {
+		t.Fatalf("SelectTab: %v", err)
+	}
+	if bound := mgr.BoundSessions(); len(bound) != 1 || bound[0] != "s-local" {
+		t.Fatalf("BoundSessions = %v, want [s-local]", bound)
+	}
+
+	mgr.ReleaseSession("s-local")
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		gotTab, gotSID := detachedTab, releasedSID
+		mu.Unlock()
+		if gotTab == "tab-8766" && gotSID == "s-local" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	gotTab, gotSID := detachedTab, releasedSID
+	mu.Unlock()
+	if gotTab != "tab-8766" {
+		t.Fatalf("expected detach_tab for tab-8766, got %q", gotTab)
+	}
+	if gotSID != "s-local" {
+		t.Fatalf("expected Released StatusUpdate for s-local, got %q", gotSID)
+	}
+	if bound := mgr.BoundSessions(); len(bound) != 0 {
+		t.Fatalf("expected BoundSessions empty after release, got %v", bound)
+	}
+}
+
 type mockExtensionClient struct {
 	conn       *cdpConn
 	instanceID string

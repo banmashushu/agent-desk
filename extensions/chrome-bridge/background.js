@@ -375,6 +375,22 @@ async function handleAction(action, params) {
       return { ok: true };
     }
 
+    case "detach_tab": {
+      const tabId = Number(params.tabId);
+      if (!Number.isFinite(tabId)) return { ok: false };
+      attachedTabs.delete(tabId);
+      try {
+        await chrome.debugger.detach({ tabId });
+      } catch {}
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          func: removeInPageVirtualCursor,
+        });
+      } catch {}
+      return { ok: true, tabId };
+    }
+
     case "detach_all": {
       const ids = Array.from(attachedTabs);
       attachedTabs.clear();

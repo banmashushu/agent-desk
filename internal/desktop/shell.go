@@ -224,7 +224,10 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			_ = eng.desk.Interrupt(sid)
 		}
 		if s.win != nil {
-			s.win.Update(func() { s.model.SetComputerControlActive(false, "") })
+			s.win.Update(func() {
+				s.model.SetComputerControlActive(false, "")
+				s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true})
+			})
 		}
 	}
 	if eng.computer != nil {
@@ -253,7 +256,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if s.win != nil {
 				s.win.Update(func() {
 					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, SessionID: sid})
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true, SessionID: sid})
 				})
 			}
 		})
@@ -289,7 +292,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if s.win != nil {
 				s.win.Update(func() {
 					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, SessionID: u.SessionID})
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: u.Released, SessionID: u.SessionID})
 				})
 			}
 		})
@@ -362,6 +365,7 @@ func (s *shell) install() {
 		go s.watchBinaryRebuild(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
 		s.eng.desk.Subscribe(s.sleep.sync)
+		s.eng.desk.Subscribe(s.syncChromeSessions)
 	})
 	// The agents keep working with the window closed; the Dock icon opens
 	// it again.
@@ -517,6 +521,32 @@ func (s *shell) watchBinaryRebuild(ctx context.Context) {
 				}
 				return
 			}
+		}
+	}
+}
+
+// syncChromeSessions releases Chrome debugger control and dismisses the live
+// browser preview as soon as a session's turn finishes (Done / Interrupted /
+// Failed / removed) so Chrome's debugging bar and PiP overlay never linger
+// after an agent finishes work.
+func (s *shell) syncChromeSessions() {
+	if s.eng == nil || s.eng.chrome == nil || s.eng.desk == nil {
+		return
+	}
+	bound := s.eng.chrome.BoundSessions()
+	if len(bound) == 0 {
+		return
+	}
+	snaps := s.eng.desk.Sessions()
+	busy := make(map[string]bool, len(snaps))
+	for _, snap := range snaps {
+		if snap.Status.Busy() {
+			busy[snap.ID] = true
+		}
+	}
+	for _, sid := range bound {
+		if !busy[sid] {
+			s.eng.chrome.ReleaseSession(sid)
 		}
 	}
 }

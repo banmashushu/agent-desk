@@ -156,4 +156,21 @@ func TestChromeLivePreviewScopedToSessionAndDraggable(t *testing.T) {
 	if after.X >= before.X-100 || after.Y <= before.Y+60 {
 		t.Fatalf("preview did not move as expected: before=(%.1f,%.1f) after=(%.1f,%.1f)", before.X, before.Y, after.X, after.Y)
 	}
+
+	// When the owning session finishes its turn, the floating preview hides automatically.
+	core.sessions[0].Status = agent.StatusDone
+	model.Refresh()
+	tt.Frame()
+	if tt.HasText("127.0.0.1:8766") {
+		t.Fatal("expected Chrome preview to disappear once owning session finishes")
+	}
+
+	// Receiving Released=true removes the stored preview entry cleanly.
+	core.sessions[0].Status = agent.StatusWorking
+	model.Refresh()
+	model.UpdateChromePreview(ChromeLiveFrame{Active: false, Released: true, SessionID: "sess-a"})
+	tt.Frame()
+	if tt.HasText("127.0.0.1:8766") {
+		t.Fatal("expected Released=true to dismiss Chrome preview")
+	}
 }

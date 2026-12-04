@@ -35,6 +35,7 @@ const (
 // the floating HUD, titlebar stop pill, and in-app live preview PiP card.
 type StatusUpdate struct {
 	Active     bool
+	Released   bool
 	SessionID  string
 	Action     string
 	Host       string
@@ -230,9 +231,107 @@ func (m *Manager) EmergencyStop() string {
 		}
 	}
 	if wasActive && cb != nil {
-		cb(StatusUpdate{Active: false})
+		cb(StatusUpdate{Active: false, Released: true})
 	}
 	return sid
+}
+
+// BoundSessions returns the session IDs currently holding a Chrome tab binding
+// or showing active Chrome status.
+func (m *Manager) BoundSessions() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sessions) == 0 && m.activeSession == "" {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(m.sessions)+1)
+	out := make([]string, 0, len(m.sessions)+1)
+	for sid := range m.sessions {
+		seen[sid] = struct{}{}
+		out = append(out, sid)
+	}
+	if m.activeSession != "" {
+		if _, ok := seen[m.activeSession]; !ok {
+			out = append(out, m.activeSession)
+		}
+	}
+	return out
+}
+
+// ReleaseSession detaches Chrome debugger control and dismisses the live
+// preview when a session's turn finishes (Done / Interrupted / Failed / closed).
+// Other sessions sharing a different tab keep their control untouched.
+func (m *Manager) ReleaseSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	st, hadTab := m.sessions[sessionID]
+	wasActive := m.active && m.activeSession == sessionID
+	if !hadTab && !wasActive {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.sessions, sessionID)
+	if st != nil && m.lastTab == st {
+		m.lastTab = nil
+	}
+	stillShared := false
+	if st != nil {
+		for _, other := range m.sessions {
+			if other.viaBridge == st.viaBridge && other.targetID == st.targetID {
+				stillShared = true
+				break
+			}
+		}
+		if !stillShared {
+			if st.viaBridge {
+				delete(m.byBridgeTab, st.targetID)
+			} else if st.cdpSessionID != "" {
+				delete(m.byCDP, st.cdpSessionID)
+			}
+		}
+	}
+	remaining := len(m.sessions)
+	if wasActive {
+		m.active = false
+		m.activeSession = ""
+		if m.idleTimer != nil {
+			m.idleTimer.Stop()
+			m.idleTimer = nil
+		}
+	}
+	cb := m.onStatus
+	b := m.bridge
+	conn := m.conn
+	m.mu.Unlock()
+
+	if st != nil && !stillShared {
+		if st.viaBridge && b != nil {
+			if bc := b.activeConn(); bc != nil {
+				tabID := st.targetID
+				canFallbackAll := remaining == 0
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					if _, err := bc.Call(ctx, "detach_tab", map[string]any{"tabId": tabID}); err != nil && canFallbackAll {
+						// Compatibility with an already-loaded extension before reload.
+						_, _ = bc.Call(ctx, "detach_all", nil)
+					}
+				}()
+			}
+		} else if !st.viaBridge && conn != nil && st.cdpSessionID != "" {
+			cdpSID := st.cdpSessionID
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_, _ = conn.Call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": cdpSID})
+			}()
+		}
+	}
+	if cb != nil {
+		cb(StatusUpdate{Active: false, Released: true, SessionID: sessionID})
+	}
 }
 
 // ClearEmergencyStop resets the global Chrome Use emergency stop breaker.
