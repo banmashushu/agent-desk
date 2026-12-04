@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.6 (2026-12-04)
+
+
+
+
 ## v0.6.5 (2026-12-04)
 
 ### Highlights
@@ -19,7 +24,6 @@
   - Hardened atomic Knowledge Base Markdown export/publish recovery, concurrent save preservation, verified test fail→fix pitfall detection, and Turn-1 injection boundaries across control commands and approvals.
   - Closed Chrome Use tab ownership and lifecycle race conditions across concurrent turns, ordered release detaches, and kept shared Chrome activity indicators consistent.
   - Persisted MCP blackboard writes before publishing, bounded `get_agent_diff` output safely on UTF-8 character boundaries with accurate line counts, merged Antigravity quota buckets per group while dropping disabled windows, and refined sidebar archive scope and row layout.
-
 
 ## v0.6.4 (2026-12-04)
 
