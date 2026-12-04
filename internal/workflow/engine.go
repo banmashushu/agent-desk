@@ -388,7 +388,7 @@ func (w *agentWatchState) safeToReplay(s agent.Snapshot) bool {
 			}
 			seenUser = true
 		case agent.ItemNote:
-			if item.Code != agent.NoteAgentError {
+			if item.Code != agent.NoteAgentError && !(item.Local && item.Code == agent.NoteSendRateLimited) {
 				return false
 			}
 		case agent.ItemThinking:
@@ -405,6 +405,9 @@ func (w *agentWatchState) failureReason(s agent.Snapshot) string {
 	}
 	if len(s.Items) > w.beforeTranscript {
 		last := s.Items[len(s.Items)-1]
+		if last.Kind == agent.ItemNote && last.Local && last.Code == agent.NoteSendRateLimited {
+			return agent.ErrProviderQuota.Error()
+		}
 		if last.Kind == agent.ItemNote && last.Code == agent.NoteAgentError && last.Text != "" {
 			return last.Text
 		}

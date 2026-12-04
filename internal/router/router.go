@@ -268,38 +268,12 @@ func pickLeastExhausted(ordered []agent.Provider, quotas []quota.Snapshot, tieDe
 // IsQuotaError reports whether err text looks like a provider rate limit or
 // quota exhaustion error suitable for automatic fallback retry.
 func IsQuotaError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return IsQuotaErrorText(err.Error())
+	return agent.IsProviderQuotaError(err)
 }
 
 // IsQuotaErrorText reports whether msg indicates a quota/rate-limit failure.
 func IsQuotaErrorText(msg string) bool {
-	s := strings.ToLower(strings.TrimSpace(msg))
-	if s == "" {
-		return false
-	}
-	markers := []string{
-		"429",
-		"rate limit",
-		"rate_limit",
-		"too many requests",
-		"quota exceeded",
-		"quota_exceeded",
-		"usage limit",
-		"limit reached",
-		"credit balance",
-		"insufficient_quota",
-		"overloaded_error",
-		"resource_exhausted",
-	}
-	for _, m := range markers {
-		if strings.Contains(s, m) {
-			return true
-		}
-	}
-	return false
+	return agent.IsProviderQuotaErrorText(msg)
 }
 
 // DailySpendUSD sums estimated USD spend across sessions for the calendar day

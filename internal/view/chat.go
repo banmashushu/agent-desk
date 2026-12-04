@@ -593,7 +593,7 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 		return locales.NoteAgentError(), it.Text, display.TagError
 	case agent.NoteDisconnected:
 		return locales.NoteLabel(), locales.NoteDisconnected(), display.TagWarning
-	case agent.NoteSendFailed:
+	case agent.NoteSendFailed, agent.NoteSendRateLimited:
 		return locales.NoteLabel(), locales.NoteSendFailed(), display.TagError
 	case agent.NoteHeldElsewhere:
 		return locales.NoteLabel(), locales.NoteHeldElsewhere(), display.TagWarning

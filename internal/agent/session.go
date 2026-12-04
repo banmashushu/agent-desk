@@ -146,6 +146,9 @@ const (
 	NoteDisconnected NoteCode = "disconnected"
 	// NoteSendFailed means agent-desk could not reach the agent.
 	NoteSendFailed NoteCode = "sendFailed"
+	// NoteSendRateLimited is a local send/start failure explicitly caused by
+	// the provider's quota. The raw transport error stays out of the transcript.
+	NoteSendRateLimited NoteCode = "sendRateLimited"
 	// NoteHeldElsewhere means agent-desk could not reach the agent because
 	// another of its clients has the session open for writing.
 	NoteHeldElsewhere NoteCode = "heldElsewhere"
