@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.2 (2026-12-04)
+
+### Highlights
+- **100% Native Quota Reading Across Codex, Claude & Antigravity (Zero CodexBar Dependency)**:
+  - Added native **Antigravity (`agy`)** quota probing via `agy usage --json` (`internal/quota/antigravity.go`), parsing Gemini 5-hour/weekly and Claude/GPT buckets while omitting disabled buckets.
+  - Added native **Claude Code** quota probing via the built-in zero-token `claude -p /usage --output-format json --no-session-persistence` command plus subscription tier detection from `claude auth status` (`internal/quota/claude.go`).
+  - Removed all obsolete CodexBar helper code, fallback wiring, test fixtures, and UI hints.
+- **Discovered & Custom Agents in New Session & Child Agent Settings**:
+  - Extended `Settings` (`ProviderPermissions`) and `ChildModels` (`Extra`) to persist default permissions and sub-agent models for any auto-discovered or custom agent, and dynamically listed all enabled providers under **Settings → New Sessions** and **Settings → Child Agents**.
+- **Auto-Clear Stale Task Steps on New Turns**:
+  - Starting a new turn (via user send or `TurnStarted`) now automatically clears leftover steps from the previous turn so finished or abandoned checklists never keep spinning into a new turn, while preserving live steps during mid-turn steers and on session reopen.
+
+
 ## v0.6.1 (2026-12-03)
 
 ### Highlights
@@ -11,7 +24,6 @@
   - Hardened Plan mode / permission enforcement, restored-message resend confirmation after restarts, and deep-link draft isolation across sessions.
   - Verified screenshot window ownership, authenticated Chrome bridge peers per pairing generation, and routed tab cancellation to its owning session.
   - Bound Git push/tag confirmation dialogs to the exact previewed state and improved automated release workflow recovery on draft or unclear release states.
-
 
 ## v0.6.0 (2026-12-03)
 
