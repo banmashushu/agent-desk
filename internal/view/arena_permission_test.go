@@ -41,8 +41,8 @@ func TestArenaIgnoresACancelledDialogsPermission(t *testing.T) {
 }
 
 // TestWorkflowAgentWithoutAPermissionIgnoresACancelledDialog keeps a
-// workflow's agent node with no permission of its own at the strictest
-// one, never what the cancelled new-session dialog was left at.
+// workflow's agent node with no permission of its own at the configured
+// provider default, independent of the cancelled new-session dialog.
 func TestWorkflowAgentWithoutAPermissionIgnoresACancelledDialog(t *testing.T) {
 	r := newSettingsRig(t)
 	next := r.store.Get()
@@ -64,7 +64,7 @@ func TestWorkflowAgentWithoutAPermissionIgnoresACancelledDialog(t *testing.T) {
 	r.m.loadWorkflowGraph(g)
 	r.m.wfCanvas.task = "Build it"
 	r.m.startWorkflowCanvas()
-	want := agent.FitPermission(agent.Claude, "")
+	want := agent.PermissionPlan
 	if len(r.core.requests) != 1 || r.core.requests[0].Permission != want {
 		t.Fatalf("requests = %+v", r.core.requests)
 	}

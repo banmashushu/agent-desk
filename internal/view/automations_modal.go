@@ -177,10 +177,7 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 			})
 			if m.autoDlg.trigger != config.TriggerGitHubCIFailure {
 				wfOpts := []field.SelectOption{{Value: "", Label: locales.AutomationsWorkflowSingle()}}
-				for _, g := range m.builtInWorkflowGraphs() {
-					wfOpts = append(wfOpts, field.SelectOption{Value: g.ID, Label: g.Name})
-				}
-				for _, g := range m.savedWorkflowGraphs() {
+				for _, g := range m.allWorkflowGraphs(m.autoDlg.cwd) {
 					wfOpts = append(wfOpts, field.SelectOption{Value: g.ID, Label: g.Name})
 				}
 				ui.Column(c).Grow(1).Gap(4).Children(func() {

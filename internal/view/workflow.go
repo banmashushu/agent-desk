@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -10,27 +11,17 @@ import (
 	"agent-desk/internal/config"
 )
 
+var errWorkflowRunning = errors.New("a workflow is already running on the canvas")
+
 // allWorkflowGraphs returns the single unified catalog of DAG workflows:
 // built-in canvas templates, user-saved workflows (workflows.json), and
 // repository-tracked workflows (<project>/.agent-desk/workflows/*.json).
-func (m *Model) allWorkflowGraphs(projectDir string) []config.WorkflowGraph {
-	seen := map[string]bool{}
-	var out []config.WorkflowGraph
-	add := func(list []config.WorkflowGraph) {
-		for _, g := range list {
-			if g.ID == "" || seen[g.ID] {
-				continue
-			}
-			seen[g.ID] = true
-			out = append(out, g)
-		}
+func (m *Model) allWorkflowGraphs(projectDir string) config.WorkflowCatalog {
+	var store *config.Workflows
+	if h := m.settings.hooks; h != nil {
+		store = h.Workflows
 	}
-	add(m.builtInWorkflowGraphs())
-	add(m.savedWorkflowGraphs())
-	if strings.TrimSpace(projectDir) != "" {
-		add(config.LoadProjectWorkflows(projectDir))
-	}
-	return out
+	return store.Catalog(projectDir, m.core.Providers())
 }
 
 func (m *Model) sessionProjectDir(sessionID string) string {
@@ -58,12 +49,7 @@ func (m *Model) workflowGraphByKey(key, projectDir string) (config.WorkflowGraph
 	if key == "" {
 		return config.WorkflowGraph{}, false
 	}
-	for _, g := range m.allWorkflowGraphs(projectDir) {
-		if g.ID == key || strings.TrimPrefix(g.ID, "builtin:") == key || strings.EqualFold(g.Name, key) {
-			return g, true
-		}
-	}
-	return config.WorkflowGraph{}, false
+	return m.allWorkflowGraphs(projectDir).Find(key)
 }
 
 // launchWorkflowFromComposer takes session id's current draft (with any pasted
@@ -75,9 +61,10 @@ func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) er
 	if task == "" {
 		return agent.ErrEmptyMessage
 	}
+	if m.wfCanvas.running {
+		return errWorkflowRunning
+	}
 	cwd := m.sessionProjectDir(id)
-	*draft = ""
-	m.dropPastes(id)
 
 	m.OpenWorkflowCanvas()
 	m.loadWorkflowGraph(g)
@@ -85,7 +72,11 @@ func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) er
 		m.wfCanvas.cwd = cwd
 	}
 	m.wfCanvas.task = task
-	m.startWorkflowCanvas()
+	if err := m.startWorkflowCanvas(); err != nil {
+		return err
+	}
+	*draft = ""
+	m.dropPastes(id)
 	return nil
 }
 

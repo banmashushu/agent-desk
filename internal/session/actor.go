@@ -827,18 +827,20 @@ func (a *actor) noteSendFailed(ctx context.Context, what string, err error) {
 	if ctx.Err() != nil {
 		return
 	}
-	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
-	if errors.Is(err, agent.ErrPermissionUnsupported) {
+	code := agent.NoteSendFailed
+	var detail string
+	switch {
+	case errors.Is(err, agent.ErrPermissionUnsupported):
 		// Not a failure to reach it: the agent cannot work as the user
 		// chose, which they must see to choose another mode.
-		a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteAgentError, Text: head(err.Error(), maxNoteText)})
-		return
-	}
-	code := agent.NoteSendFailed
-	if errors.Is(err, agent.ErrHeldElsewhere) {
+		code, detail = agent.NoteAgentError, head(err.Error(), maxNoteText)
+	case errors.Is(err, agent.ErrHeldElsewhere):
 		code = agent.NoteHeldElsewhere // trying again fails until that client lets go
+	case agent.IsProviderQuotaError(err):
+		code, err = agent.NoteSendRateLimited, agent.ErrProviderQuota
 	}
-	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: code})
+	a.m.opts.Logger.Warn("session: could not reach the agent", "session", a.id, "step", what, "error", err)
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: code, Text: detail})
 }
 
 // shutdown persists the session's final state first, then closes the agent's

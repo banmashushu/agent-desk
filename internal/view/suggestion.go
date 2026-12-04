@@ -57,7 +57,7 @@ func suggestionTurnKey(s agent.Snapshot) string {
 		case agent.ItemTool:
 			return fmt.Sprintf("%d:%d:%s:%d:tool:%s:%s:%t", s.Status, lastUserIdx, lastUserID, i, it.ID, it.Title, it.Failed)
 		case agent.ItemNote:
-			if it.Code == agent.NoteAgentError || it.Code == agent.NoteSendFailed {
+			if it.Code == agent.NoteAgentError || it.Code == agent.NoteSendFailed || it.Code == agent.NoteSendRateLimited {
 				return fmt.Sprintf("%d:%d:%s:%d:note:%s:%s", s.Status, lastUserIdx, lastUserID, i, it.ID, it.Code)
 			}
 		}
