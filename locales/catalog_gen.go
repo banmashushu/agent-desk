@@ -2482,6 +2482,118 @@ func (msgs Messages) SidebarNoMatch() string {
 	return Catalog.Format(msgs.locale, "sidebarNoMatch", nil)
 }
 
+// SidebarChildrenToggle says "Toggle sub-agents"
+// in the language the app shows.
+func SidebarChildrenToggle() string { return In(i18n.Locale()).SidebarChildrenToggle() }
+
+// SidebarChildrenToggle says "Toggle sub-agents"
+// in the language of msgs.
+func (msgs Messages) SidebarChildrenToggle() string {
+	return Catalog.Format(msgs.locale, "sidebarChildrenToggle", nil)
+}
+
+// SidebarShowMore says "Show {count} more…"
+// in the language the app shows.
+func SidebarShowMore(count string) string { return In(i18n.Locale()).SidebarShowMore(count) }
+
+// SidebarShowMore says "Show {count} more…"
+// in the language of msgs.
+func (msgs Messages) SidebarShowMore(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarShowMore", map[string]any{"count": count})
+}
+
+// SidebarAllProjects says "All projects ({count})"
+// in the language the app shows.
+func SidebarAllProjects(count string) string { return In(i18n.Locale()).SidebarAllProjects(count) }
+
+// SidebarAllProjects says "All projects ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarAllProjects(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarAllProjects", map[string]any{"count": count})
+}
+
+// SidebarProjectFilter says "Filter by project"
+// in the language the app shows.
+func SidebarProjectFilter() string { return In(i18n.Locale()).SidebarProjectFilter() }
+
+// SidebarProjectFilter says "Filter by project"
+// in the language of msgs.
+func (msgs Messages) SidebarProjectFilter() string {
+	return Catalog.Format(msgs.locale, "sidebarProjectFilter", nil)
+}
+
+// SidebarPinProject says "Pin project"
+// in the language the app shows.
+func SidebarPinProject() string { return In(i18n.Locale()).SidebarPinProject() }
+
+// SidebarPinProject says "Pin project"
+// in the language of msgs.
+func (msgs Messages) SidebarPinProject() string {
+	return Catalog.Format(msgs.locale, "sidebarPinProject", nil)
+}
+
+// SidebarUnpinProject says "Unpin project"
+// in the language the app shows.
+func SidebarUnpinProject() string { return In(i18n.Locale()).SidebarUnpinProject() }
+
+// SidebarUnpinProject says "Unpin project"
+// in the language of msgs.
+func (msgs Messages) SidebarUnpinProject() string {
+	return Catalog.Format(msgs.locale, "sidebarUnpinProject", nil)
+}
+
+// SidebarFocusProject says "Show only this project"
+// in the language the app shows.
+func SidebarFocusProject() string { return In(i18n.Locale()).SidebarFocusProject() }
+
+// SidebarFocusProject says "Show only this project"
+// in the language of msgs.
+func (msgs Messages) SidebarFocusProject() string {
+	return Catalog.Format(msgs.locale, "sidebarFocusProject", nil)
+}
+
+// SidebarCollapseOthers says "Collapse other projects"
+// in the language the app shows.
+func SidebarCollapseOthers() string { return In(i18n.Locale()).SidebarCollapseOthers() }
+
+// SidebarCollapseOthers says "Collapse other projects"
+// in the language of msgs.
+func (msgs Messages) SidebarCollapseOthers() string {
+	return Catalog.Format(msgs.locale, "sidebarCollapseOthers", nil)
+}
+
+// SidebarCollapseAll says "Collapse all projects"
+// in the language the app shows.
+func SidebarCollapseAll() string { return In(i18n.Locale()).SidebarCollapseAll() }
+
+// SidebarCollapseAll says "Collapse all projects"
+// in the language of msgs.
+func (msgs Messages) SidebarCollapseAll() string {
+	return Catalog.Format(msgs.locale, "sidebarCollapseAll", nil)
+}
+
+// SidebarExpandAll says "Expand all projects"
+// in the language the app shows.
+func SidebarExpandAll() string { return In(i18n.Locale()).SidebarExpandAll() }
+
+// SidebarExpandAll says "Expand all projects"
+// in the language of msgs.
+func (msgs Messages) SidebarExpandAll() string {
+	return Catalog.Format(msgs.locale, "sidebarExpandAll", nil)
+}
+
+// SidebarArchiveProjectDone says "Archive finished ({count})"
+// in the language the app shows.
+func SidebarArchiveProjectDone(count string) string {
+	return In(i18n.Locale()).SidebarArchiveProjectDone(count)
+}
+
+// SidebarArchiveProjectDone says "Archive finished ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarArchiveProjectDone(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarArchiveProjectDone", map[string]any{"count": count})
+}
+
 // SessionUnread says "New since you looked"
 // in the language the app shows.
 func SessionUnread() string { return In(i18n.Locale()).SessionUnread() }

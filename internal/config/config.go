@@ -52,6 +52,10 @@ type Settings struct {
 	Companion Companion `json:"companion"`
 	// NavCollapsed collapses the sidebar hub navigation rail into a compact icon bar.
 	NavCollapsed bool `json:"navCollapsed,omitempty"`
+	// SidebarFoldedProjects persists collapsed sidebar project folder paths across restarts.
+	SidebarFoldedProjects []string `json:"sidebarFoldedProjects,omitempty"`
+	// SidebarPinnedProjects persists pinned sidebar project folder paths sorted to the top.
+	SidebarPinnedProjects []string `json:"sidebarPinnedProjects,omitempty"`
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
@@ -135,7 +139,7 @@ func (s *Settings) SetPermission(p agent.Provider, perm agent.Permission) {
 	}
 }
 
-// Clone returns a copy of s whose maps can be modified independently.
+// Clone returns a copy of s whose maps and slices can be modified independently.
 func (s Settings) Clone() Settings {
 	if len(s.ProviderPermissions) > 0 {
 		s.ProviderPermissions = maps.Clone(s.ProviderPermissions)
@@ -143,17 +147,31 @@ func (s Settings) Clone() Settings {
 		s.ProviderPermissions = nil
 	}
 	s.ChildModels = s.ChildModels.Clone()
+	if len(s.SidebarFoldedProjects) > 0 {
+		s.SidebarFoldedProjects = slices.Clone(s.SidebarFoldedProjects)
+	} else {
+		s.SidebarFoldedProjects = nil
+	}
+	if len(s.SidebarPinnedProjects) > 0 {
+		s.SidebarPinnedProjects = slices.Clone(s.SidebarPinnedProjects)
+	} else {
+		s.SidebarPinnedProjects = nil
+	}
 	return s
 }
 
 // Equal reports whether s and other represent the same settings.
 func (s Settings) Equal(other Settings) bool {
 	if !maps.Equal(s.ProviderPermissions, other.ProviderPermissions) ||
-		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) {
+		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) ||
+		!slices.Equal(s.SidebarFoldedProjects, other.SidebarFoldedProjects) ||
+		!slices.Equal(s.SidebarPinnedProjects, other.SidebarPinnedProjects) {
 		return false
 	}
 	s.ProviderPermissions, other.ProviderPermissions = nil, nil
 	s.ChildModels.Extra, other.ChildModels.Extra = nil, nil
+	s.SidebarFoldedProjects, other.SidebarFoldedProjects = nil, nil
+	s.SidebarPinnedProjects, other.SidebarPinnedProjects = nil, nil
 	return reflect.DeepEqual(s, other)
 }
 

@@ -190,6 +190,7 @@ type settingsState struct {
 // UseSettings gives the window a settings page.
 func (m *Model) UseSettings(s Settings) {
 	m.settings = settingsState{hooks: &s, launched: s.Store.Get().Tools}
+	m.loadSidebarProjects()
 	m.latchSessionEnvs()
 }
 

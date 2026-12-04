@@ -34,6 +34,24 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			ui.Row(c).Padding(4, 8, 4, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
 					FontWeight(500).TextColor(tk.TextDescription)
+				if projects := m.allSidebarProjects(); len(projects) >= 2 && m.sidebarProject == "" {
+					anyExpanded := false
+					for _, p := range projects {
+						if !m.foldedProjects[p] {
+							anyExpanded = true
+							break
+						}
+					}
+					if anyExpanded {
+						if action.ActionIcon(c, lucide.ChevronsDownUp(), small(locales.SidebarCollapseAll())).Label(locales.SidebarCollapseAll()).Clicked() {
+							m.setAllProjectsFolded(true)
+						}
+					} else {
+						if action.ActionIcon(c, lucide.ChevronsUpDown(), small(locales.SidebarExpandAll())).Label(locales.SidebarExpandAll()).Clicked() {
+							m.setAllProjectsFolded(false)
+						}
+					}
+				}
 				if action.ActionIcon(c, lucide.Search(), small(locales.GlobalSearchTitle())).Label(locales.GlobalSearchOpen()).Clicked() {
 					m.OpenGlobalSearch()
 				}
@@ -58,11 +76,15 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			}
 			m.sessionList.Key = func(i int) any { return items[i].key() }
 			ui.List(c, &m.sessionList, len(items), func(i int) {
-				if items[i].row.ID == "" {
-					m.projectHeading(c, tk, items[i].project)
+				if items[i].showMoreProject != "" {
+					m.projectShowMoreRow(c, tk, items[i].showMoreProject, items[i].hiddenCount)
 					return
 				}
-				m.sessionRow(c, tk, items[i].row)
+				if items[i].row.ID == "" {
+					m.projectHeading(c, tk, items[i].project, items[i].projectStats)
+					return
+				}
+				m.sessionRow(c, tk, items[i])
 			}).Grow(1).Basis(0).PaddingX(4).Gap(2)
 
 			// Pinned footer for Analytics & Settings (like Codex / Claude Desktop).
@@ -258,7 +280,8 @@ func (m *Model) draftSidebarRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	})
 }
 
-func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
+func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
+	r := it.row
 	s := r.Snapshot
 	if isDraftSession(s.ID) {
 		m.draftSidebarRow(c, tk, s)
@@ -328,6 +351,37 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, r sessionRow) {
 				if action.ActionIcon(c.Key(menuKey{"archive", s.ID}), lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
 					m.archive(s)
 				}
+			}
+		}
+		if it.childTotal > 0 {
+			chev := lucide.ChevronRight()
+			if it.childExpanded {
+				chev = lucide.ChevronDown()
+			}
+			countText := strconv.Itoa(it.childTotal)
+			pillBg := tk.FillTertiary
+			pillText := tk.TextDescription
+			if it.childBusy > 0 {
+				countText = strconv.Itoa(it.childBusy) + "/" + strconv.Itoa(it.childTotal)
+				pillBg = tk.PrimaryBg
+				pillText = tk.Primary
+			}
+			kidToggle := ui.ButtonBase(c.Key(menuKey{"kids", s.ID})).
+				Label(locales.SidebarChildrenToggle()+" "+s.ID).
+				Row().Gap(2).Padding(2, 5).Radius(8).Background(pillBg).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+			if kidToggle.Hovered() {
+				kidToggle.Background(tk.FillSecondary)
+			}
+			kidToggle.Children(func() {
+				ui.Icon(c, chev).FontSize(10).TextColor(pillText).Shrink(0)
+				ui.Text(c, countText).FontSize(10).FontWeight(600).TextColor(pillText).SingleLine()
+			})
+			if kidToggle.Clicked() {
+				if m.childTreeOverride == nil {
+					m.childTreeOverride = map[string]bool{}
+				}
+				m.childTreeOverride[s.ID] = !it.childExpanded
 			}
 		}
 		if s.Pinned {
@@ -418,6 +472,31 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 		field.Input(c, &m.sidebarQuery, field.InputProps{
 			Placeholder: locales.SidebarSearch(), Size: theme.Small, Variant: field.InputFilled, Prefix: lucide.Search(),
 		}).Label(locales.SidebarSearch())
+		if projects := m.allSidebarProjects(); len(projects) >= 2 || m.sidebarProject != "" {
+			opts := make([]pickOption, 0, len(projects)+1)
+			opts = append(opts, pickOption{
+				Value: "",
+				Label: locales.SidebarAllProjects(strconv.Itoa(len(projects))),
+			})
+			for _, p := range projects {
+				opts = append(opts, pickOption{
+					Value: p,
+					Label: m.projectDisplayName(p),
+				})
+			}
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					picker(c, &m.sidebarProject, opts, pickerProps{Small: true, Filled: true}).
+						Label(locales.SidebarProjectFilter())
+				})
+				if m.sidebarProject != "" {
+					if action.ActionIcon(c.Key(activeStripKey("proj-clear")), lucide.X(), small(locales.SidebarAllProjects(strconv.Itoa(len(projects))))).
+						Label(locales.SidebarAllProjects(strconv.Itoa(len(projects)))).Clicked() {
+						m.sidebarProject = ""
+					}
+				}
+			})
+		}
 		ui.Row(c).Padding(2).Gap(2).Radius(tk.BorderRadius).Background(tk.FillQuaternary).
 			AlignItems(ui.Center).Children(func() {
 			tabs := []struct {

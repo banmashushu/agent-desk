@@ -196,9 +196,16 @@ type Model struct {
 	// Prompt history browsing per session (0 = current draft, 1 = latest user item, ...).
 	historyIdx   map[string]int
 	historySaved map[string]string
-	// foldedProjects are sidebar project groups collapsed by the user.
-	foldedProjects map[string]bool
-	navCollapsed   bool
+	// foldedProjects and pinnedProjects are persisted sidebar project states;
+	// expandedProjectAll tracks projects where the user clicked "Show more",
+	// childTreeOverride records explicit expand/collapse of a parent's sub-agents,
+	// and sidebarProject optionally focuses the sidebar on one project.
+	foldedProjects     map[string]bool
+	pinnedProjects     map[string]bool
+	expandedProjectAll map[string]bool
+	childTreeOverride  map[string]bool
+	sidebarProject     string
+	navCollapsed       bool
 	probeCLI       func(ctx context.Context, bin string) string
 	upgradeCLI     func(ctx context.Context, key, bin string) (string, error)
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
@@ -376,7 +383,10 @@ func NewModel(core app.Core) *Model {
 		fileIndex:      map[string]*fileCache{},
 		historyIdx:     map[string]int{},
 		historySaved:   map[string]string{},
-		foldedProjects: map[string]bool{},
+		foldedProjects:     map[string]bool{},
+		pinnedProjects:     map[string]bool{},
+		expandedProjectAll: map[string]bool{},
+		childTreeOverride:  map[string]bool{},
 		reveal:         revealInFinder,
 		openTerminal:   terminalAt,
 		openEditor:     openInIDE,

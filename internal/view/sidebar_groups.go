@@ -2,24 +2,54 @@ package view
 
 import (
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
 )
 
+const defaultProjectVisibleTrees = 5
+
 // projectKey keys a project's heading in the sidebar.
 type projectKey string
 
-// sidebarItem is a row of the sidebar: a project's heading, or a session.
+// projectMoreKey keys a project's "Show N more…" row in the sidebar.
+type projectMoreKey string
+
+// projectGroupStats summarizes the sessions inside one project group for
+// collapsed badges and bulk-archive actions.
+type projectGroupStats struct {
+	roots      int
+	working    int
+	waiting    int
+	archivable int
+}
+
+// sidebarItem is one virtualized row of the sidebar: a project heading, a
+// session row (with optional sub-agent fold badge), or a "Show N more…" row.
 type sidebarItem struct {
-	project string
-	row     sessionRow
+	project         string
+	projectStats    projectGroupStats
+	showMoreProject string
+	hiddenCount     int
+	row             sessionRow
+	childTotal      int
+	childBusy       int
+	childExpanded   bool
+}
+
+type projectTree struct {
+	root     sessionRow
+	children []sessionRow
 }
 
 // projectOf is the project a session works on: the repository its own
@@ -29,6 +59,176 @@ func projectOf(s agent.Snapshot) string {
 		return filepath.Clean(s.Repo)
 	}
 	return filepath.Clean(s.Cwd)
+}
+
+func (m *Model) projectDisplayName(project string) string {
+	if env, ok := m.environmentFor(project); ok {
+		return env.DisplayName()
+	}
+	return filepath.Base(project)
+}
+
+// loadSidebarProjects hydrates persisted folded and pinned project maps from
+// settings.json when settings are attached.
+func (m *Model) loadSidebarProjects() {
+	if m.settings.hooks == nil || m.settings.hooks.Store == nil {
+		return
+	}
+	cur := m.settings.hooks.Store.Get()
+	m.foldedProjects = make(map[string]bool, len(cur.SidebarFoldedProjects))
+	for _, p := range cur.SidebarFoldedProjects {
+		if p = strings.TrimSpace(p); p != "" {
+			m.foldedProjects[filepath.Clean(p)] = true
+		}
+	}
+	m.pinnedProjects = make(map[string]bool, len(cur.SidebarPinnedProjects))
+	for _, p := range cur.SidebarPinnedProjects {
+		if p = strings.TrimSpace(p); p != "" {
+			m.pinnedProjects[filepath.Clean(p)] = true
+		}
+	}
+}
+
+// saveSidebarProjects persists folded and pinned project paths to settings.json.
+func (m *Model) saveSidebarProjects() {
+	if m.settings.hooks == nil || m.settings.hooks.Store == nil {
+		return
+	}
+	cur := m.settings.hooks.Store.Get()
+	next := cur.Clone()
+	next.SidebarFoldedProjects = sortedTrueKeys(m.foldedProjects)
+	next.SidebarPinnedProjects = sortedTrueKeys(m.pinnedProjects)
+	if !next.Equal(cur) {
+		m.saveChoices(next)
+	}
+}
+
+func sortedTrueKeys(m map[string]bool) []string {
+	var out []string
+	for k, v := range m {
+		if v && k != "" {
+			out = append(out, filepath.Clean(k))
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+func (m *Model) setProjectFolded(project string, folded bool) {
+	if m.foldedProjects == nil {
+		m.foldedProjects = map[string]bool{}
+	}
+	clean := filepath.Clean(project)
+	if folded {
+		m.foldedProjects[clean] = true
+	} else {
+		delete(m.foldedProjects, clean)
+	}
+	m.saveSidebarProjects()
+}
+
+func (m *Model) toggleProjectPinned(project string) {
+	if m.pinnedProjects == nil {
+		m.pinnedProjects = map[string]bool{}
+	}
+	clean := filepath.Clean(project)
+	if m.pinnedProjects[clean] {
+		delete(m.pinnedProjects, clean)
+	} else {
+		m.pinnedProjects[clean] = true
+	}
+	m.saveSidebarProjects()
+}
+
+func (m *Model) collapseOtherProjects(keep string) {
+	keep = filepath.Clean(keep)
+	if m.foldedProjects == nil {
+		m.foldedProjects = map[string]bool{}
+	}
+	for _, p := range m.allSidebarProjects() {
+		if p == keep {
+			delete(m.foldedProjects, p)
+		} else {
+			m.foldedProjects[p] = true
+		}
+	}
+	m.saveSidebarProjects()
+}
+
+func (m *Model) setAllProjectsFolded(folded bool) {
+	if m.foldedProjects == nil {
+		m.foldedProjects = map[string]bool{}
+	}
+	if !folded {
+		clear(m.foldedProjects)
+	} else {
+		for _, p := range m.allSidebarProjects() {
+			m.foldedProjects[p] = true
+		}
+	}
+	m.saveSidebarProjects()
+}
+
+func (m *Model) archiveCompletedInProject(project string) {
+	clean := filepath.Clean(project)
+	for _, s := range m.sessions {
+		if s.ParentID != "" || s.Pinned || projectOf(s) != clean {
+			continue
+		}
+		if treeBusy(m.sessions, s.ID) {
+			continue
+		}
+		m.archive(s)
+	}
+}
+
+// allSidebarProjects returns all known project folders currently represented by
+// active sessions or saved environments, pinned projects first.
+func (m *Model) allSidebarProjects() []string {
+	var order []string
+	seen := map[string]bool{}
+	compID := m.companionSessionID()
+	for _, r := range treeRows(m.sessions) {
+		if r.depth != 0 {
+			continue
+		}
+		if compID != "" && r.ID == compID {
+			continue
+		}
+		p := projectOf(r.Snapshot)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			order = append(order, p)
+		}
+	}
+	if envs := m.environments(); envs != nil {
+		for _, env := range envs.List() {
+			p := filepath.Clean(env.Path)
+			if p != "" && !seen[p] {
+				seen[p] = true
+				order = append(order, p)
+			}
+		}
+	}
+	return m.sortPinnedProjects(order)
+}
+
+func (m *Model) sortPinnedProjects(order []string) []string {
+	if len(m.pinnedProjects) == 0 || len(order) < 2 {
+		return order
+	}
+	var pinned, rest []string
+	for _, p := range order {
+		if m.pinnedProjects[p] {
+			pinned = append(pinned, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	if len(pinned) == 0 || len(rest) == 0 {
+		return order
+	}
+	return append(pinned, rest...)
 }
 
 // shownRows are the sidebar's sessions in the order it shows them.
@@ -42,15 +242,84 @@ func (m *Model) shownRows() []sessionRow {
 	return out
 }
 
-// sidebarItems groups the sidebar's rows by project, each tree under the
-// project of the session it started from, projects in the order of their
-// latest activity, followed by any saved project environments that have no
-// active sessions yet.
+func partitionTrees(rows []sessionRow) []projectTree {
+	var trees []projectTree
+	for _, r := range rows {
+		if r.depth == 0 || len(trees) == 0 {
+			trees = append(trees, projectTree{root: r})
+		} else {
+			trees[len(trees)-1].children = append(trees[len(trees)-1].children, r)
+		}
+	}
+	return trees
+}
+
+func (m *Model) treeExpanded(rootID string, children []sessionRow, searching bool) bool {
+	if len(children) == 0 {
+		return false
+	}
+	if searching || m.sidebarFilter != filterAll {
+		return true
+	}
+	if ov, ok := m.childTreeOverride[rootID]; ok {
+		return ov
+	}
+	for _, ch := range children {
+		if ch.Status.Busy() || ch.ID == m.selected || (m.splitID != "" && ch.ID == m.splitID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) treeMustStayVisible(t projectTree) bool {
+	if isDraftSession(t.root.ID) || t.root.Pinned {
+		return true
+	}
+	check := func(s agent.Snapshot) bool {
+		return s.Status.Busy() || len(s.Approvals) > 0 || s.ID == m.selected || (m.splitID != "" && s.ID == m.splitID) || m.unread(s)
+	}
+	if check(t.root.Snapshot) {
+		return true
+	}
+	for _, ch := range t.children {
+		if check(ch.Snapshot) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
+	var st projectGroupStats
+	for _, r := range rows {
+		if isDraftSession(r.ID) {
+			continue
+		}
+		if r.depth == 0 {
+			st.roots++
+			if !r.Pinned && !treeBusy(m.sessions, r.ID) {
+				st.archivable++
+			}
+		}
+		if len(r.Approvals) > 0 || r.Status == agent.StatusWaiting {
+			st.waiting++
+		} else if r.Status == agent.StatusWorking {
+			st.working++
+		}
+	}
+	return st
+}
+
+// sidebarItems groups the sidebar's rows by project (pinned projects first,
+// then activity order), collapses sub-agent subtrees by default unless active
+// or explicitly expanded, and caps idle trees per project with a "Show more"
+// row so large multi-project workspaces stay scannable.
 func (m *Model) sidebarItems() []sidebarItem {
 	rows := m.sidebarRows()
 	searching := strings.TrimSpace(m.sidebarQuery) != ""
 	compID := ""
-	if !searching && m.sidebarFilter == 0 {
+	if !searching && m.sidebarFilter == filterAll {
 		compID = m.companionSessionID()
 	}
 	var order []string
@@ -70,12 +339,13 @@ func (m *Model) sidebarItems() []sidebarItem {
 		}
 		groups[project] = append(groups[project], r)
 	}
-	if !searching && m.sidebarFilter == 0 {
+	if !searching && m.sidebarFilter == filterAll {
 		if envs := m.environments(); envs != nil {
 			for _, env := range envs.List() {
-				if _, ok := groups[env.Path]; !ok {
-					order = append(order, env.Path)
-					groups[env.Path] = nil
+				clean := filepath.Clean(env.Path)
+				if _, ok := groups[clean]; !ok {
+					order = append(order, clean)
+					groups[clean] = nil
 				}
 			}
 		}
@@ -90,16 +360,60 @@ func (m *Model) sidebarItems() []sidebarItem {
 			}
 		}
 	}
+	order = m.sortPinnedProjects(order)
+
+	// Optional single-project filter from the top dropdown.
+	if m.sidebarProject != "" && !searching {
+		if slices.Contains(order, m.sidebarProject) {
+			order = []string{m.sidebarProject}
+		} else {
+			m.sidebarProject = ""
+		}
+	}
+
 	out := make([]sidebarItem, 0, len(rows)+len(order))
 	for _, p := range order {
+		sortedRows := sortPinnedTrees(groups[p])
+		stats := m.computeProjectStats(sortedRows)
 		if p != "" {
-			out = append(out, sidebarItem{project: p})
-			if !searching && m.foldedProjects[p] {
+			out = append(out, sidebarItem{project: p, projectStats: stats})
+			if !searching && m.sidebarProject == "" && m.foldedProjects[p] {
 				continue
 			}
 		}
-		for _, r := range sortPinnedTrees(groups[p]) {
-			out = append(out, sidebarItem{row: r})
+		trees := partitionTrees(sortedRows)
+		capIdle := !searching && m.sidebarFilter == filterAll && !m.expandedProjectAll[p]
+		idleShown := 0
+		hiddenTrees := 0
+		for _, t := range trees {
+			if capIdle && !m.treeMustStayVisible(t) {
+				if idleShown >= defaultProjectVisibleTrees {
+					hiddenTrees++
+					continue
+				}
+				idleShown++
+			}
+			childBusy := 0
+			for _, ch := range t.children {
+				if ch.Status.Busy() {
+					childBusy++
+				}
+			}
+			expanded := m.treeExpanded(t.root.ID, t.children, searching)
+			out = append(out, sidebarItem{
+				row:           t.root,
+				childTotal:    len(t.children),
+				childBusy:     childBusy,
+				childExpanded: expanded,
+			})
+			if expanded {
+				for _, ch := range t.children {
+					out = append(out, sidebarItem{row: ch})
+				}
+			}
+		}
+		if hiddenTrees > 0 {
+			out = append(out, sidebarItem{showMoreProject: p, hiddenCount: hiddenTrees})
 		}
 	}
 	return out
@@ -127,6 +441,9 @@ func sortPinnedTrees(rows []sessionRow) []sessionRow {
 }
 
 func (it sidebarItem) key() any {
+	if it.showMoreProject != "" {
+		return projectMoreKey(it.showMoreProject)
+	}
 	if it.row.ID == "" {
 		return projectKey(it.project)
 	}
@@ -134,14 +451,15 @@ func (it sidebarItem) key() any {
 }
 
 // projectHeading names a project above its sessions, collapses/expands the
-// group on click, and offers environment settings and quick + buttons.
-func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) {
-	name := filepath.Base(project)
-	if env, ok := m.environmentFor(project); ok {
-		name = env.DisplayName()
-	}
-	folded := m.foldedProjects[project]
-	ui.Row(c).Padding(8, 4, 2, 4).Gap(2).AlignItems(ui.Center).Children(func() {
+// group on click (persisted to settings.json), displays collapsed activity
+// badges, offers quick rules/env/+ buttons, and a right-click context menu.
+func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, stats projectGroupStats) {
+	name := m.projectDisplayName(project)
+	folded := m.foldedProjects[project] && m.sidebarProject == ""
+	pinned := m.pinnedProjects[project]
+
+	row := ui.Row(c).Padding(8, 4, 2, 4).Gap(2).AlignItems(ui.Center).Radius(tk.BorderRadiusSM)
+	row.Children(func() {
 		toggle := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Gap(4).Padding(2, 4).
 			AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 		toggle.Children(func() {
@@ -150,24 +468,110 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string) 
 				chevron = lucide.ChevronRight()
 			}
 			ui.Icon(c, chevron).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+			if pinned {
+				ui.Icon(c, lucide.Pin()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+			}
 			ui.Text(c, name).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.TextDescription).SingleLine()
+			if stats.waiting > 0 {
+				ui.Row(c).Padding(1, 5).Radius(8).Background(tk.WarningBg).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, strconv.Itoa(stats.waiting)).FontSize(10).FontWeight(600).TextColor(tk.WarningText).SingleLine()
+				})
+			} else if stats.working > 0 {
+				ui.Row(c).Gap(3).Padding(1, 5).Radius(8).Background(tk.PrimaryBg).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Primary).Shrink(0)
+					ui.Text(c, strconv.Itoa(stats.working)).FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine()
+				})
+			} else if folded && stats.roots > 0 {
+				ui.Text(c, strconv.Itoa(stats.roots)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+			}
 		})
 		if toggle.Clicked() {
-			m.foldedProjects[project] = !folded
+			m.setProjectFolded(project, !folded)
 		}
-		rulesLabel := locales.RulesOpen(name)
-		if action.ActionIcon(c, lucide.FileText(), small(rulesLabel)).Label(rulesLabel).Clicked() {
-			m.openProjectRules(project)
+
+		// Keep action icons calm when idle and bright on hover so project rows
+		// stay visually quiet while remaining directly clickable.
+		actionsOpacity := float32(0.45)
+		if row.Hovered() {
+			actionsOpacity = 1
 		}
-		if m.environments() != nil {
-			cfgLabel := locales.EnvConfigure(name)
-			if action.ActionIcon(c, lucide.SlidersHorizontal(), small(cfgLabel)).Label(cfgLabel).Clicked() {
-				m.openEnvironmentFor(project)
+		ui.Row(c).Gap(1).AlignItems(ui.Center).Opacity(actionsOpacity).Shrink(0).Children(func() {
+			rulesLabel := locales.RulesOpen(name)
+			if action.ActionIcon(c, lucide.FileText(), small(rulesLabel)).Label(rulesLabel).Clicked() {
+				m.openProjectRules(project)
 			}
-		}
-		addLabel := locales.SidebarNewInProject(name)
-		if action.ActionIcon(c, lucide.Plus(), small(addLabel)).Label(addLabel).Clicked() {
-			m.openNewSessionAt(project)
-		}
+			if m.environments() != nil {
+				cfgLabel := locales.EnvConfigure(name)
+				if action.ActionIcon(c, lucide.SlidersHorizontal(), small(cfgLabel)).Label(cfgLabel).Clicked() {
+					m.openEnvironmentFor(project)
+				}
+			}
+			addLabel := locales.SidebarNewInProject(name)
+			if action.ActionIcon(c, lucide.Plus(), small(addLabel)).Label(addLabel).Clicked() {
+				m.openNewSessionAt(project)
+			}
+		})
 	})
+
+	// Right-click context menu for project management.
+	pinLabel, pinIcon := locales.SidebarPinProject(), lucide.Pin()
+	if pinned {
+		pinLabel, pinIcon = locales.SidebarUnpinProject(), lucide.PinOff()
+	}
+	focusLabel := locales.SidebarFocusProject()
+	if m.sidebarProject == project {
+		focusLabel = locales.SidebarAllProjects(strconv.Itoa(len(m.allSidebarProjects())))
+	}
+	menuItems := []overlay.MenuItem{
+		{Key: "pin", Label: pinLabel, Icon: pinIcon},
+		{Key: "focus", Label: focusLabel, Icon: lucide.FolderOpen()},
+		{Key: "collapse-others", Label: locales.SidebarCollapseOthers(), Icon: lucide.ChevronsDownUp()},
+		{Key: "collapse-all", Label: locales.SidebarCollapseAll(), Icon: lucide.ChevronsDownUp()},
+		{Key: "expand-all", Label: locales.SidebarExpandAll(), Icon: lucide.ChevronsUpDown()},
+		{Divider: true},
+		{
+			Key:      "archive-done",
+			Label:    locales.SidebarArchiveProjectDone(strconv.Itoa(stats.archivable)),
+			Icon:     lucide.Archive(),
+			Danger:   true,
+			Disabled: stats.archivable == 0,
+		},
+	}
+	switch overlay.ContextMenu(c.Key(menuKey{"project-ctx", project}), row, overlay.DropdownMenuProps{Items: menuItems}) {
+	case "pin":
+		m.toggleProjectPinned(project)
+	case "focus":
+		if m.sidebarProject == project {
+			m.sidebarProject = ""
+		} else {
+			m.sidebarProject = project
+		}
+	case "collapse-others":
+		m.collapseOtherProjects(project)
+	case "collapse-all":
+		m.setAllProjectsFolded(true)
+	case "expand-all":
+		m.setAllProjectsFolded(false)
+	case "archive-done":
+		m.archiveCompletedInProject(project)
+	}
+}
+
+func (m *Model) projectShowMoreRow(c *ui.Context, tk *theme.Tokens, project string, hidden int) {
+	label := locales.SidebarShowMore(strconv.Itoa(hidden))
+	btn := ui.ButtonBase(c).Label(label).FillWidth().Row().Height(28).Padding(0, 10, 0, 22).Gap(6).
+		AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+	if btn.Hovered() {
+		btn.Background(tk.FillQuaternary)
+	}
+	btn.Children(func() {
+		ui.Icon(c, lucide.ChevronDown()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+		ui.Text(c, label).FontSize(11.5).TextColor(tk.TextDescription).SingleLine()
+	})
+	if btn.Clicked() {
+		if m.expandedProjectAll == nil {
+			m.expandedProjectAll = map[string]bool{}
+		}
+		m.expandedProjectAll[project] = true
+	}
 }

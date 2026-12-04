@@ -77,6 +77,7 @@ func TestMoveBetweenSessionsInSidebarOrder(t *testing.T) {
 	sessions := core.Sessions()
 	core.replace(append(sessions, agent.Snapshot{ID: "kid", ParentID: "s-claude", Title: "Kid"}))
 	m := NewModel(core)
+	m.childTreeOverride["s-claude"] = true
 	items := m.Menu(MenuHooks{Do: func(fn func()) { fn() }})
 	next, prev := locales.MenuNextSession(), locales.MenuPreviousSession()
 	choose(t, items, next)
