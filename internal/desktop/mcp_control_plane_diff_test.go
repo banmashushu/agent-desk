@@ -226,10 +226,10 @@ func TestAgentDiffKeepsToTheCallersTreeAndTheChildsBase(t *testing.T) {
 
 func TestAgentDiffHeaderIsExactWhenEverythingWasRead(t *testing.T) {
 	r := newDiffRepo(t)
-	r.write(t, "tracked.txt", "one\nTWO\nthree\n")
-	r.write(t, "new.txt", "a\nb\n")
+	r.write(t, "tracked.txt", "one\nTWO\nthree\n") // replaces "two" (-1, +1) and adds "three" (+1)
+	r.write(t, "new.txt", "a\nb\n")                // +2
 	header, _, _ := strings.Cut(r.diff(t), "\n")
-	if header != "2 files changed, +3 -1" {
+	if header != "2 files changed, +4 -1" {
 		t.Fatalf("header = %q", header)
 	}
 }
