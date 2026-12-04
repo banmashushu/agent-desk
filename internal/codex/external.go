@@ -139,73 +139,32 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 		return agent.SessionHistory{}, err
 	}
 	var (
-		items []agent.Item
-		steps []agent.Step
-		seq   int
+		items     []agent.Item
+		steps     []agent.Step
+		legacySeq int
+		nativeIDs = make(map[string]string)
 	)
-	for _, turn := range res.Thread.Turns {
-		for _, raw := range turn.Items {
-			var it struct {
-				Type             string   `json:"type"`
-				Text             string   `json:"text"`
-				Summary          []string `json:"summary"`
-				Content          []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-				Command          string `json:"command"`
-				AggregatedOutput string `json:"aggregatedOutput"`
-				ExitCode         *int   `json:"exitCode"`
-				Tool             string `json:"tool"`
-				Server           string `json:"server"`
-			}
-			if json.Unmarshal(raw, &it) != nil {
+	for ti, turn := range res.Thread.Turns {
+		for i, raw := range turn.Items {
+			var w historyWireItem
+			if json.Unmarshal(raw, &w) != nil {
 				continue
 			}
-			switch it.Type {
-			case "userMessage":
-				var parts []string
-				for _, p := range it.Content {
-					if t := strings.TrimSpace(p.Text); t != "" {
-						parts = append(parts, t)
-					}
-				}
-				if len(parts) > 0 {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("cx-u-%d", seq), Kind: agent.ItemUser, Text: strings.Join(parts, "\n")})
-				}
-			case "reasoning":
-				text := strings.TrimSpace(strings.Join(it.Summary, "\n"))
-				if text != "" {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("cx-t-%d", seq), Kind: agent.ItemThinking, Text: text})
-				}
-			case "commandExecution":
-				seq++
-				failed := it.ExitCode != nil && *it.ExitCode != 0
-				items = append(items, agent.Item{
-					ID: fmt.Sprintf("cx-cmd-%d", seq), Kind: agent.ItemTool,
-					Title: strings.TrimSpace(it.Command), Text: strings.TrimSpace(it.AggregatedOutput), Failed: failed,
-				})
-			case "mcpToolCall":
-				seq++
-				title := strings.TrimSpace(it.Tool)
-				if it.Server != "" {
-					title = it.Server + "." + title
-				}
-				items = append(items, agent.Item{ID: fmt.Sprintf("cx-mcp-%d", seq), Kind: agent.ItemTool, Title: title})
-			case "agentMessage":
-				if t := strings.TrimSpace(it.Text); t != "" {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("cx-a-%d", seq), Kind: agent.ItemAgent, Text: t})
-				}
-			case "plan":
-				if t := strings.TrimSpace(it.Text); t != "" {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("cx-a-%d", seq), Kind: agent.ItemAgent, Text: t})
-					if parsed := parseChecklistSteps(t); len(parsed) > 0 {
-						steps = parsed
-					}
+			it, legacyKind, ok := w.transcriptItem(ext.Cwd)
+			if !ok {
+				continue
+			}
+			if legacyKind != "" {
+				legacySeq++
+				it.ID = fmt.Sprintf("cx-%s-%d", legacyKind, legacySeq)
+			} else {
+				it.ID = fmt.Sprintf("cx-extra-%d-%d", ti, i)
+			}
+			nativeIDs[it.ID] = w.ID
+			items = append(items, it)
+			if w.Type == "plan" {
+				if parsed := parseChecklistSteps(it.Text); len(parsed) > 0 {
+					steps = parsed
 				}
 			}
 		}
@@ -215,7 +174,60 @@ func (d *Driver) LoadExternalHistory(ctx context.Context, ext agent.ExternalSess
 			steps = rolloutSteps
 		}
 	}
-	return agent.SessionHistory{Items: items, Steps: steps}, nil
+	return agent.SessionHistory{Items: items, Steps: steps, NativeItemIDs: nativeIDs}, nil
+}
+
+// ThreadItem.content is an array of user-input objects or reasoning strings.
+type historyWireItem struct {
+	wireItem
+	RawContent json.RawMessage `json:"content"`
+}
+
+// transcriptItem returns the legacy ID prefix only for rows the earlier
+// importer displayed. Newly supported rows must not renumber those after them.
+func (w *historyWireItem) transcriptItem(cwd string) (agent.Item, string, bool) {
+	var userContent []struct {
+		Text string `json:"text"`
+	}
+	var legacyKind string
+	switch w.Type {
+	case "userMessage":
+		if json.Unmarshal(w.RawContent, &userContent) != nil {
+			return agent.Item{}, "", false
+		}
+		var parts []string
+		for _, part := range userContent {
+			if text := strings.TrimSpace(part.Text); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		if len(parts) == 0 {
+			return agent.Item{}, "", false
+		}
+		return agent.Item{Kind: agent.ItemUser, Text: strings.Join(parts, "\n")}, "u", true
+	case "reasoning":
+		if len(w.RawContent) > 0 && json.Unmarshal(w.RawContent, &w.Content) != nil {
+			w.Content = nil
+		}
+		// The old decoder accepted a summary only if content was absent or
+		// decodable as user-input objects. A string array hid the whole row.
+		if strings.TrimSpace(strings.Join(w.Summary, "\n")) != "" &&
+			(len(w.RawContent) == 0 || json.Unmarshal(w.RawContent, &userContent) == nil) {
+			legacyKind = "t"
+		}
+	case "agentMessage", "plan":
+		w.Text = strings.TrimSpace(w.Text)
+		if w.Text == "" {
+			return agent.Item{}, "", false
+		}
+		legacyKind = "a"
+	case "commandExecution":
+		legacyKind = "cmd"
+	case "mcpToolCall":
+		legacyKind = "mcp"
+	}
+	it, ok := w.toItem(cwd)
+	return it, legacyKind, ok
 }
 
 // readCodexRolloutSteps scans a Codex rollout JSONL file for the latest

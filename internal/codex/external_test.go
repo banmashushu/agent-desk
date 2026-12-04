@@ -1,10 +1,59 @@
 package codex
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"agent-desk/internal/agent"
 )
+
+func TestThreadReadDecodesHistoricalItemsWithoutShiftingLegacyIDs(t *testing.T) {
+	c, server := newClientPair(t, Options{})
+	d := driverFor(c)
+	type result struct {
+		history agent.SessionHistory
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		h, err := d.LoadExternalHistory(testCtx(t), agent.ExternalSession{ProviderID: "sample", Cwd: "/repo"})
+		done <- result{h, err}
+	}()
+	response := `{"thread":{"turns":[{"items":[
+		{"type":"userMessage","id":"u","content":[{"type":"text","text":" review "}]},
+		{"type":"reasoning","id":"r","summary":[],"content":["First check","Then compare"]},
+		{"type":"fileChange","id":"f","status":"declined","changes":[{"path":"readme.md","diff":"+hello"}]},
+		{"type":"mcpToolCall","id":"m","server":"docs","tool":"find","status":"failed","error":{"message":"index unavailable"}},
+		{"type":"reasoning","id":"old","summary":["Summary"],"content":[]},
+		{"type":"commandExecution","id":"c","command":"list","status":"declined"},
+		{"type":"plan","id":"p","text":"- [x] Verify"},
+		{"type":"agentMessage","id":"a","text":" done "}
+	]}]}}`
+	server.reply(server.expect("thread/read"), strings.ReplaceAll(response, "\n", ""))
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	items := res.history.Items
+	if len(items) != 8 {
+		t.Fatalf("got %d historical items, want 8: %+v", len(items), items)
+	}
+	if items[0].ID != "cx-u-1" || items[0].Text != "review" || items[1].Kind != agent.ItemThinking || items[1].Text != "First check\n\nThen compare" {
+		t.Fatalf("user and reasoning = %+v", items[:2])
+	}
+	if items[2].Title != "readme.md" || items[2].Text != "+hello" || !items[2].Failed ||
+		items[3].ID != "cx-mcp-2" || items[3].Title != "docs.find" || items[3].Text != "index unavailable" || !items[3].Failed {
+		t.Fatalf("file and tool results = %+v", items[2:4])
+	}
+	if items[4].ID != "cx-t-3" || items[5].ID != "cx-cmd-4" || !items[5].Failed ||
+		items[6].ID != "cx-a-5" || items[7].ID != "cx-a-6" || items[7].Text != "done" {
+		t.Fatalf("legacy item IDs and command status = %+v", items[4:])
+	}
+	if !reflect.DeepEqual(res.history.Steps, []agent.Step{{Title: "Verify", Status: agent.StepDone}}) {
+		t.Fatalf("plan = %+v", res.history.Steps)
+	}
+}
 
 func TestListExternalAndMCPStatusNotification(t *testing.T) {
 	th, s, rec := openThread(t)

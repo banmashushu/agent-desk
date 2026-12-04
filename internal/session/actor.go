@@ -358,12 +358,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		a.meta.Branch = m.branch
 	case cmdHydrate:
 		if len(a.items) == 0 || m.replace {
-			add, skipped := historyToAdd(historyHave(a.items), a.meta.HistorySkipped, m.hist)
-			a.meta.HistorySkipped = skipped
-			for _, it := range add {
-				a.appendItem(it)
-			}
-			a.syncLog()
+			a.syncHistoryItems(m.hist)
 		}
 		if m.hist.Model != "" && (a.meta.Model == "" || m.replace) {
 			a.meta.Model = m.hist.Model
