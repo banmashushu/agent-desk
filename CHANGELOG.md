@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.4 (2026-12-04)
+
+### Highlights
+- **Local Markdown Knowledge Base, Zero-Token Pitfall Capture, Draft Inbox & Proactive Injection**:
+  - Upgraded Project Memory into a full local **Knowledge Base** (`internal/config/memory_kb.go`) supporting Git-friendly `.agent-desk/kb/**/*.md` & global `~/.agent-desk/kb/**/*.md` notes with YAML frontmatter (`title`, `category`, `pinned`, `paths`, `tags`), 1-click `.agent-desk/kb/` export + `INDEX.md`, CJK/Latin ranked search, and path-glob matching (`*` / `**`).
+  - Added a **zero-token automatic pitfall detector** (`internal/desktop/pitfall_detector.go`) hooked into `OnTurnEnded` that captures **Fail → Fix closed loops** and **explicit user corrections** directly into a deduplicated **Pending Drafts** inbox (with persistent ignore memory in `memory-ignored.json` and a sidebar draft count badge) without spending any LLM tokens or polluting rule files until confirmed.
+  - Added **Turn-1 proactive L0/L1 knowledge injection** across all engines (`session.Options.PromptContext` via transient wire prefix) — automatically injecting pinned core rules + query/path-relevant pitfalls within a strict token budget while keeping the visible chat bubble and session title 100% clean, and injecting zero tokens for repos with no memories.
+  - Persisted the multi-agent shared MCP blackboard atomically to `~/.agent-desk/blackboard.json` across restarts and upgraded MCP `memory_search` to ranked KB search.
+- **Visual Hierarchy Polish & Curated Theme Presets**:
+  - Added 3 curated theme presets (**Alabaster / Ink Graphite**, **Warm Paper**, **Ocean Slate**) selectable in **Settings → Appearance**, unified the right side panel into a calmer single-sheet surface, deduplicated the titlebar & session header, refined the elevated composer and soft bottom trays, hover-revealed reply action bars, and sleeked down sidebar session rows with a left active indicator bar.
+
+
 ## v0.6.3 (2026-12-04)
 
 ### Highlights
@@ -10,7 +22,6 @@
 - **Session-Scoped, Draggable & Auto-Detaching Live Chrome Preview**:
   - Scoped the floating Chrome Use PiP preview strictly to its owning conversation (never leaking across unrelated sessions or full-page views like Settings/Overview/Workflow Canvas) and added smooth header drag-to-move with viewport clamping and double-click corner reset.
   - Automatically detaches Chrome debugger control (`detach_tab` / `Target.detachFromTarget`) and dismisses the live PiP preview as soon as a session's turn finishes (`Done` / `Interrupted` / `Failed` / closed).
-
 
 ## v0.6.2 (2026-12-04)
 
