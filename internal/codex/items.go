@@ -2,7 +2,9 @@ package codex
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -38,6 +40,22 @@ type wireItem struct {
 	Success *bool                     `json:"success"`
 	// webSearch
 	Query string `json:"query"`
+	// collabAgentToolCall
+	Prompt            *string                     `json:"prompt"`
+	Model             *string                     `json:"model"`
+	ReasoningEffort   *string                     `json:"reasoningEffort"`
+	SenderThreadID    string                      `json:"senderThreadId"`
+	ReceiverThreadIDs []string                    `json:"receiverThreadIds"`
+	AgentsStates      map[string]collabAgentState `json:"agentsStates"`
+	// subAgentActivity
+	AgentPath     string `json:"agentPath"`
+	AgentThreadID string `json:"agentThreadId"`
+	Kind          string `json:"kind"`
+}
+
+type collabAgentState struct {
+	Status  string  `json:"status"`
+	Message *string `json:"message"`
 }
 
 type commandAction struct {
@@ -82,10 +100,149 @@ func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 		it.Failed = it.Failed || (w.Success != nil && !*w.Success)
 	case "webSearch":
 		it.Title = w.Query
+	case "collabAgentToolCall":
+		it.Title = collabToolTitle(w)
+		it.Text = clip(collabToolText(w))
+		it.Failed = failedStatus(w.Status)
+	case "subAgentActivity":
+		it.Title = subAgentActivityTitle(w)
+		it.Failed = w.Kind == "interrupted"
 	default:
 		return agent.Item{}, false
 	}
 	return it, true
+}
+
+func collabToolTitle(w wireItem) string {
+	label := "Sub-agent"
+	switch w.Tool {
+	case "spawnAgent":
+		label = "Spawn sub-agent"
+	case "followupTask":
+		label = "Follow-up sub-agent"
+	case "sendInput", "sendMessage":
+		label = "Message sub-agent"
+	case "wait":
+		label = "Wait for sub-agent"
+	case "resumeAgent":
+		label = "Resume sub-agent"
+	case "closeAgent":
+		label = "Close sub-agent"
+	case "interruptAgent":
+		label = "Interrupt sub-agent"
+	case "listAgents":
+		label = "List sub-agents"
+	default:
+		if strings.TrimSpace(w.Tool) != "" {
+			label = w.Tool
+		}
+	}
+	if w.Prompt != nil {
+		if brief := firstLineSummary(*w.Prompt, 72); brief != "" {
+			return label + ": " + brief
+		}
+	}
+	if len(w.ReceiverThreadIDs) == 1 {
+		return fmt.Sprintf("%s (%s)", label, shortThreadID(w.ReceiverThreadIDs[0]))
+	}
+	if len(w.ReceiverThreadIDs) > 1 {
+		return fmt.Sprintf("%s (%d)", label, len(w.ReceiverThreadIDs))
+	}
+	return label
+}
+
+func collabToolText(w wireItem) string {
+	var parts []string
+	if w.Prompt != nil {
+		if p := strings.TrimSpace(*w.Prompt); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	ids := orderedCollabIDs(w.ReceiverThreadIDs, w.AgentsStates)
+	for _, tid := range ids {
+		st, ok := w.AgentsStates[tid]
+		if !ok {
+			continue
+		}
+		line := fmt.Sprintf("[%s] %s", shortThreadID(tid), st.Status)
+		if st.Message != nil {
+			if msg := strings.TrimSpace(*st.Message); msg != "" {
+				line += ": " + msg
+			}
+		}
+		parts = append(parts, line)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func subAgentActivityTitle(w wireItem) string {
+	name := shortAgentPath(w.AgentPath)
+	if name == "" {
+		name = shortThreadID(w.AgentThreadID)
+	}
+	if name == "" {
+		name = "sub-agent"
+	}
+	if w.Kind != "" {
+		return fmt.Sprintf("Sub-agent %s (%s)", name, w.Kind)
+	}
+	return "Sub-agent " + name
+}
+
+func shortAgentPath(p string) string {
+	p = strings.Trim(strings.TrimSpace(p), "/")
+	if p == "" {
+		return ""
+	}
+	if i := strings.LastIndex(p, "/"); i >= 0 && i+1 < len(p) {
+		return p[i+1:]
+	}
+	return p
+}
+
+func shortThreadID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 12 {
+		return id[:8]
+	}
+	return id
+}
+
+func firstLineSummary(s string, maxRunes int) string {
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		r := []rune(t)
+		if len(r) > maxRunes {
+			return string(r[:maxRunes]) + "…"
+		}
+		return t
+	}
+	return ""
+}
+
+func orderedCollabIDs(receivers []string, states map[string]collabAgentState) []string {
+	seen := make(map[string]bool, len(receivers)+len(states))
+	out := make([]string, 0, len(receivers)+len(states))
+	for _, id := range receivers {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	var extra []string
+	for id := range states {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			extra = append(extra, id)
+		}
+	}
+	slices.Sort(extra)
+	return append(out, extra...)
 }
 
 func failedStatus(s string) bool { return s == "failed" || s == "declined" }

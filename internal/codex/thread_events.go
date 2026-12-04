@@ -145,6 +145,7 @@ func (t *thread) turnStarted(params json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.turnID = p.Turn.ID
+	t.forgetEndedSubagentsLocked()
 	stop := t.compacting && t.stopCompact
 	t.compacting, t.stopCompact = false, false
 	t.emitLocked(agent.TurnStarted{TurnID: p.Turn.ID})
@@ -179,17 +180,27 @@ func (t *thread) turnCompleted(params json.RawMessage) {
 	t.endedTurn = p.Turn.ID
 	clear(t.started)
 	clear(t.reasoning)
+	t.finishSubagentsLocked(end.Status)
 	t.refuseAllLocked()
 	t.emitLocked(end)
 }
 
 func (t *thread) itemStarted(params json.RawMessage) {
-	it, ok := t.decodeItem(params)
+	var p struct {
+		Item wireItem `json:"item"`
+	}
+	if !t.decode(params, &p) {
+		return
+	}
+	it, ok := p.Item.toItem(t.cwd)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if p.Item.Type == "collabAgentToolCall" || p.Item.Type == "subAgentActivity" {
+		t.trackSubagentLocked(p.Item)
+	}
 	if !ok {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.started[it.ID] = it
 	if it.Kind == agent.ItemThinking {
 		t.reasoning[it.ID] = it.Text
@@ -207,6 +218,9 @@ func (t *thread) itemCompleted(params json.RawMessage) {
 	it, ok := p.Item.toItem(t.cwd)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if p.Item.Type == "collabAgentToolCall" || p.Item.Type == "subAgentActivity" {
+		t.trackSubagentLocked(p.Item)
+	}
 	if !ok {
 		if p.Item.Type == "reasoning" {
 			if streamed, had := t.reasoning[p.Item.ID]; had {
@@ -355,16 +369,6 @@ func (t *thread) awaitApproval(ctx context.Context, kind agent.ApprovalKind, p a
 		t.mu.Unlock()
 		return nil, ctx.Err()
 	}
-}
-
-func (t *thread) decodeItem(params json.RawMessage) (agent.Item, bool) {
-	var p struct {
-		Item wireItem `json:"item"`
-	}
-	if !t.decode(params, &p) {
-		return agent.Item{}, false
-	}
-	return p.Item.toItem(t.cwd)
 }
 
 func (t *thread) decode(params json.RawMessage, v any) bool {

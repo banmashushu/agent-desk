@@ -192,8 +192,10 @@ type thread struct {
 	started             map[string]agent.Item
 	// reasoning tracks streaming reasoning items and their accumulated text
 	// so an empty final item/completed still closes the streamed thinking block.
-	reasoning map[string]string
-	pending   map[string]*waiting
+	reasoning   map[string]string
+	subagents   map[string]codexSubagent
+	subagentSeq int
+	pending     map[string]*waiting
 	// settled are requests the server resolved before they were handled:
 	// requests run on their own goroutines, so one can lag behind the
 	// notifications that follow it.
@@ -236,7 +238,7 @@ func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
 	}
 	return &thread{
 		client: c, id: id, cwd: cwd, onEvent: onEvent,
-		started: map[string]agent.Item{}, reasoning: map[string]string{}, pending: map[string]*waiting{}, settled: map[string]bool{},
+		started: map[string]agent.Item{}, reasoning: map[string]string{}, subagents: map[string]codexSubagent{}, pending: map[string]*waiting{}, settled: map[string]bool{},
 	}
 }
 
