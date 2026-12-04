@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,9 @@ func (a AntigravityCLI) Fetch(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if len(snap.Windows) == 0 {
+	// A read whose buckets are all switched off is an answer too: it says
+	// there is no limit to show, not that the read failed.
+	if len(snap.Windows) == 0 && len(snap.disabled) == 0 {
 		return Snapshot{}, fmt.Errorf("quota: agy usage returned no quota windows")
 	}
 	return snap, nil
@@ -100,11 +103,20 @@ func parseAntigravityCLIUsage(raw []byte) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("quota: agy usage status %q", payload.Status)
 	}
 	var snap Snapshot
+	off := map[windowKey]bool{}
+	var offOrder []windowKey
 	for _, grp := range payload.Command.Data.Groups {
 		label := formatAgyGroupLabel(grp.Name)
 		var fiveHour, weekly, other []Window
 		for _, b := range grp.Buckets {
 			if b.Disabled {
+				// Remembered, not dropped: a bucket switched off must
+				// replace what an earlier read said of it.
+				k := windowKey{Kind: agyWindowKind(b.Window, b.Name), Label: label}
+				if !off[k] {
+					off[k] = true
+					offOrder = append(offOrder, k)
+				}
 				continue
 			}
 			used := math.Round((1.0-b.RemainingFraction)*1000) / 10
@@ -133,6 +145,13 @@ func parseAntigravityCLIUsage(raw []byte) (Snapshot, error) {
 		snap.Windows = append(snap.Windows, fiveHour...)
 		snap.Windows = append(snap.Windows, weekly...)
 		snap.Windows = append(snap.Windows, other...)
+	}
+	// A bucket is off only when no bucket of the same kind and part of the
+	// plan is on in this read.
+	for _, k := range offOrder {
+		if !slices.ContainsFunc(snap.Windows, func(w Window) bool { return keyOf(w) == k }) {
+			snap.disabled = append(snap.disabled, k)
+		}
 	}
 	return snap, nil
 }

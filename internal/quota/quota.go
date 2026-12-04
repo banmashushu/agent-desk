@@ -98,11 +98,26 @@ type Snapshot struct {
 	Cards     []Card
 	UpdatedAt time.Time
 	Result    *Result
+	// disabled lists the windows a read reported as explicitly switched
+	// off, as opposed to windows it simply left out. Only a source's own
+	// read sets it; the service uses it to drop those windows instead of
+	// keeping older readings of them, and never hands it out.
+	disabled []windowKey
 }
+
+// windowKey names one bucket of a plan: its length and the part of the
+// plan it covers.
+type windowKey struct {
+	Kind  WindowKind
+	Label string
+}
+
+func keyOf(w Window) windowKey { return windowKey{Kind: w.Kind, Label: w.Label} }
 
 func (s Snapshot) clone() Snapshot {
 	s.Windows = slices.Clone(s.Windows)
 	s.Cards = slices.Clone(s.Cards)
+	s.disabled = slices.Clone(s.disabled)
 	if s.Result != nil {
 		r := *s.Result
 		s.Result = &r

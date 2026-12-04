@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -227,7 +228,7 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 		return
 	}
 	s.antigravity.Plan = snap.Plan
-	s.antigravity.Windows = mergeAntigravityWindows(s.antigravity.Windows, snap.Windows, s.opts.Now())
+	s.antigravity.Windows = mergeAntigravityUpdate(s.antigravity.Windows, snap.Windows, snap.disabled, s.opts.Now())
 	s.antigravity.Available, s.antigravity.Failed = true, false
 	s.antigravity.UpdatedAt = s.opts.Now()
 }
@@ -235,17 +236,26 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 // mergeAntigravityWindows protects the complete 4-bucket Antigravity CLI
 // summary (Gemini 5h/weekly + Claude/GPT 5h/weekly) against transient partial
 // responses that drop weekly buckets, drop Gemini 5h, or return unlabeled
-// OtherWindow entries. Expired windows whose reset time has already passed are
-// never carried forward.
+// OtherWindow entries. Expired windows whose reset time has already passed,
+// and windows a read reports disabled, are never carried forward.
 func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
+	return mergeAntigravityUpdate(prev, next, nil, now)
+}
+
+// mergeAntigravityUpdate is mergeAntigravityWindows for a read that also
+// reported buckets switched off. A window left out of a read may be a
+// transient gap and keeps its last unexpired reading; a window the read
+// says is disabled is gone, whatever an earlier read said of it.
+func mergeAntigravityUpdate(prev, next []Window, disabled []windowKey, now time.Time) []Window {
 	if isCompleteAntigravitySummary(next) {
 		return next
 	}
 	if len(prev) == 0 {
 		return next
 	}
-	unexpired := func(w Window) bool {
-		return w.ResetsAt.IsZero() || w.ResetsAt.After(now)
+	off := func(w Window) bool { return slices.Contains(disabled, keyOf(w)) }
+	carried := func(w Window) bool {
+		return !off(w) && (w.ResetsAt.IsZero() || w.ResetsAt.After(now))
 	}
 	// If prev had a full CLI summary (both 5h and weekly) and next degraded to a
 	// partial IDE fallback with neither weekly nor 5h windows (e.g. only an
@@ -254,7 +264,7 @@ func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
 	if isCompleteAntigravitySummary(prev) && !hasWeeklyWindow(next) && !hasFiveHourWindow(next) {
 		var kept []Window
 		for _, w := range prev {
-			if unexpired(w) {
+			if carried(w) {
 				kept = append(kept, w)
 			}
 		}
@@ -275,7 +285,7 @@ func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
 		return false
 	}
 	for _, w := range prev {
-		if !unexpired(w) {
+		if !carried(w) {
 			continue
 		}
 		if (w.Kind == Weekly && !hasWeeklyWindow(next)) ||
