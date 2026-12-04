@@ -343,17 +343,73 @@ func (e *Engine) onSessionsChanged() {
 }
 
 type agentWatchState struct {
-	sessionID   string
-	beforeItems int
-	sawWorking  bool
+	sessionID        string
+	provider         agent.Provider
+	op               dispatchOp
+	beforeReplies    int
+	beforeTranscript int
+	sawWorking       bool
+	sending          bool
+	sawAction        bool
 }
 
 type dispatchOp struct {
-	node      config.WorkflowNode
-	prompt    string
-	sessionID string
-	attempt   int
-	gen       int
+	node         config.WorkflowNode
+	prompt       string
+	sessionID    string
+	attempt      int
+	gen          int
+	fallbackFrom agent.Provider
+	quotaFailure string
+}
+
+// fallback keeps the same rendered prompt and DAG attempt. Only a fresh
+// session is routed, excluding the provider that actually failed.
+func (w *agentWatchState) fallback(reason string) dispatchOp {
+	op := w.op
+	op.sessionID = ""
+	op.fallbackFrom = w.provider
+	op.quotaFailure = reason
+	return op
+}
+
+// safeToReplay checks only the portion of the transcript produced since
+// dispatch. Any work, other user input, or uncertain history prevents replay.
+func (w *agentWatchState) safeToReplay(s agent.Snapshot) bool {
+	if w.op.fallbackFrom != "" || w.provider == "" || w.sawAction || s.ID != w.sessionID || len(s.Items) < w.beforeTranscript {
+		return false
+	}
+	seenUser := false
+	for _, item := range s.Items[w.beforeTranscript:] {
+		switch item.Kind {
+		case agent.ItemUser:
+			if seenUser || strings.TrimSpace(item.Text) != strings.TrimSpace(w.op.prompt) {
+				return false
+			}
+			seenUser = true
+		case agent.ItemNote:
+			if item.Code != agent.NoteAgentError {
+				return false
+			}
+		case agent.ItemThinking:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (w *agentWatchState) failureReason(s agent.Snapshot) string {
+	if s.Status == agent.StatusInterrupted {
+		return "interrupted"
+	}
+	if len(s.Items) > w.beforeTranscript {
+		last := s.Items[len(s.Items)-1]
+		if last.Kind == agent.ItemNote && last.Code == agent.NoteAgentError && last.Text != "" {
+			return last.Text
+		}
+	}
+	return "failed"
 }
 
 type activeRun struct {
@@ -473,6 +529,7 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 	}
 	progressed := false
 	outputChanged := false
+	var ops []dispatchOp
 	for nodeID, w := range r.agentWatch {
 		st := r.rec.Nodes[nodeID]
 		if st == nil || st.Status != NodeRunning || w.sessionID == "" {
@@ -490,13 +547,20 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 			st.Output = txt
 			outputChanged = true
 		}
-		if s.AtWork() {
+		atWork := s.AtWork()
+		if atWork {
 			w.sawWorking = true
+		}
+		liveWork := s.Live != nil && (s.Live.Kind == agent.ItemTool || s.Live.Kind == agent.ItemAgent)
+		if liveWork || s.Status == agent.StatusWaiting || len(s.Approvals) > 0 || s.BackgroundRunning() > 0 || s.ReportDue {
+			w.sawAction = true
+		}
+		if atWork || w.sending {
 			continue
 		}
 		switch s.Status {
 		case agent.StatusDone:
-			if w.sawWorking || countAgentItems(s) > w.beforeItems {
+			if w.sawWorking || countAgentItems(s) > w.beforeReplies {
 				st.Status = NodeDone
 				st.FinishedAt = r.eng.now().UTC()
 				delete(r.agentWatch, nodeID)
@@ -504,7 +568,7 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 				progressed = true
 			}
 		case agent.StatusIdle:
-			if countAgentItems(s) > w.beforeItems {
+			if countAgentItems(s) > w.beforeReplies {
 				st.Status = NodeDone
 				st.FinishedAt = r.eng.now().UTC()
 				delete(r.agentWatch, nodeID)
@@ -512,28 +576,32 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 				progressed = true
 			}
 		case agent.StatusFailed, agent.StatusInterrupted:
-			if w.sawWorking || s.Status == agent.StatusFailed {
-				st.Status = NodeFailed
-				if s.Status == agent.StatusInterrupted {
-					st.ErrText = "interrupted"
-				} else {
-					st.ErrText = "failed"
-				}
-				st.FinishedAt = r.eng.now().UTC()
-				delete(r.agentWatch, nodeID)
-				r.onNodeCompletedLocked(nodeID)
-				progressed = true
+			if !w.sawWorking && len(s.Items) <= w.beforeTranscript {
+				continue
 			}
+			reason := w.failureReason(s)
+			if r.eng.route != nil && router.IsQuotaErrorText(reason) && w.safeToReplay(s) {
+				delete(r.agentWatch, nodeID)
+				ops = append(ops, w.fallback(reason))
+				continue
+			}
+			st.Status = NodeFailed
+			st.ErrText = reason
+			st.FinishedAt = r.eng.now().UTC()
+			delete(r.agentWatch, nodeID)
+			r.onNodeCompletedLocked(nodeID)
+			progressed = true
 		}
 	}
-	if !progressed && !outputChanged {
+	if !progressed && !outputChanged && len(ops) == 0 {
 		r.mu.Unlock()
 		return
 	}
-	var ops []dispatchOp
 	var snap RunRecord
 	if progressed {
-		ops, snap = r.advanceLocked()
+		var next []dispatchOp
+		next, snap = r.advanceLocked()
+		ops = append(ops, next...)
 	} else {
 		snap = r.rec.Clone()
 	}
@@ -933,150 +1001,170 @@ func (r *activeRun) runShellOp(op dispatchOp) {
 	r.executeOps(nextOps)
 }
 
+func (r *activeRun) agentOpActiveLocked(op dispatchOp) bool {
+	st := r.rec.Nodes[op.node.ID]
+	return !r.stopped && st != nil && st.Status == NodeRunning && st.Attempts == op.attempt
+}
+
+func (r *activeRun) agentOpActive(op dispatchOp) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.agentOpActiveLocked(op)
+}
+
+func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, error) {
+	p := agent.Provider(op.node.Provider)
+	if r.eng.route != nil {
+		var exclude []agent.Provider
+		if op.fallbackFrom != "" {
+			p = op.fallbackFrom
+			exclude = []agent.Provider{p}
+		}
+		background := r.rec.Trigger == config.TriggerCron || r.rec.Trigger == config.TriggerGitHubCIFailure
+		dec, err := r.eng.route(p, background, exclude)
+		if err != nil {
+			return "", "", err
+		}
+		p = dec.Provider
+		if p == "" || p == op.fallbackFrom {
+			return "", "", router.ErrNoAvailableProvider
+		}
+		if dec.FallbackFrom != "" && dec.FallbackFrom != p {
+			r.eng.logger.Info("workflow: quota-routed node", "node", op.node.ID, "from", dec.FallbackFrom, "to", p, "reason", dec.Reason)
+		}
+	} else if p == router.AutoProvider || !p.Valid() {
+		p = agent.Claude
+		if ps := r.eng.agents.Providers(); len(ps) > 0 {
+			p = ps[0]
+		}
+	}
+	if !r.agentOpActive(op) {
+		return "", "", context.Canceled
+	}
+	id, err := r.eng.agents.NewSession(app.NewSessionRequest{
+		Provider:   p,
+		Cwd:        r.workCwd,
+		Worktree:   op.node.Worktree && !r.runHasWorktree,
+		Permission: op.node.AgentPermission(p, r.eng.permFn),
+		Env:        r.env,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if title := strings.TrimSpace(op.node.Title); title != "" {
+		_ = r.eng.agents.Rename(id, "[WF] "+title)
+	}
+	return id, p, nil
+}
+
+func (r *activeRun) agentSnapshot(id string) agent.Snapshot {
+	for _, s := range r.eng.agents.Sessions() {
+		if s.ID == id {
+			return s
+		}
+	}
+	return agent.Snapshot{}
+}
+
 func (r *activeRun) runAgentOp(op dispatchOp) {
-	if r.eng.agents == nil {
-		r.failNode(op.node.ID, "agent backend unavailable")
+	if !r.agentOpActive(op) {
 		return
 	}
-
-	sid := op.sessionID
-	beforeItems := 0
-	var chosenProvider agent.Provider
-	isBackground := r.rec.Trigger == config.TriggerCron || r.rec.Trigger == config.TriggerGitHubCIFailure
-	createNodeSession := func(preferred agent.Provider, exclude []agent.Provider) (string, agent.Provider, error) {
-		p := preferred
-		if r.eng.route != nil {
-			dec, err := r.eng.route(preferred, isBackground, exclude)
-			if err != nil {
-				return "", "", err
-			}
-			p = dec.Provider
-			if dec.FallbackFrom != "" && dec.FallbackFrom != p {
-				r.eng.logger.Info("workflow: quota-routed node", "node", op.node.ID, "from", dec.FallbackFrom, "to", p, "reason", dec.Reason)
-			}
-		} else {
-			if p == router.AutoProvider || !p.Valid() {
-				if ps := r.eng.agents.Providers(); len(ps) > 0 {
-					p = ps[0]
-				} else {
-					p = agent.Claude
-				}
-			}
-		}
-		perm := agent.FitPermission(p, agent.Permission(op.node.Permission))
-		if !perm.Valid() {
-			if r.eng.permFn != nil {
-				perm = r.eng.permFn(p)
-			} else {
-				perm = agent.DefaultPermission(p)
-			}
-		}
-		req := app.NewSessionRequest{
-			Provider:   p,
-			Cwd:        r.workCwd,
-			Worktree:   op.node.Worktree && !r.runHasWorktree,
-			Permission: perm,
-			Env:        r.env,
-		}
-		newID, err := r.eng.agents.NewSession(req)
-		if err != nil {
-			return "", p, err
-		}
-		if title := strings.TrimSpace(op.node.Title); title != "" {
-			_ = r.eng.agents.Rename(newID, "[WF] "+title)
-		}
-		return newID, p, nil
+	if r.eng.agents == nil {
+		r.failNode(op, "agent backend unavailable")
+		return
 	}
-
-	if sid != "" {
-		// Reusing an existing agent session on loop retry keeps context intact!
-		for _, s := range r.eng.agents.Sessions() {
-			if s.ID == sid {
-				beforeItems = countAgentItems(s)
-				chosenProvider = s.Provider
-				break
-			}
-		}
-	} else {
-		newID, p, err := createNodeSession(agent.Provider(op.node.Provider), nil)
+	sid := op.sessionID
+	var provider agent.Provider
+	if sid == "" {
+		var err error
+		sid, provider, err = r.newAgentSession(op)
 		if err != nil {
-			r.failNode(op.node.ID, err.Error())
+			reason := err.Error()
+			if op.quotaFailure != "" {
+				reason = fmt.Sprintf("%s (fallback: %v)", op.quotaFailure, err)
+			}
+			r.failNode(op, reason)
 			return
 		}
-		sid = newID
-		chosenProvider = p
 	}
-
+	// A loop may send another turn to the previous session. Its old errors,
+	// replies, and tools say nothing about whether this attempt can replay.
+	before := r.agentSnapshot(sid)
+	if provider == "" {
+		provider = before.Provider
+	}
+	w := &agentWatchState{
+		sessionID: sid, provider: provider, op: op, sending: true,
+		beforeReplies: countAgentItems(before), beforeTranscript: len(before.Items),
+	}
 	r.mu.Lock()
-	if r.stopped {
+	if !r.agentOpActiveLocked(op) {
 		r.mu.Unlock()
 		return
 	}
 	st := r.rec.Nodes[op.node.ID]
-	if st != nil {
-		st.SessionID = sid
+	if st.SessionID != sid {
+		st.WorktreeDir = ""
+		st.Output = ""
 	}
-	r.agentWatch[op.node.ID] = &agentWatchState{
-		sessionID:   sid,
-		beforeItems: beforeItems,
-	}
+	st.SessionID = sid
+	r.agentWatch[op.node.ID] = w
 	snap := r.rec.Clone()
 	r.mu.Unlock()
 	r.eng.publish(snap)
 
-	if err := r.eng.agents.Send(sid, op.prompt); err != nil {
-		// On rate-limit / quota failure, automatically fall back once to the
-		// next healthy provider in the configured fallback chain.
-		if router.IsQuotaError(err) && r.eng.route != nil && chosenProvider != "" {
-			if fbID, fbProv, fbErr := createNodeSession(chosenProvider, []agent.Provider{chosenProvider}); fbErr == nil && fbProv != chosenProvider {
-				r.mu.Lock()
-				if !r.stopped {
-					if st := r.rec.Nodes[op.node.ID]; st != nil {
-						st.SessionID = fbID
-					}
-					r.agentWatch[op.node.ID] = &agentWatchState{
-						sessionID:   fbID,
-						beforeItems: 0,
-					}
-					snap = r.rec.Clone()
-				}
-				r.mu.Unlock()
-				r.eng.publish(snap)
-				if retryErr := r.eng.agents.Send(fbID, op.prompt); retryErr == nil {
-					goto syncAfterSend
-				} else {
-					err = retryErr
-				}
-			}
-		}
-		r.failNode(op.node.ID, err.Error())
+	// Subscribers, routing, and session creation can all let Stop win before
+	// Send. A Stop racing the enqueue must also interrupt after it returns.
+	if !r.agentOpActive(op) {
 		return
 	}
-
-syncAfterSend:
-	// Sync once immediately in case the agent runner completed synchronously (e.g. demo/tests).
-	snaps := r.eng.agents.Sessions()
-	byID := make(map[string]agent.Snapshot, len(snaps))
-	for _, s := range snaps {
-		byID[s.ID] = s
+	err := r.eng.agents.Send(sid, op.prompt)
+	var failed agent.Snapshot
+	if err != nil {
+		failed = r.agentSnapshot(sid)
 	}
-	r.syncAgents(byID)
+	r.mu.Lock()
+	if !r.agentOpActiveLocked(op) {
+		stopped := r.stopped
+		r.mu.Unlock()
+		if stopped && err == nil {
+			_ = r.eng.agents.Interrupt(sid)
+		}
+		return
+	}
+	w.sending = false
+	if err != nil {
+		delete(r.agentWatch, op.node.ID)
+		retry := r.eng.route != nil && router.IsQuotaError(err) && w.safeToReplay(failed)
+		r.mu.Unlock()
+		if retry {
+			r.runAgentOp(w.fallback(err.Error()))
+		} else {
+			r.failNode(op, err.Error())
+		}
+		return
+	}
+	r.mu.Unlock()
+	// Deliver any terminal snapshot that arrived before Send acknowledged
+	// the enqueue, including a backend that completed the turn inline.
+	r.syncAgents(map[string]agent.Snapshot{sid: r.agentSnapshot(sid)})
 }
 
-func (r *activeRun) failNode(nodeID, reason string) {
+func (r *activeRun) failNode(op dispatchOp, reason string) {
 	r.mu.Lock()
-	if r.stopped {
+	if !r.agentOpActiveLocked(op) {
 		r.mu.Unlock()
 		return
 	}
+	nodeID := op.node.ID
 	delete(r.agentWatch, nodeID)
-	if st := r.rec.Nodes[nodeID]; st != nil {
-		st.Status = NodeFailed
-		st.ErrText = reason
-		st.Output = reason
-		st.FinishedAt = r.eng.now().UTC()
-		r.onNodeCompletedLocked(nodeID)
-	}
+	st := r.rec.Nodes[nodeID]
+	st.Status = NodeFailed
+	st.ErrText = reason
+	st.Output = reason
+	st.FinishedAt = r.eng.now().UTC()
+	r.onNodeCompletedLocked(nodeID)
 	ops, snap := r.advanceLocked()
 	r.mu.Unlock()
 

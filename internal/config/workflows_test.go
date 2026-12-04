@@ -7,7 +7,27 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-desk/internal/agent"
 )
+
+func TestWorkflowNodeResolvesPermissionForTheSelectedProvider(t *testing.T) {
+	for _, tc := range []struct {
+		set  string
+		want agent.Permission
+	}{{"", agent.PermissionAsk}, {"edit", agent.PermissionEdit}, {"unknown", agent.PermissionPlan}} {
+		n := WorkflowNode{Permission: tc.set}
+		got := n.AgentPermission(agent.Codex, func(p agent.Provider) agent.Permission {
+			if tc.set != "" || p != agent.Codex {
+				t.Fatalf("unexpected default lookup for %q, provider %q", tc.set, p)
+			}
+			return agent.PermissionAsk
+		})
+		if got != tc.want {
+			t.Fatalf("permission %q resolved to %q, want %q", tc.set, got, tc.want)
+		}
+	}
+}
 
 func TestLegacyMigrationKeepsEachTemplateAcrossAnArchiveRetry(t *testing.T) {
 	dir := t.TempDir()

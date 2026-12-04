@@ -81,6 +81,14 @@ func TestQuickLaunchLeavesAnActiveGateRunning(t *testing.T) {
 	if rt := m.wfRuntimeOf("gate"); rt == nil || rt.status != wfNodeWaitingGate || m.wfCanvas.run.task != "first task" || *m.draft("s-claude") != "second task" {
 		t.Fatalf("gate=%+v run task=%q draft=%q", rt, m.wfCanvas.run.task, *m.draft("s-claude"))
 	}
+	cwd := m.wfCanvas.cwd
+	for _, link := range []struct{ id, dir string }{{"test:gate", cwd}, {"builtin:dev-loop", t.TempDir()}, {"", t.TempDir()}} {
+		m.wfCanvas.open = false
+		m.OpenWorkflowByID(link.id, link.dir, "replacement")
+		if !m.wfCanvas.open || !m.wfCanvas.running || m.wfCanvas.graph.ID != "test:gate" || m.wfCanvas.cwd != cwd || m.wfCanvas.task != "first task" {
+			t.Fatalf("deep link %+v changed active gate: graph=%q cwd=%q task=%q", link, m.wfCanvas.graph.ID, m.wfCanvas.cwd, m.wfCanvas.task)
+		}
+	}
 }
 
 func TestRefreshDoesNotDispatchNodesOwnedByTheHeadlessEngine(t *testing.T) {

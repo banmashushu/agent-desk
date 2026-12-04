@@ -172,6 +172,9 @@ func (m *Model) OpenWorkflowCanvas() {
 	m.settingsOpen = false
 	m.overviewOpen = false
 	m.wfCanvas.open = true
+	if m.wfCanvas.running {
+		return
+	}
 	if m.wfCanvas.cwd == "" {
 		if s, ok := m.Selected(); ok && projectOf(s) != "" {
 			m.wfCanvas.cwd = projectOf(s)
@@ -195,6 +198,10 @@ func (m *Model) OpenWorkflowCanvas() {
 // setting cwd and task (used by agentdesk://workflow/<id> deep links).
 func (m *Model) OpenWorkflowByID(id, pathArg, task string) {
 	m.OpenWorkflowCanvas()
+	if m.wfCanvas.running {
+		m.toast(feedback.ToastProps{Title: sendFailureMessage(errWorkflowRunning), Type: feedback.ToastWarning})
+		return
+	}
 	cwd := m.wfCanvas.cwd
 	if strings.TrimSpace(pathArg) != "" {
 		cwd = m.resolveExistingDir(pathArg)
@@ -754,10 +761,7 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 			p = agent.Claude
 		}
 	}
-	perm := agent.FitPermission(p, agent.Permission(n.Permission))
-	if !perm.Valid() {
-		perm = m.defaultPermission(p) // never a cancelled dialog's choice
-	}
+	perm := n.AgentPermission(p, m.defaultPermission)
 	cwd := m.wfCanvas.run.cwd
 	var envVars []string
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {

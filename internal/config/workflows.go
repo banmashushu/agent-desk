@@ -53,6 +53,16 @@ type WorkflowNode struct {
 	Y          float32 `json:"y"`
 }
 
+// AgentPermission resolves an omitted permission against the provider that
+// actually runs this node, including a provider selected during fallback.
+func (n WorkflowNode) AgentPermission(p agent.Provider, defaultFor func(agent.Provider) agent.Permission) agent.Permission {
+	want := agent.Permission(n.Permission)
+	if want == "" && defaultFor != nil {
+		want = defaultFor(p)
+	}
+	return agent.FitPermission(p, want)
+}
+
 // WorkflowEdge directs output from one node into a downstream node.
 type WorkflowEdge struct {
 	ID            string `json:"id"`
