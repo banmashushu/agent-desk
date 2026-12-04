@@ -106,6 +106,9 @@ type Manager struct {
 	activity      map[string]*sessionActivity
 	sessionGen    map[string]uint64
 	life          map[string]uint64 // current turn lifetime per session
+	// beforeTabSend, when set (tests only), runs before a tab command takes
+	// the tab lock: it models the scheduling gap a real call can hit there.
+	beforeTabSend func(tabID string)
 	seq           uint64
 	newTimer      func(time.Duration, func()) stopTimer // nil: time.AfterFunc
 	// attachGate orders bridge attaches (shared) against a blanket
@@ -774,9 +777,11 @@ func (m *Manager) handleBridgeDetach(tabID, reason string) {
 		for _, sid := range owners {
 			m.canceledSessions[sid] = true
 			delete(m.life, sid)
-			if m.dropActivityLocked(sid) {
-				updates = append(updates, StatusUpdate{Active: false, SessionID: sid, ActiveSession: m.activeSession, ActiveLabel: m.activeLabel, Seq: m.nextSeqLocked()})
-			}
+			m.dropActivityLocked(sid)
+			// Every owner's preview goes, idle or not, with the sequence of
+			// this moment: a newer frame of the same session (the user
+			// continued it) is kept by the per-session order.
+			updates = append(updates, StatusUpdate{Active: false, Released: true, SessionID: sid, ActiveSession: m.activeSession, ActiveLabel: m.activeLabel, Seq: m.nextSeqLocked()})
 		}
 	}
 	statusCB := m.onStatus
@@ -933,19 +938,19 @@ func recordCDPLog(st *tabState, method string, params json.RawMessage) {
 }
 
 func (m *Manager) callTab(ctx context.Context, st *tabState, method string, params any) (json.RawMessage, error) {
-	if err := m.opEnded(ctx); err != nil {
-		return nil, err
-	}
 	if st.viaBridge {
 		bc := m.activeBridge()
 		if bc == nil {
 			return nil, errors.New("chromeuse: Chrome extension disconnected")
 		}
-		return bc.Call(ctx, "cdp_command", map[string]any{
-			"tabId":  st.targetID,
-			"method": method,
-			"params": params,
-		})
+		wait, err := m.sendTabCommand(ctx, bc, st.targetID, method, params)
+		if err != nil {
+			return nil, err
+		}
+		return wait(ctx)
+	}
+	if err := m.opEnded(ctx); err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	conn := m.conn
@@ -954,6 +959,29 @@ func (m *Manager) callTab(ctx context.Context, st *tabState, method string, para
 		return nil, errors.New("chromeuse: CDP connection closed")
 	}
 	return conn.Call(ctx, st.cdpSessionID, method, params)
+}
+
+// sendTabCommand checks that the call may still drive the browser and writes
+// its cdp_command under the tab's lock, the lock a release's detach_tab and
+// a new attach_tab of the tab also take. The extension attaches a tab on
+// demand for cdp_command, so the order is verifiable: a command checked and
+// written before the detach arrives before it; one that would come after the
+// release ended its turn is refused instead of re-attaching the tab. Only
+// the write is under the lock: replies, and other tabs, stay concurrent.
+func (m *Manager) sendTabCommand(ctx context.Context, bc *bridgeConn, tabID, method string, params any) (func(context.Context) (json.RawMessage, error), error) {
+	if hook := m.beforeTabSend; hook != nil {
+		hook(tabID)
+	}
+	unlock := m.lockBridgeTarget(tabID)
+	defer unlock()
+	if err := m.opEnded(ctx); err != nil {
+		return nil, err
+	}
+	return bc.send("cdp_command", map[string]any{
+		"tabId":  tabID,
+		"method": method,
+		"params": params,
+	})
 }
 
 func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float64, label string, ripple bool) {
@@ -982,14 +1010,30 @@ func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float
 }
 
 func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID, tabID string) (*tabState, error) {
+	st, legacyUndo, err := m.attachBridgeTabOrdered(ctx, bc, sessionID, tabID)
+	if legacyUndo {
+		// The refused attach could not be undone per tab (old extension):
+		// use the same guarded fallback as a release. It runs after the tab
+		// lock and the shared attachGate are released, since it takes the
+		// gate exclusively, and only when no session holds any bridge tab.
+		go m.detachAllIfNoBridgeBinding(bc)
+	}
+	return st, err
+}
+
+// attachBridgeTabOrdered attaches and registers under the tab lock. When a
+// stop or the end of the call's turn refuses registration, an attach the
+// extension already confirmed is undone (unless someone now holds the tab);
+// legacyUndo reports that the extension does not know detach_tab.
+func (m *Manager) attachBridgeTabOrdered(ctx context.Context, bc *bridgeConn, sessionID, tabID string) (st *tabState, legacyUndo bool, err error) {
 	// Ordered against a pending release's detach of the same tab (and a
 	// detach_all fallback): see binding_order.go.
 	unlock := m.lockBridgeTarget(tabID)
 	defer unlock()
 	if _, err := bc.Call(ctx, "attach_tab", map[string]any{"tabId": tabID}); err != nil {
-		return nil, fmt.Errorf("chromeuse: attach extension tab %s: %w", tabID, err)
+		return nil, false, fmt.Errorf("chromeuse: attach extension tab %s: %w", tabID, err)
 	}
-	st := &tabState{
+	st = &tabState{
 		targetID:  tabID,
 		viaBridge: true,
 		refs:      map[string]int{},
@@ -1002,12 +1046,14 @@ func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID
 		m.mu.Unlock()
 		if !held {
 			// The attach did happen: undo it while still holding the tab
-			// lock, so a new owner attaching next is not affected.
+			// lock, so a new owner attaching next is not affected. Errors of
+			// unknown outcome (timeout, transport) are left alone.
 			dctx, cancel := context.WithTimeout(context.Background(), bridgeDetachTimeout)
-			_, _ = bc.Call(dctx, "detach_tab", map[string]any{"tabId": tabID})
+			_, derr := bc.Call(dctx, "detach_tab", map[string]any{"tabId": tabID})
 			cancel()
+			legacyUndo = isUnsupportedBridgeAction(derr)
 		}
-		return nil, err
+		return nil, legacyUndo, err
 	}
 	if prev := m.sessions[sessionID]; prev != nil {
 		// The previous binding stays in history (still attached) until this
@@ -1019,7 +1065,7 @@ func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID
 	m.byBridgeTab[tabID] = st
 	m.recordBindingLocked(sessionID, st)
 	m.mu.Unlock()
-	return st, nil
+	return st, false, nil
 }
 
 func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, config.BrowserUseSettings, error) {
@@ -1042,6 +1088,11 @@ func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, c
 			if _, err := m.callTab(ctx, st, "Runtime.evaluate", map[string]any{"expression": "1"}); err == nil {
 				return st, cfg, nil
 			}
+		}
+		// A failed liveness check of a call whose turn ended (or that was
+		// stopped) must not open a replacement tab.
+		if err := m.opEnded(ctx); err != nil {
+			return nil, cfg, err
 		}
 		raw, err := bc.Call(ctx, "new_tab", map[string]any{"url": "about:blank"})
 		if err != nil {
@@ -1069,6 +1120,9 @@ func (m *Manager) ensureTab(ctx context.Context, sessionID string) (*tabState, c
 		if m.cdpTargetExists(ctx, conn, st.targetID) {
 			return st, cfg, nil
 		}
+	}
+	if err := m.opEnded(ctx); err != nil {
+		return nil, cfg, err
 	}
 	raw, err := conn.Call(ctx, "", "Target.createTarget", map[string]any{
 		"url":        "about:blank",

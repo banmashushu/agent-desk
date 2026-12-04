@@ -254,11 +254,9 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if sid != "" {
 				_ = eng.desk.Interrupt(sid)
 			}
-			// Only the canceled session's preview goes here; the manager
-			// sends ordered status updates for the shared indicators.
-			if s.win != nil {
-				s.win.Update(func() { releaseChromePreview(&s.chromeUIGate, s.model, sid) })
-			}
+			// The canceled session's preview and the shared indicators follow
+			// the manager's sequenced status updates (sent before this call),
+			// so a late cancel cannot remove a newer frame of the same session.
 		})
 		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
 			computerActive := eng.computer != nil && eng.computer.IsActive()

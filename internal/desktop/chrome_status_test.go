@@ -119,13 +119,31 @@ func TestChromeIdleLeavesComputerUseIndicators(t *testing.T) {
 	}
 }
 
-// A canceled tab drops that session's preview whatever the order.
-func TestCanceledPreviewRelease(t *testing.T) {
+// A cancel's sequenced release removes the session's preview, unless a
+// newer frame of the same session (the user continued it) already arrived.
+func TestLateCancelKeepsNewerSameSessionFrame(t *testing.T) {
 	var c consumers
 	c.deliver(activeA(4))
-	releaseChromePreview(&c.uiGate, &c.ui, "task-A")
+	cancel := chromeuse.StatusUpdate{Released: true, SessionID: "task-A", Seq: 5}
+	c.deliver(activeA(7)) // newer frame of A's next turn arrives first
+	c.deliver(cancel)     // the old cancel's cleanup arrives late
+	if c.ui.previews["task-A"] != "active" {
+		t.Fatalf("late cancel removed A's newer frame: %v", c.ui.previews)
+	}
+	if !c.hud.shown || !c.ui.control {
+		t.Fatal("A's newer activity keeps the shared indicators")
+	}
+}
+
+func TestCancelWithoutNewerFrameClearsPreview(t *testing.T) {
+	var c consumers
+	c.deliver(activeA(4))
+	c.deliver(chromeuse.StatusUpdate{Released: true, SessionID: "task-A", Seq: 5})
 	if _, ok := c.ui.previews["task-A"]; ok {
-		t.Fatal("canceled session's preview must go")
+		t.Fatal("cancel must clear A's preview")
+	}
+	if c.hud.shown || c.ui.control {
+		t.Fatal("nothing left active")
 	}
 }
 

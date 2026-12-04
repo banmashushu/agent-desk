@@ -80,16 +80,6 @@ func consumeChromeUI(g *chromeSeqGate, ui chromeUI, u chromeuse.StatusUpdate, co
 	})
 }
 
-// releaseChromePreview drops one session's preview (its tab was canceled);
-// the shared indicators follow the manager's own status updates.
-func releaseChromePreview(g *chromeSeqGate, ui chromeUI, sessionID string) {
-	g.apply(0, sessionID, func(_, session bool) {
-		if session {
-			ui.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true, SessionID: sessionID})
-		}
-	})
-}
-
 // chromeSeqGate drops Chrome status updates older than ones already applied.
 // Updates are produced in order (StatusUpdate.Seq) but their callbacks and
 // window updates may run out of order; without the gate a late "idle" could
