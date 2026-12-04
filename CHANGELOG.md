@@ -1,9 +1,25 @@
 # Changelog
 
+## v0.6.7 (2026-12-04)
+
+### Highlights
+- **Interactive Question Card for Antigravity / ACP (`ask_question`)**:
+  - Added full ACP `ask_question` / `ask_user_question` / `request_user_input` detection and `agent.AnswerResponder` support in `internal/antigravity`, surfacing the interactive `ApprovalQuestion` card (single-select, multi-select, custom "Other" text, Dismiss/Interrupt) and seamlessly resuming the turn with formatted answers.
+  - Polished `questionCard` option rows with full-width click targets, distinct single-select circle vs. multi-select square icons + `Multi-select` badge, and collision-free option keys.
+- **Native Codex Collaboration Sub-Agent Visibility (`collabAgentToolCall` & Background Tasks)**:
+  - Decoded Codex App-Server v2 `collabAgentToolCall` (`spawnAgent`, `followupTask`, `sendMessage`, `wait`, `closeAgent`, etc.) and `subAgentActivity` items into the transcript and synced them live into the **Background Tasks** strip.
+  - Implemented `agent.BackgroundTaskLoader` on the Codex driver via `thread/read`, allowing 1-click inspection of any Codex native sub-agent's full command, tool, and reply history in the Background Task modal.
+- **Complete External Conversation Import (No 30-Item Cap & Noise Filtering)**:
+  - Removed the hardcoded 30-session limit in Claude (`internal/claude/external.go`) and replaced `bufio.Scanner` (128 KB limit) with an oversized-line-safe bounded reader (`readBoundedLine`) so sessions with large initial tool/image payloads are never dropped.
+  - Added `nextCursor` pagination (`limit: 100`) for Codex `thread/list` and ACP `session/list`, filtered out internal Ghost Text predictor sessions, and parallelized external session listing across all providers.
+- **Non-Blocking macOS Native Dialog Sheets (Fix Folder Picker Freeze)**:
+  - Passed the active window as `Parent` to native open/save/message dialogs (`pickFolderDialog`, `pickFilesDialog`, `saveExportDialog`, `askToQuit`) so macOS presents them as non-blocking window sheets (`beginSheetModalForWindow:completionHandler:`) instead of synchronous `runModal()` loops.
+- **Routing, Workflow, Handoff & History Sync Reliability Fixes**:
+  - Preserved Plan mode and permission ceilings across cross-engine handoffs, enabled built-in engine recovery after abnormal exit, enforced fallback preferences and retained/archived session budgets without double-counting legacy imports.
+  - Preserved duplicate-named legacy templates during migration, honored project workflow overrides, retained drafts & attachments if a workflow target is missing or fails to start, handled queued provider 429/quota retries safely, recovered complete imported Codex tool history without duplicating turns, and acknowledged manual history sync only after durable publication.
+
+
 ## v0.6.6 (2026-12-04)
-
-
-
 
 ## v0.6.5 (2026-12-04)
 
