@@ -125,7 +125,8 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 			continue
 		}
 		if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) &&
-			verifies(failItem.Title, it.Title) && (edited || correctedInvocation(failItem.Title, it.Title)) {
+			verifies(failItem.Title, it.Title) && checksFailure(failItem, it) &&
+			(edited || correctedInvocation(failItem.Title, it.Title)) {
 			passIdx = i
 			passItem = it
 			break
@@ -714,4 +715,87 @@ func targetCovers(p, t string) bool {
 	// A bare directory is not taken to cover what lies under it: for Go
 	// it names one package only.
 	return false
+}
+
+// checksFailure reports whether pass checks the kind of failure fail was.
+// A test that failed its assertions is checked only by running tests again
+// (over its targets, which verifies sees to): a build, a test binary only
+// compiled, tests only listed, or a run that selected no test never ran it.
+// When that is not certain the success is passed over, and no "fixed"
+// draft is made from it. Other failures (as a build failing to compile)
+// are checked by any related build or test command that succeeds.
+func checksFailure(fail, pass agent.Item) bool {
+	if !isTestAssertionFailure(fail) {
+		return true
+	}
+	return runsTests(pass)
+}
+
+// testFailureMarkers show tests that ran and failed, not a build that did.
+var testFailureMarkers = []string{
+	"--- fail:", "assertionerror", "assertion failed", "assert.", "expected:", "✕", "✗", " failing", "failed tests", "failures:",
+}
+
+// isTestAssertionFailure reports whether a failed test command ran its
+// tests and some failed (rather than failing to build them).
+func isTestAssertionFailure(it agent.Item) bool {
+	if !isTestStem(commandStem(it.Title)) {
+		return false
+	}
+	low := strings.ToLower(it.Text)
+	for _, m := range testFailureMarkers {
+		if strings.Contains(low, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTestStem(stem string) bool {
+	for _, kw := range []string{"test", "jest", "vitest", "mocha"} {
+		if strings.Contains(stem, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// noRunFlags make a test command build, list or skip its tests, not run
+// them.
+var noRunFlags = map[string]bool{
+	"-list": true, "--list": true, "--collect-only": true, "--co": true,
+	"--listTests": true, "--list-tests": true, "--no-run": true,
+}
+
+// noTestsRan are outputs of a test command that ran no test.
+var noTestsRan = []string{
+	"no test files", "no tests to run", "no tests ran", "no tests found", "no test suite found", "0 tests",
+}
+
+// runsTests reports whether a successful command certainly ran tests: a
+// test command with no flag that only builds or lists them, no filter that
+// selects none, and no output saying none ran.
+func runsTests(it agent.Item) bool {
+	stem := commandStem(it.Title)
+	if !isTestStem(stem) {
+		return false
+	}
+	for _, f := range strings.Fields(stripToolPrefix(it.Title)) {
+		name, _, _ := strings.Cut(f, "=")
+		if noRunFlags[name] || name == "-c" && strings.HasPrefix(stem, "go ") { // go test -c only compiles
+			return false
+		}
+	}
+	for _, v := range parseInvocation(it.Title).filters {
+		if v := strings.Trim(v, `'"`); v == "^$" || v == "" {
+			return false
+		}
+	}
+	low := strings.ToLower(it.Text)
+	for _, m := range noTestsRan {
+		if strings.Contains(low, m) {
+			return false
+		}
+	}
+	return true
 }

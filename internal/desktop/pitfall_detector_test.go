@@ -158,8 +158,7 @@ func TestFailFixNeedsARelatedVerificationAndAFix(t *testing.T) {
 }
 
 // Closed loops with grounds still give a draft: an edit, then the same test
-// passing; an edit, then a related build/test command passing; or the
-// command itself corrected.
+// passing; or the command itself corrected.
 func TestFailFixKeepsGroundedClosedLoops(t *testing.T) {
 	proj := filepath.Join(t.TempDir(), "repo")
 	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go", Text: "Updated internal/parser/parse.go"}
@@ -167,10 +166,6 @@ func TestFailFixKeepsGroundedClosedLoops(t *testing.T) {
 		"edit then the same test": {
 			goTestFailed, edit,
 			{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok  repo/internal/parser 0.02s"},
-		},
-		"edit then a related build": {
-			goTestFailed, edit,
-			{Kind: agent.ItemTool, Title: "go build ./...", Text: ""},
 		},
 		"corrected invocation": {
 			{Kind: agent.ItemTool, Title: "go build ./...", Failed: true, Text: "cgo: C compiler \"cc\" not found: exit status 1"},
@@ -257,6 +252,54 @@ func TestFailFixTakesACodexFileChange(t *testing.T) {
 	failed := agent.Item{Kind: agent.ItemTool, Title: "internal/parser/parse.go", Failed: true, Text: "@@ -1 +1 @@\n-a\n+b\n"}
 	if got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, failed,
 		agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok"})); len(got) != 0 {
+		t.Fatalf("drafts = %+v", got)
+	}
+}
+
+// goTestFailed is a test whose assertion failed (TestEmpty ran): only
+// running that test again checks a fix. A build, a test binary compiled
+// but not run, tests listed, or a run selecting no test do not, and no
+// "fixed" draft is made from them.
+func TestAFailedTestIsCheckedOnlyByRunningIt(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "repo")
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go", Text: "Updated internal/parser/parse.go"}
+	none := map[string]agent.Item{
+		"a build":                   {Kind: agent.ItemTool, Title: "go build ./...", Text: ""},
+		"a test binary compiled":    {Kind: agent.ItemTool, Title: "go test -c ./internal/parser/...", Text: ""},
+		"tests listed":              {Kind: agent.ItemTool, Title: "go test -list . ./internal/parser/...", Text: "TestEmpty\nok  repo/internal/parser 0.01s"},
+		"no test selected":          {Kind: agent.ItemTool, Title: "go test -run ^$ ./internal/parser/...", Text: "ok  repo/internal/parser 0.01s [no tests to run]"},
+		"output says no tests ran":  {Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "?   repo/internal/parser [no test files]"},
+		"vet, of the same packages": {Kind: agent.ItemTool, Title: "go vet ./internal/parser/...", Text: ""},
+	}
+	for name, pass := range none {
+		t.Run(name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, edit, pass)); len(got) != 0 {
+				t.Fatalf("drafts = %+v", got)
+			}
+		})
+	}
+
+	// Those pass by; the run of the failed test after them closes the loop,
+	// once.
+	got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, edit,
+		none["a build"], none["a test binary compiled"], none["tests listed"],
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok  repo/internal/parser 0.02s"},
+	))
+	if len(got) != 1 || !strings.HasPrefix(got[0].Source, "auto:fail-fix") || !strings.Contains(got[0].Content, "TestEmpty") {
+		t.Fatalf("drafts = %+v", got)
+	}
+}
+
+// A test command that failed to build (no test ran) is checked by a test
+// command over its targets that builds and passes.
+func TestATestBuildFailureIsCheckedByTheTestCommand(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "repo")
+	buildFailed := agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Failed: true,
+		Text: "internal/parser/parse.go:3:2: undefined: lexer\nFAIL\trepo/internal/parser [build failed]"}
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go", Text: "Updated internal/parser/parse.go"}
+	got := detectSessionPitfalls(failFixSnap(proj, buildFailed, edit,
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok  repo/internal/parser 0.02s"}))
+	if len(got) != 1 || !strings.Contains(got[0].Content, "undefined: lexer") {
 		t.Fatalf("drafts = %+v", got)
 	}
 }
