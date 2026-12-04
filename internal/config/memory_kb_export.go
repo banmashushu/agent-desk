@@ -108,6 +108,11 @@ func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
 	if err := os.MkdirAll(kbRoot, 0o755); err != nil {
 		return 0, err
 	}
+	// Finish any update an earlier export left half-done (previous file
+	// still moved aside) before planning against the directory.
+	if err := recoverKBAsides(kbRoot); err != nil {
+		return 0, err
+	}
 
 	jsonEntries, merged := s.projectKBView(projectDir, kbRoot)
 
@@ -318,9 +323,9 @@ func commitKBCreate(root, rel string, data []byte) error {
 
 // linkNoClobber publishes the complete file src at dst without ever
 // replacing an existing dst: a hard link fails when dst exists. Where hard
-// links are unsupported it falls back to an exclusive create and copy (dst
-// is then briefly partial, but still never replaces another file).
-// Returns errKBTargetExists when dst exists.
+// links are unsupported it falls back to copyNoClobber. Returns
+// errKBTargetExists when dst exists; on any other error nothing of ours is
+// left at dst.
 func linkNoClobber(src, dst string) error {
 	linkErr := os.Link(src, dst)
 	if linkErr == nil {
@@ -333,6 +338,22 @@ func linkNoClobber(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	return copyNoClobber(data, dst, writeAllAndSync)
+}
+
+func writeAllAndSync(f *os.File, data []byte) error {
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// copyNoClobber exclusively creates dst and writes data with write. If
+// writing, syncing, or closing fails, the partial file is removed — but only
+// while dst is still the very file we created, so a file someone else put at
+// dst meanwhile is never deleted — and the error is returned, so a partial
+// file is never reported as a complete replacement.
+func copyNoClobber(data []byte, dst string, write func(*os.File, []byte) error) error {
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return errKBTargetExists
@@ -340,16 +361,20 @@ func linkNoClobber(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(dst)
-		return err
+	ours, statErr := f.Stat()
+	werr := write(f, data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	if werr == nil {
+		return nil
 	}
-	return f.Close()
+	if statErr == nil {
+		if now, err := os.Lstat(dst); err == nil && os.SameFile(ours, now) {
+			_ = os.Remove(dst)
+		}
+	}
+	return werr
 }
 
 // commitKBUpdate replaces an existing file only if the file it actually
@@ -363,15 +388,22 @@ func linkNoClobber(src, dst string) error {
 //
 //   - it matches: the new version is linked into the now-free path without
 //     clobbering. If an editor created the path again in the meantime, their
-//     file stays and nothing of ours is published (conflict).
+//     file stays, our previous version is kept as a conflict copy, and
+//     nothing of ours is published (conflict).
 //   - it differs: someone saved after our last look. Their file is linked
 //     back into place without clobbering; if the path was taken again by a
 //     newer save, their earlier file is kept as a visible conflict copy next
 //     to it. Nothing of ours is published (conflict).
 //
-// No step ever overwrites a file, so every version an editor saved through
-// an atomic rename survives, and a conflict is always reported. Editors that
-// rewrite the open file in place are not covered by this protocol.
+// The moved-aside file is deleted only after a complete replacement is in
+// place or after it was linked back / kept as a conflict copy. On any other
+// failure — and if the process stops while the file is aside — it stays as a
+// recognizable hidden "<.name>.<n>.kbprev" file: LoadMarkdownKB shows it in
+// place of a missing original, and the next export restores it
+// (recoverKBAsides). No step ever overwrites a file, so every version an
+// editor saved through an atomic rename survives, and a conflict is always
+// reported. Editors that keep writing through a file descriptor opened
+// before the move are not covered by this protocol.
 func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string, error) {
 	full, err := kbTargetWithin(root, rel)
 	if err != nil {
@@ -420,14 +452,17 @@ func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string,
 		return "", restoreKBAside(aside, full, errKBTargetChanged)
 	}
 	if err := linkNoClobber(tmpName, full); err != nil {
-		// The moved-aside file is our own previous version (verified above);
-		// whatever now sits at the path is newer and stays untouched.
-		_ = os.Remove(aside)
+		// Nothing of ours was published. Put the previous file back, or, if
+		// the path was taken meanwhile, keep it as a conflict copy next to
+		// the newer file.
+		cause := err
 		if errors.Is(err, errKBTargetExists) {
-			return "", errKBTargetChanged
+			cause = errKBTargetChanged
 		}
-		return "", err
+		return "", restoreKBAside(aside, full, cause)
 	}
+	// The complete new version is in place: the moved-aside file (our own
+	// previous version, verified above) is no longer needed.
 	_ = os.Remove(aside)
 	return kbFileHash(data), nil
 }
@@ -499,10 +534,11 @@ func writeKBTemp(dir, base string, data []byte) (string, error) {
 	return name, nil
 }
 
-// reserveKBAsideName returns an unused hidden name (not ending in .md, so it
-// is never loaded as a note) to move the current file to.
+// reserveKBAsideName returns an unused hidden name "<.base>.<n>.kbprev" to
+// move the current file to. It never ends in .md, so it is not loaded as a
+// separate note, and kbAsideTarget can map it back to its original path.
 func reserveKBAsideName(dir, base string) (string, error) {
-	f, err := os.CreateTemp(dir, "."+base+".*.prev")
+	f, err := os.CreateTemp(dir, "."+base+".*"+kbAsideSuffix)
 	if err != nil {
 		return "", err
 	}

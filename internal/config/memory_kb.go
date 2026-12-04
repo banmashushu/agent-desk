@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -33,6 +34,7 @@ func LoadMarkdownKB(rootDir, project string, scope MemoryScope) []MemoryEntry {
 		return nil
 	}
 	var out []MemoryEntry
+	asideShown := map[string]struct{}{}
 	_ = filepath.WalkDir(rootDir, func(full string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -54,7 +56,20 @@ func LoadMarkdownKB(rootDir, project string, scope MemoryScope) []MemoryEntry {
 			return filepath.SkipAll
 		}
 		name := d.Name()
-		if !strings.HasSuffix(strings.ToLower(name), ".md") {
+		if base, ok := kbAsideTarget(name); ok {
+			// A previous version left aside by an interrupted export: show it
+			// at its original path while that path is empty, so the note and
+			// its link survive until the next export restores the file.
+			targetRel := path.Join(path.Dir(relSlash), base)
+			if _, dup := asideShown[targetRel]; dup {
+				return nil
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(full), base)); !errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			asideShown[targetRel] = struct{}{}
+			relSlash, name = targetRel, base
+		} else if !strings.HasSuffix(strings.ToLower(name), ".md") {
 			return nil
 		}
 		upper := strings.ToUpper(name)

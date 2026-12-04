@@ -175,8 +175,8 @@ func TestKBExportDoesNotRestoreOverThirdSave(t *testing.T) {
 }
 
 // The moved-aside file is still our previous version, but an editor creates
-// the path again before the new version is linked in: their file stays and
-// ours is not published.
+// the path again before the new version is linked in: their file stays, our
+// previous version is kept as a conflict copy, and ours is not published.
 func TestKBExportDoesNotReplaceFileRecreatedDuringPublish(t *testing.T) {
 	f := newPublishFixture(t)
 	linkBefore := storedEntry(t, f.memPath, f.id)["kbFileHash"]
@@ -186,11 +186,15 @@ func TestKBExportDoesNotReplaceFileRecreatedDuringPublish(t *testing.T) {
 			atomicSave(t, f.notePath, recreated)
 		}
 	})
-	if _, err := f.st.ExportProjectKB(f.proj); !errors.Is(err, ErrKBExportConflict) {
-		t.Fatalf("ExportProjectKB error = %v, want ErrKBExportConflict", err)
+	_, err := f.st.ExportProjectKB(f.proj)
+	if !errors.Is(err, ErrKBExportConflict) || !strings.Contains(err.Error(), "release-steps.conflict-1.md") {
+		t.Fatalf("ExportProjectKB error = %v, want a conflict naming the kept copy", err)
 	}
 	if got := readTestFile(t, f.notePath); got != recreated {
 		t.Fatalf("recreated file was replaced:\n%s", got)
+	}
+	if got := readTestFile(t, filepath.Join(filepath.Dir(f.notePath), "release-steps.conflict-1.md")); got != f.v1 {
+		t.Fatalf("moved-aside previous version not kept:\n%s", got)
 	}
 	assertNoHiddenLeftovers(t, filepath.Dir(f.notePath))
 	if got := storedEntry(t, f.memPath, f.id)["kbFileHash"]; got != linkBefore {
