@@ -284,3 +284,77 @@ func TestParseAntigravityKeepsDisabledBuckets(t *testing.T) {
 		t.Fatal("clone shares the disabled list")
 	}
 }
+
+// A read that has both kinds of window, but leaves out one group's weekly
+// bucket, keeps that bucket's last unexpired reading: another group having
+// returned its weekly window says nothing about this one. Compare the same
+// read with that bucket explicitly disabled, which drops it.
+func TestAntigravityOneGroupOmitsItsWeekly(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		geminiWeekly []agyBucket
+		keptWeekly   bool
+		headroom     float64
+	}{
+		{name: "omitted", geminiWeekly: nil, keptWeekly: true, headroom: 0},
+		{name: "disabled", geminiWeekly: []agyBucket{{"weekly", 1, true}}, keptWeekly: false, headroom: 70},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			second := agyJSON(
+				agyGroup{"Gemini Models", append([]agyBucket{{"5h", 0.7, false}}, tc.geminiWeekly...)},
+				agyGroup{"Claude and GPT models", []agyBucket{{"5h", 0.6, false}, {"weekly", 0.5, false}}},
+			)
+			src, _ := scriptedAgy(t, bothOn, second)
+			svc := NewService(Options{Antigravity: src, Now: func() time.Time { return agyNow }})
+			refreshAgy(t, svc)
+			got := refreshAgy(t, svc)
+			if !got.Available || got.Failed {
+				t.Fatalf("available=%v failed=%v", got.Available, got.Failed)
+			}
+			w, ok := findWindow(got.Windows, Weekly, "Gemini")
+			if ok != tc.keptWeekly || (ok && w.UsedPercent != 100) {
+				t.Fatalf("Gemini weekly = %+v, %v; want kept=%v at 100%% used (all %+v)", w, ok, tc.keptWeekly, got.Windows)
+			}
+			if w, ok := findWindow(got.Windows, FiveHour, "Gemini"); !ok || w.UsedPercent != 30 {
+				t.Fatalf("Gemini five-hour = %+v, %v; want the new 30%%", w, ok)
+			}
+			if w, ok := findWindow(got.Windows, FiveHour, "Claude / GPT"); !ok || w.UsedPercent != 40 {
+				t.Fatalf("Claude / GPT five-hour = %+v, %v; want the new 40%%", w, ok)
+			}
+			if w, ok := findWindow(got.Windows, Weekly, "Claude / GPT"); !ok || w.UsedPercent != 50 {
+				t.Fatalf("Claude / GPT weekly = %+v, %v; want 50%%", w, ok)
+			}
+			want := 3
+			if tc.keptWeekly {
+				want = 4
+			}
+			if len(got.Windows) != want {
+				t.Fatalf("windows = %+v, want %d", got.Windows, want)
+			}
+			if hr := headroom(got); hr != tc.headroom {
+				t.Fatalf("Gemini headroom = %v, want %v", hr, tc.headroom)
+			}
+		})
+	}
+}
+
+// A bucket left out after its week has reset is not kept: its old use is no
+// longer true.
+func TestAntigravityOmittedWeeklyPastItsResetIsDropped(t *testing.T) {
+	second := agyJSON(
+		agyGroup{"Gemini Models", []agyBucket{{"5h", 0.7, false}}},
+		agyGroup{"Claude and GPT models", []agyBucket{{"5h", 0.6, false}, {"weekly", 0.5, false}}},
+	)
+	src, _ := scriptedAgy(t, bothOn, second)
+	now := agyNow
+	svc := NewService(Options{Antigravity: src, Now: func() time.Time { return now }})
+	refreshAgy(t, svc)
+	now = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC) // past every reset in bothOn
+	got := refreshAgy(t, svc)
+	if w, ok := findWindow(got.Windows, Weekly, "Gemini"); ok {
+		t.Fatalf("Gemini weekly past its reset kept: %+v", w)
+	}
+	if len(got.Windows) != 3 || headroom(got) != 70 {
+		t.Fatalf("windows = %+v, headroom %v; want the three read, 70 left", got.Windows, headroom(got))
+	}
+}

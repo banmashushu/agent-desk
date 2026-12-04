@@ -233,23 +233,22 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 	s.antigravity.UpdatedAt = s.opts.Now()
 }
 
-// mergeAntigravityWindows protects the complete 4-bucket Antigravity CLI
-// summary (Gemini 5h/weekly + Claude/GPT 5h/weekly) against transient partial
-// responses that drop weekly buckets, drop Gemini 5h, or return unlabeled
-// OtherWindow entries. Expired windows whose reset time has already passed,
-// and windows a read reports disabled, are never carried forward.
+// mergeAntigravityWindows protects the Antigravity CLI summary (Gemini
+// 5h/weekly + Claude/GPT 5h/weekly) against transient partial responses that
+// drop buckets or return only unlabeled OtherWindow entries. Expired windows
+// whose reset time has already passed, and windows a read reports disabled,
+// are never carried forward.
 func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
 	return mergeAntigravityUpdate(prev, next, nil, now)
 }
 
 // mergeAntigravityUpdate is mergeAntigravityWindows for a read that also
-// reported buckets switched off. A window left out of a read may be a
-// transient gap and keeps its last unexpired reading; a window the read
-// says is disabled is gone, whatever an earlier read said of it.
+// reported buckets switched off. Each bucket is merged on its own identity,
+// its group label and window kind: a bucket in the read takes its new value,
+// a bucket the read says is disabled is gone, and a five-hour or weekly
+// bucket the read left out keeps its last unexpired reading. Whether other
+// groups returned a window of the same kind says nothing about this one.
 func mergeAntigravityUpdate(prev, next []Window, disabled []windowKey, now time.Time) []Window {
-	if isCompleteAntigravitySummary(next) {
-		return next
-	}
 	if len(prev) == 0 {
 		return next
 	}
@@ -272,24 +271,14 @@ func mergeAntigravityUpdate(prev, next []Window, disabled []windowKey, now time.
 			return kept
 		}
 	}
-	// Otherwise next has some genuine windows (e.g. fresh 5h windows without
-	// weekly, or partial 5h windows): preserve unexpired windows from prev that
-	// next omitted (both weekly and any missing 5h bucket such as Gemini 5h).
+	// Otherwise take next as it is, and add back each unexpired five-hour or
+	// weekly bucket of prev that next neither reported nor disabled.
 	out := append([]Window(nil), next...)
-	hasBucket := func(kind WindowKind, label string) bool {
-		for _, w := range out {
-			if w.Kind == kind && w.Label == label {
-				return true
-			}
-		}
-		return false
-	}
 	for _, w := range prev {
-		if !carried(w) {
+		if !carried(w) || (w.Kind != FiveHour && w.Kind != Weekly) {
 			continue
 		}
-		if (w.Kind == Weekly && !hasWeeklyWindow(next)) ||
-			(w.Kind == FiveHour && !hasBucket(FiveHour, w.Label)) {
+		if !slices.ContainsFunc(out, func(o Window) bool { return keyOf(o) == keyOf(w) }) {
 			out = append(out, w)
 		}
 	}
