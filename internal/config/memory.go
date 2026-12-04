@@ -75,7 +75,13 @@ type MemoryEntry struct {
 	// to (or read from) KBPath at the last sync. It is the common baseline that
 	// tells a local JSON edit apart from an external Markdown edit.
 	KBSyncFingerprint string `json:"kbSyncFingerprint,omitempty"`
-	FilePath          string `json:"-"` // non-empty when overlaid from a local Markdown KB file
+	// KBFileHash is the digest of the exact bytes Agent Desk last wrote to
+	// KBPath (empty when the file's author is unknown). Any byte-level change
+	// to the file — custom frontmatter, comments, whitespace — no longer
+	// matches it, so the file is never treated as "still ours" and rewritten.
+	// On entries loaded from Markdown it is the digest of the file as read.
+	KBFileHash string `json:"kbFileHash,omitempty"`
+	FilePath   string `json:"-"` // non-empty when overlaid from a local Markdown KB file
 	// Conflict marks an entry whose JSON copy and Markdown copy were both
 	// changed (or cannot be told apart); both copies are listed so neither is lost.
 	Conflict bool `json:"-"`
@@ -436,6 +442,17 @@ func (s *MemoryStore) DismissDraft(id string, rememberIgnore bool) error {
 }
 
 // Upsert saves or updates a memory entry.
+//
+// Knowledge-base link fields (KBPath, KBSyncFingerprint, KBFileHash) are owned
+// by the store: for an existing JSON entry they are always kept from the
+// stored copy. The only exception is an edit of a Markdown-backed entry
+// (ID "kb:<rel>"), where the caller passes the KBFileHash/KBSyncFingerprint of
+// the file version it opened, so a teammate's later change to that file is
+// detected as a conflict instead of being overwritten on the next export.
+//
+// The dedup Fingerprint of an existing entry is kept when the caller passes
+// none, so editing/approving an auto-captured draft keeps its detection
+// identity separate from the editable text.
 func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	if entry.Scope == MemoryScopeGlobal {
 		entry.Project = ""
@@ -455,33 +472,25 @@ func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	entry.Category = cat
 	entry.Paths = normalizeStringSlice(entry.Paths)
 	entry.Tags = normalizeStringSlice(entry.Tags)
-	if entry.Fingerprint == "" {
-		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
-	}
 	entry.UpdatedAt = time.Now().UTC()
 	entry.FilePath = ""
 	entry.Conflict = false
 
-	var kbLink MemoryEntry
-	if strings.HasPrefix(entry.ID, "kb:") {
-		// Editing a Markdown-backed entry: link the new JSON copy to that file
-		// with the file's current content as baseline, so the local edit wins
-		// and the next export updates the same file instead of duplicating it.
-		kbLink = s.kbLinkForEdit(entry)
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.HasPrefix(entry.ID, "kb:") {
+	fromKB := strings.HasPrefix(entry.ID, "kb:")
+	if fromKB {
+		rel, ok := cleanKBRelPath(strings.TrimPrefix(entry.ID, "kb:"))
 		entry.ID = ""
-		if kbLink.KBPath != "" {
+		if ok {
 			// Reuse the JSON entry already linked to this file, if any, so one
 			// file never has two JSON owners competing on export.
-			if i := s.linkedEntryIndexLocked(entry, kbLink.KBPath); i >= 0 {
+			if i := s.linkedEntryIndexLocked(entry, rel); i >= 0 {
 				entry.ID = s.list[i].ID
 			}
-			entry.KBPath = kbLink.KBPath
-			entry.KBSyncFingerprint = kbLink.KBSyncFingerprint
+			entry.KBPath = rel // baseline fields come from the opened version
+		} else {
+			entry.KBPath, entry.KBSyncFingerprint, entry.KBFileHash = "", "", ""
 		}
 	}
 	if entry.ID == "" {
@@ -489,18 +498,39 @@ func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	}
 	idx := slices.IndexFunc(s.list, func(x MemoryEntry) bool { return x.ID == entry.ID })
 	if idx >= 0 {
+		prev := s.list[idx]
 		if entry.Hits == 0 {
-			entry.Hits = s.list[idx].Hits
+			entry.Hits = prev.Hits
 		}
-		if entry.KBPath == "" {
-			entry.KBPath = s.list[idx].KBPath
-			entry.KBSyncFingerprint = s.list[idx].KBSyncFingerprint
+		if entry.Fingerprint == "" {
+			entry.Fingerprint = prev.Fingerprint
 		}
-		s.list[idx] = entry
-	} else {
-		s.list = append([]MemoryEntry{entry}, s.list...)
+		if !fromKB {
+			entry.KBPath = prev.KBPath
+			entry.KBSyncFingerprint = prev.KBSyncFingerprint
+			entry.KBFileHash = prev.KBFileHash
+		}
+	} else if !fromKB {
+		entry.KBPath, entry.KBSyncFingerprint, entry.KBFileHash = "", "", ""
 	}
+	if entry.Fingerprint == "" {
+		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
+	}
+	if idx >= 0 {
+		next := slices.Clone(s.list)
+		next[idx] = entry
+		prevList := s.list
+		s.list = next
+		if err := s.saveLocked(); err != nil {
+			s.list = prevList
+			return MemoryEntry{}, err
+		}
+		return cloneMemoryEntry(entry), nil
+	}
+	prevList := s.list
+	s.list = append([]MemoryEntry{entry}, s.list...)
 	if err := s.saveLocked(); err != nil {
+		s.list = prevList
 		return MemoryEntry{}, err
 	}
 	return cloneMemoryEntry(entry), nil

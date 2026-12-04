@@ -136,7 +136,9 @@ func parseMarkdownKBEntry(raw, relSlash, fullPath, project string, scope MemoryS
 		Fingerprint: MemoryFingerprint(cat, title, body),
 		UpdatedAt:   updatedAt,
 		FilePath:    fullPath,
+		KBFileHash:  kbFileHash([]byte(raw)),
 	}
+	e.KBSyncFingerprint = kbSyncFingerprint(e)
 	return e, true
 }
 
@@ -150,24 +152,31 @@ type kbFrontmatter struct {
 	tags      []string
 }
 
-func splitYAMLFrontmatter(raw string) (kbFrontmatter, string) {
+// splitFrontmatterRaw splits raw (with CRLF normalized) into the YAML
+// frontmatter header lines and the body. ok is false without frontmatter.
+func splitFrontmatterRaw(raw string) (header, body string, ok bool) {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	if !strings.HasPrefix(raw, "---\n") {
-		return kbFrontmatter{}, raw
+		return "", raw, false
 	}
 	rest := raw[4:]
 	end := strings.Index(rest, "\n---\n")
 	endLen := 5
 	if end < 0 {
-		if strings.HasSuffix(rest, "\n---") {
-			end = len(rest) - 4
-			endLen = 4
-		} else {
-			return kbFrontmatter{}, raw
+		if !strings.HasSuffix(rest, "\n---") {
+			return "", raw, false
 		}
+		end = len(rest) - 4
+		endLen = 4
 	}
-	header := rest[:end]
-	body := rest[end+endLen:]
+	return rest[:end], rest[end+endLen:], true
+}
+
+func splitYAMLFrontmatter(raw string) (kbFrontmatter, string) {
+	header, body, ok := splitFrontmatterRaw(raw)
+	if !ok {
+		return kbFrontmatter{}, body
+	}
 
 	var fm kbFrontmatter
 	var activeList string
@@ -286,33 +295,83 @@ func inferCategoryFromPath(relSlash string) MemoryCategory {
 func renderMarkdownKBFile(e MemoryEntry) string {
 	var b strings.Builder
 	b.WriteString("---\n")
-	fmt.Fprintf(&b, "title: %q\n", e.Title)
-	fmt.Fprintf(&b, "category: %s\n", safeMemoryCategory(e.Category))
+	writeKBFrontmatterKeys(&b, e)
+	b.WriteString("---\n\n")
+	b.WriteString(strings.TrimSpace(e.Content))
+	b.WriteString("\n")
+	return b.String()
+}
+
+// knownKBFrontmatterKeys are the keys renderMarkdownKBFile owns; any other
+// frontmatter line is someone else's and must survive a rewrite.
+var knownKBFrontmatterKeys = map[string]bool{
+	"title": true, "category": true, "source": true,
+	"updatedat": true, "updated_at": true, "updated": true,
+	"pinned": true, "core": true,
+	"paths": true, "globs": true, "tags": true, "keywords": true,
+}
+
+// patchMarkdownKBFile rewrites the fields Agent Desk owns in an existing KB
+// file and its body, keeping every other frontmatter line (custom keys, their
+// nested values, comments) in its original order.
+func patchMarkdownKBFile(raw string, e MemoryEntry) string {
+	header, _, ok := splitFrontmatterRaw(raw)
+	if !ok {
+		return renderMarkdownKBFile(e)
+	}
+	var kept []string
+	skipNested := false
+	for _, line := range strings.Split(header, "\n") {
+		indented := line != strings.TrimLeft(line, " \t")
+		trimmed := strings.TrimSpace(line)
+		if skipNested && (indented || strings.HasPrefix(trimmed, "- ")) {
+			continue // list item / nested value of a key we own
+		}
+		skipNested = false
+		if !indented && !strings.HasPrefix(trimmed, "#") {
+			if k, v, found := strings.Cut(trimmed, ":"); found && knownKBFrontmatterKeys[strings.ToLower(strings.TrimSpace(k))] {
+				skipNested = strings.TrimSpace(v) == ""
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	var b strings.Builder
+	b.WriteString("---\n")
+	writeKBFrontmatterKeys(&b, e)
+	for _, line := range kept {
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("---\n\n")
+	b.WriteString(strings.TrimSpace(e.Content))
+	b.WriteString("\n")
+	return b.String()
+}
+
+func writeKBFrontmatterKeys(b *strings.Builder, e MemoryEntry) {
+	fmt.Fprintf(b, "title: %q\n", e.Title)
+	fmt.Fprintf(b, "category: %s\n", safeMemoryCategory(e.Category))
 	if e.Pinned {
 		b.WriteString("pinned: true\n")
 	}
 	if len(e.Paths) > 0 {
 		b.WriteString("paths:\n")
 		for _, p := range e.Paths {
-			fmt.Fprintf(&b, "  - %q\n", p)
+			fmt.Fprintf(b, "  - %q\n", p)
 		}
 	}
 	if len(e.Tags) > 0 {
 		b.WriteString("tags:\n")
 		for _, t := range e.Tags {
-			fmt.Fprintf(&b, "  - %q\n", t)
+			fmt.Fprintf(b, "  - %q\n", t)
 		}
 	}
 	if e.Source != "" {
-		fmt.Fprintf(&b, "source: %q\n", e.Source)
+		fmt.Fprintf(b, "source: %q\n", e.Source)
 	}
 	if !e.UpdatedAt.IsZero() {
-		fmt.Fprintf(&b, "updatedAt: %s\n", e.UpdatedAt.UTC().Format(time.RFC3339))
+		fmt.Fprintf(b, "updatedAt: %s\n", e.UpdatedAt.UTC().Format(time.RFC3339))
 	}
-	b.WriteString("---\n\n")
-	b.WriteString(strings.TrimSpace(e.Content))
-	b.WriteString("\n")
-	return b.String()
 }
 
 func slugifyKBTitle(title string) string {

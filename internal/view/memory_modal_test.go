@@ -217,3 +217,145 @@ func TestMemoryModalIgnoreDraftFailureShowsErrorAndKeepsDraft(t *testing.T) {
 		t.Fatalf("draft count after failed ignore = %d, want 1", got)
 	}
 }
+
+func newMemoryTestModel(t *testing.T, dir, proj string, mem *config.MemoryStore) *Model {
+	t.Helper()
+	settingsStore, err := config.Open(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.sessions = []agent.Snapshot{{ID: "s1", Title: "Dev session", Provider: agent.Codex, Cwd: proj, Repo: proj}}
+	m := NewModel(core)
+	m.UseSettings(Settings{Store: settingsStore, Memories: mem, Locale: func() string { return "en" }})
+	m.Select("s1")
+	m.memDlg.project = proj
+	return m
+}
+
+func kbEntryByTitle(t *testing.T, mem *config.MemoryStore, proj, title string) config.MemoryEntry {
+	t.Helper()
+	for _, e := range mem.ListForProject(proj) {
+		if e.Title == title {
+			return e
+		}
+	}
+	t.Fatalf("no entry titled %q", title)
+	return config.MemoryEntry{}
+}
+
+// Editing a Markdown-backed note in the form: a teammate's save made while
+// the form is open must not be overwritten by the next export (both copies
+// stay), while an edit without a concurrent change is exported and keeps the
+// file's custom frontmatter.
+func TestMemoryModalEditMarkdownCarriesOpenedVersion(t *testing.T) {
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "repo")
+	kbDir := filepath.Join(proj, ".agent-desk", "kb", "pitfall")
+	if err := os.MkdirAll(kbDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sharedPath := filepath.Join(kbDir, "shared.md")
+	soloPath := filepath.Join(kbDir, "solo.md")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(sharedPath, "---\ntitle: \"Shared note\"\ncategory: pitfall\nowner: infra\n---\n\nBody A.\n")
+	write(soloPath, "---\ntitle: \"Solo note\"\ncategory: pitfall\nowner: infra\n---\n\nSolo A.\n")
+	mem, err := config.OpenMemories(filepath.Join(dir, "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMemoryTestModel(t, dir, proj, mem)
+
+	// 1. Concurrent change while the form is open.
+	m.openEditMemoryForm(kbEntryByTitle(t, mem, proj, "Shared note"), false)
+	teammate := "---\ntitle: \"Shared note\"\ncategory: pitfall\nowner: infra\n---\n\nBody B.\n"
+	write(sharedPath, teammate)
+	m.memDlg.content = "Body C."
+	m.saveMemoryEntry()
+	if m.memDlg.problem != "" {
+		t.Fatalf("save problem: %s", m.memDlg.problem)
+	}
+	if _, err := mem.ExportProjectKB(proj); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	raw, _ := os.ReadFile(sharedPath)
+	if string(raw) != teammate {
+		t.Fatalf("teammate's version was overwritten:\n%s", raw)
+	}
+	var shared []string
+	for _, e := range mem.ListForProject(proj) {
+		if e.Title == "Shared note" {
+			if !e.Conflict {
+				t.Fatalf("copy not flagged as conflict: %+v", e)
+			}
+			shared = append(shared, e.Content)
+		}
+	}
+	if len(shared) != 2 || !(strings.Contains(strings.Join(shared, "|"), "Body B.") && strings.Contains(strings.Join(shared, "|"), "Body C.")) {
+		t.Fatalf("want both Body B. and Body C., got %q", shared)
+	}
+
+	// 2. Normal edit without a concurrent change.
+	m.openEditMemoryForm(kbEntryByTitle(t, mem, proj, "Solo note"), false)
+	m.memDlg.content = "Solo C."
+	m.saveMemoryEntry()
+	if m.memDlg.problem != "" {
+		t.Fatalf("save problem: %s", m.memDlg.problem)
+	}
+	if _, err := mem.ExportProjectKB(proj); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	raw, _ = os.ReadFile(soloPath)
+	if !strings.Contains(string(raw), "Solo C.") || strings.Contains(string(raw), "Solo A.") || !strings.Contains(string(raw), "owner: infra") {
+		t.Fatalf("normal edit not exported with custom frontmatter kept:\n%s", raw)
+	}
+	if e := kbEntryByTitle(t, mem, proj, "Solo note"); e.Conflict || e.Content != "Solo C." {
+		t.Fatalf("solo note after export = %+v", e)
+	}
+}
+
+// "Edit & approve" on a draft keeps the detection fingerprint: replaying the
+// same capture is deduplicated, a different failure with the same title is not.
+func TestMemoryModalEditApproveKeepsDraftIdentity(t *testing.T) {
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mem, err := config.OpenMemories(filepath.Join(dir, "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := config.MemoryEntry{
+		Project: proj, Category: config.MemoryCategoryBuildTest,
+		Title: "`go test ./internal/view/...` failed", Content: "Error: nil map write",
+		Fingerprint: "fp-detected-a", Source: "auto:fail-fix",
+	}
+	d, added, err := mem.AddDraft(captured)
+	if err != nil || !added {
+		t.Fatalf("AddDraft = (%v, %v)", added, err)
+	}
+	m := newMemoryTestModel(t, dir, proj, mem)
+	m.openEditMemoryForm(d, true)
+	m.memDlg.content = "Initialize the map before writing (edited by user)."
+	m.saveMemoryEntry()
+	if m.memDlg.problem != "" {
+		t.Fatalf("save problem: %s", m.memDlg.problem)
+	}
+	if mem.DraftCountForProject(proj) != 0 || len(mem.ListForProject(proj)) != 1 {
+		t.Fatalf("draft not approved: drafts=%d active=%d", mem.DraftCountForProject(proj), len(mem.ListForProject(proj)))
+	}
+	if _, added, err := mem.AddDraft(captured); err != nil || added {
+		t.Fatalf("replayed capture = (%v, %v), want deduplicated", added, err)
+	}
+	other := captured
+	other.Content, other.Fingerprint = "Error: index out of range", "fp-detected-b"
+	if _, added, err := mem.AddDraft(other); err != nil || !added {
+		t.Fatalf("different failure with the same title = (%v, %v), want a new draft", added, err)
+	}
+}
