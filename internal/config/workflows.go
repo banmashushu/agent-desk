@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -567,4 +569,129 @@ func newWorkflowID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "wf-" + hex.EncodeToString(b[:])
+}
+
+// MigrateLegacyTemplates converts any user-defined prompt templates in the
+// legacy templates.json into standard 2-node DAG workflows (Input -> Agent) in
+// wf, then renames templatesPath to templates.json.migrated so it is backed up
+// and never re-imported.
+func MigrateLegacyTemplates(templatesPath string, wf *Workflows) (int, error) {
+	if templatesPath == "" || wf == nil {
+		return 0, nil
+	}
+	wf.mu.Lock()
+	broken := wf.broken
+	wf.mu.Unlock()
+	if broken {
+		return 0, nil
+	}
+	data, err := os.ReadFile(templatesPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("config: read legacy templates %s: %w", templatesPath, err)
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return 0, nil
+	}
+	var legacy struct {
+		Templates []struct {
+			Name string `json:"name"`
+			Text string `json:"text"`
+		} `json:"templates"`
+	}
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return 0, fmt.Errorf("config: parse legacy templates %s: %w", templatesPath, err)
+	}
+
+	existingNames := map[string]bool{}
+	for _, g := range wf.List() {
+		existingNames[strings.ToLower(strings.TrimSpace(g.Name))] = true
+	}
+
+	migrated := 0
+	for _, tm := range legacy.Templates {
+		name := strings.TrimSpace(tm.Name)
+		text := strings.TrimSpace(tm.Text)
+		if name == "" || text == "" {
+			continue
+		}
+		if existingNames[strings.ToLower(name)] {
+			continue
+		}
+		prompt := text
+		if strings.Contains(prompt, "{task}") {
+			prompt = strings.ReplaceAll(prompt, "{task}", "{{task}}")
+		} else if !strings.Contains(prompt, "{{task}}") {
+			prompt += "\n\n{{task}}"
+		}
+		g := WorkflowGraph{
+			Name:        name,
+			Description: "Migrated from legacy prompt template",
+			Nodes: []WorkflowNode{
+				{ID: "in", Kind: NodeInput, Title: "Task Input"},
+				{ID: "step-1", Kind: NodeAgent, Title: name, Provider: "auto", Prompt: prompt},
+			},
+			Edges: []WorkflowEdge{
+				{ID: "e1", From: "in", To: "step-1"},
+			},
+		}
+		AutoLayoutWorkflow(&g)
+		if _, err := wf.Save(g); err != nil {
+			return migrated, err
+		}
+		existingNames[strings.ToLower(name)] = true
+		migrated++
+	}
+
+	_ = os.Rename(templatesPath, templatesPath+".migrated")
+	return migrated, nil
+}
+
+// LoadProjectWorkflows reads Git-tracked workflow definitions from
+// <projectDir>/.agent-desk/workflows/*.json so teams can version and share
+// canvas workflows directly inside their repository.
+func LoadProjectWorkflows(projectDir string) []WorkflowGraph {
+	projectDir = strings.TrimSpace(projectDir)
+	if projectDir == "" {
+		return nil
+	}
+	dir := filepath.Join(filepath.Clean(projectDir), ".agent-desk", "workflows")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []WorkflowGraph
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			continue
+		}
+		if len(out) >= 40 {
+			break
+		}
+		fi, err := entry.Info()
+		if err != nil || fi.Size() == 0 || fi.Size() > 128*1024 {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var g WorkflowGraph
+		if err := json.Unmarshal(raw, &g); err != nil {
+			continue
+		}
+		if !validWorkflowGraph(g) {
+			continue
+		}
+		if strings.TrimSpace(g.ID) == "" {
+			base := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+			g.ID = "proj:" + base
+		}
+		g.BuiltIn = false
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

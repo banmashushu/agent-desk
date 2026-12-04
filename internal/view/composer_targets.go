@@ -12,6 +12,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/config"
 	"agent-desk/internal/router"
 	"agent-desk/locales"
 )
@@ -58,13 +59,8 @@ func (m *Model) setTarget(id string, tg composerTarget) {
 	m.composerTargets[id] = tg
 }
 
-func (m *Model) workflowByKey(key string) (workflow, bool) {
-	list := m.workflows()
-	i := slices.IndexFunc(list, func(w workflow) bool { return w.key == key })
-	if i < 0 {
-		return workflow{}, false
-	}
-	return list[i], true
+func (m *Model) workflowByKey(id, key string) (config.WorkflowGraph, bool) {
+	return m.workflowGraphByKey(key, m.sessionProjectDir(id))
 }
 
 // sendComposed sends session id's draft where its tags say: to the agents
@@ -92,11 +88,11 @@ func (m *Model) sendComposed(id string) error {
 		m.delegateFrom(s, tg.agents, tg)
 		return nil
 	}
-	w, ok := m.workflowByKey(tg.workflow)
+	g, ok := m.workflowByKey(id, tg.workflow)
 	if !ok {
 		return m.sendFrom(id)
 	}
-	if err := m.sendThrough(id, w); err != nil {
+	if err := m.launchWorkflowFromComposer(id, g); err != nil {
 		return err
 	}
 	m.setTarget(id, composerTarget{})
@@ -117,8 +113,8 @@ func (m *Model) sendLabel(id string) string {
 		}
 		return locales.DelegateTo(strings.Join(names, " · "))
 	}
-	if w, ok := m.workflowByKey(tg.workflow); ok {
-		return w.name
+	if g, ok := m.workflowByKey(id, tg.workflow); ok {
+		return g.Name
 	}
 	return locales.ComposerSend()
 }
@@ -207,7 +203,7 @@ func (m *Model) composerSuggestionBar(c *ui.Context, tk *theme.Tokens, s agent.S
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 	tg := m.composerTargets[id]
-	w, hasWorkflow := m.workflowByKey(tg.workflow)
+	g, hasWorkflow := m.workflowByKey(id, tg.workflow)
 	if len(tg.agents) == 0 && !hasWorkflow {
 		return
 	}
@@ -227,7 +223,7 @@ func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 				m.dropAgentTarget(id, p)
 			}
 		}
-		if hasWorkflow && targetChip(c.Key(itemKey("wf:"+w.key)), tk, lucide.Workflow(), w.name) {
+		if hasWorkflow && targetChip(c.Key(itemKey("wf:"+g.ID)), tk, lucide.Workflow(), g.Name) {
 			m.setTarget(id, composerTarget{})
 		}
 	})
@@ -299,18 +295,19 @@ func agentMatches(q string, p agent.Provider, name string) bool {
 	return p == agent.Antigravity && strings.HasPrefix("agy", q)
 }
 
-// workflowCompletions are the workflows / can send the next message
-// through, matched by key or name.
+// workflowCompletions are the DAG workflows / can launch directly from the
+// composer, matched by ID, stripped builtin prefix, or name.
 func (m *Model) workflowCompletions(query string) []completionItem {
 	q := strings.ToLower(query)
 	var out []completionItem
-	for _, w := range m.workflows() {
-		if q != "" && !strings.Contains(w.key, q) && !strings.Contains(strings.ToLower(w.name), q) {
+	for _, g := range m.allWorkflowGraphs(m.sessionProjectDir(m.selected)) {
+		shortID := strings.ToLower(strings.TrimPrefix(g.ID, "builtin:"))
+		if q != "" && !strings.Contains(strings.ToLower(g.ID), q) && !strings.Contains(shortID, q) && !strings.Contains(strings.ToLower(g.Name), q) {
 			continue
 		}
 		out = append(out, completionItem{
-			key: "workflow:" + w.key, label: w.name, badge: locales.WorkflowMenu(),
-			icon: lucide.Workflow(), pick: &composerTarget{workflow: w.key},
+			key: "workflow:" + g.ID, label: g.Name, desc: g.Description, badge: locales.WorkflowMenu(),
+			icon: lucide.Workflow(), pick: &composerTarget{workflow: g.ID},
 		})
 	}
 	return out

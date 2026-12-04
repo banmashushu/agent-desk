@@ -1,7 +1,10 @@
 package config
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -97,5 +100,70 @@ func TestWorkflowsStoreSaveLoadDeleteAndCycleCheck(t *testing.T) {
 	}
 	if len(store.List()) != 0 {
 		t.Fatalf("expected empty list after delete, got %+v", store.List())
+	}
+}
+
+func TestMigrateLegacyTemplatesAndLoadProjectWorkflows(t *testing.T) {
+	dir := t.TempDir()
+	wf, err := OpenWorkflows(filepath.Join(dir, "workflows.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, "templates.json")
+	raw := `{"version":1,"templates":[` +
+		`{"name":"Security pass","text":"Audit {task} for SQLi"},` +
+		`{"name":"Quick polish","text":"Refine code style"}]}`
+	if err := os.WriteFile(legacyPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := MigrateLegacyTemplates(legacyPath, wf)
+	if err != nil || n != 2 {
+		t.Fatalf("MigrateLegacyTemplates = (%d, %v), want (2, nil)", n, err)
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy templates.json to be renamed, err=%v", err)
+	}
+	if _, err := os.Stat(legacyPath + ".migrated"); err != nil {
+		t.Fatalf("expected backup templates.json.migrated: %v", err)
+	}
+
+	saved := wf.List()
+	if len(saved) != 2 {
+		t.Fatalf("migrated workflows len = %d, want 2", len(saved))
+	}
+	if saved[0].Name != "Security pass" || !strings.Contains(saved[0].Nodes[1].Prompt, "{{task}}") || saved[0].Nodes[1].Provider != "auto" {
+		t.Fatalf("unexpected migrated workflow[0]: %+v", saved[0])
+	}
+	if saved[1].Name != "Quick polish" || !strings.HasSuffix(saved[1].Nodes[1].Prompt, "{{task}}") {
+		t.Fatalf("unexpected migrated workflow[1]: %+v", saved[1])
+	}
+
+	// Re-running migration when file is already moved is a safe no-op.
+	if n2, err := MigrateLegacyTemplates(legacyPath, wf); err != nil || n2 != 0 {
+		t.Fatalf("second migration = (%d, %v), want (0, nil)", n2, err)
+	}
+
+	// Project-tracked workflows in <repo>/.agent-desk/workflows/*.json load cleanly.
+	proj := filepath.Join(dir, "repo")
+	projDir := filepath.Join(proj, ".agent-desk", "workflows")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projGraph := WorkflowGraph{
+		Name: "Repo Lint Loop",
+		Nodes: []WorkflowNode{
+			{ID: "in", Kind: NodeInput, Title: "Input"},
+			{ID: "lint", Kind: NodeShell, Title: "Lint", Command: "go vet ./..."},
+		},
+		Edges: []WorkflowEdge{{ID: "e1", From: "in", To: "lint"}},
+	}
+	buf, _ := json.MarshalIndent(projGraph, "", "  ")
+	if err := os.WriteFile(filepath.Join(projDir, "lint-loop.json"), buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadProjectWorkflows(proj)
+	if len(loaded) != 1 || loaded[0].Name != "Repo Lint Loop" || loaded[0].ID != "proj:lint-loop" {
+		t.Fatalf("LoadProjectWorkflows = %+v", loaded)
 	}
 }

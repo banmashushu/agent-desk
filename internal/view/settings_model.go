@@ -36,8 +36,6 @@ type Settings struct {
 	// system's; SetLocale chooses one.
 	Locale    func() string
 	SetLocale func(string)
-	// Templates are the user's workflow templates, if they can be kept.
-	Templates *config.Templates
 	// Environments are the user's saved project environments.
 	Environments *config.Environments
 	// Snippets are the user's saved quick prompt snippets.
@@ -145,8 +143,6 @@ type settingsState struct {
 	cleaned, cleanFailure string
 	// restoring is the archived session being brought back.
 	restoring string
-	// newTemplate is the workflow template being written.
-	newTemplate config.Template
 
 	// automation holds draft rule text inputs and live probe results.
 	chromePortText    string

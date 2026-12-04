@@ -115,23 +115,28 @@ func TestPasteKeepsItsPlaceBetweenTypedText(t *testing.T) {
 }
 
 func TestWorkflowTemplateFillsItsTaskSlotWithThePaste(t *testing.T) {
-	r := templatesRig(t)
-	if err := r.m.settings.hooks.Templates.Add(config.Template{Name: "Review", Text: "BEGIN {task} END"}); err != nil {
+	r := workflowsRig(t)
+	saved, err := r.m.settings.hooks.Workflows.Save(config.WorkflowGraph{
+		Name: "Review Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task Input"},
+			{ID: "rev", Kind: config.NodeAgent, Title: "Reviewer", Provider: "auto", Prompt: "BEGIN {{task}} END"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "rev"}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	r.m.setWorkflowTarget("s-claude", "mine-0")
+	r.m.setWorkflowTarget("s-claude", saved.ID)
 	tt := newTester(t, r.m)
 	typeInComposer(t, tt, "")
 	payload := strings.Repeat("clause\n", 12)
 	pasteIntoComposer(t, tt, payload)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	sent := r.core.sentMessages()
-	if len(sent) != 1 {
-		t.Fatalf("sent %v", sent)
-	}
-	if want := "BEGIN " + strings.TrimRight(payload, "\n") + " END"; sent[0].text != want {
-		t.Fatalf("sent %q, want %q", sent[0].text, want)
+	want := strings.TrimRight(payload, "\n")
+	if !r.m.wfCanvas.open || r.m.wfCanvas.graph.ID != saved.ID || r.m.wfCanvas.task != want {
+		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want (%q, %q)", r.m.wfCanvas.open, r.m.wfCanvas.graph.ID, r.m.wfCanvas.task, saved.ID, want)
 	}
 	if n := len(r.m.pastedBlocks["s-claude"]); n != 0 {
 		t.Fatalf("%d paste chips stayed behind after the workflow went", n)

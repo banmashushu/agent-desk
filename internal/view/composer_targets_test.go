@@ -136,35 +136,31 @@ func TestRemovingAnAgentTagSendsToTheSessionAgain(t *testing.T) {
 	}
 }
 
-// TestSlashListsWorkflowsAndOneWrapsTheNextMessage puts the workflows in /
-// and sends the task typed next through the one picked.
+// TestSlashListsWorkflowsAndOneWrapsTheNextMessage puts the DAG workflows in /
+// and launches the workflow canvas with the task typed next.
 func TestSlashListsWorkflowsAndOneWrapsTheNextMessage(t *testing.T) {
 	core := newFakeCore()
 	m := NewModel(core)
 	tt := newTester(t, m)
 
-	typeInComposer(t, tt, "/plan-b")
+	typeInComposer(t, tt, "/dev-loop")
 	tt.Advance(time.Second)
-	if keys := completionKeys(t, m, "s-claude"); len(keys) != 1 || keys[0] != "workflow:plan-build" {
-		t.Fatalf("/plan-b items = %v", keys)
+	if keys := completionKeys(t, m, "s-claude"); len(keys) != 1 || keys[0] != "workflow:builtin:dev-loop" {
+		t.Fatalf("/dev-loop items = %v", keys)
 	}
 	// A workflow is offered, not picked, until the user moves onto it.
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if *m.draft("s-claude") != "" || m.composerTargets["s-claude"].workflow != "plan-build" {
+	if *m.draft("s-claude") != "" || m.composerTargets["s-claude"].workflow != "builtin:dev-loop" {
 		t.Fatalf("draft=%q targets=%+v", *m.draft("s-claude"), m.composerTargets["s-claude"])
-	}
-	if !tt.HasText(locales.WorkflowPlanBuild()) {
-		t.Fatalf("no workflow tag; texts = %q", tt.Texts())
 	}
 
 	tt.Type("add tests for the parser")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	sent := core.sentMessages()
-	if len(sent) != 1 || sent[0].text != locales.WorkflowPlanBuildText("add tests for the parser") {
-		t.Fatalf("sent = %+v", sent)
+	if !m.wfCanvas.open || m.wfCanvas.graph.ID != "builtin:dev-loop" || m.wfCanvas.task != "add tests for the parser" {
+		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want builtin:dev-loop with task", m.wfCanvas.open, m.wfCanvas.graph.ID, m.wfCanvas.task)
 	}
 	if m.composerTargets["s-claude"].workflow != "" {
 		t.Fatal("the workflow tag should go once used")

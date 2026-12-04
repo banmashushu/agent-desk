@@ -2,7 +2,6 @@ package view
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -10,83 +9,64 @@ import (
 	"agent-desk/locales"
 )
 
-func templatesRig(t *testing.T) *settingsRig {
+func workflowsRig(t *testing.T) *settingsRig {
 	t.Helper()
 	r := newSettingsRig(t)
-	ts, err := config.OpenTemplates(filepath.Join(t.TempDir(), "templates.json"))
+	wf, err := config.OpenWorkflows(filepath.Join(t.TempDir(), "workflows.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.m.settings.hooks.Templates = ts
+	r.m.settings.hooks.Workflows = wf
 	return r
 }
 
-func TestAWorkflowSendsTheTaskInItsTemplate(t *testing.T) {
-	r := templatesRig(t)
+func TestAWorkflowLaunchesCanvasWithTheDraftTask(t *testing.T) {
+	r := workflowsRig(t)
 	tt := newTester(t, r.m)
 	typeInComposer(t, tt, "add a cache")
 	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if err := tt.Click(locales.WorkflowCompare()); err != nil {
+	builtIns := r.m.builtInWorkflowGraphs()
+	if len(builtIns) == 0 {
+		t.Fatal("expected built-in workflow graphs")
+	}
+	target := builtIns[0]
+	if err := tt.Click(target.Name); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	sent := r.core.sentMessages()
-	if len(sent) != 1 || sent[0].text != locales.WorkflowCompareText("add a cache") || !strings.Contains(sent[0].text, "create_agent") {
-		t.Fatalf("sent = %+v", sent)
+	if !r.m.wfCanvas.open || r.m.wfCanvas.graph.ID != target.ID || r.m.wfCanvas.task != "add a cache" {
+		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want (true, %q, %q)", r.m.wfCanvas.open, r.m.wfCanvas.graph.ID, r.m.wfCanvas.task, target.ID, "add a cache")
 	}
 	if *r.m.draft("s-claude") != "" {
-		t.Fatal("the draft stays after the workflow went")
+		t.Fatal("the draft stays after the workflow launched")
 	}
 }
 
-func TestTheUsersTemplatesAreAddedUsedAndDeleted(t *testing.T) {
-	r := templatesRig(t)
+func TestSettingsNoLongerShowsDuplicateLegacyWorkflowTemplatesSection(t *testing.T) {
+	r := workflowsRig(t)
 	tt := openSettingsPage(t, r)
-	if !tt.HasText(locales.WorkflowsEmpty()) || !tt.HasText(locales.WorkflowSplit()) {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	r.m.settings.newTemplate = config.Template{Name: "Security pass", Text: "Check {task} for injection"}
-	if err := tt.Click(locales.WorkflowAdd()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if got := r.m.settings.hooks.Templates.List(); len(got) != 1 || got[0].Name != "Security pass" || r.m.settings.newTemplate.Name != "" {
-		t.Fatalf("templates = %+v, form %+v", got, r.m.settings.newTemplate)
-	}
-	ws := r.m.workflows()
-	if last := ws[len(ws)-1]; last.name != "Security pass" || last.fill("login") != "Check login for injection" {
-		t.Fatalf("the template is not offered: %+v", last.name)
-	}
-	if err := tt.Click(locales.WorkflowAdd()); err != nil { // the form is empty now
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(locales.WorkflowSaveFailed()) {
-		t.Fatalf("an empty template is not refused aloud: %q", tt.Texts())
-	}
-	clickLastNamed(t, tt, locales.WorkflowDelete()+" Security pass 0")
-	if len(r.m.settings.hooks.Templates.List()) != 0 {
-		t.Fatal("the template was not deleted")
+	if tt.HasText(locales.WorkflowsTitle()) {
+		t.Fatalf("settings should not render legacy duplicate workflow templates section: %q", tt.Texts())
 	}
 }
 
 func TestAWorkflowNeedsATask(t *testing.T) {
-	r := templatesRig(t)
+	r := workflowsRig(t)
 	tt := newTester(t, r.m)
 	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	_ = tt.Click(locales.WorkflowCompare())
+	target := r.m.builtInWorkflowGraphs()[0]
+	_ = tt.Click(target.Name)
 	tt.Frame()
-	if len(r.core.sentMessages()) != 0 {
-		t.Fatal("the workflow ran without a task")
+	if r.m.wfCanvas.open {
+		t.Fatal("the workflow launched without a task")
 	}
-	if len(NewModel(newFakeCore()).workflows()) != 4 {
-		t.Fatal("without settings only the built-in workflows show")
+	if len(NewModel(newFakeCore()).allWorkflowGraphs("")) == 0 {
+		t.Fatal("without settings the built-in DAG workflows should still be offered")
 	}
 }

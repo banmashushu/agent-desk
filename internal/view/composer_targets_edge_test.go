@@ -42,7 +42,7 @@ func TestAnAgentsOwnCommandIsNotTakenByAWorkflow(t *testing.T) {
 	tt := newTester(t, m)
 	typeInComposer(t, tt, "/review")
 	tt.Advance(time.Second)
-	if keys := completionKeys(t, m, "s-claude"); !slices.Contains(keys, "workflow:build-review") {
+	if keys := completionKeys(t, m, "s-claude"); !slices.Contains(keys, "workflow:builtin:dev-loop") {
 		t.Fatalf("/review items = %v", keys)
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -59,7 +59,7 @@ func TestAnAgentsOwnCommandIsNotTakenByAWorkflow(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if tg := m.composerTargets["s-claude"]; tg.workflow != "build-review" || *m.draft("s-claude") != "" {
+	if tg := m.composerTargets["s-claude"]; tg.workflow != "builtin:dev-loop" || *m.draft("s-claude") != "" {
 		t.Fatalf("moving onto the workflow should pick it: %+v draft=%q", tg, *m.draft("s-claude"))
 	}
 }

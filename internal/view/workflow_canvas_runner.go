@@ -232,10 +232,23 @@ func (m *Model) builtInWorkflowGraphs() []config.WorkflowGraph {
 }
 
 func (m *Model) savedWorkflowGraphs() []config.WorkflowGraph {
-	if m.settings.hooks == nil || m.settings.hooks.Workflows == nil {
-		return nil
+	var out []config.WorkflowGraph
+	seen := map[string]bool{}
+	if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
+		for _, g := range m.settings.hooks.Workflows.List() {
+			seen[g.ID] = true
+			out = append(out, g)
+		}
 	}
-	return m.settings.hooks.Workflows.List()
+	if m.wfCanvas.cwd != "" {
+		for _, g := range config.LoadProjectWorkflows(m.wfCanvas.cwd) {
+			if !seen[g.ID] {
+				seen[g.ID] = true
+				out = append(out, g)
+			}
+		}
+	}
+	return out
 }
 
 func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {

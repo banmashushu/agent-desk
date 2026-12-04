@@ -36,16 +36,6 @@ func openSettings(dir string, logger *slog.Logger) *config.Store {
 	return s
 }
 
-// openTemplates opens the user's workflow templates in dir; unreadable
-// ones are logged, and none kept until the user adds one.
-func openTemplates(dir string, logger *slog.Logger) *config.Templates {
-	t, err := config.OpenTemplates(filepath.Join(dir, "templates.json"))
-	if err != nil {
-		logger.Warn("workflow templates unreadable", "error", err)
-	}
-	return t
-}
-
 // openEnvironments opens the user's saved project environments in dir.
 func openEnvironments(dir string, logger *slog.Logger) *config.Environments {
 	e, err := config.OpenEnvironments(filepath.Join(dir, "environments.json"))

@@ -258,16 +258,18 @@ func (m *Model) composerPlusMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 			if isDraftSession(id) {
 				return
 			}
-			// Workflows (direct 1-click run on current draft).
-			workflows := m.workflows()
+			// Workflows (direct 1-click launch of DAG workflow on current draft).
+			workflows := m.allWorkflowGraphs(m.sessionProjectDir(id))
 			if len(workflows) > 0 {
 				ui.Box(c).Height(1).Margin(4, 0).Background(tk.BorderSecondary)
 				ui.Text(c, locales.WorkflowMenu()).Padding(0, 4).FontSize(11).FontWeight(500).TextColor(tk.TextDescription)
 				ui.Row(c).Gap(4).Wrap().Padding(0, 2).Children(func() {
-					for _, w := range workflows {
-						if compactChip(c.Key(menuKey{"wf:" + w.key, id}), tk, w.name, false, empty) {
+					for _, g := range workflows {
+						if compactChip(c.Key(menuKey{"wf:" + g.ID, id}), tk, g.Name, false, empty) {
 							open = false
-							m.runWorkflow(id, w)
+							if err := m.launchWorkflowFromComposer(id, g); err != nil {
+								m.sendFailure = sendFailureMessage(err)
+							}
 						}
 					}
 				})

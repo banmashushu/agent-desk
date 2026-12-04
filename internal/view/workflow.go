@@ -1,109 +1,91 @@
 package view
 
 import (
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
-	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
-	"agent-desk/locales"
 )
 
-// workflow is a template the composer can send: built in, or the user's.
-type workflow struct {
-	key, name string
-	// fill puts the task into the template's text.
-	fill func(task string) string
-}
-
-// builtInWorkflows have the session's agent hand work on in set ways.
-func builtInWorkflows(providers []agent.Provider) []workflow {
-	out := []workflow{
-		{"plan-build", locales.WorkflowPlanBuild(), locales.WorkflowPlanBuildText},
-		{"build-review", locales.WorkflowBuildReview(), locales.WorkflowBuildReviewText},
-		{"compare", locales.WorkflowCompare(), locales.WorkflowCompareText},
-		{"split", locales.WorkflowSplit(), locales.WorkflowSplitText},
-	}
-	if slices.Contains(providers, agent.Antigravity) {
-		out = append(out,
-			workflow{"plan-build-agy", locales.WorkflowPlanBuildAgy(), locales.WorkflowPlanBuildAgyText},
-			workflow{"build-review-agy", locales.WorkflowBuildReviewAgy(), locales.WorkflowBuildReviewAgyText},
-			workflow{"compare-all", locales.WorkflowCompareAll(), locales.WorkflowCompareAllText},
-		)
-	}
-	return out
-}
-
-// workflows are the built-in templates, then the user's.
-func (m *Model) workflows() []workflow {
-	out := builtInWorkflows(m.core.Providers())
-	for i, t := range m.templates() {
-		text := t.Text
-		out = append(out, workflow{"mine-" + strconv.Itoa(i), t.Name, func(task string) string { return config.Fill(text, task) }})
-	}
-	return out
-}
-
-func (m *Model) templates() []config.Template {
-	if h := m.settings.hooks; h != nil && h.Templates != nil {
-		return h.Templates.List()
-	}
-	return nil
-}
-
-// workflowMenu sends the composer's task wrapped in a template, so the
-// session's agent works through it, handing work on as it says.
-func (m *Model) workflowMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	empty := m.draftEmpty(s.ID)
-	list := m.workflows()
-	items := make([]overlay.MenuItem, len(list))
-	for i, w := range list {
-		items[i] = overlay.MenuItem{Key: w.key, Label: w.name}
-	}
-	open := m.workflowOpen[s.ID]
-	chosen := overlay.DropdownMenu(c.Key(menuKey{"workflow", s.ID}), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
-		menuTrigger(c, tk, t, lucide.Workflow(), locales.WorkflowMenu(), empty)
-	})
-	m.workflowOpen[s.ID] = open
-	if chosen == "" || empty {
-		return
-	}
-	for _, w := range list {
-		if w.key == chosen {
-			m.runWorkflow(s.ID, w)
+// allWorkflowGraphs returns the single unified catalog of DAG workflows:
+// built-in canvas templates, user-saved workflows (workflows.json), and
+// repository-tracked workflows (<project>/.agent-desk/workflows/*.json).
+func (m *Model) allWorkflowGraphs(projectDir string) []config.WorkflowGraph {
+	seen := map[string]bool{}
+	var out []config.WorkflowGraph
+	add := func(list []config.WorkflowGraph) {
+		for _, g := range list {
+			if g.ID == "" || seen[g.ID] {
+				continue
+			}
+			seen[g.ID] = true
+			out = append(out, g)
 		}
 	}
-}
-
-// runWorkflow sends the template, filled with the draft, as the user's
-// message; on failure the draft stays as it was.
-func (m *Model) runWorkflow(id string, w workflow) {
-	if err := m.sendThrough(id, w); err != nil {
-		m.sendFailure = sendFailureMessage(err)
+	add(m.builtInWorkflowGraphs())
+	add(m.savedWorkflowGraphs())
+	if strings.TrimSpace(projectDir) != "" {
+		add(config.LoadProjectWorkflows(projectDir))
 	}
+	return out
 }
 
-// sendThrough sends the template of w filled with session id's draft, its
-// pastes in their places, as the user's message. On failure the draft and
-// its pastes stay as they were.
-func (m *Model) sendThrough(id string, w workflow) error {
+func (m *Model) sessionProjectDir(sessionID string) string {
+	if s, ok := m.session(sessionID); ok {
+		if p := projectOf(s); p != "" {
+			return p
+		}
+		if s.Cwd != "" {
+			return s.Cwd
+		}
+	}
+	if s, ok := m.Selected(); ok {
+		if p := projectOf(s); p != "" {
+			return p
+		}
+		if s.Cwd != "" {
+			return s.Cwd
+		}
+	}
+	return m.home
+}
+
+func (m *Model) workflowGraphByKey(key, projectDir string) (config.WorkflowGraph, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return config.WorkflowGraph{}, false
+	}
+	for _, g := range m.allWorkflowGraphs(projectDir) {
+		if g.ID == key || strings.TrimPrefix(g.ID, "builtin:") == key || strings.EqualFold(g.Name, key) {
+			return g, true
+		}
+	}
+	return config.WorkflowGraph{}, false
+}
+
+// launchWorkflowFromComposer takes session id's current draft (with any pasted
+// blocks expanded), switches to the Workflow Canvas loaded with workflow g
+// bound to the session's workspace directory, and immediately starts the DAG run.
+func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) error {
 	draft := m.draft(id)
-	typed, pastes := *draft, m.pastedBlocks[id]
-	*draft = w.fill(strings.TrimSpace(m.composeMessageText(id, typed)))
-	m.dropPastes(id)
-	if err := m.sendFrom(id); err != nil {
-		*draft = typed
-		if len(pastes) > 0 {
-			m.pastedBlocks[id] = pastes
-		}
-		return err
+	task := strings.TrimSpace(m.composeMessageText(id, *draft))
+	if task == "" {
+		return agent.ErrEmptyMessage
 	}
+	cwd := m.sessionProjectDir(id)
+	*draft = ""
+	m.dropPastes(id)
+
+	m.OpenWorkflowCanvas()
+	m.loadWorkflowGraph(g)
+	if cwd != "" {
+		m.wfCanvas.cwd = cwd
+	}
+	m.wfCanvas.task = task
+	m.startWorkflowCanvas()
 	return nil
 }
 

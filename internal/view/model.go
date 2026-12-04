@@ -295,7 +295,6 @@ type Model struct {
 	// whose task is being handed on.
 	delegateOpen    map[string]bool
 	delegating      map[string]bool
-	workflowOpen    map[string]bool
 	snippetOpen     map[string]bool
 	plusOpen        map[string]bool
 	modelMenuOpen   map[string]bool
@@ -369,7 +368,6 @@ func NewModel(core app.Core) *Model {
 		foldedChildren: map[string]bool{},
 		delegating:     map[string]bool{},
 		delegateOpen:   map[string]bool{},
-		workflowOpen:   map[string]bool{},
 		plusOpen:       map[string]bool{},
 		modelMenuOpen:  map[string]bool{},
 		seen:           map[string]time.Time{},

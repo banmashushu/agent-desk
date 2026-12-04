@@ -90,9 +90,9 @@ func TestProjectEnvironmentsSidebarPrefillAndAntigravity(t *testing.T) {
 		t.Fatalf("expected environment removed; open=%v list=%+v", m.envDlg.open, envs.List())
 	}
 
-	// With Antigravity available, built-in workflows include Antigravity templates.
-	ws := m.workflows()
-	if len(ws) != 7 || ws[4].key != "plan-build-agy" || ws[5].key != "build-review-agy" || ws[6].key != "compare-all" {
-		t.Fatalf("workflows with Antigravity = %+v", ws)
+	// With Antigravity available, unified DAG workflows include built-in multi-agent graphs.
+	ws := m.allWorkflowGraphs("")
+	if len(ws) < 4 {
+		t.Fatalf("allWorkflowGraphs with Antigravity = %+v", ws)
 	}
 }

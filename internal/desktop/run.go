@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"agent-desk/internal/config"
 	"agent-desk/internal/logx"
 	"agent-desk/internal/store"
 	// The catalogs make the app's languages English and Simplified Chinese.
@@ -50,6 +51,11 @@ func Run() {
 	}
 	eng.setCustomAgents(openCustomAgents(dir, logger))
 	workflows := openWorkflows(dir, logger)
+	if migrated, err := config.MigrateLegacyTemplates(filepath.Join(dir, "templates.json"), workflows); err != nil {
+		logger.Warn("migrating legacy templates.json failed", "error", err)
+	} else if migrated > 0 {
+		logger.Info("migrated legacy workflow templates into workflows.json", "count", migrated)
+	}
 	memories := openMemories(dir, logger)
 	envs := openEnvironments(dir, logger)
 	if eng.workspace != nil {
@@ -64,7 +70,6 @@ func Run() {
 	newShell(
 		eng,
 		settings,
-		openTemplates(dir, logger),
 		envs,
 		openSnippets(dir, logger),
 		workflows,

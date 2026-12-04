@@ -43,7 +43,7 @@ type shell struct {
 	chromeUIGate  chromeSeqGate
 }
 
-func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
+func newShell(eng *engine, settings *config.Store, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
 	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
@@ -53,7 +53,6 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 	}
 	s.model.UseSettings(view.Settings{
 		Store:        settings,
-		Templates:    templates,
 		Environments: envs,
 		Snippets:     snippets,
 		Workflows:    workflows,
