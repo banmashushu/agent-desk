@@ -41,12 +41,15 @@ type StatusUpdate struct {
 	// ("" when none). A non-active update for one session (e.g. its release)
 	// must not clear global indicators while ActiveSession is set.
 	ActiveSession string
-	Action        string
-	Host          string
-	Title         string
-	URL           string
-	ViaBridge     bool
-	PreviewPNG    []byte
+	// Seq orders updates: a consumer must ignore an update older than one it
+	// already applied (callbacks run outside the manager lock).
+	Seq        uint64
+	Action     string
+	Host       string
+	Title      string
+	URL        string
+	ViaBridge  bool
+	PreviewPNG []byte
 }
 
 type tabState struct {
@@ -92,9 +95,19 @@ type Manager struct {
 	// canceledSessions are sessions whose Chrome tab the user canceled from
 	// Chrome's debugger bar; only they are blocked until their next turn.
 	canceledSessions map[string]bool
-	active           bool
-	activeSession    string
-	idleTimer        *time.Timer
+	// active / activeSession are derived from activity by
+	// recomputeActiveLocked: any session live, and the most recent one.
+	active        bool
+	activeSession string
+	activity      map[string]*sessionActivity
+	sessionGen    map[string]uint64
+	seq           uint64
+	newTimer      func(time.Duration, func()) stopTimer // nil: time.AfterFunc
+	// attachGate orders bridge attaches (shared) against a blanket
+	// detach_all (exclusive); bridgeTargetLocks order attach and detach of
+	// one tab, so a release decided earlier never undoes a newer binding.
+	attachGate        sync.RWMutex
+	bridgeTargetLocks sync.Map // tabID -> *sync.Mutex
 }
 
 // NewManager creates a Chrome Use manager and starts the loopback Chrome
@@ -219,12 +232,12 @@ func (m *Manager) EmergencyStop() string {
 	m.stopped = true
 	sid := m.activeSession
 	wasActive := m.active
-	m.active = false
-	m.activeSession = ""
-	if m.idleTimer != nil {
-		m.idleTimer.Stop()
-		m.idleTimer = nil
+	for _, a := range m.activity {
+		a.stop()
 	}
+	m.activity = nil
+	m.recomputeActiveLocked()
+	u := StatusUpdate{Active: false, Released: true, Seq: m.nextSeqLocked()}
 	cb := m.onStatus
 	b := m.bridge
 	m.mu.Unlock()
@@ -239,7 +252,7 @@ func (m *Manager) EmergencyStop() string {
 		}
 	}
 	if wasActive && cb != nil {
-		cb(StatusUpdate{Active: false, Released: true})
+		cb(u)
 	}
 	return sid
 }
@@ -249,7 +262,7 @@ func (m *Manager) EmergencyStop() string {
 func (m *Manager) BoundSessions() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.sessions) == 0 && len(m.history) == 0 && m.activeSession == "" {
+	if len(m.sessions) == 0 && len(m.history) == 0 && len(m.activity) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(m.sessions)+len(m.history)+1)
@@ -265,9 +278,10 @@ func (m *Manager) BoundSessions() []string {
 			out = append(out, sid)
 		}
 	}
-	if m.activeSession != "" {
-		if _, ok := seen[m.activeSession]; !ok {
-			out = append(out, m.activeSession)
+	for sid := range m.activity {
+		if _, ok := seen[sid]; !ok {
+			seen[sid] = struct{}{}
+			out = append(out, sid)
 		}
 	}
 	return out
@@ -287,6 +301,7 @@ func sameBinding(a, b *tabState) bool {
 
 // recordBindingLocked remembers st as bound by sessionID until its release.
 func (m *Manager) recordBindingLocked(sessionID string, st *tabState) {
+	m.bumpSessionGenLocked(sessionID)
 	if m.history == nil {
 		m.history = map[string][]*tabState{}
 	}
@@ -367,14 +382,6 @@ func (m *Manager) forgetBindingsLocked(match func(*tabState) bool) {
 	}
 }
 
-// activeSessionLocked is the session still shown as driving Chrome, or "".
-func (m *Manager) activeSessionLocked() string {
-	if m.active {
-		return m.activeSession
-	}
-	return ""
-}
-
 // ReleaseSession detaches Chrome debugger control and dismisses the live
 // preview when a session's turn finishes (Done / Interrupted / Failed / closed).
 // Every binding the session made since its last release is detached unless
@@ -382,10 +389,26 @@ func (m *Manager) activeSessionLocked() string {
 // target. A repeated or late release is a no-op for bindings already gone or
 // now held by someone else. Other sessions keep their control untouched.
 func (m *Manager) ReleaseSession(sessionID string) {
+	m.release(sessionID, 0, false)
+}
+
+// ReleaseSessionIfUnchanged releases sessionID only if it has not bound or
+// used Chrome again since gen (from BoundSessionGens): a reconciliation based
+// on an older snapshot must not end a new turn of the same session. It
+// reports whether the release ran.
+func (m *Manager) ReleaseSessionIfUnchanged(sessionID string, gen uint64) bool {
+	return m.release(sessionID, gen, true)
+}
+
+func (m *Manager) release(sessionID string, gen uint64, checkGen bool) bool {
 	if sessionID == "" {
-		return
+		return false
 	}
 	m.mu.Lock()
+	if checkGen && m.sessionGen[sessionID] != gen {
+		m.mu.Unlock()
+		return false
+	}
 	cur := m.sessions[sessionID]
 	owned := append([]*tabState(nil), m.history[sessionID]...)
 	if cur != nil {
@@ -400,13 +423,14 @@ func (m *Manager) ReleaseSession(sessionID string) {
 			owned = append(owned, cur)
 		}
 	}
-	wasActive := m.active && m.activeSession == sessionID
-	if len(owned) == 0 && !wasActive {
+	_, hadActivity := m.activity[sessionID]
+	if len(owned) == 0 && !hadActivity {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	delete(m.sessions, sessionID)
 	delete(m.history, sessionID)
+	delete(m.sessionGen, sessionID)
 	var bridgeTabs, cdpSessions []string
 	for _, st := range owned {
 		if m.lastTab == st {
@@ -422,16 +446,8 @@ func (m *Manager) ReleaseSession(sessionID string) {
 			cdpSessions = append(cdpSessions, st.cdpSessionID)
 		}
 	}
-	nobodyLeft := len(m.sessions) == 0 && len(m.history) == 0
-	if wasActive {
-		m.active = false
-		m.activeSession = ""
-		if m.idleTimer != nil {
-			m.idleTimer.Stop()
-			m.idleTimer = nil
-		}
-	}
-	stillActive := m.activeSessionLocked()
+	m.dropActivityLocked(sessionID)
+	u := StatusUpdate{Active: false, Released: true, SessionID: sessionID, ActiveSession: m.activeSession, Seq: m.nextSeqLocked()}
 	cb := m.onStatus
 	b := m.bridge
 	conn := m.conn
@@ -439,23 +455,12 @@ func (m *Manager) ReleaseSession(sessionID string) {
 
 	if len(bridgeTabs) > 0 && b != nil {
 		if bc := b.activeConn(); bc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				failed := false
-				for _, tabID := range bridgeTabs {
-					if _, err := bc.Call(ctx, "detach_tab", map[string]any{"tabId": tabID}); err != nil {
-						failed = true
-					}
-				}
-				if failed && nobodyLeft {
-					// Compatibility with an already-loaded extension before reload.
-					_, _ = bc.Call(ctx, "detach_all", nil)
-				}
-			}()
+			go m.detachBridgeTabs(bc, bridgeTabs)
 		}
 	}
 	if len(cdpSessions) > 0 && conn != nil {
+		// CDP sessions are unique per attach: a newer binding of the same
+		// target has its own session ID, so detaching these cannot hit it.
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -465,8 +470,9 @@ func (m *Manager) ReleaseSession(sessionID string) {
 		}()
 	}
 	if cb != nil {
-		cb(StatusUpdate{Active: false, Released: true, SessionID: sessionID, ActiveSession: stillActive})
+		cb(u)
 	}
+	return true
 }
 
 // ClearEmergencyStop resets the global Chrome Use emergency stop breaker.
@@ -498,6 +504,15 @@ func (m *Manager) checkNotStopped(sessionID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.stopErrLocked(sessionID)
+}
+
+// startOp checks the stop gate and, if allowed, counts the call as in
+// flight until the returned function runs.
+func (m *Manager) startOp(sessionID string) (func(), error) {
+	if err := m.checkNotStopped(sessionID); err != nil {
+		return nil, err
+	}
+	return m.beginOp(sessionID), nil
 }
 
 func (m *Manager) stopErrLocked(sessionID string) error {
@@ -590,41 +605,28 @@ func (m *Manager) markActive(sessionID, action, title, rawURL string, viaBridge 
 	if st := m.sessions[sessionID]; st != nil {
 		m.lastTab = st
 	}
-	m.active = true
-	m.activeSession = sessionID
-	if m.idleTimer != nil {
-		m.idleTimer.Stop()
+	a := m.activityLocked(sessionID)
+	a.shown = true
+	a.epoch++
+	a.lastAt = m.nextSeqLocked()
+	m.armHoldLocked(sessionID, a)
+	m.recomputeActiveLocked()
+	u := StatusUpdate{
+		Active:        true,
+		SessionID:     sessionID,
+		ActiveSession: m.activeSession,
+		Action:        action,
+		Host:          host,
+		Title:         title,
+		URL:           rawURL,
+		ViaBridge:     viaBridge,
+		PreviewPNG:    preview,
+		Seq:           m.nextSeqLocked(),
 	}
-	m.idleTimer = time.AfterFunc(chromeHUDHold, func() {
-		m.mu.Lock()
-		if !m.active {
-			m.mu.Unlock()
-			return
-		}
-		prevSession := m.activeSession
-		m.active = false
-		m.activeSession = ""
-		m.idleTimer = nil
-		cb := m.onStatus
-		m.mu.Unlock()
-		if cb != nil {
-			cb(StatusUpdate{Active: false, SessionID: prevSession})
-		}
-	})
 	cb := m.onStatus
 	m.mu.Unlock()
 	if cb != nil {
-		cb(StatusUpdate{
-			Active:        true,
-			SessionID:     sessionID,
-			ActiveSession: sessionID,
-			Action:        action,
-			Host:          host,
-			Title:         title,
-			URL:           rawURL,
-			ViaBridge:     viaBridge,
-			PreviewPNG:    preview,
-		})
+		cb(u)
 	}
 }
 
@@ -679,10 +681,11 @@ func (m *Manager) Close() {
 	m.byCDP = map[string]*tabState{}
 	m.byBridgeTab = map[string]*tabState{}
 	m.history = nil
-	if m.idleTimer != nil {
-		m.idleTimer.Stop()
-		m.idleTimer = nil
+	for _, a := range m.activity {
+		a.stop()
 	}
+	m.activity = nil
+	m.recomputeActiveLocked()
 	m.mu.Unlock()
 
 	if b != nil {
@@ -741,24 +744,19 @@ func (m *Manager) handleBridgeDetach(tabID, reason string) {
 	// Chrome already detached this tab: no session's release should detach it.
 	m.forgetBindingsLocked(func(st *tabState) bool { return st.viaBridge && st.targetID == tabID })
 	onCancel := m.onUserCancel
-	var statusCB func(StatusUpdate)
+	var updates []StatusUpdate
 	if userCanceled && len(owners) > 0 {
 		if m.canceledSessions == nil {
 			m.canceledSessions = map[string]bool{}
 		}
 		for _, sid := range owners {
 			m.canceledSessions[sid] = true
-			if m.active && m.activeSession == sid {
-				m.active = false
-				m.activeSession = ""
-				if m.idleTimer != nil {
-					m.idleTimer.Stop()
-					m.idleTimer = nil
-				}
-				statusCB = m.onStatus
+			if m.dropActivityLocked(sid) {
+				updates = append(updates, StatusUpdate{Active: false, SessionID: sid, ActiveSession: m.activeSession, Seq: m.nextSeqLocked()})
 			}
 		}
 	}
+	statusCB := m.onStatus
 	m.mu.Unlock()
 
 	if !userCanceled {
@@ -769,7 +767,9 @@ func (m *Manager) handleBridgeDetach(tabID, reason string) {
 		return
 	}
 	if statusCB != nil {
-		statusCB(StatusUpdate{Active: false})
+		for _, u := range updates {
+			statusCB(u)
+		}
 	}
 	if onCancel != nil {
 		for _, sid := range owners {
@@ -953,6 +953,10 @@ func (m *Manager) showInPageCursor(ctx context.Context, st *tabState, x, y float
 }
 
 func (m *Manager) attachBridgeTab(ctx context.Context, bc *bridgeConn, sessionID, tabID string) (*tabState, error) {
+	// Ordered against a pending release's detach of the same tab (and a
+	// detach_all fallback): see binding_order.go.
+	unlock := m.lockBridgeTarget(tabID)
+	defer unlock()
 	if _, err := bc.Call(ctx, "attach_tab", map[string]any{"tabId": tabID}); err != nil {
 		return nil, fmt.Errorf("chromeuse: attach extension tab %s: %w", tabID, err)
 	}
@@ -1168,9 +1172,11 @@ func (m *Manager) capturePreviewThumb(ctx context.Context, st *tabState) []byte 
 }
 
 func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return nil, err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return nil, stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 
@@ -1237,9 +1243,11 @@ func (m *Manager) ListTabs(ctx context.Context, sessionID string) ([]mcpserver.B
 }
 
 func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return mcpserver.BrowserTab{}, err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return mcpserver.BrowserTab{}, stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	cfg := m.settings()
@@ -1298,9 +1306,11 @@ func (m *Manager) NewTab(ctx context.Context, sessionID, rawURL string) (mcpserv
 }
 
 func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return mcpserver.BrowserTab{}, err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return mcpserver.BrowserTab{}, stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	cfg := m.settings()
@@ -1332,9 +1342,11 @@ func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mc
 }
 
 func (m *Manager) Navigate(ctx context.Context, sessionID, rawURL string) (mcpserver.BrowserTab, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return mcpserver.BrowserTab{}, err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return mcpserver.BrowserTab{}, stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	cfg := m.settings()
@@ -1492,6 +1504,11 @@ func (m *Manager) waitPageReady(ctx context.Context, st *tabState) {
 }
 
 func (m *Manager) Snapshot(ctx context.Context, sessionID string) (mcpserver.BrowserSnapshot, error) {
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return mcpserver.BrowserSnapshot{}, stopErr
+	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1521,6 +1538,11 @@ func (m *Manager) Snapshot(ctx context.Context, sessionID string) (mcpserver.Bro
 }
 
 func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage bool) ([]byte, string, error) {
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return nil, "", stopErr
+	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1584,9 +1606,11 @@ func (m *Manager) elementCenter(ctx context.Context, st *tabState, backendNodeID
 }
 
 func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1620,9 +1644,11 @@ func (m *Manager) Click(ctx context.Context, sessionID, ref string) (string, err
 }
 
 func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit bool) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1659,9 +1685,11 @@ func (m *Manager) Type(ctx context.Context, sessionID, ref, text string, submit 
 }
 
 func (m *Manager) PressKey(ctx context.Context, sessionID, key string) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1720,9 +1748,11 @@ func (m *Manager) sendCDPKey(ctx context.Context, st *tabState, key string) erro
 }
 
 func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)
@@ -1778,9 +1808,11 @@ func (m *Manager) ConsoleAndNetwork(_ context.Context, sessionID string, limit i
 }
 
 func (m *Manager) EvalJS(ctx context.Context, sessionID, expression string) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+	opDone, stopErr := m.startOp(sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	ctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
 	defer cancel()
 	st, cfg, err := m.ensureTab(ctx, sessionID)

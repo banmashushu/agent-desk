@@ -245,6 +245,22 @@ func (f *fakeExtension) seen() []string {
 // synthetic extension. onAction may run side effects before the reply.
 func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string)) *fakeExtension {
 	t.Helper()
+	var hook func(action, tab string) string
+	if onAction != nil {
+		hook = func(action, _ string) string {
+			onAction(action)
+			return ""
+		}
+	}
+	return attachFakeExtensionFn(t, m, hook)
+}
+
+// attachFakeExtensionFn is attachFakeExtension whose hook sees the tab and
+// may block or fail a request (a non-empty return is sent as the error).
+// Requests are answered concurrently, like the real extension, so a blocked
+// request does not hold up others.
+func attachFakeExtensionFn(t *testing.T, m *Manager, hook func(action, tab string) string) *fakeExtension {
+	t.Helper()
 	gen, _ := pairFixture(t, m.pairing, testInstanceID)
 	server, client := net.Pipe()
 	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
@@ -262,6 +278,7 @@ func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string))
 	}
 	go bc.readLoop()
 	f := &fakeExtension{}
+	var writeMu sync.Mutex
 	go func() {
 		br := bufio.NewReader(client)
 		for {
@@ -285,17 +302,26 @@ func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string))
 				f.calls = append(f.calls, req.Action+":"+tab)
 			}
 			f.mu.Unlock()
-			if onAction != nil {
-				onAction(req.Action)
-			}
-			var result any = map[string]any{"ok": true}
-			if req.Action == "list_tabs" {
-				result = []bridgeTabInfo{{TargetID: "fixture-B", Title: "fixture", URL: "https://example.invalid/b"}}
-			}
-			b, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
-			if writeClientFrameForTest(client, b) != nil {
-				return
-			}
+			tab := strings.Trim(string(req.Params.TabID), `"`)
+			id, action := req.ID, req.Action
+			go func() {
+				errMsg := ""
+				if hook != nil {
+					errMsg = hook(action, tab)
+				}
+				resp := map[string]any{"id": id}
+				if errMsg != "" {
+					resp["error"] = errMsg
+				} else if action == "list_tabs" {
+					resp["result"] = []bridgeTabInfo{{TargetID: "fixture-B", Title: "fixture", URL: "https://example.invalid/b"}}
+				} else {
+					resp["result"] = map[string]any{"ok": true}
+				}
+				b, _ := json.Marshal(resp)
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				_ = writeClientFrameForTest(client, b)
+			}()
 		}
 	}()
 	return f
