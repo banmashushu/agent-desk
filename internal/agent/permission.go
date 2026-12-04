@@ -73,18 +73,28 @@ func Freedom(p Provider, perm Permission) int {
 	return 2
 }
 
-// Within is the freest permission agent p offers whose freedom is no more
-// than limit; its most careful one when none is that careful, as Codex
-// has nothing as careful as plan.
+// Within is the freest permission with freedom no greater than limit.
+// If none fits, it returns the most careful permission.
 func Within(p Provider, limit int) Permission {
 	offered := Permissions(p)
-	out := offered[0]
-	for _, perm := range offered {
+	if perm, ok := within(p, limit, offered); ok {
+		return perm
+	}
+	return offered[0]
+}
+
+// SupportedWithin returns the freest mode the target can enforce within the limit.
+func SupportedWithin(p Provider, limit int) (Permission, bool) {
+	return within(p, limit, SupportedPermissions(p))
+}
+
+func within(p Provider, limit int, offered []Permission) (Permission, bool) {
+	for _, perm := range slices.Backward(offered) {
 		if Freedom(p, perm) <= limit {
-			out = perm
+			return perm, true
 		}
 	}
-	return out
+	return "", false
 }
 
 // Stricter returns the more careful of p and q.

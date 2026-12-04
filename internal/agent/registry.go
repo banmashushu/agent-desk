@@ -184,10 +184,10 @@ var (
 	}
 )
 
-// RegisterProviderInfo records display & protocol metadata for provider info.ID.
-func RegisterProviderInfo(info ProviderInfo) {
+// RegisterProviderInfo records and returns the provider metadata with defaults applied.
+func RegisterProviderInfo(info ProviderInfo) ProviderInfo {
 	if !info.ID.Valid() {
-		return
+		return info
 	}
 	if info.Name == "" {
 		info.Name = defaultProviderTitle(info.ID)
@@ -196,6 +196,7 @@ func RegisterProviderInfo(info ProviderInfo) {
 	providerInfoMu.Lock()
 	providerInfos[info.ID] = info
 	providerInfoMu.Unlock()
+	return info
 }
 
 // UnregisterProviderInfo removes non-built-in provider metadata.

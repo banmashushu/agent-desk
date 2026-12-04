@@ -74,8 +74,9 @@ type acpSession struct {
 }
 
 type toolState struct {
-	title   string
-	started bool
+	title    string
+	started  bool
+	question bool
 }
 
 var (
@@ -559,6 +560,8 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if title := formatToolTitle(p.Name, p.Title, p.RawInput); title != "" {
 		st.title = title
 	}
+	// Updates may identify a tool solely by its ID and change its display title.
+	st.question = st.question || isQuestionTool(p.Name, p.Title)
 	var startEv, doneEv agent.Event
 	if !st.started {
 		st.started = true
@@ -569,7 +572,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		}}
 	}
 	s.tools[p.ToolCallID] = st
-	if isQuestionTool(p.Name, st.title) {
+	if st.question {
 		if p.Status == "completed" || p.Status == "failed" {
 			if s.pendingQuestion != nil && s.pendingQuestion.toolCallID == p.ToolCallID {
 				s.pendingQuestion = nil

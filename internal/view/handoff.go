@@ -215,11 +215,17 @@ func (m *Model) executeHandoff(src agent.Snapshot) {
 	if env, ok := m.environmentFor(projectOf(src)); ok {
 		envVars = env.EnvList()
 	}
-	perm := agent.FitPermission(target, src.Permission)
+	perm, ok := agent.SupportedWithin(target, agent.Freedom(src.Provider, src.Permission))
+	planMode := isPlanModeActive(src)
+	if !ok || (planMode && !agent.Supports(target, agent.PermissionPlan)) {
+		m.handoff.problem = locales.PermissionUnsupported()
+		return
+	}
 	id, err := m.core.NewSession(app.NewSessionRequest{
 		Provider:   target,
 		Cwd:        src.Cwd,
 		Permission: perm,
+		PlanMode:   planMode || perm == agent.PermissionPlan,
 		Env:        envVars,
 	})
 	if err != nil {

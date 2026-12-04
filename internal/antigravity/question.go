@@ -86,7 +86,16 @@ func parseACPQuestionsPayload(raw json.RawMessage) ([]agent.Question, bool) {
 	if json.Unmarshal(qBytes, &wire) != nil || len(wire) == 0 {
 		return nil, false
 	}
+	// Keep explicit IDs even when an earlier unnamed question would otherwise
+	// take one. The card and the answer map both use these IDs as their keys.
+	reservedIDs := make(map[string]bool, len(wire))
+	for _, wq := range wire {
+		if id := strings.TrimSpace(wq.ID); id != "" && strings.TrimSpace(wq.Question) != "" {
+			reservedIDs[id] = true
+		}
+	}
 	usedIDs := make(map[string]bool, len(wire))
+	nextID := 1
 	out := make([]agent.Question, 0, len(wire))
 	for i, wq := range wire {
 		text := strings.TrimSpace(wq.Question)
@@ -95,7 +104,14 @@ func parseACPQuestionsPayload(raw json.RawMessage) ([]agent.Question, bool) {
 		}
 		id := strings.TrimSpace(wq.ID)
 		if id == "" || usedIDs[id] {
-			id = fmt.Sprintf("q-%d", i+1)
+			nextID = max(nextID, i+1)
+			for {
+				id = fmt.Sprintf("q-%d", nextID)
+				nextID++
+				if !reservedIDs[id] {
+					break
+				}
+			}
 		}
 		usedIDs[id] = true
 		opts := parseACPQuestionOptions(wq.Options)
