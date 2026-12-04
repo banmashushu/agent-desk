@@ -18,50 +18,86 @@ var (
 	_ agent.SessionHistoryLoader = (*Driver)(nil)
 )
 
-// ListExternal lists recent non-archived Codex threads from the running app
-// server so the user can import and resume terminal sessions in agent-desk.
+const (
+	codexExternalPageSize = 100
+	codexExternalMaxPages = 50
+)
+
+// ListExternal lists non-archived Codex threads from the running app server,
+// paging through nextCursor so older unimported sessions are not hidden behind
+// threads already present in agent-desk.
 func (d *Driver) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
 	c, err := d.client(ctx)
 	if err != nil || c == nil {
 		return nil, err
 	}
-	var res struct {
-		Data []struct {
-			ID        string  `json:"id"`
-			Name      *string `json:"name"`
-			Preview   string  `json:"preview"`
-			Cwd       string  `json:"cwd"`
-			UpdatedAt int64   `json:"updatedAt"`
-		} `json:"data"`
-	}
-	params := map[string]any{
-		"limit":         30,
-		"archived":      false,
-		"sortKey":       "updated_at",
-		"sortDirection": "desc",
-	}
-	if err := c.call(ctx, "thread/list", params, &res); err != nil {
-		return nil, err
-	}
-	out := make([]agent.ExternalSession, 0, len(res.Data))
-	for _, th := range res.Data {
-		if th.ID == "" || !filepath.IsAbs(th.Cwd) {
-			continue
+	var (
+		out         []agent.ExternalSession
+		seenIDs     = map[string]bool{}
+		seenCursors = map[string]bool{}
+		cursor      string
+	)
+	for page := 0; page < codexExternalMaxPages; page++ {
+		if ctx.Err() != nil {
+			if len(out) > 0 {
+				return out, nil
+			}
+			return nil, ctx.Err()
 		}
-		title := ""
-		if th.Name != nil {
-			title = strings.TrimSpace(*th.Name)
+		var res struct {
+			Data []struct {
+				ID        string  `json:"id"`
+				Name      *string `json:"name"`
+				Preview   string  `json:"preview"`
+				Cwd       string  `json:"cwd"`
+				UpdatedAt int64   `json:"updatedAt"`
+			} `json:"data"`
+			NextCursor *string `json:"nextCursor"`
 		}
-		if title == "" {
-			title = firstNonEmptyLine(th.Preview)
+		params := map[string]any{
+			"limit":         codexExternalPageSize,
+			"archived":      false,
+			"sortKey":       "updated_at",
+			"sortDirection": "desc",
 		}
-		out = append(out, agent.ExternalSession{
-			Provider:   agent.Codex,
-			ProviderID: th.ID,
-			Title:      title,
-			Cwd:        filepath.Clean(th.Cwd),
-			UpdatedAt:  time.Unix(th.UpdatedAt, 0),
-		})
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		if err := c.call(ctx, "thread/list", params, &res); err != nil {
+			if len(out) > 0 {
+				return out, nil
+			}
+			return nil, err
+		}
+		for _, th := range res.Data {
+			if th.ID == "" || seenIDs[th.ID] || !filepath.IsAbs(th.Cwd) {
+				continue
+			}
+			seenIDs[th.ID] = true
+			title := ""
+			if th.Name != nil {
+				title = strings.TrimSpace(*th.Name)
+			}
+			if title == "" {
+				title = firstNonEmptyLine(th.Preview)
+			}
+			out = append(out, agent.ExternalSession{
+				Provider:   agent.Codex,
+				ProviderID: th.ID,
+				Title:      title,
+				Cwd:        filepath.Clean(th.Cwd),
+				UpdatedAt:  time.Unix(th.UpdatedAt, 0),
+			})
+		}
+		if res.NextCursor == nil {
+			break
+		}
+		next := strings.TrimSpace(*res.NextCursor)
+		if next == "" || seenCursors[next] || len(res.Data) == 0 {
+			break
+		}
+		seenCursors[next] = true
+		cursor = next
 	}
 	return out, nil
 }

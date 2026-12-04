@@ -308,3 +308,60 @@ func TestACPSessionAskQuestionDismissAndInterrupt(t *testing.T) {
 		})
 	}
 }
+
+func TestListExternalPaginatesAndFiltersSuggestionNoise(t *testing.T) {
+	c, srv := newMockPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	initDone := make(chan error, 1)
+	go func() { initDone <- c.Initialize(ctx, "0.6.6") }()
+	srv.reply(srv.read(), map[string]any{"protocolVersion": 1})
+	if err := <-initDone; err != nil {
+		t.Fatal(err)
+	}
+
+	gotCh := make(chan []agent.ExternalSession, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		list, err := c.ListExternal(ctx)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		gotCh <- list
+	}()
+
+	req1 := srv.read()
+	if req1["method"] != "session/list" {
+		t.Fatalf("req1 method = %v", req1["method"])
+	}
+	srv.reply(req1, map[string]any{
+		"sessions": []map[string]any{
+			{"sessionId": "noise-1", "cwd": "/", "title": "You predict the user's single most likely next message in a coding assistant cha...", "updatedAt": "2026-12-04T09:57:06Z"},
+			{"sessionId": "real-1", "cwd": "/repo/a", "title": "Real chat 1", "updatedAt": "2026-12-04T09:50:00Z"},
+		},
+		"nextCursor": "c2",
+	})
+
+	req2 := srv.read()
+	params2, _ := req2["params"].(map[string]any)
+	if params2["cursor"] != "c2" {
+		t.Fatalf("req2 cursor = %v, want c2", params2["cursor"])
+	}
+	srv.reply(req2, map[string]any{
+		"sessions": []map[string]any{
+			{"sessionId": "real-1", "cwd": "/repo/a", "title": "Real chat 1 dup", "updatedAt": "2026-12-04T09:50:00Z"},
+			{"sessionId": "real-2", "cwd": "/repo/b", "title": "Real chat 2", "updatedAt": "2026-12-04T09:40:00Z"},
+		},
+	})
+
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case got := <-gotCh:
+		if len(got) != 2 || got[0].ProviderID != "real-1" || got[1].ProviderID != "real-2" {
+			t.Fatalf("ListExternal = %+v", got)
+		}
+	}
+}

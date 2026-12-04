@@ -215,37 +215,77 @@ func (c *Client) watch() {
 	}
 }
 
-// ListExternal lists saved Antigravity CLI sessions via ACP session/list.
+const acpExternalMaxPages = 50
+
+func isPromptSuggestionTitle(title string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(title)), "you predict the user's single most likely next message")
+}
+
+// ListExternal lists saved Antigravity CLI sessions via ACP session/list,
+// following nextCursor pagination when supported and filtering out internal
+// one-shot prompt-suggestion invocations.
 func (c *Client) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
-	var res struct {
-		Sessions []struct {
-			SessionID string `json:"sessionId"`
-			Cwd       string `json:"cwd"`
-			Title     string `json:"title"`
-			UpdatedAt string `json:"updatedAt"`
-		} `json:"sessions"`
-	}
-	if err := c.call(ctx, "session/list", map[string]any{}, &res); err != nil {
-		return nil, err
-	}
-	out := make([]agent.ExternalSession, 0, len(res.Sessions))
-	for _, s := range res.Sessions {
-		if s.SessionID == "" || !filepath.IsAbs(s.Cwd) {
-			continue
-		}
-		var updated time.Time
-		if s.UpdatedAt != "" {
-			if t, err := time.Parse(time.RFC3339, s.UpdatedAt); err == nil {
-				updated = t
+	var (
+		out         []agent.ExternalSession
+		seenIDs     = map[string]bool{}
+		seenCursors = map[string]bool{}
+		cursor      string
+	)
+	for page := 0; page < acpExternalMaxPages; page++ {
+		if ctx.Err() != nil {
+			if len(out) > 0 {
+				return out, nil
 			}
+			return nil, ctx.Err()
 		}
-		out = append(out, agent.ExternalSession{
-			Provider:   agent.Antigravity,
-			ProviderID: s.SessionID,
-			Title:      strings.TrimSpace(s.Title),
-			Cwd:        filepath.Clean(s.Cwd),
-			UpdatedAt:  updated,
-		})
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		var res struct {
+			Sessions []struct {
+				SessionID string `json:"sessionId"`
+				Cwd       string `json:"cwd"`
+				Title     string `json:"title"`
+				UpdatedAt string `json:"updatedAt"`
+			} `json:"sessions"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if err := c.call(ctx, "session/list", params, &res); err != nil {
+			if len(out) > 0 {
+				return out, nil
+			}
+			return nil, err
+		}
+		for _, s := range res.Sessions {
+			if s.SessionID == "" || seenIDs[s.SessionID] || !filepath.IsAbs(s.Cwd) {
+				continue
+			}
+			title := strings.TrimSpace(s.Title)
+			if isPromptSuggestionTitle(title) {
+				continue
+			}
+			seenIDs[s.SessionID] = true
+			var updated time.Time
+			if s.UpdatedAt != "" {
+				if t, err := time.Parse(time.RFC3339, s.UpdatedAt); err == nil {
+					updated = t
+				}
+			}
+			out = append(out, agent.ExternalSession{
+				Provider:   agent.Antigravity,
+				ProviderID: s.SessionID,
+				Title:      title,
+				Cwd:        filepath.Clean(s.Cwd),
+				UpdatedAt:  updated,
+			})
+		}
+		next := strings.TrimSpace(res.NextCursor)
+		if next == "" || seenCursors[next] || len(res.Sessions) == 0 {
+			break
+		}
+		seenCursors[next] = true
+		cursor = next
 	}
 	return out, nil
 }

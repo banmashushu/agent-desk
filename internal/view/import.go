@@ -19,7 +19,7 @@ import (
 const (
 	importModalWidth = 620
 	importListHeight = 380
-	importTimeout    = 15 * time.Second
+	importTimeout    = 25 * time.Second
 )
 
 type importKey string

@@ -47,3 +47,39 @@ func TestListExternalAndMCPStatusNotification(t *testing.T) {
 		}
 	}
 }
+
+func TestListExternalPaginatesAcrossNextCursor(t *testing.T) {
+	th, s, _ := openThread(t)
+	defer th.Close()
+
+	d := driverFor(th.client)
+	gotCh := make(chan []agent.ExternalSession, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		list, err := d.ListExternal(testCtx(t))
+		if err != nil {
+			errCh <- err
+			return
+		}
+		gotCh <- list
+	}()
+
+	req1 := s.expect("thread/list")
+	s.reply(req1, `{"data":[{"id":"th-1","name":"One","preview":"","cwd":"/repo/a","updatedAt":1700000300},{"id":"th-2","name":"Two","preview":"","cwd":"/repo/a","updatedAt":1700000200}],"nextCursor":"page-2"}`)
+
+	req2 := s.expect("thread/list")
+	params2, _ := req2["params"].(map[string]any)
+	if gotCursor, _ := params2["cursor"].(string); gotCursor != "page-2" {
+		t.Fatalf("second page cursor = %q, want page-2", gotCursor)
+	}
+	s.reply(req2, `{"data":[{"id":"th-2","name":"Two dup","preview":"","cwd":"/repo/a","updatedAt":1700000200},{"id":"th-3","name":"Three","preview":"","cwd":"/repo/b","updatedAt":1700000100}],"nextCursor":null}`)
+
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case got := <-gotCh:
+		if len(got) != 3 || got[0].ProviderID != "th-1" || got[1].ProviderID != "th-2" || got[2].ProviderID != "th-3" {
+			t.Fatalf("paginated external sessions = %+v", got)
+		}
+	}
+}

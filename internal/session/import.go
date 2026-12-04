@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -28,6 +29,7 @@ var (
 
 // ListExternal lists existing external CLI sessions across every configured
 // provider that supports listing, excluding ones already tracked by agent-desk.
+// Providers are queried concurrently so one slow engine cannot starve others.
 func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
 	// Archived sessions count too: bringing one back, not a second import,
 	// is the way to have it again.
@@ -37,26 +39,48 @@ func (m *Manager) ListExternal(ctx context.Context) ([]agent.ExternalSession, er
 			known[string(sm.Provider)+":"+sm.ProviderID] = true
 		}
 	}
-	var out []agent.ExternalSession
-	at := map[string]int{} // where each listed session is in out
+	type providerList struct {
+		provider agent.Provider
+		lister   agent.SessionLister
+		items    []agent.ExternalSession
+	}
+	var targets []providerList
 	for _, p := range m.Providers() {
 		lister, ok := m.driver(p).(agent.SessionLister)
 		if !ok {
 			continue
 		}
-		list, err := lister.ListExternal(ctx)
-		if err != nil {
-			m.opts.Logger.Debug("session: listing external sessions failed", "provider", p, "error", err)
-			continue
-		}
-		for _, ext := range list {
+		targets = append(targets, providerList{provider: p, lister: lister})
+	}
+	var wg sync.WaitGroup
+	for i := range targets {
+		wg.Add(1)
+		go func(t *providerList) {
+			defer wg.Done()
+			list, err := t.lister.ListExternal(ctx)
+			if err != nil {
+				m.opts.Logger.Debug("session: listing external sessions failed", "provider", t.provider, "error", err)
+				return
+			}
+			t.items = list
+		}(&targets[i])
+	}
+	wg.Wait()
+
+	var out []agent.ExternalSession
+	at := map[string]int{} // where each listed session is in out
+	for _, t := range targets {
+		for _, ext := range t.items {
 			if ext.ProviderID == "" || !filepath.IsAbs(ext.Cwd) {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ext.Title)), "you predict the user's single most likely next message") {
 				continue
 			}
 			// The session is the registered agent's whose driver listed it,
 			// and only that driver can resume it: an ACP driver serves
 			// custom agents as well as Antigravity.
-			ext.Provider = p
+			ext.Provider = t.provider
 			key := string(ext.Provider) + ":" + ext.ProviderID
 			if known[key] {
 				continue

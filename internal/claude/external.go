@@ -2,9 +2,11 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,20 +22,20 @@ var (
 )
 
 const (
-	maxExternalClaude      = 30
-	maxClaudeHeaderScanLen = 128 << 10
-	maxClaudeLineLen       = 4 << 20
-	maxClaudeImportedItems = 400
+	maxClaudeHeaderScanLen   = 512 << 10
+	maxClaudeHeaderScanLines = 80
+	maxClaudeLineLen         = 4 << 20
+	maxClaudeImportedItems   = 400
 )
 
-// ListExternal scans ~/.claude/projects/*/*.jsonl for recent Claude Code
-// sessions so the user can import and resume them in agent-desk.
+// ListExternal scans ~/.claude/projects/*/*.jsonl for Claude Code sessions so
+// the user can import and resume them in agent-desk.
 func (d *Driver) ListExternal(ctx context.Context) ([]agent.ExternalSession, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return nil, nil
 	}
-	return scanClaudeSessions(ctx, filepath.Join(home, ".claude", "projects"), maxExternalClaude), nil
+	return scanClaudeSessions(ctx, filepath.Join(home, ".claude", "projects"), 0), nil
 }
 
 func scanClaudeSessions(ctx context.Context, projectsDir string, limit int) []agent.ExternalSession {
@@ -77,12 +79,13 @@ func scanClaudeSessions(ctx context.Context, projectsDir string, limit int) []ag
 	slices.SortFunc(cands, func(a, b candidate) int {
 		return b.mtime.Compare(a.mtime)
 	})
-	if len(cands) > limit*2 {
-		cands = cands[:limit*2]
+	capHint := len(cands)
+	if limit > 0 && limit < capHint {
+		capHint = limit
 	}
-	out := make([]agent.ExternalSession, 0, min(len(cands), limit))
+	out := make([]agent.ExternalSession, 0, capHint)
 	for _, cand := range cands {
-		if ctx.Err() != nil || len(out) >= limit {
+		if ctx.Err() != nil || (limit > 0 && len(out) >= limit) {
 			break
 		}
 		cwd, title := readClaudeSessionSummary(cand.path)
@@ -106,32 +109,75 @@ func readClaudeSessionSummary(path string) (cwd, title string) {
 		return "", ""
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 8<<10), maxClaudeHeaderScanLen)
-	for lines := 0; lines < 40 && sc.Scan(); lines++ {
-		var rec struct {
-			Type        string `json:"type"`
-			Cwd         string `json:"cwd"`
-			IsMeta      bool   `json:"isMeta"`
-			IsSidechain bool   `json:"isSidechain"`
-			Message     struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
+	r := bufio.NewReaderSize(f, 16<<10)
+	for lines := 0; lines < maxClaudeHeaderScanLines; lines++ {
+		line, oversized, eof := readBoundedLine(r, maxClaudeHeaderScanLen)
+		if len(line) == 0 && eof {
+			break
 		}
-		if json.Unmarshal(sc.Bytes(), &rec) != nil {
-			continue
+		if !oversized && len(line) > 0 {
+			var rec struct {
+				Type        string `json:"type"`
+				Cwd         string `json:"cwd"`
+				IsMeta      bool   `json:"isMeta"`
+				IsSidechain bool   `json:"isSidechain"`
+				Message     struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &rec) == nil {
+				if cwd == "" && rec.Cwd != "" {
+					cwd = rec.Cwd
+				}
+				if title == "" && rec.Type == "user" && !rec.IsMeta && !rec.IsSidechain {
+					title = extractClaudePromptTitle(rec.Message.Content)
+				}
+				if cwd != "" && title != "" {
+					break
+				}
+			}
 		}
-		if cwd == "" && rec.Cwd != "" {
-			cwd = rec.Cwd
-		}
-		if title == "" && rec.Type == "user" && !rec.IsMeta && !rec.IsSidechain {
-			title = extractClaudePromptTitle(rec.Message.Content)
-		}
-		if cwd != "" && title != "" {
+		if eof {
 			break
 		}
 	}
 	return cwd, title
+}
+
+// readBoundedLine reads one newline-delimited record up to maxBytes. If the
+// line exceeds maxBytes, it discards the rest of that line cleanly so the
+// caller can keep scanning subsequent lines instead of aborting with ErrTooLong.
+func readBoundedLine(r *bufio.Reader, maxBytes int) (line []byte, oversized bool, eof bool) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			if !oversized {
+				if len(buf)+len(frag) <= maxBytes {
+					buf = append(buf, frag...)
+				} else {
+					oversized = true
+					buf = nil
+				}
+			}
+			continue
+		}
+		if !oversized && len(frag) > 0 {
+			if len(buf)+len(frag) <= maxBytes {
+				buf = append(buf, frag...)
+			} else {
+				oversized = true
+				buf = nil
+			}
+		}
+		if err == io.EOF {
+			return bytes.TrimRight(buf, "\r\n"), oversized, true
+		}
+		if err != nil {
+			return nil, false, true
+		}
+		return bytes.TrimRight(buf, "\r\n"), oversized, false
+	}
 }
 
 func extractClaudePromptTitle(raw json.RawMessage) string {
