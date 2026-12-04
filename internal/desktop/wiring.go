@@ -271,7 +271,11 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	e.agents = startOrchestration(logger, e.workspace, e.chrome, e.computer, policy)
 	e.sessions = session.NewManager(session.Options{
 		Store: sessions, Drivers: drivers, Logger: logger,
-		MCP: e.agents.issue, OnTurnEnded: e.agents.turnEnded,
+		MCP: e.agents.issue,
+		OnTurnEnded: func(snap agent.Snapshot) {
+			e.agents.turnEnded(snap)
+			go e.workspace.captureTurnPitfalls(snap)
+		},
 		OnSend: func(id string) {
 			e.computer.ClearEmergencyStop()
 			e.chrome.ClearEmergencyStop()
@@ -280,6 +284,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		}, OnInterrupt: e.agents.interrupted, OnArchive: e.agents.archived, OnUnarchive: e.agents.unarchived,
 		SaveCheckpoint:  saveCheckpoint,
 		StartPermission: func(p agent.Provider) agent.Permission { return settings.Get().Permission(p) },
+		PromptContext:   e.workspace.buildSessionContext,
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	childModel := func(p agent.Provider) string { return settings.Get().ChildModel(p) }

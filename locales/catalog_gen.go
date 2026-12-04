@@ -8454,21 +8454,21 @@ func (msgs Messages) AnalyticsByProject() string {
 	return Catalog.Format(msgs.locale, "analyticsByProject", nil)
 }
 
-// MemoryTitle says "Project Memory"
+// MemoryTitle says "Knowledge Base"
 // in the language the app shows.
 func MemoryTitle() string { return In(i18n.Locale()).MemoryTitle() }
 
-// MemoryTitle says "Project Memory"
+// MemoryTitle says "Knowledge Base"
 // in the language of msgs.
 func (msgs Messages) MemoryTitle() string {
 	return Catalog.Format(msgs.locale, "memoryTitle", nil)
 }
 
-// MemoryDesc says "Distill lessons from sessions and sync shared rules across CLAUDE.md, AGENTS.md, and GEMINI.md."
+// MemoryDesc says "Auto-inject L0/L1 pitfalls on new sessions, review zero-token drafts, export .agent-desk/kb/, and sync to CLAUDE.md, …"
 // in the language the app shows.
 func MemoryDesc() string { return In(i18n.Locale()).MemoryDesc() }
 
-// MemoryDesc says "Distill lessons from sessions and sync shared rules across CLAUDE.md, AGENTS.md, and GEMINI.md."
+// MemoryDesc says "Auto-inject L0/L1 pitfalls on new sessions, review zero-token drafts, export .agent-desk/kb/, and sync to CLAUDE.md, …"
 // in the language of msgs.
 func (msgs Messages) MemoryDesc() string {
 	return Catalog.Format(msgs.locale, "memoryDesc", nil)
@@ -8494,21 +8494,21 @@ func (msgs Messages) MemoryDistilling() string {
 	return Catalog.Format(msgs.locale, "memoryDistilling", nil)
 }
 
-// MemoryAdd says "New memory"
+// MemoryAdd says "New note"
 // in the language the app shows.
 func MemoryAdd() string { return In(i18n.Locale()).MemoryAdd() }
 
-// MemoryAdd says "New memory"
+// MemoryAdd says "New note"
 // in the language of msgs.
 func (msgs Messages) MemoryAdd() string {
 	return Catalog.Format(msgs.locale, "memoryAdd", nil)
 }
 
-// MemoryEmpty says "No shared memories for this project yet. Distill from a session or add one manually."
+// MemoryEmpty says "No active knowledge notes yet. Distill from a session, add one manually, or approve auto-captured drafts."
 // in the language the app shows.
 func MemoryEmpty() string { return In(i18n.Locale()).MemoryEmpty() }
 
-// MemoryEmpty says "No shared memories for this project yet. Distill from a session or add one manually."
+// MemoryEmpty says "No active knowledge notes yet. Distill from a session, add one manually, or approve auto-captured drafts."
 // in the language of msgs.
 func (msgs Messages) MemoryEmpty() string {
 	return Catalog.Format(msgs.locale, "memoryEmpty", nil)
@@ -8574,41 +8574,41 @@ func (msgs Messages) MemoryContentLabel() string {
 	return Catalog.Format(msgs.locale, "memoryContentLabel", nil)
 }
 
-// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all 3 engines…"
+// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all engines…"
 // in the language the app shows.
 func MemoryContentPlaceholder() string { return In(i18n.Locale()).MemoryContentPlaceholder() }
 
-// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all 3 engines…"
+// MemoryContentPlaceholder says "Describe the pitfall, command, or architecture convention for all engines…"
 // in the language of msgs.
 func (msgs Messages) MemoryContentPlaceholder() string {
 	return Catalog.Format(msgs.locale, "memoryContentPlaceholder", nil)
 }
 
-// MemorySave says "Save memory"
+// MemorySave says "Save note"
 // in the language the app shows.
 func MemorySave() string { return In(i18n.Locale()).MemorySave() }
 
-// MemorySave says "Save memory"
+// MemorySave says "Save note"
 // in the language of msgs.
 func (msgs Messages) MemorySave() string {
 	return Catalog.Format(msgs.locale, "memorySave", nil)
 }
 
-// MemorySaved says "Saved project memory"
+// MemorySaved says "Saved knowledge note"
 // in the language the app shows.
 func MemorySaved() string { return In(i18n.Locale()).MemorySaved() }
 
-// MemorySaved says "Saved project memory"
+// MemorySaved says "Saved knowledge note"
 // in the language of msgs.
 func (msgs Messages) MemorySaved() string {
 	return Catalog.Format(msgs.locale, "memorySaved", nil)
 }
 
-// MemorySaveFailed says "Failed to save memory."
+// MemorySaveFailed says "Failed to save knowledge note."
 // in the language the app shows.
 func MemorySaveFailed() string { return In(i18n.Locale()).MemorySaveFailed() }
 
-// MemorySaveFailed says "Failed to save memory."
+// MemorySaveFailed says "Failed to save knowledge note."
 // in the language of msgs.
 func (msgs Messages) MemorySaveFailed() string {
 	return Catalog.Format(msgs.locale, "memorySaveFailed", nil)
@@ -8624,11 +8624,11 @@ func (msgs Messages) MemorySyncRules() string {
 	return Catalog.Format(msgs.locale, "memorySyncRules", nil)
 }
 
-// MemorySynced says "Synced project memories to {count} rule files"
+// MemorySynced says "Synced knowledge notes to {count} rule files"
 // in the language the app shows.
 func MemorySynced(count string) string { return In(i18n.Locale()).MemorySynced(count) }
 
-// MemorySynced says "Synced project memories to {count} rule files"
+// MemorySynced says "Synced knowledge notes to {count} rule files"
 // in the language of msgs.
 func (msgs Messages) MemorySynced(count string) string {
 	return Catalog.Format(msgs.locale, "memorySynced", map[string]any{"count": count})
@@ -8642,6 +8642,226 @@ func MemorySyncFailed() string { return In(i18n.Locale()).MemorySyncFailed() }
 // in the language of msgs.
 func (msgs Messages) MemorySyncFailed() string {
 	return Catalog.Format(msgs.locale, "memorySyncFailed", nil)
+}
+
+// MemoryTabActive says "Knowledge Base"
+// in the language the app shows.
+func MemoryTabActive() string { return In(i18n.Locale()).MemoryTabActive() }
+
+// MemoryTabActive says "Knowledge Base"
+// in the language of msgs.
+func (msgs Messages) MemoryTabActive() string {
+	return Catalog.Format(msgs.locale, "memoryTabActive", nil)
+}
+
+// MemoryTabDrafts says "Pending Drafts ({count})"
+// in the language the app shows.
+func MemoryTabDrafts(count string) string { return In(i18n.Locale()).MemoryTabDrafts(count) }
+
+// MemoryTabDrafts says "Pending Drafts ({count})"
+// in the language of msgs.
+func (msgs Messages) MemoryTabDrafts(count string) string {
+	return Catalog.Format(msgs.locale, "memoryTabDrafts", map[string]any{"count": count})
+}
+
+// MemoryScopeProject says "Project"
+// in the language the app shows.
+func MemoryScopeProject() string { return In(i18n.Locale()).MemoryScopeProject() }
+
+// MemoryScopeProject says "Project"
+// in the language of msgs.
+func (msgs Messages) MemoryScopeProject() string {
+	return Catalog.Format(msgs.locale, "memoryScopeProject", nil)
+}
+
+// MemoryScopeGlobal says "Global"
+// in the language the app shows.
+func MemoryScopeGlobal() string { return In(i18n.Locale()).MemoryScopeGlobal() }
+
+// MemoryScopeGlobal says "Global"
+// in the language of msgs.
+func (msgs Messages) MemoryScopeGlobal() string {
+	return Catalog.Format(msgs.locale, "memoryScopeGlobal", nil)
+}
+
+// MemorySearchPlaceholder says "Search title, content, path globs, or tags…"
+// in the language the app shows.
+func MemorySearchPlaceholder() string { return In(i18n.Locale()).MemorySearchPlaceholder() }
+
+// MemorySearchPlaceholder says "Search title, content, path globs, or tags…"
+// in the language of msgs.
+func (msgs Messages) MemorySearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "memorySearchPlaceholder", nil)
+}
+
+// MemoryExportKB says "Export .md KB"
+// in the language the app shows.
+func MemoryExportKB() string { return In(i18n.Locale()).MemoryExportKB() }
+
+// MemoryExportKB says "Export .md KB"
+// in the language of msgs.
+func (msgs Messages) MemoryExportKB() string {
+	return Catalog.Format(msgs.locale, "memoryExportKB", nil)
+}
+
+// MemoryExportedKB says "Exported {count} Markdown notes to .agent-desk/kb/"
+// in the language the app shows.
+func MemoryExportedKB(count string) string { return In(i18n.Locale()).MemoryExportedKB(count) }
+
+// MemoryExportedKB says "Exported {count} Markdown notes to .agent-desk/kb/"
+// in the language of msgs.
+func (msgs Messages) MemoryExportedKB(count string) string {
+	return Catalog.Format(msgs.locale, "memoryExportedKB", map[string]any{"count": count})
+}
+
+// MemoryExportKBFailed says "Failed to export Markdown KB"
+// in the language the app shows.
+func MemoryExportKBFailed() string { return In(i18n.Locale()).MemoryExportKBFailed() }
+
+// MemoryExportKBFailed says "Failed to export Markdown KB"
+// in the language of msgs.
+func (msgs Messages) MemoryExportKBFailed() string {
+	return Catalog.Format(msgs.locale, "memoryExportKBFailed", nil)
+}
+
+// MemoryDraftsEmpty says "No pending drafts. Agent Desk automatically captures fail→fix loops and explicit user corrections here with zero LL…"
+// in the language the app shows.
+func MemoryDraftsEmpty() string { return In(i18n.Locale()).MemoryDraftsEmpty() }
+
+// MemoryDraftsEmpty says "No pending drafts. Agent Desk automatically captures fail→fix loops and explicit user corrections here with zero LL…"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftsEmpty() string {
+	return Catalog.Format(msgs.locale, "memoryDraftsEmpty", nil)
+}
+
+// MemoryDraftApprove says "Approve"
+// in the language the app shows.
+func MemoryDraftApprove() string { return In(i18n.Locale()).MemoryDraftApprove() }
+
+// MemoryDraftApprove says "Approve"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftApprove() string {
+	return Catalog.Format(msgs.locale, "memoryDraftApprove", nil)
+}
+
+// MemoryDraftEditApprove says "Edit & Approve"
+// in the language the app shows.
+func MemoryDraftEditApprove() string { return In(i18n.Locale()).MemoryDraftEditApprove() }
+
+// MemoryDraftEditApprove says "Edit & Approve"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftEditApprove() string {
+	return Catalog.Format(msgs.locale, "memoryDraftEditApprove", nil)
+}
+
+// MemoryDraftIgnore says "Ignore forever"
+// in the language the app shows.
+func MemoryDraftIgnore() string { return In(i18n.Locale()).MemoryDraftIgnore() }
+
+// MemoryDraftIgnore says "Ignore forever"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftIgnore() string {
+	return Catalog.Format(msgs.locale, "memoryDraftIgnore", nil)
+}
+
+// MemoryDraftApproved says "Approved into Knowledge Base"
+// in the language the app shows.
+func MemoryDraftApproved() string { return In(i18n.Locale()).MemoryDraftApproved() }
+
+// MemoryDraftApproved says "Approved into Knowledge Base"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftApproved() string {
+	return Catalog.Format(msgs.locale, "memoryDraftApproved", nil)
+}
+
+// MemoryDraftIgnored says "Dismissed draft"
+// in the language the app shows.
+func MemoryDraftIgnored() string { return In(i18n.Locale()).MemoryDraftIgnored() }
+
+// MemoryDraftIgnored says "Dismissed draft"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftIgnored() string {
+	return Catalog.Format(msgs.locale, "memoryDraftIgnored", nil)
+}
+
+// MemoryPinnedLabel says "Pin as L0 core rule (auto-injected into every new session)"
+// in the language the app shows.
+func MemoryPinnedLabel() string { return In(i18n.Locale()).MemoryPinnedLabel() }
+
+// MemoryPinnedLabel says "Pin as L0 core rule (auto-injected into every new session)"
+// in the language of msgs.
+func (msgs Messages) MemoryPinnedLabel() string {
+	return Catalog.Format(msgs.locale, "memoryPinnedLabel", nil)
+}
+
+// MemoryPinnedTag says "Core · L0"
+// in the language the app shows.
+func MemoryPinnedTag() string { return In(i18n.Locale()).MemoryPinnedTag() }
+
+// MemoryPinnedTag says "Core · L0"
+// in the language of msgs.
+func (msgs Messages) MemoryPinnedTag() string {
+	return Catalog.Format(msgs.locale, "memoryPinnedTag", nil)
+}
+
+// MemoryPathsLabel says "Path globs (comma-separated, optional)"
+// in the language the app shows.
+func MemoryPathsLabel() string { return In(i18n.Locale()).MemoryPathsLabel() }
+
+// MemoryPathsLabel says "Path globs (comma-separated, optional)"
+// in the language of msgs.
+func (msgs Messages) MemoryPathsLabel() string {
+	return Catalog.Format(msgs.locale, "memoryPathsLabel", nil)
+}
+
+// MemoryPathsPlaceholder says "e.g. internal/view/**, locales/**"
+// in the language the app shows.
+func MemoryPathsPlaceholder() string { return In(i18n.Locale()).MemoryPathsPlaceholder() }
+
+// MemoryPathsPlaceholder says "e.g. internal/view/**, locales/**"
+// in the language of msgs.
+func (msgs Messages) MemoryPathsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "memoryPathsPlaceholder", nil)
+}
+
+// MemoryTagsLabel says "Tags (comma-separated, optional)"
+// in the language the app shows.
+func MemoryTagsLabel() string { return In(i18n.Locale()).MemoryTagsLabel() }
+
+// MemoryTagsLabel says "Tags (comma-separated, optional)"
+// in the language of msgs.
+func (msgs Messages) MemoryTagsLabel() string {
+	return Catalog.Format(msgs.locale, "memoryTagsLabel", nil)
+}
+
+// MemoryTagsPlaceholder says "e.g. sidebar, build, i18n"
+// in the language the app shows.
+func MemoryTagsPlaceholder() string { return In(i18n.Locale()).MemoryTagsPlaceholder() }
+
+// MemoryTagsPlaceholder says "e.g. sidebar, build, i18n"
+// in the language of msgs.
+func (msgs Messages) MemoryTagsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "memoryTagsPlaceholder", nil)
+}
+
+// MemoryHitsCount says "Injected {count}×"
+// in the language the app shows.
+func MemoryHitsCount(count string) string { return In(i18n.Locale()).MemoryHitsCount(count) }
+
+// MemoryHitsCount says "Injected {count}×"
+// in the language of msgs.
+func (msgs Messages) MemoryHitsCount(count string) string {
+	return Catalog.Format(msgs.locale, "memoryHitsCount", map[string]any{"count": count})
+}
+
+// MemoryKBReadOnlyBadge says "Markdown KB"
+// in the language the app shows.
+func MemoryKBReadOnlyBadge() string { return In(i18n.Locale()).MemoryKBReadOnlyBadge() }
+
+// MemoryKBReadOnlyBadge says "Markdown KB"
+// in the language of msgs.
+func (msgs Messages) MemoryKBReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "memoryKBReadOnlyBadge", nil)
 }
 
 // ConnectorsInstalled says "Installed"

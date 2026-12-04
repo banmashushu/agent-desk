@@ -1,0 +1,528 @@
+package desktop
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+)
+
+const (
+	maxCorrectionRunes = 280
+	maxDraftTitleRunes = 72
+	maxErrorLineRunes  = 180
+)
+
+// detectSessionPitfalls inspects the latest finished turn of a session using
+// zero-token deterministic rules and returns candidate draft memories:
+//   - Detector A (Fail -> Fix closed loop): a failed build/test/run command
+//     followed by edits and a succeeding related command in the same turn.
+//   - Detector B (Explicit User Correction): a concise user message containing
+//     durable rule/prohibition cues ("不要用", "never run", "记住", etc.).
+//
+// All returned entries have Status == MemoryStatusDraft and must be confirmed
+// by the user before becoming active rules.
+func detectSessionPitfalls(snap agent.Snapshot) []config.MemoryEntry {
+	project := strings.TrimSpace(snap.Repo)
+	if project == "" {
+		project = strings.TrimSpace(snap.Cwd)
+	}
+	if project == "" || len(snap.Items) == 0 {
+		return nil
+	}
+	project = filepath.Clean(project)
+	turn := lastTurnItems(snap.Items)
+	if len(turn) == 0 {
+		return nil
+	}
+
+	sessionLabel := strings.TrimSpace(snap.Title)
+	if sessionLabel == "" {
+		sessionLabel = snap.ID
+	}
+
+	var drafts []config.MemoryEntry
+	if d, ok := detectFailFixPitfall(project, sessionLabel, turn); ok {
+		drafts = append(drafts, d)
+	}
+	if d, ok := detectUserCorrection(project, sessionLabel, turn); ok {
+		drafts = append(drafts, d)
+	}
+	return drafts
+}
+
+// lastTurnItems returns the items starting from the most recent user message
+// (or the tail of items if the session has no user message item).
+func lastTurnItems(items []agent.Item) []agent.Item {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == agent.ItemUser {
+			return items[i:]
+		}
+	}
+	if len(items) > 16 {
+		return items[len(items)-16:]
+	}
+	return items
+}
+
+func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (config.MemoryEntry, bool) {
+	failIdx := -1
+	var failItem agent.Item
+	var failStem string
+	for i, it := range turn {
+		if it.Kind != agent.ItemTool || !it.Failed {
+			continue
+		}
+		if isNoisyExplorationTool(it.Title, it.Text) {
+			continue
+		}
+		stem := commandStem(it.Title)
+		if stem == "" {
+			continue
+		}
+		failIdx = i
+		failItem = it
+		failStem = stem
+		break
+	}
+	if failIdx < 0 {
+		return config.MemoryEntry{}, false
+	}
+
+	// Look for a subsequent succeeding related command in the same turn,
+	// collecting any files edited in between.
+	passIdx := -1
+	var passItem agent.Item
+	var touchedFiles []string
+	seenFiles := map[string]struct{}{}
+	addFile := func(f string) {
+		rel := normalizeRepoPath(project, f)
+		if rel == "" {
+			return
+		}
+		if _, ok := seenFiles[rel]; !ok {
+			seenFiles[rel] = struct{}{}
+			touchedFiles = append(touchedFiles, rel)
+		}
+	}
+
+	for i := failIdx + 1; i < len(turn); i++ {
+		it := turn[i]
+		if it.Kind != agent.ItemTool {
+			continue
+		}
+		if !it.Failed {
+			if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) {
+				passIdx = i
+				passItem = it
+				break
+			}
+		}
+		if isEditToolTitle(it.Title) {
+			for _, f := range extractPathsFromText(it.Title + " " + it.Text) {
+				addFile(f)
+			}
+		}
+	}
+	if passIdx < 0 {
+		return config.MemoryEntry{}, false
+	}
+
+	errLine := extractKeyErrorLine(failItem.Text)
+	if errLine == "" && len(touchedFiles) == 0 {
+		return config.MemoryEntry{}, false
+	}
+
+	// Also extract any repo file paths mentioned in the error output itself.
+	for _, f := range extractPathsFromText(errLine) {
+		addFile(f)
+	}
+
+	// Pick a concise final assistant takeaway if available.
+	resolution := extractResolutionSummary(turn[passIdx+1:])
+
+	cat := config.MemoryCategoryPitfall
+	if isBuildOrTestStem(failStem) {
+		cat = config.MemoryCategoryBuildTest
+	}
+
+	title := buildFailFixTitle(failStem, touchedFiles, errLine)
+	var body strings.Builder
+	fmt.Fprintf(&body, "Failed: `%s`", truncateRunes(strings.TrimSpace(failItem.Title), 100))
+	if errLine != "" {
+		fmt.Fprintf(&body, "\nError: %s", errLine)
+	}
+	if len(touchedFiles) > 0 {
+		limit := min(len(touchedFiles), 4)
+		fmt.Fprintf(&body, "\nTouched: %s", strings.Join(touchedFiles[:limit], ", "))
+	}
+	if resolution != "" {
+		fmt.Fprintf(&body, "\nFix: %s", resolution)
+	} else if strings.TrimSpace(passItem.Title) != strings.TrimSpace(failItem.Title) {
+		fmt.Fprintf(&body, "\nSucceeded with: `%s`", truncateRunes(strings.TrimSpace(passItem.Title), 100))
+	}
+
+	globs := inferPathGlobs(touchedFiles)
+	tags := inferFailFixTags(failStem, touchedFiles)
+	fp := stableDetectorFingerprint("fail-fix", failStem, errLine)
+
+	return config.MemoryEntry{
+		Project:     project,
+		Scope:       config.MemoryScopeProject,
+		Status:      config.MemoryStatusDraft,
+		Category:    cat,
+		Title:       title,
+		Content:     body.String(),
+		Source:      "auto:fail-fix · " + sessionLabel,
+		Paths:       globs,
+		Tags:        tags,
+		Fingerprint: fp,
+	}, true
+}
+
+var (
+	prohibitionCues = []string{
+		"不要用", "别用", "不要再", "别再", "不要跑", "别跑", "千万别", "永远不要", "禁止",
+		"don't use", "do not use", "never run", "never use", "stop using", "don't run", "do not run",
+	}
+	preferenceCues = []string{
+		"以后都", "以后优先", "以后直接", "记住", "统一用", "统一使用", "一律用", "不对，应该", "不对,应该",
+		"always use", "always prefer", "remember to", "from now on", "instead of",
+	}
+)
+
+func detectUserCorrection(project, sessionLabel string, turn []agent.Item) (config.MemoryEntry, bool) {
+	if len(turn) == 0 || turn[0].Kind != agent.ItemUser {
+		return config.MemoryEntry{}, false
+	}
+	text := strings.TrimSpace(turn[0].Text)
+	if text == "" {
+		return config.MemoryEntry{}, false
+	}
+	runes := []rune(text)
+	if len(runes) < 6 || len(runes) > maxCorrectionRunes {
+		return config.MemoryEntry{}, false
+	}
+	// Skip questions — durable rules are imperatives/corrections, not questions.
+	if strings.HasSuffix(text, "?") || strings.HasSuffix(text, "？") {
+		return config.MemoryEntry{}, false
+	}
+
+	lower := strings.ToLower(text)
+	cat := config.MemoryCategory("")
+	for _, cue := range prohibitionCues {
+		if strings.Contains(lower, cue) {
+			cat = config.MemoryCategoryPitfall
+			break
+		}
+	}
+	if cat == "" {
+		for _, cue := range preferenceCues {
+			if strings.Contains(lower, cue) {
+				cat = config.MemoryCategoryConvention
+				break
+			}
+		}
+	}
+	if cat == "" {
+		return config.MemoryEntry{}, false
+	}
+
+	title := extractCorrectionTitle(text)
+	var files []string
+	for _, f := range turn[0].Files {
+		if rel := normalizeRepoPath(project, f); rel != "" {
+			files = append(files, rel)
+		}
+	}
+	for _, f := range extractPathsFromText(text) {
+		if rel := normalizeRepoPath(project, f); rel != "" {
+			files = append(files, rel)
+		}
+	}
+
+	fp := stableDetectorFingerprint("user-correction", string(cat), text)
+	return config.MemoryEntry{
+		Project:     project,
+		Scope:       config.MemoryScopeProject,
+		Status:      config.MemoryStatusDraft,
+		Category:    cat,
+		Title:       title,
+		Content:     text,
+		Source:      "auto:user-correction · " + sessionLabel,
+		Paths:       inferPathGlobs(files),
+		Tags:        []string{"user-rule"},
+		Fingerprint: fp,
+	}, true
+}
+
+func isNoisyExplorationTool(title, output string) bool {
+	lowTitle := strings.ToLower(strings.TrimSpace(title))
+	lowOut := strings.ToLower(output)
+	if lowTitle == "" {
+		return true
+	}
+	// Missing helper binary (e.g. rg not found) or pure read/search probes.
+	if strings.Contains(lowOut, "command not found") {
+		return true
+	}
+	for _, prefix := range []string{"ls ", "cat ", "head ", "tail ", "rg ", "grep ", "find ", "which ", "read_file", "read ", "list_dir"} {
+		if strings.HasPrefix(lowTitle, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func commandStem(title string) string {
+	s := strings.TrimSpace(title)
+	// Strip common tool name prefixes like "Bash: ", "Run ", "shell: ".
+	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:"} {
+		if strings.HasPrefix(s, p) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, p))
+		}
+	}
+	fields := strings.Fields(s)
+	// Skip leading env assignments like CGO_ENABLED=0 or GOOS=linux.
+	i := 0
+	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") {
+		i++
+	}
+	if i >= len(fields) {
+		return ""
+	}
+	bin := path.Base(fields[i])
+	if bin == "" || strings.HasPrefix(bin, "-") {
+		return ""
+	}
+	// Keep subcommand for multi-verb CLIs (go test, go tool mygo, npm run, cargo test, etc.).
+	if i+1 < len(fields) && !strings.HasPrefix(fields[i+1], "-") {
+		sub := fields[i+1]
+		if bin == "go" && sub == "tool" && i+2 < len(fields) {
+			return strings.ToLower(bin + " " + sub + " " + fields[i+2])
+		}
+		switch bin {
+		case "go", "npm", "pnpm", "yarn", "bun", "cargo", "git", "make", "pytest", "python", "python3", "uv", "docker", "kubectl", "swift", "xcodebuild", "gradle", "mvn":
+			return strings.ToLower(bin + " " + sub)
+		}
+	}
+	return strings.ToLower(bin)
+}
+
+func stemsRelated(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	af := strings.Fields(a)
+	bf := strings.Fields(b)
+	return len(af) > 0 && len(bf) > 0 && af[0] == bf[0]
+}
+
+func isBuildOrTestStem(stem string) bool {
+	for _, kw := range []string{"test", "build", "vet", "lint", "check", "compile", "mygo", "tsc", "pytest", "jest", "vitest", "cargo", "make", "gradle", "mvn"} {
+		if strings.Contains(stem, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isEditToolTitle(title string) bool {
+	low := strings.ToLower(title)
+	for _, kw := range []string{"edit", "write", "patch", "apply_patch", "replace", "create", "update"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractKeyErrorLine(output string) string {
+	output = strings.ReplaceAll(output, "\r\n", "\n")
+	lines := strings.Split(output, "\n")
+	priorityMarkers := []string{
+		"--- fail:", "error:", "undefined:", "cannot ", "panic:", "fatal:",
+		"syntaxerror", "typeerror", "assertionerror", "failed:", "err:", "build failed", "exit status",
+	}
+	for _, marker := range priorityMarkers {
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || len(trimmed) < 6 {
+				continue
+			}
+			if strings.Contains(strings.ToLower(trimmed), marker) {
+				return truncateRunes(trimmed, maxErrorLineRunes)
+			}
+		}
+	}
+	// Fallback: first non-empty meaningful line.
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if len(trimmed) >= 8 && !strings.HasPrefix(trimmed, "===") {
+			return truncateRunes(trimmed, maxErrorLineRunes)
+		}
+	}
+	return ""
+}
+
+func extractResolutionSummary(tail []agent.Item) string {
+	for i := len(tail) - 1; i >= 0; i-- {
+		if tail[i].Kind != agent.ItemAgent {
+			continue
+		}
+		text := strings.TrimSpace(tail[i].Text)
+		if text == "" {
+			continue
+		}
+		// Take first non-heading sentence/line.
+		for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+			line = strings.TrimSpace(strings.TrimLeft(line, "#*- "))
+			if len([]rune(line)) >= 10 {
+				return truncateRunes(line, 180)
+			}
+		}
+	}
+	return ""
+}
+
+func buildFailFixTitle(stem string, touched []string, errLine string) string {
+	scope := ""
+	if len(touched) > 0 {
+		dir := path.Dir(touched[0])
+		if dir != "." && dir != "" {
+			scope = " (" + dir + ")"
+		} else {
+			scope = " (" + touched[0] + ")"
+		}
+	}
+	if scope != "" {
+		return truncateRunes("Fix "+stem+" failure"+scope, maxDraftTitleRunes)
+	}
+	if errLine != "" {
+		return truncateRunes(stem+": "+errLine, maxDraftTitleRunes)
+	}
+	return truncateRunes("Fix "+stem+" failure", maxDraftTitleRunes)
+}
+
+func extractCorrectionTitle(text string) string {
+	line := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0]
+	line = strings.TrimSpace(line)
+	for _, sep := range []string{"。", "！", "!", ". ", "；", ";"} {
+		if idx := strings.Index(line, sep); idx >= 8 {
+			line = line[:idx]
+			break
+		}
+	}
+	return truncateRunes(line, maxDraftTitleRunes)
+}
+
+func extractPathsFromText(text string) []string {
+	var out []string
+	for _, tok := range strings.Fields(text) {
+		tok = strings.Trim(tok, "`\"'(),:;!?[]{}<>")
+		if idx := strings.Index(tok, ":"); idx > 1 && !strings.Contains(tok[:idx], " ") {
+			// Strip trailing :line:col (e.g. internal/view/chat.go:42:10).
+			tok = tok[:idx]
+		}
+		if len(tok) < 3 || len(tok) > 160 || strings.HasPrefix(tok, "http://") || strings.HasPrefix(tok, "https://") {
+			continue
+		}
+		if strings.Contains(tok, "/") && hasSourceExtension(tok) {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func hasSourceExtension(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	switch ext {
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".swift", ".kt", ".java", ".c", ".cpp", ".h", ".md", ".json", ".yaml", ".yml", ".toml", ".sh", ".sql", ".css", ".html":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeRepoPath(project, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) && project != "" {
+		rel, err := filepath.Rel(project, filepath.Clean(p))
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return ""
+		}
+		p = rel
+	}
+	p = strings.TrimPrefix(filepath.ToSlash(p), "./")
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "..") {
+		return ""
+	}
+	return p
+}
+
+func inferPathGlobs(relFiles []string) []string {
+	if len(relFiles) == 0 {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	var out []string
+	for _, f := range relFiles {
+		dir := path.Dir(f)
+		glob := f
+		if dir != "." && dir != "" {
+			glob = dir + "/**"
+		}
+		if _, ok := seen[glob]; !ok {
+			seen[glob] = struct{}{}
+			out = append(out, glob)
+			if len(out) >= 3 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func inferFailFixTags(stem string, touched []string) []string {
+	var tags []string
+	if parts := strings.Fields(stem); len(parts) > 0 {
+		tags = append(tags, parts[0])
+	}
+	for _, f := range touched {
+		dir := path.Base(path.Dir(f))
+		if dir != "." && dir != "/" && dir != "" {
+			tags = append(tags, dir)
+		}
+		if len(tags) >= 4 {
+			break
+		}
+	}
+	return tags
+}
+
+func stableDetectorFingerprint(kind, a, b string) string {
+	norm := func(s string) string {
+		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+	}
+	sum := sha1.Sum([]byte(kind + "\n" + norm(a) + "\n" + norm(b)))
+	return hex.EncodeToString(sum[:8])
+}
+
+func truncateRunes(s string, maxLen int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxLen {
+		return string(r)
+	}
+	return string(r[:maxLen]) + "…"
+}

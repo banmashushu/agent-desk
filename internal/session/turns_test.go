@@ -294,3 +294,44 @@ func TestNewTurnClearsPreviousStepsButSteerKeepsLiveSteps(t *testing.T) {
 		return s.Status == agent.StatusWorking && len(s.Steps) == 0
 	})
 }
+
+func TestPromptContextInjectedOnlyOnTurnOneWithoutPollutingTranscript(t *testing.T) {
+	calls := 0
+	h := newHarnessWith(t, func(o *Options) {
+		o.PromptContext = func(projectDir, userText string, files []string) string {
+			calls++
+			return "<project_knowledge>\n- [build] Never pkill agent-desk\n</project_knowledge>"
+		}
+	})
+	id := h.newSession()
+
+	// Turn 1: agent receives injected context + user text, while transcript keeps clean user text.
+	if err := h.m.Send(id, "fix sidebar"); err != nil {
+		t.Fatal(err)
+	}
+	agentSide := <-h.driver.started
+	wire1 := <-agentSide.sent
+	if !strings.Contains(wire1, "<project_knowledge>") || !strings.HasSuffix(wire1, "fix sidebar") {
+		t.Fatalf("turn 1 wire text missing context or user text: %q", wire1)
+	}
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"}, agent.TurnEnded{Status: agent.StatusDone})
+	snap1 := h.session(id, status(agent.StatusDone))
+	if snap1.Title != "fix sidebar" {
+		t.Fatalf("session title polluted: %q", snap1.Title)
+	}
+	if len(snap1.Items) == 0 || snap1.Items[0].Text != "fix sidebar" {
+		t.Fatalf("transcript user bubble polluted: %+v", snap1.Items)
+	}
+
+	// Turn 2: PromptContext must NOT be called or prepended again.
+	if err := h.m.Send(id, "second question"); err != nil {
+		t.Fatal(err)
+	}
+	wire2 := <-agentSide.sent
+	if wire2 != "second question" {
+		t.Fatalf("turn 2 wire text = %q, want plain %q", wire2, "second question")
+	}
+	if calls != 1 {
+		t.Fatalf("PromptContext called %d times, want 1", calls)
+	}
+}

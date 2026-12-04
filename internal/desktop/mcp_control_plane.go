@@ -2,10 +2,13 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -13,14 +16,21 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
 	"agent-desk/internal/mcpserver"
+	"agent-desk/internal/store"
 	"agent-desk/internal/workflow"
 )
 
 const (
 	maxBlackboardKeys      = 128
 	maxBlackboardValueSize = 64 * 1024
+	maxBlackboardBoards    = 100
 	maxAgentDiffChars      = 32 * 1024
 )
+
+type blackboardRecord struct {
+	Values    map[string]string `json:"values"`
+	UpdatedAt time.Time         `json:"updatedAt"`
+}
 
 // workspaceControlPlane implements mcpserver.WorkspaceControlPlane by bridging
 // MCP tool calls to Agent Desk's project memory store, per-tree multi-agent
@@ -31,14 +41,15 @@ type workspaceControlPlane struct {
 	mu        sync.RWMutex
 	memories  *config.MemoryStore
 	wfCatalog *config.Workflows
-	// boards maps root session ID -> key -> value for multi-agent state exchange.
-	boards map[string]map[string]string
+	boardPath string
+	// boards maps root session ID -> persistent blackboard record for multi-agent state exchange.
+	boards map[string]blackboardRecord
 }
 
 func newWorkspaceControlPlane(eng *engine) *workspaceControlPlane {
 	return &workspaceControlPlane{
 		eng:    eng,
-		boards: map[string]map[string]string{},
+		boards: map[string]blackboardRecord{},
 	}
 }
 
@@ -47,6 +58,60 @@ func (w *workspaceControlPlane) attachStores(memories *config.MemoryStore, wfCat
 	w.memories = memories
 	w.wfCatalog = wfCatalog
 	w.mu.Unlock()
+}
+
+// attachBlackboard binds a JSON file path for persisting per-tree multi-agent
+// blackboards across app restarts and loads any existing entries.
+func (w *workspaceControlPlane) attachBlackboard(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	var loaded map[string]blackboardRecord
+	if raw, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		_ = json.Unmarshal(raw, &loaded)
+	}
+	w.mu.Lock()
+	w.boardPath = path
+	for root, rec := range loaded {
+		if len(rec.Values) == 0 {
+			continue
+		}
+		if _, exists := w.boards[root]; !exists {
+			w.boards[root] = rec
+		}
+	}
+	w.mu.Unlock()
+}
+
+// buildSessionContext returns a token-budgeted progressive disclosure knowledge
+// block for Turn 1 of a fresh session, or "" when no active memories exist.
+func (w *workspaceControlPlane) buildSessionContext(projectDir, userText string, files []string) string {
+	w.mu.RLock()
+	mem := w.memories
+	w.mu.RUnlock()
+	if mem == nil {
+		return ""
+	}
+	return mem.BuildSessionContext(projectDir, userText, files)
+}
+
+// captureTurnPitfalls runs zero-token deterministic pitfall/correction detection
+// on a finished turn and files unique matches into the candidate draft inbox.
+func (w *workspaceControlPlane) captureTurnPitfalls(snap agent.Snapshot) {
+	w.mu.RLock()
+	mem := w.memories
+	w.mu.RUnlock()
+	if mem == nil {
+		return
+	}
+	drafts := detectSessionPitfalls(snap)
+	if len(drafts) == 0 {
+		return
+	}
+	for _, d := range drafts {
+		_, _, _ = mem.AddDraft(d)
+	}
 }
 
 func (w *workspaceControlPlane) sessionByID(id string) (agent.Snapshot, bool) {
@@ -105,15 +170,10 @@ func (w *workspaceControlPlane) SearchMemory(sessionID, query string) ([]mcpserv
 		return nil, nil
 	}
 	proj := w.projectDir(sessionID)
-	q := strings.ToLower(strings.TrimSpace(query))
-	var hits []mcpserver.MemoryHit
-	for _, entry := range mem.ListForProject(proj) {
-		if q != "" &&
-			!strings.Contains(strings.ToLower(entry.Title), q) &&
-			!strings.Contains(strings.ToLower(entry.Content), q) &&
-			!strings.Contains(strings.ToLower(string(entry.Category)), q) {
-			continue
-		}
+	matches := mem.Search(proj, query, nil, 20)
+	hits := make([]mcpserver.MemoryHit, 0, len(matches))
+	hitIDs := make([]string, 0, len(matches))
+	for _, entry := range matches {
 		hits = append(hits, mcpserver.MemoryHit{
 			ID:       entry.ID,
 			Category: string(entry.Category),
@@ -121,6 +181,10 @@ func (w *workspaceControlPlane) SearchMemory(sessionID, query string) ([]mcpserv
 			Content:  entry.Content,
 			Source:   entry.Source,
 		})
+		hitIDs = append(hitIDs, entry.ID)
+	}
+	if len(hitIDs) > 0 && strings.TrimSpace(query) != "" {
+		mem.RecordHits(hitIDs)
 	}
 	return hits, nil
 }
@@ -166,7 +230,7 @@ func (w *workspaceControlPlane) KVGet(sessionID, key string) (string, bool, erro
 	}
 	root := w.rootSessionID(sessionID)
 	w.mu.RLock()
-	val, ok := w.boards[root][key]
+	val, ok := w.boards[root].Values[key]
 	w.mu.RUnlock()
 	return val, ok, nil
 }
@@ -182,15 +246,18 @@ func (w *workspaceControlPlane) KVSet(sessionID, key, value string) error {
 	root := w.rootSessionID(sessionID)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	b := w.boards[root]
-	if b == nil {
-		b = map[string]string{}
-		w.boards[root] = b
+	rec := w.boards[root]
+	if rec.Values == nil {
+		rec.Values = map[string]string{}
 	}
-	if _, exists := b[key]; !exists && len(b) >= maxBlackboardKeys {
+	if _, exists := rec.Values[key]; !exists && len(rec.Values) >= maxBlackboardKeys {
 		return fmt.Errorf("blackboard reached maximum of %d keys", maxBlackboardKeys)
 	}
-	b[key] = value
+	rec.Values[key] = value
+	rec.UpdatedAt = time.Now().UTC()
+	w.boards[root] = rec
+	w.pruneBoardsLocked()
+	_ = w.saveBoardsLocked()
 	return nil
 }
 
@@ -198,11 +265,46 @@ func (w *workspaceControlPlane) KVList(sessionID string) (map[string]string, err
 	root := w.rootSessionID(sessionID)
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	out := make(map[string]string, len(w.boards[root]))
-	for k, v := range w.boards[root] {
+	rec := w.boards[root]
+	out := make(map[string]string, len(rec.Values))
+	for k, v := range rec.Values {
 		out[k] = v
 	}
 	return out, nil
+}
+
+func (w *workspaceControlPlane) pruneBoardsLocked() {
+	if len(w.boards) <= maxBlackboardBoards {
+		return
+	}
+	type pair struct {
+		root string
+		t    time.Time
+	}
+	pairs := make([]pair, 0, len(w.boards))
+	for root, rec := range w.boards {
+		pairs = append(pairs, pair{root: root, t: rec.UpdatedAt})
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].t.After(pairs[j].t) })
+	next := make(map[string]blackboardRecord, maxBlackboardBoards)
+	for _, p := range pairs[:maxBlackboardBoards] {
+		next[p.root] = w.boards[p.root]
+	}
+	w.boards = next
+}
+
+func (w *workspaceControlPlane) saveBoardsLocked() error {
+	if w.boardPath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(w.boardPath), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(w.boards, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.WriteFileAtomic(w.boardPath, append(data, '\n'))
 }
 
 func (w *workspaceControlPlane) AgentDiff(callerID, agentID string) (string, error) {

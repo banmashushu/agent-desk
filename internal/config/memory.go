@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +19,10 @@ import (
 )
 
 const (
-	memoryBlockStart = "<!-- agent-desk:memory:start -->"
-	memoryBlockEnd   = "<!-- agent-desk:memory:end -->"
+	memoryBlockStart  = "<!-- agent-desk:memory:start -->"
+	memoryBlockEnd    = "<!-- agent-desk:memory:end -->"
+	maxDraftsPerRepo  = 50
+	maxIgnoredRecords = 500
 )
 
 // MemoryCategory classifies a distilled project memory entry.
@@ -30,86 +35,372 @@ const (
 	MemoryCategoryConvention   MemoryCategory = "convention"
 )
 
-// MemoryEntry is a reusable project insight shared across Claude, Codex, and
-// Antigravity sessions.
+// MemoryStatus distinguishes active confirmed memories from auto-captured drafts.
+type MemoryStatus string
+
+const (
+	MemoryStatusActive MemoryStatus = ""
+	MemoryStatusDraft  MemoryStatus = "draft"
+)
+
+// MemoryScope distinguishes project-scoped memories from global memories.
+type MemoryScope string
+
+const (
+	MemoryScopeProject MemoryScope = ""
+	MemoryScopeGlobal  MemoryScope = "global"
+)
+
+// MemoryEntry is a reusable project insight shared across Claude, Codex,
+// Antigravity, and discovered CLI sessions.
 type MemoryEntry struct {
-	ID        string         `json:"id"`
-	Project   string         `json:"project"` // normalized repo/workspace root
-	Category  MemoryCategory `json:"category"`
-	Title     string         `json:"title"`
-	Content   string         `json:"content"`
-	Source    string         `json:"source,omitempty"` // e.g. session title or "manual"
-	UpdatedAt time.Time      `json:"updatedAt"`
+	ID          string         `json:"id"`
+	Project     string         `json:"project,omitempty"` // normalized repo/workspace root (empty for global)
+	Scope       MemoryScope    `json:"scope,omitempty"`   // "" (project) or "global"
+	Status      MemoryStatus   `json:"status,omitempty"`  // "" (active) or "draft"
+	Category    MemoryCategory `json:"category"`
+	Title       string         `json:"title"`
+	Content     string         `json:"content"`
+	Source      string         `json:"source,omitempty"`      // e.g. session title, "manual", "auto:fail-fix"
+	Paths       []string       `json:"paths,omitempty"`       // glob patterns like "internal/view/**"
+	Tags        []string       `json:"tags,omitempty"`        // search keywords/tags
+	Pinned      bool           `json:"pinned,omitempty"`      // L0 core rule injected on every new session
+	Hits        int            `json:"hits,omitempty"`        // retrieval/injection hit counter
+	Fingerprint string         `json:"fingerprint,omitempty"` // stable dedup key for auto-captured drafts
+	UpdatedAt   time.Time      `json:"updatedAt"`
+	FilePath    string         `json:"-"` // non-empty when overlaid from a local Markdown KB file
 }
 
-// MemoryStore persists structured per-project memories in the app data folder
-// and synchronizes them into AGENTS.md, CLAUDE.md, and .gemini/GEMINI.md via
-// a non-destructive delimited block.
+// IsDraft reports whether the entry is waiting for user approval.
+func (e MemoryEntry) IsDraft() bool { return e.Status == MemoryStatusDraft }
+
+// IsGlobal reports whether the entry applies across all projects.
+func (e MemoryEntry) IsGlobal() bool { return e.Scope == MemoryScopeGlobal }
+
+// IsActive reports whether the entry is confirmed and eligible for search/injection.
+func (e MemoryEntry) IsActive() bool { return e.Status != MemoryStatusDraft }
+
+// MemoryStore persists structured per-project and global memories in the app
+// data folder, overlays Git-tracked Markdown knowledge base files from
+// <project>/.agent-desk/kb/ and ~/.agent-desk/kb/, maintains a candidate draft
+// inbox with deduplication and ignore memory, and synchronizes active entries
+// into AGENTS.md, CLAUDE.md, and .gemini/GEMINI.md.
 type MemoryStore struct {
-	path string
-	mu   sync.Mutex
-	list []MemoryEntry
+	path        string
+	ignoredPath string
+	globalKBDir string
+
+	mu      sync.Mutex
+	list    []MemoryEntry
+	ignored map[string]time.Time
 }
 
 // OpenMemories loads saved memories from path; a missing file starts empty.
 func OpenMemories(path string) (*MemoryStore, error) {
-	s := &MemoryStore{path: path}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+	s := &MemoryStore{
+		path:    path,
+		ignored: map[string]time.Time{},
 	}
-	if err != nil {
+	if path != "" {
+		dir := filepath.Dir(path)
+		s.ignoredPath = filepath.Join(dir, "memory-ignored.json")
+		s.globalKBDir = filepath.Join(dir, "kb")
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		if len(strings.TrimSpace(string(data))) > 0 {
+			if err := json.Unmarshal(data, &s.list); err != nil {
+				return nil, err
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return s, nil
-	}
-	if err := json.Unmarshal(data, &s.list); err != nil {
-		return nil, err
+	if s.ignoredPath != "" {
+		if raw, err := os.ReadFile(s.ignoredPath); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			var ig map[string]time.Time
+			if err := json.Unmarshal(raw, &ig); err == nil && ig != nil {
+				s.ignored = ig
+			}
+		}
 	}
 	return s, nil
 }
 
-// ListForProject returns memories for project (or all memories when project == "").
+// MemoryFingerprint builds a deterministic dedup fingerprint from category,
+// title, and normalized content.
+func MemoryFingerprint(cat MemoryCategory, title, content string) string {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		return strings.Join(strings.Fields(s), " ")
+	}
+	raw := string(cat) + "\n" + norm(title) + "\n" + norm(content)
+	sum := sha1.Sum([]byte(raw))
+	return hex.EncodeToString(sum[:8])
+}
+
+// ListForProject returns active memories for project (or all active memories
+// when project == ""), overlaid with Markdown KB files from
+// <project>/.agent-desk/kb/ when project is non-empty. Drafts are excluded.
 func (s *MemoryStore) ListForProject(project string) []MemoryEntry {
 	if s == nil {
 		return nil
 	}
+	project = strings.TrimSpace(project)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if strings.TrimSpace(project) == "" {
-		return slices.Clone(s.list)
+	var out []MemoryEntry
+	if project == "" {
+		for _, m := range s.list {
+			if m.IsActive() {
+				out = append(out, cloneMemoryEntry(m))
+			}
+		}
+		s.mu.Unlock()
+		sortMemoryEntries(out)
+		return out
 	}
 	norm := filepath.Clean(project)
-	var out []MemoryEntry
 	for _, m := range s.list {
-		if filepath.Clean(m.Project) == norm {
-			out = append(out, m)
+		if !m.IsActive() || m.IsGlobal() {
+			continue
+		}
+		if m.Project != "" && filepath.Clean(m.Project) == norm {
+			out = append(out, cloneMemoryEntry(m))
 		}
 	}
+	s.mu.Unlock()
+
+	kbEntries := LoadMarkdownKB(filepath.Join(norm, ".agent-desk", "kb"), norm, MemoryScopeProject)
+	out = mergeKBOverlay(out, kbEntries)
+	sortMemoryEntries(out)
 	return out
 }
 
-// Upsert saves or updates a memory entry.
-func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
-	entry.Project = filepath.Clean(strings.TrimSpace(entry.Project))
+// ListGlobal returns active global memories overlaid with ~/.agent-desk/kb/.
+func (s *MemoryStore) ListGlobal() []MemoryEntry {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	var out []MemoryEntry
+	for _, m := range s.list {
+		if m.IsActive() && m.IsGlobal() {
+			out = append(out, cloneMemoryEntry(m))
+		}
+	}
+	globalDir := s.globalKBDir
+	s.mu.Unlock()
+
+	if globalDir != "" {
+		kbEntries := LoadMarkdownKB(globalDir, "", MemoryScopeGlobal)
+		out = mergeKBOverlay(out, kbEntries)
+	}
+	sortMemoryEntries(out)
+	return out
+}
+
+// ListDraftsForProject returns pending candidate drafts for project (or all
+// pending drafts when project == ""), newest first.
+func (s *MemoryStore) ListDraftsForProject(project string) []MemoryEntry {
+	if s == nil {
+		return nil
+	}
+	project = strings.TrimSpace(project)
+	var norm string
+	if project != "" {
+		norm = filepath.Clean(project)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []MemoryEntry
+	for _, m := range s.list {
+		if !m.IsDraft() {
+			continue
+		}
+		if norm != "" && filepath.Clean(m.Project) != norm {
+			continue
+		}
+		out = append(out, cloneMemoryEntry(m))
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out
+}
+
+// DraftCountForProject returns the number of pending candidate drafts for
+// project (or total drafts when project == "").
+func (s *MemoryStore) DraftCountForProject(project string) int {
+	if s == nil {
+		return 0
+	}
+	project = strings.TrimSpace(project)
+	var norm string
+	if project != "" {
+		norm = filepath.Clean(project)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, m := range s.list {
+		if !m.IsDraft() {
+			continue
+		}
+		if norm != "" && filepath.Clean(m.Project) != norm {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// AddDraft adds an automatically captured pitfall or correction to the
+// candidate draft inbox. Returns (entry, true, nil) when added, or
+// (existing, false, nil) when skipped due to deduplication or ignore history.
+func (s *MemoryStore) AddDraft(entry MemoryEntry) (MemoryEntry, bool, error) {
+	if s == nil {
+		return MemoryEntry{}, false, nil
+	}
+	entry.Project = cleanProjectPath(entry.Project)
 	entry.Title = strings.TrimSpace(entry.Title)
 	entry.Content = strings.TrimSpace(entry.Content)
-	if entry.Project == "" || entry.Project == "." || entry.Title == "" || entry.Content == "" {
-		return MemoryEntry{}, errors.New("memory: project, title, and content are required")
+	if entry.Project == "" || entry.Title == "" || entry.Content == "" {
+		return MemoryEntry{}, false, errors.New("memory: project, title, and content are required")
 	}
 	if entry.Category == "" {
 		entry.Category = MemoryCategoryPitfall
+	}
+	entry.Status = MemoryStatusDraft
+	entry.Scope = MemoryScopeProject
+	entry.Paths = normalizeStringSlice(entry.Paths)
+	entry.Tags = normalizeStringSlice(entry.Tags)
+	if entry.Fingerprint == "" {
+		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
 	}
 	entry.UpdatedAt = time.Now().UTC()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ignored := s.ignored[entry.Fingerprint]; ignored {
+		return MemoryEntry{}, false, nil
+	}
+	titleKey := strings.ToLower(entry.Title)
+	for _, existing := range s.list {
+		if existing.IsGlobal() || filepath.Clean(existing.Project) != entry.Project {
+			continue
+		}
+		if existing.Fingerprint != "" && existing.Fingerprint == entry.Fingerprint {
+			return cloneMemoryEntry(existing), false, nil
+		}
+		if strings.ToLower(strings.TrimSpace(existing.Title)) == titleKey {
+			return cloneMemoryEntry(existing), false, nil
+		}
+	}
 	if entry.ID == "" {
+		entry.ID = fmt.Sprintf("draft-%d", time.Now().UnixNano())
+	}
+	s.list = append([]MemoryEntry{entry}, s.list...)
+	s.trimProjectDraftsLocked(entry.Project)
+	if err := s.saveLocked(); err != nil {
+		return MemoryEntry{}, false, err
+	}
+	return cloneMemoryEntry(entry), true, nil
+}
+
+func (s *MemoryStore) trimProjectDraftsLocked(project string) {
+	count := 0
+	keep := s.list[:0]
+	for _, m := range s.list {
+		if m.IsDraft() && !m.IsGlobal() && filepath.Clean(m.Project) == project {
+			count++
+			if count > maxDraftsPerRepo {
+				continue
+			}
+		}
+		keep = append(keep, m)
+	}
+	s.list = keep
+}
+
+// ApproveDraft promotes a candidate draft to an active memory entry.
+func (s *MemoryStore) ApproveDraft(id string) (MemoryEntry, error) {
+	if s == nil {
+		return MemoryEntry{}, errors.New("memory store unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := slices.IndexFunc(s.list, func(x MemoryEntry) bool { return x.ID == id })
+	if idx < 0 {
+		return MemoryEntry{}, errors.New("draft not found")
+	}
+	s.list[idx].Status = MemoryStatusActive
+	s.list[idx].UpdatedAt = time.Now().UTC()
+	if err := s.saveLocked(); err != nil {
+		return MemoryEntry{}, err
+	}
+	return cloneMemoryEntry(s.list[idx]), nil
+}
+
+// DismissDraft deletes a candidate draft and optionally remembers its
+// fingerprint so the same pattern is never suggested again.
+func (s *MemoryStore) DismissDraft(id string, rememberIgnore bool) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := slices.IndexFunc(s.list, func(x MemoryEntry) bool { return x.ID == id })
+	if idx < 0 {
+		return nil
+	}
+	fp := s.list[idx].Fingerprint
+	if fp == "" {
+		fp = MemoryFingerprint(s.list[idx].Category, s.list[idx].Title, s.list[idx].Content)
+	}
+	s.list = slices.Delete(slices.Clone(s.list), idx, idx+1)
+	if rememberIgnore && fp != "" {
+		if s.ignored == nil {
+			s.ignored = map[string]time.Time{}
+		}
+		s.ignored[fp] = time.Now().UTC()
+		s.pruneIgnoredLocked()
+		_ = s.saveIgnoredLocked()
+	}
+	return s.saveLocked()
+}
+
+// Upsert saves or updates a memory entry.
+func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
+	if entry.Scope == MemoryScopeGlobal {
+		entry.Project = ""
+	} else {
+		entry.Scope = MemoryScopeProject
+		entry.Project = cleanProjectPath(entry.Project)
+	}
+	entry.Title = strings.TrimSpace(entry.Title)
+	entry.Content = strings.TrimSpace(entry.Content)
+	if (entry.Scope != MemoryScopeGlobal && entry.Project == "") || entry.Title == "" || entry.Content == "" {
+		return MemoryEntry{}, errors.New("memory: project, title, and content are required")
+	}
+	if entry.Category == "" {
+		entry.Category = MemoryCategoryPitfall
+	}
+	entry.Paths = normalizeStringSlice(entry.Paths)
+	entry.Tags = normalizeStringSlice(entry.Tags)
+	if entry.Fingerprint == "" {
+		entry.Fingerprint = MemoryFingerprint(entry.Category, entry.Title, entry.Content)
+	}
+	entry.UpdatedAt = time.Now().UTC()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry.ID == "" || strings.HasPrefix(entry.ID, "kb:") {
 		entry.ID = fmt.Sprintf("mem-%d", time.Now().UnixNano())
 	}
 	idx := slices.IndexFunc(s.list, func(x MemoryEntry) bool { return x.ID == entry.ID })
 	if idx >= 0 {
+		if entry.Hits == 0 {
+			entry.Hits = s.list[idx].Hits
+		}
 		s.list[idx] = entry
 	} else {
 		s.list = append([]MemoryEntry{entry}, s.list...)
@@ -117,7 +408,7 @@ func (s *MemoryStore) Upsert(entry MemoryEntry) (MemoryEntry, error) {
 	if err := s.saveLocked(); err != nil {
 		return MemoryEntry{}, err
 	}
-	return entry, nil
+	return cloneMemoryEntry(entry), nil
 }
 
 // Delete removes a memory entry by ID.
@@ -135,6 +426,34 @@ func (s *MemoryStore) Delete(id string) error {
 	return s.saveLocked()
 }
 
+// RecordHits increments the hit counter for the given entry IDs.
+func (s *MemoryStore) RecordHits(ids []string) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" && !strings.HasPrefix(id, "kb:") {
+			set[id] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for i := range s.list {
+		if _, ok := set[s.list[i].ID]; ok {
+			s.list[i].Hits++
+			changed = true
+		}
+	}
+	if changed {
+		_ = s.saveLocked()
+	}
+}
+
 func (s *MemoryStore) saveLocked() error {
 	if s.path == "" {
 		return nil
@@ -149,6 +468,40 @@ func (s *MemoryStore) saveLocked() error {
 	return store.WriteFileAtomic(s.path, append(data, '\n'))
 }
 
+func (s *MemoryStore) saveIgnoredLocked() error {
+	if s.ignoredPath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.ignoredPath), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s.ignored, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.WriteFileAtomic(s.ignoredPath, append(data, '\n'))
+}
+
+func (s *MemoryStore) pruneIgnoredLocked() {
+	if len(s.ignored) <= maxIgnoredRecords {
+		return
+	}
+	type pair struct {
+		k string
+		t time.Time
+	}
+	pairs := make([]pair, 0, len(s.ignored))
+	for k, t := range s.ignored {
+		pairs = append(pairs, pair{k, t})
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].t.After(pairs[j].t) })
+	next := make(map[string]time.Time, maxIgnoredRecords)
+	for _, p := range pairs[:maxIgnoredRecords] {
+		next[p.k] = p.t
+	}
+	s.ignored = next
+}
+
 // MemorySyncTargets lists the standard rule file relative paths for Codex,
 // Claude Code, and Antigravity CLI.
 var MemorySyncTargets = []string{
@@ -157,12 +510,12 @@ var MemorySyncTargets = []string{
 	filepath.Join(".gemini", "GEMINI.md"),
 }
 
-// SyncProjectRules writes the project's shared memories into each selected
-// relative rule file inside projectDir using a delimited managed section so
-// all hand-written user rules outside the markers remain untouched.
+// SyncProjectRules writes the project's active shared memories into each
+// selected relative rule file inside projectDir using a delimited managed
+// section so all hand-written user rules outside the markers remain untouched.
 func (s *MemoryStore) SyncProjectRules(projectDir string, relPaths []string) (int, error) {
-	projectDir = filepath.Clean(strings.TrimSpace(projectDir))
-	if projectDir == "" || projectDir == "." {
+	projectDir = cleanProjectPath(projectDir)
+	if projectDir == "" {
 		return 0, errors.New("memory: project directory is required")
 	}
 	entries := s.ListForProject(projectDir)
@@ -200,7 +553,15 @@ func renderMemoryBlock(entries []MemoryEntry) string {
 		b.WriteString("\n_No shared memories yet._\n")
 	} else {
 		for _, m := range entries {
-			fmt.Fprintf(&b, "\n- **[%s] %s**: %s\n", m.Category, m.Title, strings.ReplaceAll(m.Content, "\n", " "))
+			prefix := ""
+			if m.Pinned {
+				prefix = "[CORE] "
+			}
+			scopeHint := ""
+			if len(m.Paths) > 0 {
+				scopeHint = " (`" + strings.Join(m.Paths, "`, `") + "`)"
+			}
+			fmt.Fprintf(&b, "\n- **%s[%s] %s**%s: %s\n", prefix, m.Category, m.Title, scopeHint, strings.ReplaceAll(m.Content, "\n", " "))
 		}
 	}
 	b.WriteString("\n" + memoryBlockEnd)
@@ -224,4 +585,87 @@ func upsertMemoryBlock(existing, block string) string {
 		return block + "\n"
 	}
 	return trimmed + "\n\n" + block + "\n"
+}
+
+func cleanProjectPath(project string) string {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(project)
+	if cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+func cloneMemoryEntry(m MemoryEntry) MemoryEntry {
+	m.Paths = slices.Clone(m.Paths)
+	m.Tags = slices.Clone(m.Tags)
+	return m
+}
+
+func normalizeStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	var out []string
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(s)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+func sortMemoryEntries(entries []MemoryEntry) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].Pinned != entries[j].Pinned {
+			return entries[i].Pinned
+		}
+		if !entries[i].UpdatedAt.Equal(entries[j].UpdatedAt) {
+			return entries[i].UpdatedAt.After(entries[j].UpdatedAt)
+		}
+		return entries[i].Title < entries[j].Title
+	})
+}
+
+func mergeKBOverlay(primary, overlay []MemoryEntry) []MemoryEntry {
+	if len(overlay) == 0 {
+		return primary
+	}
+	seenTitle := make(map[string]struct{}, len(primary))
+	seenFP := make(map[string]struct{}, len(primary))
+	for _, e := range primary {
+		seenTitle[strings.ToLower(strings.TrimSpace(e.Title))] = struct{}{}
+		if e.Fingerprint != "" {
+			seenFP[e.Fingerprint] = struct{}{}
+		}
+	}
+	out := append([]MemoryEntry(nil), primary...)
+	for _, kb := range overlay {
+		tKey := strings.ToLower(strings.TrimSpace(kb.Title))
+		if _, ok := seenTitle[tKey]; ok {
+			continue
+		}
+		if kb.Fingerprint != "" {
+			if _, ok := seenFP[kb.Fingerprint]; ok {
+				continue
+			}
+		}
+		seenTitle[tKey] = struct{}{}
+		if kb.Fingerprint != "" {
+			seenFP[kb.Fingerprint] = struct{}{}
+		}
+		out = append(out, kb)
+	}
+	return out
 }

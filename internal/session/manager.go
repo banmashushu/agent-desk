@@ -64,6 +64,10 @@ type Options struct {
 	// StartPermission is how the user starts sessions of an agent, which
 	// an imported session works with too. Nil means the agent's default.
 	StartPermission func(agent.Provider) agent.Permission
+	// PromptContext optionally returns a compact project knowledge block
+	// prepended only on Turn 1 of a fresh session when sending to the agent,
+	// without altering the visible user transcript bubble.
+	PromptContext func(projectDir, userText string, files []string) string
 }
 
 // Spec describes a new session.

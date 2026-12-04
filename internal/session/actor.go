@@ -537,6 +537,15 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	if a.meta.Title == "" {
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
+	if len(a.items) == 0 && a.meta.ProviderID == "" && !out.empty() && !out.compact && out.prefix == "" && a.m.opts.PromptContext != nil {
+		projDir := a.meta.Repo
+		if projDir == "" {
+			projDir = a.meta.Cwd
+		}
+		if projDir != "" {
+			out.prefix = strings.TrimSpace(a.m.opts.PromptContext(projDir, out.text, out.files))
+		}
+	}
 	carrier := carrierNote(items, out)
 	// onDisk: every item is one the transcript already holds (read from
 	// disk, or written before), as a kept message posted again.

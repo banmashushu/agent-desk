@@ -25,6 +25,9 @@ type outgoing struct {
 	text    string
 	files   []string
 	compact bool
+	// prefix is transient Turn-1 context (e.g. proactive project knowledge)
+	// prepended only on the wire to the agent, never recorded in transcript.
+	prefix string
 	// resendID names the store's record of a user's message kept until
 	// the agent takes it (resend.go); logged is set once the transcript
 	// holds it on disk.
@@ -64,14 +67,25 @@ func (o outgoing) title() string {
 	return o.text
 }
 
+func (o outgoing) wireText() string {
+	if o.prefix == "" {
+		return o.text
+	}
+	if o.text == "" {
+		return o.prefix
+	}
+	return o.prefix + "\n\n" + o.text
+}
+
 // sendTo hands the message to sess: the files as files to an agent that
 // takes them, or else listed in the text.
 func (o outgoing) sendTo(ctx context.Context, sess agent.Session) error {
+	text := o.wireText()
 	if len(o.files) == 0 {
-		return sess.Send(ctx, o.text)
+		return sess.Send(ctx, text)
 	}
 	if fs, ok := sess.(agent.FileSender); ok {
-		return fs.SendFiles(ctx, o.text, o.files)
+		return fs.SendFiles(ctx, text, o.files)
 	}
-	return sess.Send(ctx, agent.WithFiles(o.text, o.files))
+	return sess.Send(ctx, agent.WithFiles(text, o.files))
 }

@@ -9,6 +9,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/egoist/mygo"
 
@@ -53,6 +54,7 @@ func Run() {
 	envs := openEnvironments(dir, logger)
 	if eng.workspace != nil {
 		eng.workspace.attachStores(memories, workflows)
+		eng.workspace.attachBlackboard(filepath.Join(dir, "blackboard.json"))
 	}
 	if eng.remote != nil {
 		eng.remote.AttachStores(settings, envs)

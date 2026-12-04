@@ -112,10 +112,12 @@ func (m *Model) toggleNavCollapsed() {
 
 func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 	collapsed := m.isNavCollapsed()
+	draftCount := m.activeProjectDraftCount()
 	type navEntry struct {
 		icon   *ui.SVG
 		label  string
 		active bool
+		badge  int
 		click  func()
 	}
 	entries := []navEntry{
@@ -132,7 +134,7 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 		{icon: lucide.Clock(), label: locales.AutomationsTitle(), active: m.autoDlg.open, click: m.OpenAutomations},
 		{icon: lucide.Plug(), label: locales.McpManagerOpen(), active: m.mcpMgr.open, click: m.OpenMCPManager},
 		{icon: lucide.Sparkles(), label: locales.SkillsNavTitle(), active: m.skillsDlg.open, click: m.OpenSkillsHub},
-		{icon: lucide.Brain(), label: locales.MemoryTitle(), active: m.memDlg.open, click: m.OpenMemoryHub},
+		{icon: lucide.Brain(), label: locales.MemoryTitle(), active: m.memDlg.open, badge: draftCount, click: m.OpenMemoryHub},
 		{
 			icon: lucide.Network(), label: locales.OverviewTitle(), active: m.overviewOpen,
 			click: func() {
@@ -179,7 +181,7 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 			return
 		}
 		for _, e := range entries {
-			if sidebarNavItem(c, tk, e.icon, e.label, e.active) {
+			if sidebarNavItemBadge(c, tk, e.icon, e.label, e.active, e.badge) {
 				e.click()
 			}
 		}
@@ -226,6 +228,10 @@ func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
 }
 
 func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool) bool {
+	return sidebarNavItemBadge(c, tk, icon, label, active, 0)
+}
+
+func sidebarNavItemBadge(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool, badge int) bool {
 	row := ui.ButtonBase(c).Label(label).FillWidth().Row().Height(30).Padding(0, 8).Gap(8).
 		Radius(tk.BorderRadius).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 	if active {
@@ -241,9 +247,14 @@ func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string,
 	}
 	row.Children(func() {
 		ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)
-		t := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine()
+		t := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine().Grow(1).MinWidth(0)
 		if active {
 			t.FontWeight(500)
+		}
+		if badge > 0 {
+			ui.Text(c, strconv.Itoa(badge)).FontSize(10).FontWeight(600).
+				TextColor(tk.WarningText).Background(tk.WarningBg).
+				Border(1, tk.WarningBorder).Padding(0, 5).Radius(8).Shrink(0)
 		}
 	})
 	return row.Clicked()
