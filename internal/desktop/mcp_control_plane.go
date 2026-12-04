@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
@@ -422,60 +421,120 @@ func (w *workspaceControlPlane) git() gitx.Git {
 	return g
 }
 
-// renderAgentDiff lists what dir changed since base ("" for HEAD), with
-// line counts, then the patch, at most maxAgentDiffChars of it. Every
-// changed file is listed; where a patch is cut short, it says so.
+// agentDiffLimits bound what AgentDiff reads: no more than its reply can
+// show, and a list of new files long enough to count most trees.
+var agentDiffLimits = gitx.SummaryLimits{
+	PatchBytes:   maxAgentDiffChars,
+	ListBytes:    1 << 20,
+	NewFiles:     64,
+	NewFileBytes: 16 << 10,
+}
+
+// agentDiffNoteRoom is kept free in a reply for the notes saying what was
+// left out; every note is shorter.
+const agentDiffNoteRoom = 160
+
+// renderAgentDiff is what dir changed since base ("" for HEAD), at most
+// maxAgentDiffChars bytes of it in all: the number of files, as many whole
+// file lines as fit, how many more there are, then as much of the patch as
+// fits, and whether it was cut.
 func renderAgentDiff(ctx context.Context, g gitx.Git, dir, base string) (string, error) {
-	ch, err := g.Changes(ctx, dir, base)
+	sum, err := g.Summary(ctx, dir, base, agentDiffLimits)
 	if err != nil {
 		return "", fmt.Errorf("git diff failed: %w", err)
 	}
-	if len(ch.Files) == 0 {
+	if len(sum.Files) == 0 {
 		return "", nil
 	}
+	return formatAgentDiff(sum, maxAgentDiffChars), nil
+}
+
+// formatAgentDiff lays sum out within budget bytes.
+func formatAgentDiff(sum gitx.ChangeSummary, budget int) string {
 	var b strings.Builder
 	added, deleted := 0, 0
-	for _, f := range ch.Files {
+	for _, f := range sum.Files {
 		added += f.Added
 		deleted += f.Deleted
 	}
-	fmt.Fprintf(&b, "%d files changed, +%d -%d\n", len(ch.Files), added, deleted)
-	for _, f := range ch.Files {
-		mark := "M"
-		switch f.Status {
-		case "added":
-			mark = "A"
-		case "deleted":
-			mark = "D"
+	total := fmt.Sprintf("%d", len(sum.Files))
+	if sum.ListTruncated {
+		total = fmt.Sprintf("at least %d", len(sum.Files))
+	}
+	fmt.Fprintf(&b, "%s files changed, +%d -%d\n", total, added, deleted)
+	listed := 0
+	for _, f := range sum.Files {
+		line := agentDiffLine(f)
+		if b.Len()+len(line)+agentDiffNoteRoom > budget {
+			break
 		}
-		note := fmt.Sprintf("+%d -%d", f.Added, f.Deleted)
-		if f.Binary {
-			note = "binary"
+		b.WriteString(line)
+		listed++
+	}
+	allListed := listed == len(sum.Files) && !sum.ListTruncated
+	if !allListed {
+		more := fmt.Sprintf("%d", len(sum.Files)-listed)
+		if sum.ListTruncated {
+			more = "at least " + more
 		}
-		if f.Untracked {
-			note += ", untracked"
-		}
-		if f.PatchTruncated {
-			note += ", patch incomplete"
-		}
-		fmt.Fprintf(&b, " %s %s (%s)\n", mark, f.Path, note)
+		fmt.Fprintf(&b, " … %s more files not listed (%d listed)\n", more, listed)
 	}
 	b.WriteString("\n")
-	listing := b.Len()
-	b.WriteString(strings.TrimRight(ch.Patch, "\n"))
-	text := b.String()
-	cut := ch.Truncated
-	if len(text) > maxAgentDiffChars {
-		n := max(maxAgentDiffChars, listing)
-		for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
-			n--
-		}
-		text, cut = text[:n], true
+	patch := strings.TrimRight(sum.Patch, "\n")
+	cut := sum.Truncated
+	if room := budget - b.Len() - agentDiffNoteRoom; len(patch) > room {
+		patch, cut = cutPatch(patch, max(room, 0)), true
 	}
+	b.WriteString(patch)
 	if cut {
-		text += fmt.Sprintf("\n… (patch truncated; all %d changed files are listed above)", len(ch.Files))
+		if allListed {
+			fmt.Fprintf(&b, "\n… (patch truncated; all %d changed files are listed above)", len(sum.Files))
+		} else {
+			b.WriteString("\n… (patch truncated; the file list above is incomplete too)")
+		}
 	}
-	return text, nil
+	text := b.String()
+	if len(text) > budget { // not reached: the notes fit agentDiffNoteRoom
+		text = gitx.TrimPartialRune(text[:budget])
+	}
+	return text
+}
+
+// agentDiffLine is one file's line in an agent diff.
+func agentDiffLine(f gitx.FileChange) string {
+	mark := "M"
+	switch f.Status {
+	case "added":
+		mark = "A"
+	case "deleted":
+		mark = "D"
+	}
+	note := fmt.Sprintf("+%d -%d", f.Added, f.Deleted)
+	switch {
+	case f.Binary:
+		note = "binary"
+	case f.Untracked && f.PatchTruncated:
+		note = "not all read"
+	}
+	if f.Untracked {
+		note += ", untracked"
+	}
+	if f.PatchTruncated {
+		note += ", patch incomplete"
+	}
+	return fmt.Sprintf(" %s %s (%s)\n", mark, f.Path, note)
+}
+
+// cutPatch is at most n bytes of patch, ending at a line where one is near.
+func cutPatch(patch string, n int) string {
+	if n >= len(patch) {
+		return patch
+	}
+	cut := gitx.TrimPartialRune(patch[:n])
+	if i := strings.LastIndexByte(cut, '\n'); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return cut
 }
 
 func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workflowID, task string, worktree bool) (mcpserver.WorkflowRunInfo, error) {

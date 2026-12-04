@@ -7,17 +7,31 @@ import (
 	"testing"
 )
 
-// readOnlyDir makes dir refuse new files until the test ends or restore
-// is called.
-func readOnlyDir(t *testing.T, dir string) (restore func()) {
+// blockDir moves dir aside and puts a regular file in its place, so
+// nothing can be written in it, on any system and as any user; restore puts
+// it back.
+func blockDir(t *testing.T, dir string) (restore func()) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into read-only folders")
-	}
-	if err := os.Chmod(dir, 0o500); err != nil {
+	aside := dir + ".aside"
+	if err := os.Rename(dir, aside); err != nil {
 		t.Fatal(err)
 	}
-	restore = func() { _ = os.Chmod(dir, 0o700) }
+	if err := os.WriteFile(dir, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	restore = func() {
+		if done {
+			return
+		}
+		done = true
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(aside, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(restore)
 	return restore
 }
@@ -50,17 +64,17 @@ func TestBlackboardWriteFailureKeepsTheOldValueUntilARetrySucceeds(t *testing.T)
 	if err := cp.KVSet("root", "plan", "old"); err != nil {
 		t.Fatal(err)
 	}
-	restore := readOnlyDir(t, dir)
+	restore := blockDir(t, dir)
 	if err := cp.KVSet("root", "plan", "new"); err == nil {
 		t.Fatal("KVSet reported success although the blackboard was not written")
 	}
 	if v, _ := mustGet(t, cp, "root", "plan"); v != "old" {
 		t.Fatalf("after a failed write the process reads %q, want the saved %q", v, "old")
 	}
-	if v, _ := mustGet(t, reopen(t, path), "root", "plan"); v != "old" {
-		t.Fatalf("after restart %q", v)
-	}
 	restore()
+	if v, _ := mustGet(t, reopen(t, path), "root", "plan"); v != "old" {
+		t.Fatalf("after restart %q, want the saved old value", v)
+	}
 	if err := cp.KVSet("root", "plan", "new"); err != nil {
 		t.Fatalf("retry after the folder is writable again: %v", err)
 	}
@@ -70,7 +84,7 @@ func TestBlackboardWriteFailureKeepsTheOldValueUntilARetrySucceeds(t *testing.T)
 }
 
 func TestBlackboardFailedWriteEvictsNoBoard(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	path := filepath.Join(dir, "blackboard.json")
 	cp := reopen(t, path)
 	for i := 0; i < maxBlackboardBoards; i++ {
@@ -78,7 +92,7 @@ func TestBlackboardFailedWriteEvictsNoBoard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	readOnlyDir(t, dir)
+	blockDir(t, dir)
 	if err := cp.KVSet("root-new", "k", "v"); err == nil {
 		t.Fatal("KVSet reported success although the blackboard was not written")
 	}

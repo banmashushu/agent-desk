@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/gitx"
@@ -104,17 +106,78 @@ func TestAgentDiffShowsCommittedStagedUnstagedAndNewButNotIgnored(t *testing.T) 
 
 func TestAgentDiffCutsALargePatchButListsEveryFile(t *testing.T) {
 	r := newDiffRepo(t)
+	r.write(t, "tracked.txt", strings.Repeat("generated line of a large tracked change\n", 3000))
 	r.write(t, "a-big.txt", strings.Repeat("generated line of a large change\n", 5000))
 	r.write(t, "z-small.txt", "small\n")
 	got := r.diff(t)
-	if !strings.Contains(got, "A a-big.txt (+5000 -0, untracked)") || !strings.Contains(got, "A z-small.txt (+1 -0, untracked)") {
-		t.Fatalf("not every file is listed:\n%.600s", got)
+	if len(got) > maxAgentDiffChars {
+		t.Fatalf("diff is %d bytes, over %d", len(got), maxAgentDiffChars)
 	}
-	if !strings.Contains(got, "patch truncated; all 2 changed files are listed above") {
-		t.Fatalf("the cut is not said:\n%.600s", got[len(got)-200:])
+	for _, want := range []string{"3 files changed", "M tracked.txt (+3000 -2)", "A a-big.txt (not all read, untracked, patch incomplete)", "A z-small.txt (not all read, untracked, patch incomplete)",
+		"patch truncated; all 3 changed files are listed above"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("diff lacks %q:\n%.800s", want, got)
+		}
 	}
-	if len(got) > maxAgentDiffChars+200 {
-		t.Fatalf("diff is %d bytes, over the limit", len(got))
+	if !utf8.ValidString(got) {
+		t.Fatal("diff is not valid UTF-8")
+	}
+}
+
+func TestAgentDiffOfHundredsOfLongNamesStaysWithinItsBudget(t *testing.T) {
+	r := newDiffRepo(t)
+	// 400 new files, each name 96 bytes with multibyte letters: the names
+	// alone are over the budget.
+	for i := 0; i < 400; i++ {
+		name := fmt.Sprintf("%03d-%s", i, strings.Repeat("文档", 15)) // 4 + 90 bytes
+		name += strings.Repeat("x", 96-len(name)-len(".t")) + ".t"
+		r.write(t, name, "")
+	}
+	got := r.diff(t)
+	if len(got) > maxAgentDiffChars {
+		t.Fatalf("diff is %d bytes, over %d", len(got), maxAgentDiffChars)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("diff is not valid UTF-8")
+	}
+	if !strings.HasPrefix(got, "400 files changed") {
+		t.Fatalf("diff does not count every file: %.80q", got)
+	}
+	listed := strings.Count(got, "\n A ")
+	if listed == 0 || listed >= 400 {
+		t.Fatalf("%d files listed", listed)
+	}
+	if want := fmt.Sprintf("%d more files not listed (%d listed)", 400-listed, listed); !strings.Contains(got, want) {
+		t.Fatalf("diff lacks %q", want)
+	}
+	if strings.Contains(got, "all 400 changed files are listed") {
+		t.Fatal("diff claims a full list it does not give")
+	}
+}
+
+func TestFormatAgentDiffFitsItsBudget(t *testing.T) {
+	small := gitx.ChangeSummary{Files: []gitx.FileChange{{Path: "a.txt", Status: "modified", Added: 1, Deleted: 1}}, Patch: "+x\n-y\n"}
+	if got := formatAgentDiff(small, maxAgentDiffChars); strings.Contains(got, "not listed") || strings.Contains(got, "truncated") || !strings.Contains(got, " M a.txt (+1 -1)") {
+		t.Fatalf("a small diff = %q", got)
+	}
+	// A patch of multibyte text far over the budget.
+	long := gitx.ChangeSummary{Files: small.Files, Patch: strings.Repeat("+界面文字é\n", 20000)}
+	for _, budget := range []int{maxAgentDiffChars, 1001, 1002, 1003} {
+		got := formatAgentDiff(long, budget)
+		if len(got) > budget || !utf8.ValidString(got) || !strings.Contains(got, "all 1 changed files are listed above") {
+			t.Fatalf("budget %d: %d bytes, valid %v, tail %q", budget, len(got), utf8.ValidString(got), got[max(0, len(got)-80):])
+		}
+	}
+	// A list alone over the budget, no patch.
+	var many gitx.ChangeSummary
+	for i := 0; i < 2000; i++ {
+		many.Files = append(many.Files, gitx.FileChange{Path: fmt.Sprintf("目录/%04d-long-file-name.txt", i), Status: "added", Untracked: true})
+	}
+	many.ListTruncated = true
+	got := formatAgentDiff(many, maxAgentDiffChars)
+	if len(got) > maxAgentDiffChars || !utf8.ValidString(got) || !strings.HasPrefix(got, "at least 2000 files changed") ||
+		!strings.Contains(got, "more files not listed") || strings.Contains(got, "listed above") {
+		t.Fatalf("list-only diff: %d bytes, head %.80q tail %q", len(got), got, got[max(0, len(got)-120):])
 	}
 }
 
