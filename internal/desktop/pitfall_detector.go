@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -111,20 +112,25 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		}
 	}
 
+	// The first success that closes the loop: a related command that
+	// verifies all the failure covered (no narrower target or test filter),
+	// with a fix to stand on: an edit since the failure, or the failing
+	// command itself corrected (settings or flags added). A success that
+	// does not close it (another package, a narrowed run, a bare rerun) is
+	// passed over, not taken for the end: a real fix may follow it.
 	edited := false
 	for i := failIdx + 1; i < len(turn); i++ {
 		it := turn[i]
-		if it.Kind != agent.ItemTool {
+		if it.Kind != agent.ItemTool || it.Failed {
 			continue
 		}
-		if !it.Failed {
-			if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) {
-				passIdx = i
-				passItem = it
-				break
-			}
+		if stem := commandStem(it.Title); stem != "" && stemsRelated(failStem, stem) &&
+			verifies(failItem.Title, it.Title) && (edited || correctedInvocation(failItem.Title, it.Title)) {
+			passIdx = i
+			passItem = it
+			break
 		}
-		if isEditToolTitle(it.Title) && !it.Failed {
+		if isEditItem(it) {
 			edited = true
 			for _, f := range extractPathsFromText(it.Title + " " + it.Text) {
 				addFile(f)
@@ -132,13 +138,6 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		}
 	}
 	if passIdx < 0 {
-		return config.MemoryEntry{}, false
-	}
-	// A closed loop needs a fix to stand on: an edit between the failure
-	// and the related success, or a corrected invocation (the same command
-	// with settings or flags added). The same command merely passing again
-	// is no fix (a flake, or another cause), and a draft would claim one.
-	if !edited && !correctedInvocation(failItem.Title, passItem.Title) {
 		return config.MemoryEntry{}, false
 	}
 
@@ -575,4 +574,144 @@ func truncateRunes(s string, maxLen int) string {
 		return string(r)
 	}
 	return string(r[:maxLen]) + "…"
+}
+
+// isEditItem reports whether a tool item changed files: a tool named for
+// editing, or a file change as Codex reports one (its title the changed
+// paths, its text their diff).
+func isEditItem(it agent.Item) bool {
+	return isEditToolTitle(it.Title) || isFileChangeItem(it)
+}
+
+// isFileChangeItem reports whether it looks like a file change with no tool
+// name in its title: every part of the title a path, and the text a diff
+// (hunks, or the added lines of a new file).
+func isFileChangeItem(it agent.Item) bool {
+	title := strings.TrimSpace(it.Title)
+	text := strings.TrimSpace(it.Text)
+	if title == "" || text == "" {
+		return false
+	}
+	for _, part := range strings.Split(title, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" || strings.ContainsAny(part, " \t") {
+			return false
+		}
+		if !strings.Contains(part, "/") && path.Ext(part) == "" {
+			return false
+		}
+	}
+	if strings.Contains(text, "@@ ") {
+		return true
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(line, "+") {
+			return false
+		}
+	}
+	return true
+}
+
+// invocation is a command's targets and its test filters, past its stem.
+type invocation struct {
+	targets []string
+	filters map[string]string
+}
+
+// testFilters are flags that run only part of what the command covers.
+var testFilters = map[string]string{
+	"-run": "-run", "--run": "-run", "-skip": "-skip", "--skip": "-skip",
+	"-k": "-k", "--grep": "--grep", "-g": "--grep", "-t": "-t",
+	"--testNamePattern": "-t", "--test-name-pattern": "-t", "--filter": "--filter", "-m": "-m",
+}
+
+// valueFlags take the next word as their value.
+var valueFlags = map[string]bool{
+	"-timeout": true, "-count": true, "-tags": true, "-p": true, "-parallel": true,
+	"-coverprofile": true, "-o": true, "-C": true, "-exec": true, "--config": true,
+}
+
+func parseInvocation(title string) invocation {
+	inv := invocation{filters: map[string]string{}}
+	fields := strings.Fields(stripToolPrefix(title))
+	i := 0
+	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") {
+		i++
+	}
+	i += len(strings.Fields(commandStem(title)))
+	for ; i < len(fields); i++ {
+		f := fields[i]
+		if f == "&&" || f == "||" || f == ";" || f == "|" {
+			break // only the command itself
+		}
+		if !strings.HasPrefix(f, "-") {
+			inv.targets = append(inv.targets, f)
+			continue
+		}
+		name, value, hasValue := strings.Cut(f, "=")
+		if canon, ok := testFilters[name]; ok {
+			if !hasValue && i+1 < len(fields) {
+				i++
+				value = fields[i]
+			}
+			inv.filters[canon] = value
+			continue
+		}
+		if valueFlags[name] && !hasValue && i+1 < len(fields) {
+			i++
+		}
+	}
+	return inv
+}
+
+// verifies reports whether the passing command checks all the failing one
+// did: every target it failed on, the same or within a broader pattern
+// (./...), and no test filter it did not have.
+func verifies(fail, pass string) bool {
+	f, p := parseInvocation(fail), parseInvocation(pass)
+	for name, value := range p.filters {
+		if fv, ok := f.filters[name]; !ok || fv != value {
+			return false
+		}
+	}
+	failTargets := f.targets
+	if len(failTargets) == 0 {
+		failTargets = []string{"."}
+	}
+	passTargets := p.targets
+	if len(passTargets) == 0 {
+		passTargets = []string{"."}
+	}
+	for _, t := range failTargets {
+		if !slices.ContainsFunc(passTargets, func(pt string) bool { return targetCovers(pt, t) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// targetCovers reports whether target p takes in target t.
+func targetCovers(p, t string) bool {
+	norm := func(s string) string {
+		s = strings.TrimPrefix(s, "./")
+		s = strings.TrimSuffix(s, "/")
+		if s == "" {
+			return "."
+		}
+		return s
+	}
+	np, nt := norm(p), norm(t)
+	if np == nt {
+		return true
+	}
+	if base, ok := strings.CutSuffix(np, "..."); ok {
+		base = strings.TrimSuffix(base, "/")
+		if base == "" || base == "." {
+			return true
+		}
+		return nt == base || strings.HasPrefix(nt, base+"/")
+	}
+	// A bare directory is not taken to cover what lies under it: for Go
+	// it names one package only.
+	return false
 }

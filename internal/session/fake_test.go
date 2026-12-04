@@ -25,6 +25,8 @@ type fakeDriver struct {
 	started  chan *fakeSession
 	// gate, when set, holds starts until it is closed or their context ends.
 	gate chan struct{}
+	// sendErr is what the sessions it starts answer every message with.
+	sendErr error
 	// opened are the permissions sessions were started or resumed with;
 	// fixed makes its sessions unable to switch permission while they run.
 	opened []agent.Permission
@@ -65,7 +67,7 @@ func (d *fakeDriver) open(ctx context.Context, opts agent.StartOptions, resumeID
 		d.mu.Unlock()
 		return nil, err
 	}
-	s := &fakeSession{onEvent: opts.OnEvent, sent: make(chan string, 16)}
+	s := &fakeSession{onEvent: opts.OnEvent, sent: make(chan string, 16), sendErr: d.sendErr}
 	d.sessions = append(d.sessions, s)
 	d.mu.Unlock()
 	id := resumeID

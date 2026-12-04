@@ -228,3 +228,193 @@ func TestACompactCommandWithRestoredMessagesStillWaitsForTheUser(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 }
+
+// assertNoKnowledgeInTranscript fails when the knowledge reached a
+// transcript row.
+func assertNoKnowledgeInTranscript(t *testing.T, s agent.Snapshot) {
+	t.Helper()
+	for _, it := range s.Items {
+		if strings.Contains(it.Text, "KNOWLEDGE") {
+			t.Fatalf("the knowledge reached the transcript: %+v", it)
+		}
+	}
+}
+
+// The agent fails to start for the first message: nothing took it, so the
+// knowledge goes with the first message the agent does take, also after a
+// restart in between.
+func TestTheKnowledgeWaitsThroughAFailedStart(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		h := newHarnessWith(t, knowledge)
+		h.driver.startErr = errBoom
+		id := h.newSession()
+		if err := h.m.Send(id, "first try"); err != nil {
+			t.Fatal(err)
+		}
+		h.session(id, status(agent.StatusFailed))
+		h.driver.startErr = nil
+		if restart {
+			h.m.Close()
+			h.open()
+		}
+		if err := h.m.Send(id, "second try"); err != nil {
+			t.Fatal(err)
+		}
+		side := nextStarted(t, h.driver)
+		if got := recv(t, side); got != "KNOWLEDGE\n\nsecond try" {
+			t.Fatalf("restart=%v: sent %q", restart, got)
+		}
+		assertNoKnowledgeInTranscript(t, h.session(id, func(agent.Snapshot) bool { return true }))
+	}
+}
+
+// The agent refuses the first message (its Send fails): the knowledge goes
+// with the next message it takes, also after a restart, and only once.
+func TestTheKnowledgeWaitsThroughAFailedSend(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		h := newHarnessWith(t, knowledge)
+		h.driver.mu.Lock()
+		h.driver.sendErr = errBoom // the session it starts refuses messages
+		h.driver.mu.Unlock()
+		id := h.newSession()
+		if err := h.m.Send(id, "refused"); err != nil {
+			t.Fatal(err)
+		}
+		side := nextStarted(t, h.driver)
+		h.session(id, status(agent.StatusFailed))
+		side.mu.Lock()
+		side.sendErr = nil
+		side.mu.Unlock()
+		h.driver.mu.Lock()
+		h.driver.sendErr = nil
+		h.driver.mu.Unlock()
+		if restart {
+			h.m.Close()
+			h.open()
+		}
+		if err := h.m.Send(id, "taken"); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			side = nextStarted(t, h.driver)
+		}
+		if got := recv(t, side); got != "KNOWLEDGE\n\ntaken" {
+			t.Fatalf("restart=%v: sent %q", restart, got)
+		}
+		side.emit(agent.TurnEnded{Status: agent.StatusDone})
+		h.session(id, status(agent.StatusDone))
+		if err := h.m.Send(id, "after"); err != nil {
+			t.Fatal(err)
+		}
+		if got := recv(t, side); got != "after" {
+			t.Fatalf("restart=%v: later message sent %q", restart, got)
+		}
+		assertNoKnowledgeInTranscript(t, h.session(id, func(agent.Snapshot) bool { return true }))
+	}
+}
+
+// Several messages wait for the agent to start: only the first one it takes
+// gets the knowledge.
+func TestOfMessagesWaitingForAStartOnlyTheFirstGetsTheKnowledge(t *testing.T) {
+	h := newHarnessWith(t, knowledge)
+	gate := make(chan struct{})
+	h.driver.mu.Lock()
+	h.driver.gate = gate
+	h.driver.mu.Unlock()
+	id := h.newSession()
+	if err := h.m.Send(id, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Send(id, "two"); err != nil {
+		t.Fatal(err)
+	}
+	h.session(id, func(s agent.Snapshot) bool { return countUser(s, "two") == 1 }) // both wait for the start
+	close(gate)
+	side := nextStarted(t, h.driver)
+	if got := recv(t, side); got != "KNOWLEDGE\n\none" {
+		t.Fatalf("first sent %q", got)
+	}
+	if got := recv(t, side); got != "two" {
+		t.Fatalf("second sent %q", got)
+	}
+	assertNoKnowledgeInTranscript(t, h.session(id, func(agent.Snapshot) bool { return true }))
+}
+
+// A message kept from before a restart, on a session the agent never took a
+// message from, goes with the knowledge when the user sends it now; its
+// transcript row and record hold only its own text.
+func TestARestoredFirstMessageGetsTheKnowledgeOnTheWireOnly(t *testing.T) {
+	h := newHarnessWith(t, knowledge)
+	id := restored(t, h, store.Resend{ID: "r1", Text: "left over", Files: []string{"/tmp/a.txt"}})
+	s := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if err := h.m.SendQueuedNow(id, s.Queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	side := nextStarted(t, h.driver)
+	if got := recv(t, side); got != "KNOWLEDGE\n\nleft over [/tmp/a.txt]" {
+		t.Fatalf("sent %q", got)
+	}
+	s = h.session(id, func(s agent.Snapshot) bool { return countUser(s, "left over") == 1 })
+	assertNoKnowledgeInTranscript(t, s)
+	waitUntil(t, func() bool { return len(kept(t, h, id)) == 0 })
+}
+
+// An approval asked and answered between turns (Done -> Waiting -> Done, as
+// in TestWaitingForTheUserIsNotWork) is no new turn: the finished turn is
+// told once, OnTurnEnded is told as before, the answer reaches the agent,
+// and the next real turn is told again.
+func TestAnApprovalBetweenTurnsIsNoNewTurn(t *testing.T) {
+	seen := &turnSeen{}
+	h := newHarnessWith(t, seen.options)
+	id := h.newSession()
+	side := h.sendAndStart(id, "hello")
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	waitUntil(t, func() bool { f, e := seen.counts(); return f == 1 && e == 1 })
+
+	side.emit(agent.ApprovalRequested{Approval: agent.Approval{ID: "a", Title: "x", Options: []agent.Decision{agent.Allow, agent.Deny}}})
+	h.session(id, status(agent.StatusWaiting))
+	if err := h.m.Respond(id, "a", agent.Allow); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool { _, r, _ := side.state(); return r["a"] == agent.Allow })
+	side.emit(agent.ApprovalResolved{ID: "a"})
+	h.session(id, status(agent.StatusDone))
+	// OnTurnEnded keeps its own count (the wait between turns is over);
+	// the turn boundary was told only once.
+	waitUntil(t, func() bool { _, e := seen.counts(); return e == 2 })
+	if f, _ := seen.counts(); f != 1 {
+		t.Fatalf("the finished turn was told %d times", f)
+	}
+
+	if err := h.m.Send(id, "next"); err != nil {
+		t.Fatal(err)
+	}
+	if got := recv(t, side); got != "next" {
+		t.Fatalf("sent %q", got)
+	}
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	waitUntil(t, func() bool { f, e := seen.counts(); return f == 2 && e == 3 })
+	if lastUserText(seen.lastFinished()) != "next" {
+		t.Fatalf("second told turn = %q", lastUserText(seen.lastFinished()))
+	}
+}
+
+// An approval left from between turns while the agent starts a turn of its
+// own: that turn's end is still told.
+func TestAnAgentTurnStartingDuringAnApprovalIsTold(t *testing.T) {
+	seen := &turnSeen{}
+	h := newHarnessWith(t, seen.options)
+	id := h.newSession()
+	side := h.sendAndStart(id, "hello")
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	side.emit(agent.ApprovalRequested{Approval: agent.Approval{ID: "a", Title: "x", Options: []agent.Decision{agent.Allow}}})
+	h.session(id, status(agent.StatusWaiting))
+	side.emit(agent.TurnStarted{TurnID: "own"}, agent.ApprovalResolved{ID: "a"})
+	h.session(id, status(agent.StatusWorking))
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+	waitUntil(t, func() bool { f, _ := seen.counts(); return f == 2 })
+}

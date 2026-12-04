@@ -230,6 +230,11 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 		a.ids[it.ID] = true
 	}
 	a.pendingQueue = a.restoreResends()
+	if len(items) == 0 && meta.ProviderID == "" {
+		// A session never started (as one made before ContextPending was
+		// kept): its first real message still gets the project's knowledge.
+		a.meta.ContextPending = true
+	}
 	snap := a.snapshot()
 	a.published.Store(&snap)
 	return a
@@ -540,23 +545,6 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	if a.meta.Title == "" {
 		a.meta.Title = titleFrom(firstText(items, out.title()))
 	}
-	// The project's knowledge goes in front of a new session's first real
-	// message: not a control command, which goes byte for byte and leaves
-	// the knowledge for the message after it.
-	realMessage := !out.empty() && !out.compact && !out.control
-	fresh := a.meta.ContextPending || (len(a.items) == 0 && a.meta.ProviderID == "")
-	if fresh && realMessage && out.prefix == "" && a.m.opts.PromptContext != nil {
-		projDir := a.meta.Repo
-		if projDir == "" {
-			projDir = a.meta.Cwd
-		}
-		if projDir != "" {
-			out.prefix = strings.TrimSpace(a.m.opts.PromptContext(projDir, out.text, out.files))
-		}
-	}
-	if realMessage {
-		a.meta.ContextPending = false
-	}
 	carrier := carrierNote(items, out)
 	// onDisk: every item is one the transcript already holds (read from
 	// disk, or written before), as a kept message posted again.
@@ -648,10 +636,16 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	out = a.withContext(out)
 	err := out.sendTo(sctx, a.sess)
 	switch {
 	case err == nil:
 		a.resendTaken(out) // the agent has it: its record may go
+		if out.real() {
+			// The agent took the session's first real message, with the
+			// project's knowledge: no later one gets it.
+			a.meta.ContextPending = false
+		}
 		return true
 	case errors.Is(err, agent.ErrClosed):
 		a.dropSession()
@@ -662,6 +656,30 @@ func (a *actor) deliver(ctx context.Context, out outgoing, running bool) bool {
 		a.fail(ctx, "send", err)
 	}
 	return false
+}
+
+// withContext puts the project's knowledge in front of out, on the wire
+// only, when out is the session's first real message to reach the agent:
+// not a control command ("/compact"), which goes byte for byte, and only
+// until the agent took one (see deliver). A message waiting for the agent
+// to start, held, or one whose start or send failed uses nothing up, so of
+// several waiting for a start only the first the agent takes gets it.
+//
+// The agent taking it and ContextPending being written down are not one
+// step: should agent-desk stop between them, or a send fail after the agent
+// got it, the next real message carries the knowledge once more.
+func (a *actor) withContext(out outgoing) outgoing {
+	if !a.meta.ContextPending || !out.real() || out.prefix != "" || a.m.opts.PromptContext == nil {
+		return out
+	}
+	projDir := a.meta.Repo
+	if projDir == "" {
+		projDir = a.meta.Cwd
+	}
+	if projDir != "" {
+		out.prefix = strings.TrimSpace(a.m.opts.PromptContext(projDir, out.text, out.files))
+	}
+	return out
 }
 
 func (a *actor) interrupt(ctx context.Context) {

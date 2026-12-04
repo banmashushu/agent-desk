@@ -68,6 +68,11 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.resetStreamTiming()
 		a.lastActivityAt = a.m.opts.Now()
 		if a.meta.Status == agent.StatusWaiting {
+			if !a.beforeWaiting.Busy() {
+				// The agent's own turn starts while an approval from
+				// between turns waits: a new turn, to be told when it ends.
+				a.turnFinishedSent = false
+			}
 			a.beforeWaiting = agent.StatusWorking
 		} else {
 			a.setStatus(agent.StatusWorking)
@@ -426,8 +431,11 @@ func (a *actor) syncLog() error {
 func (a *actor) setStatus(st agent.Status) {
 	if !st.Busy() {
 		a.nextTurnSettings = false // the turn that kept the old settings is over
-	} else if !a.meta.Status.Busy() {
-		a.turnFinishedSent = false // a new turn: its end is to be told
+	} else if !a.meta.Status.Busy() && (st == agent.StatusWorking || a.beforeWaiting.Busy()) {
+		// A new turn: its end is to be told. Waiting on an approval between
+		// turns (Done -> Waiting -> Done, beforeWaiting not busy) is no
+		// turn: the one before was told already.
+		a.turnFinishedSent = false
 	}
 	now := a.m.opts.Now()
 	a.timeWork(st, now)

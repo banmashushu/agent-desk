@@ -62,6 +62,10 @@ func newOutgoing(text string, files []string) (outgoing, error) {
 
 func (o outgoing) empty() bool { return o.text == "" && len(o.files) == 0 }
 
+// real reports whether o is a message for the agent's work: not a
+// compaction, nor a control command.
+func (o outgoing) real() bool { return !o.empty() && !o.compact && !o.control }
+
 // title is what names a session first sent this: its text, or else the
 // first file's name.
 func (o outgoing) title() string {

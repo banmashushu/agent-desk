@@ -186,3 +186,77 @@ func TestFailFixKeepsGroundedClosedLoops(t *testing.T) {
 		})
 	}
 }
+
+// A success that checks something else than what failed (another package, a
+// narrowed test run) does not close the loop; one that does may come after.
+func TestFailFixVerifiesWhatFailed(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "repo")
+	parserFail := agent.Item{Kind: agent.ItemTool, Title: "go test ./parser", Failed: true,
+		Text: "--- FAIL: TestBroken (0.00s)\nparser/parse_test.go:9: want 1, got 0"}
+	editParser := agent.Item{Kind: agent.ItemTool, Title: "edit_file parser/parse.go", Text: "Updated parser/parse.go"}
+	none := map[string][]agent.Item{
+		"edit, then only another package passing": {
+			parserFail, editParser,
+			{Kind: agent.ItemTool, Title: "go test ./formatter", Text: "ok  repo/formatter 0.01s"},
+		},
+		"only a narrowed run passing": {
+			parserFail,
+			{Kind: agent.ItemTool, Title: "go test ./parser -run TestHealthy", Text: "ok  repo/parser 0.01s"},
+		},
+		"edit, then only a narrowed run passing": {
+			parserFail, editParser,
+			{Kind: agent.ItemTool, Title: "go test -run=TestHealthy ./parser", Text: "ok  repo/parser 0.01s"},
+		},
+		"a tool call that changed no file": {
+			parserFail,
+			{Kind: agent.ItemTool, Title: "github.get_issue", Text: `{"title":"parser bug"}`},
+			{Kind: agent.ItemTool, Title: "go test ./parser", Text: "ok  repo/parser 0.01s"},
+		},
+	}
+	for name, tools := range none {
+		t.Run(name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, tools...)); len(got) != 0 {
+				t.Fatalf("drafts = %+v", got)
+			}
+		})
+	}
+
+	// A check that does not close the loop does not hide the one after it.
+	got := detectSessionPitfalls(failFixSnap(proj,
+		parserFail, editParser,
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./formatter", Text: "ok  repo/formatter 0.01s"},
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./parser -run TestHealthy", Text: "ok  repo/parser 0.01s"},
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./...", Text: "ok  repo/parser 0.01s\nok  repo/formatter 0.01s"},
+	))
+	if len(got) != 1 || !strings.Contains(got[0].Content, "go test ./...") && !strings.Contains(got[0].Content, "Fix:") {
+		t.Fatalf("drafts = %+v", got)
+	}
+}
+
+// Codex reports a file change with the changed paths as its title and their
+// diff as its text, without any edit word: it is a fix all the same.
+func TestFailFixTakesACodexFileChange(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "repo")
+	for name, change := range map[string]agent.Item{
+		"one file": {Kind: agent.ItemTool, Title: "internal/parser/parse.go",
+			Text: "@@ -10,6 +10,9 @@ func Parse(s string) (*Node, error) {\n+\tif s == \"\" {\n+\t\treturn nil, nil\n+\t}\n"},
+		"several files": {Kind: agent.ItemTool, Title: "internal/parser/parse.go, internal/parser/lex.go",
+			Text: "--- internal/parser/parse.go\n@@ -1 +1 @@\n-a\n+b\n--- internal/parser/lex.go\n@@ -1 +1 @@\n-c\n+d\n"},
+		"a new file": {Kind: agent.ItemTool, Title: "internal/parser/empty.go",
+			Text: "+package parser\n+\n+func empty(s string) bool { return s == \"\" }\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, change,
+				agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok  repo/internal/parser 0.02s"}))
+			if len(got) != 1 || !strings.HasPrefix(got[0].Source, "auto:fail-fix") || !strings.Contains(got[0].Content, "Touched: internal/parser/") {
+				t.Fatalf("drafts = %+v", got)
+			}
+		})
+	}
+	// A failed file change is no fix.
+	failed := agent.Item{Kind: agent.ItemTool, Title: "internal/parser/parse.go", Failed: true, Text: "@@ -1 +1 @@\n-a\n+b\n"}
+	if got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, failed,
+		agent.Item{Kind: agent.ItemTool, Title: "go test ./internal/parser/...", Text: "ok"})); len(got) != 0 {
+		t.Fatalf("drafts = %+v", got)
+	}
+}
