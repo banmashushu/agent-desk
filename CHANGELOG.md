@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.6.5 (2026-12-04)
+
+### Highlights
+- **Unified Agent Capability Registry, Built-in Engine Toggle & Single "AI Agents" Settings Hub**:
+  - Replaced scattered provider `switch` checks with a declarative `agent.Capabilities` registry (`internal/agent/registry.go`), fixing 3 ACP/CLI defects: discovered ACP agents now queue follow-ups while busy (`queuesWhileBusy`), receive accurate non-Codex edit-freedom levels & permission copy instead of Codex sandbox defaults, and no longer silently fall back to Codex child model settings.
+  - Enabled zero-restart **Enable/Disable** toggles and connection testing for the 3 built-in engines (**Claude**, **Codex**, **Antigravity**) alongside auto-discovered & custom agents, persisted in `~/.agent-desk/agents.json`.
+  - Consolidated **Tools**, **Child Agents**, **Auto-Discovered Agents**, and per-provider permissions into a single **Settings → AI Agents** hub with expandable per-agent configuration drawers and a collapsible **Not installed** footer drawer (moving Git path into **General**).
+- **Quota-Aware Auto Routing, Fallback Chains, USD Cost Guardrails & `@auto`**:
+  - Added `internal/router` (`config.RoutingSettings`) with real-time quota headroom scoring, ordered fallback chains, interactive vs. background quota reservation (`MinHeadroomPercent` / `BackgroundReservePercent`), and daily/session-tree USD spend guardrails (`DailyBudgetUSD` / `TreeMaxCostUSD`).
+  - Wired quota-aware routing and automatic 429/quota retry fallback into MCP sub-agent creation (`create_agent`), headless DAG workflow nodes, and background scheduled automations—while strictly respecting explicit user `@claude`/`@codex` selections.
+  - Added `@auto` target completion & chip in the composer, routing controls under **Settings → New Sessions**, and USD spend + cache savings + dynamic multi-provider breakdowns in **Analytics**.
+- **Unified DAG Workflows (Legacy `templates.json` Removal & Project Workflows)**:
+  - Removed the redundant legacy `templates.json` workflow template system and Settings page, unifying all workflows onto the DAG engine & Workflow Canvas (`workflows.json`).
+  - Added automatic one-time migration (`config.MigrateLegacyTemplates`) that converts existing `templates.json` entries into 2-node `Input → Agent (auto)` DAG workflows (backing up to `templates.json.migrated`), plus Git-tracked project workflow discovery from `<project>/.agent-desk/workflows/*.json`.
+  - Wired composer `/` slash completions and `+` workflow chips to launch DAG workflows directly in the Workflow Canvas with expanded paste blocks as task input.
+- **Knowledge Base, Chrome Use, MCP Diff, Quota & Sidebar Stability Fixes**:
+  - Hardened atomic Knowledge Base Markdown export/publish recovery, concurrent save preservation, verified test fail→fix pitfall detection, and Turn-1 injection boundaries across control commands and approvals.
+  - Closed Chrome Use tab ownership and lifecycle race conditions across concurrent turns, ordered release detaches, and kept shared Chrome activity indicators consistent.
+  - Persisted MCP blackboard writes before publishing, bounded `get_agent_diff` output safely on UTF-8 character boundaries with accurate line counts, merged Antigravity quota buckets per group while dropping disabled windows, and refined sidebar archive scope and row layout.
+
+
 ## v0.6.4 (2026-12-04)
 
 ### Highlights
@@ -10,7 +31,6 @@
   - Persisted the multi-agent shared MCP blackboard atomically to `~/.agent-desk/blackboard.json` across restarts and upgraded MCP `memory_search` to ranked KB search.
 - **Visual Hierarchy Polish & Curated Theme Presets**:
   - Added 3 curated theme presets (**Alabaster / Ink Graphite**, **Warm Paper**, **Ocean Slate**) selectable in **Settings → Appearance**, unified the right side panel into a calmer single-sheet surface, deduplicated the titlebar & session header, refined the elevated composer and soft bottom trays, hover-revealed reply action bars, and sleeked down sidebar session rows with a left active indicator bar.
-
 
 ## v0.6.3 (2026-12-04)
 
