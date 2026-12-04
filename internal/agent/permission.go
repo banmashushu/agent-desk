@@ -40,11 +40,12 @@ func ExecutionPermissions(p Provider) []Permission {
 	return []Permission{PermissionAsk, PermissionEdit, PermissionAuto}
 }
 
-// DefaultPermission is how an agent works unless told otherwise: Codex edits
-// in its sandbox, while Claude, Antigravity, and third-party agents ask first.
+// DefaultPermission is how an agent works unless told otherwise, derived from
+// its registered capabilities (Codex edits in its sandbox; Claude, Antigravity,
+// and discovered ACP/CLI agents ask first).
 func DefaultPermission(p Provider) Permission {
-	if p == Codex {
-		return PermissionEdit
+	if def := CapabilitiesFor(p).DefaultPermission; def.Valid() {
+		return def
 	}
 	return PermissionAsk
 }
@@ -53,10 +54,10 @@ func DefaultPermission(p Provider) Permission {
 func (p Permission) Valid() bool { _, ok := rank[p]; return ok }
 
 // Freedom is how much an agent with permission perm does without asking,
-// comparable across agents: Claude's plan changes nothing (0); asking
-// asks before every change (1); Claude's auto-edit edits files but asks
-// before commands (2); Codex's auto-edit also runs commands in its sandbox
-// unasked (3); and a reviewer answering in the user's place (4).
+// comparable across agents: plan changes nothing (0); asking asks before every
+// change (1); file-only auto-edit edits files but asks before commands (2);
+// Codex's sandboxed auto-edit also runs commands in its sandbox unasked (3);
+// and a reviewer answering in the user's place (4).
 func Freedom(p Provider, perm Permission) int {
 	switch FitPermission(p, perm) {
 	case PermissionPlan:
@@ -66,10 +67,10 @@ func Freedom(p Provider, perm Permission) int {
 	case PermissionAuto:
 		return 4
 	}
-	if p == Claude || p == Antigravity {
-		return 2
+	if lvl := CapabilitiesFor(p).EditFreedomLevel; lvl > 0 {
+		return lvl
 	}
-	return 3
+	return 2
 }
 
 // Within is the freest permission agent p offers whose freedom is no more

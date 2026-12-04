@@ -236,22 +236,47 @@ func TestSettingsShowsDiscoveredAgentsInPermissionsAndChildModels(t *testing.T) 
 		Protocol: agent.ProtocolACP,
 		Enabled:  true,
 	})
+	defer agent.UnregisterProviderInfo(zcode)
+
+	var toggledID agent.Provider
+	var toggledState bool
 	core := newFakeCore()
 	core.providers = []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity, zcode}
 	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
 	m.UseSettings(Settings{
 		Store:  store,
 		Locale: func() string { return "en" },
+		Agents: AgentsHooks{
+			Toggle: func(_ context.Context, id agent.Provider, enabled bool) ([]agent.ProviderInfo, error) {
+				toggledID = id
+				toggledState = enabled
+				return nil, nil
+			},
+		},
 	})
 	m.OpenSettings()
 
 	tt := ui.NewTester(m.Root, 1280, 3200)
 	tt.Frame()
 
+	// Expanding ZCode's unified agent card reveals both its permission and child model pickers.
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " ZCode"); err != nil {
+		t.Fatalf("expand ZCode card: %v", err)
+	}
+	tt.Frame()
+
 	if _, ok := tt.Find(locales.SettingsAgentPermission("ZCode")); !ok {
-		t.Fatal("expected ZCode permission row in New Sessions settings")
+		t.Fatal("expected ZCode permission row inside expanded ZCode card")
 	}
 	if _, ok := tt.Find(locales.SettingsAgentChildModel("ZCode")); !ok {
-		t.Fatal("expected ZCode child model row in Child Agents settings")
+		t.Fatal("expected ZCode child model row inside expanded ZCode card")
+	}
+
+	// Built-in engines (e.g. Codex) can also be toggled off directly from the unified AI Agents hub.
+	flip(t, tt, "Codex")
+	if toggledID != agent.Codex || toggledState {
+		t.Fatalf("built-in toggle = (%q, %v), want (codex, false)", toggledID, toggledState)
 	}
 }

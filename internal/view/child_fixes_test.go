@@ -41,10 +41,12 @@ func TestTheSettingsChooseTheModelOfEachAgentsChildren(t *testing.T) {
 	r := newSettingsRig(t)
 	r.core.models = modelCore().models
 	tt := openSettingsPage(t, r)
-	for _, want := range []string{locales.SettingsChildAgents(), locales.SettingsCodexChildModel(), locales.SettingsClaudeChildModel()} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing %q in %q", want, tt.Texts())
-		}
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " Claude"); err != nil {
+		t.Fatalf("expand Claude card: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.SettingsClaudeChildModel()) {
+		t.Fatalf("missing %q in %q", locales.SettingsClaudeChildModel(), tt.Texts())
 	}
 	clickRole(t, tt, ui.RolePopUpButton, locales.SettingsClaudeChildModel())
 	tt.Frame()

@@ -167,17 +167,20 @@ type settingsState struct {
 	compPermsLoaded     bool
 
 	// discoveredAgents holds auto-discovered and custom third-party AI agents.
-	discoveredAgents []agent.ProviderInfo
-	agentsScanning   bool
-	agentsTesting    map[agent.Provider]bool
-	agentsTestRes    map[agent.Provider]agentTestResult
-	agentFormOpen    bool
-	agentFormID      string
-	agentFormName    string
-	agentFormBinary  string
-	agentFormProto   string
-	agentFormArgs    string
-	agentFormErr     string
+	discoveredAgents      []agent.ProviderInfo
+	expandedAgents        map[agent.Provider]bool
+	showUninstalledAgents bool
+	builtInDisabled       map[agent.Provider]bool
+	agentsScanning        bool
+	agentsTesting         map[agent.Provider]bool
+	agentsTestRes         map[agent.Provider]agentTestResult
+	agentFormOpen         bool
+	agentFormID           string
+	agentFormName         string
+	agentFormBinary       string
+	agentFormProto        string
+	agentFormArgs         string
+	agentFormErr          string
 
 	// remote holds draft text inputs and live webhook test state.
 	remotePortText   string
@@ -215,6 +218,12 @@ func (m *Model) OpenSettings() {
 	m.settings.remoteWebhookURL = cur.Remote.WebhookURL
 	m.settings.remoteStatusMsg = ""
 	m.settings.chromeStatus = ""
+	m.settings.builtInDisabled = map[agent.Provider]bool{}
+	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		if info, ok := agent.LookupProviderInfo(p); ok && !info.Enabled {
+			m.settings.builtInDisabled[p] = true
+		}
+	}
 	m.settingsOpen, m.overviewOpen, m.inboxOpen = true, false, false
 	m.loadWorktrees()
 	m.probeToolVersions()

@@ -26,20 +26,148 @@ func (proto Protocol) Valid() bool {
 	}
 }
 
+// Capabilities declares how a coding agent behaves so session management,
+// permissions, rules, skills, and UI controls stay data-driven rather than
+// hardcoding built-in provider IDs.
+type Capabilities struct {
+	// QueuesWhileBusy reports whether follow-up messages sent during a running
+	// turn wait in the visible queue instead of mid-turn steering.
+	QueuesWhileBusy bool `json:"queuesWhileBusy,omitempty"`
+	// PerSessionProcess reports whether each session spawns its own subprocess
+	// (e.g. Claude CLI) as opposed to multiplexing on a shared server.
+	PerSessionProcess bool `json:"perSessionProcess,omitempty"`
+	// SupportsResume reports whether an evicted process can resume seamlessly.
+	SupportsResume bool `json:"supportsResume,omitempty"`
+	// OrthogonalPlanMode reports whether Plan mode toggles independently of
+	// the execution approval permission (e.g. Codex).
+	OrthogonalPlanMode bool `json:"orthogonalPlanMode,omitempty"`
+	// DefaultPermission is how the agent starts when no permission is chosen.
+	DefaultPermission Permission `json:"defaultPermission,omitempty"`
+	// EditFreedomLevel is the freedom rank of PermissionEdit: 2 (file edits
+	// only, asks before commands) or 3 (sandboxed commands unasked, e.g. Codex).
+	EditFreedomLevel int `json:"editFreedomLevel,omitempty"`
+	// SupportsServiceTier reports whether the agent exposes a Fast/priority tier.
+	SupportsServiceTier bool `json:"supportsServiceTier,omitempty"`
+	// SupportsChildAgent reports whether sessions can delegate child tasks to it.
+	SupportsChildAgent bool `json:"supportsChildAgent,omitempty"`
+	// SupportsQuota reports whether native quota windows are probed for it.
+	SupportsQuota bool `json:"supportsQuota,omitempty"`
+	// SkillPrefix is the composer trigger prefix for skills ("$" or "/").
+	SkillPrefix string `json:"skillPrefix,omitempty"`
+	// RulesFile is the default workspace rules file read by this agent.
+	RulesFile string `json:"rulesFile,omitempty"`
+}
+
+// DefaultCapabilities derives canonical runtime capabilities from an agent's
+// ID and wire protocol.
+func DefaultCapabilities(p Provider, proto Protocol) Capabilities {
+	if proto == "" {
+		switch p {
+		case Codex:
+			proto = ProtocolCodex
+		case Claude:
+			proto = ProtocolClaude
+		case Antigravity:
+			proto = ProtocolACP
+		}
+	}
+	switch proto {
+	case ProtocolCodex:
+		return Capabilities{
+			QueuesWhileBusy:     false,
+			PerSessionProcess:   false,
+			SupportsResume:      false,
+			OrthogonalPlanMode:  true,
+			DefaultPermission:   PermissionEdit,
+			EditFreedomLevel:    3,
+			SupportsServiceTier: true,
+			SupportsChildAgent:  true,
+			SupportsQuota:       p == Codex,
+			SkillPrefix:         "$",
+			RulesFile:           "AGENTS.md",
+		}
+	case ProtocolClaude:
+		return Capabilities{
+			QueuesWhileBusy:    true,
+			PerSessionProcess:  true,
+			SupportsResume:     true,
+			OrthogonalPlanMode: false,
+			DefaultPermission:  PermissionAsk,
+			EditFreedomLevel:   2,
+			SupportsChildAgent: true,
+			SupportsQuota:      p == Claude,
+			SkillPrefix:        "/",
+			RulesFile:          "CLAUDE.md",
+		}
+	case ProtocolACP:
+		rules := "AGENTS.md"
+		if p == Antigravity || strings.Contains(strings.ToLower(string(p)), "gemini") {
+			rules = ".gemini/GEMINI.md"
+		}
+		return Capabilities{
+			QueuesWhileBusy:    true,
+			PerSessionProcess:  false,
+			SupportsResume:     false,
+			OrthogonalPlanMode: false,
+			DefaultPermission:  PermissionAsk,
+			EditFreedomLevel:   2,
+			SupportsChildAgent: true,
+			SupportsQuota:      p == Antigravity,
+			SkillPrefix:        "/",
+			RulesFile:          rules,
+		}
+	default: // ProtocolCLI or ProtocolAuto
+		return Capabilities{
+			QueuesWhileBusy:    true,
+			PerSessionProcess:  true,
+			SupportsResume:     false,
+			OrthogonalPlanMode: false,
+			DefaultPermission:  PermissionAsk,
+			EditFreedomLevel:   2,
+			SupportsChildAgent: true,
+			SupportsQuota:      false,
+			SkillPrefix:        "/",
+			RulesFile:          "AGENTS.md",
+		}
+	}
+}
+
+func fillMissingCapabilities(info *ProviderInfo) {
+	def := DefaultCapabilities(info.ID, info.Protocol)
+	// When no explicit capabilities were filled in (zero value), inherit full defaults.
+	if info.Caps == (Capabilities{}) {
+		info.Caps = def
+		return
+	}
+	if !info.Caps.DefaultPermission.Valid() {
+		info.Caps.DefaultPermission = def.DefaultPermission
+	}
+	if info.Caps.EditFreedomLevel <= 0 {
+		info.Caps.EditFreedomLevel = def.EditFreedomLevel
+	}
+	if info.Caps.SkillPrefix == "" {
+		info.Caps.SkillPrefix = def.SkillPrefix
+	}
+	if info.Caps.RulesFile == "" {
+		info.Caps.RulesFile = def.RulesFile
+	}
+}
+
 // ProviderInfo describes a built-in, auto-discovered, or user-configured AI
 // coding agent available in Agent Desk.
 type ProviderInfo struct {
-	ID          Provider `json:"id"`
-	Name        string   `json:"name"`
-	Protocol    Protocol `json:"protocol"`
-	Binary      string   `json:"binary"`
-	Args        []string `json:"args,omitempty"`
-	AccentHex   string   `json:"accentHex,omitempty"`
-	BuiltIn     bool     `json:"builtIn,omitempty"`
-	AutoFound   bool     `json:"autoFound,omitempty"`
-	Custom      bool     `json:"custom,omitempty"`
-	Enabled     bool     `json:"enabled"`
-	InstallHint string   `json:"installHint,omitempty"`
+	ID          Provider     `json:"id"`
+	Name        string       `json:"name"`
+	Protocol    Protocol     `json:"protocol"`
+	Binary      string       `json:"binary"`
+	Args        []string     `json:"args,omitempty"`
+	AccentHex   string       `json:"accentHex,omitempty"`
+	BuiltIn     bool         `json:"builtIn,omitempty"`
+	AutoFound   bool         `json:"autoFound,omitempty"`
+	Custom      bool         `json:"custom,omitempty"`
+	Enabled     bool         `json:"enabled"`
+	InstallHint string       `json:"installHint,omitempty"`
+	Caps        Capabilities `json:"caps,omitempty"`
 	// PermissionArgs are, for a prompt-per-turn CLI agent, the extra launch
 	// arguments that hold it to each permission it can work in. Agent Desk
 	// starts it only in these: none listed means it runs unattended, as
@@ -50,9 +178,9 @@ type ProviderInfo struct {
 var (
 	providerInfoMu sync.RWMutex
 	providerInfos  = map[Provider]ProviderInfo{
-		Claude:      {ID: Claude, Name: "Claude", Protocol: ProtocolClaude, BuiltIn: true, Enabled: true},
-		Codex:       {ID: Codex, Name: "Codex", Protocol: ProtocolCodex, BuiltIn: true, Enabled: true},
-		Antigravity: {ID: Antigravity, Name: "Antigravity", Protocol: ProtocolACP, BuiltIn: true, Enabled: true},
+		Claude:      {ID: Claude, Name: "Claude", Protocol: ProtocolClaude, BuiltIn: true, Enabled: true, Caps: DefaultCapabilities(Claude, ProtocolClaude)},
+		Codex:       {ID: Codex, Name: "Codex", Protocol: ProtocolCodex, BuiltIn: true, Enabled: true, Caps: DefaultCapabilities(Codex, ProtocolCodex)},
+		Antigravity: {ID: Antigravity, Name: "Antigravity", Protocol: ProtocolACP, BuiltIn: true, Enabled: true, Caps: DefaultCapabilities(Antigravity, ProtocolACP)},
 	}
 )
 
@@ -64,6 +192,7 @@ func RegisterProviderInfo(info ProviderInfo) {
 	if info.Name == "" {
 		info.Name = defaultProviderTitle(info.ID)
 	}
+	fillMissingCapabilities(&info)
 	providerInfoMu.Lock()
 	providerInfos[info.ID] = info
 	providerInfoMu.Unlock()
@@ -85,6 +214,16 @@ func LookupProviderInfo(p Provider) (ProviderInfo, bool) {
 	info, ok := providerInfos[p]
 	providerInfoMu.RUnlock()
 	return info, ok
+}
+
+// CapabilitiesFor returns the effective capabilities for provider p, falling
+// back to protocol-inferred defaults when p is not explicitly registered.
+func CapabilitiesFor(p Provider) Capabilities {
+	if info, ok := LookupProviderInfo(p); ok {
+		fillMissingCapabilities(&info)
+		return info.Caps
+	}
+	return DefaultCapabilities(p, "")
 }
 
 // ProviderDisplayName returns the human-friendly label for provider p.

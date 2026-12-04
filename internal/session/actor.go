@@ -433,7 +433,7 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 }
 
 func (a *actor) queuesWhileBusy() bool {
-	return a.meta.Provider == agent.Claude || a.meta.Provider == agent.Antigravity
+	return agent.CapabilitiesFor(a.meta.Provider).QueuesWhileBusy
 }
 
 func (a *actor) cancelQueued(queueID string) {
@@ -904,7 +904,8 @@ func (a *actor) dropSession() {
 }
 
 func (a *actor) canEvictIdle() bool {
-	return a.meta.Provider == agent.Claude && a.sess != nil && a.meta.ProviderID != "" &&
+	caps := agent.CapabilitiesFor(a.meta.Provider)
+	return caps.PerSessionProcess && caps.SupportsResume && a.sess != nil && a.meta.ProviderID != "" &&
 		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0 &&
 		a.backgroundRunning() == 0 && // letting it go would end its background tasks
 		!a.reportDue // or the turn that reports them

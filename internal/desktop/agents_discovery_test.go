@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/cliagent"
 	"agent-desk/internal/config"
 	"agent-desk/internal/session"
 	"agent-desk/internal/store"
@@ -183,5 +184,73 @@ func TestCustomAgentsWithoutADriveableProtocolAreNotStarted(t *testing.T) {
 		if slices.Contains(e.sessions.Providers(), p) {
 			t.Fatalf("%s got a driver: %v", p, e.sessions.Providers())
 		}
+	}
+}
+
+func TestBuiltInAgentsCanBeDisabledAndReEnabledWithoutRestart(t *testing.T) {
+	binDir := t.TempDir()
+	codexBin := writeFakeAgentBinary(t, binDir, "codex", "codex 0.9.0")
+
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentsPath := filepath.Join(t.TempDir(), "agents.json")
+	customStore, err := config.OpenCustomAgents(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fakeDrv := &cliagent.Driver{Name: "Codex", Path: codexBin, Env: []string{"PATH=" + binDir}, Logger: logger}
+	mgr := session.NewManager(session.Options{
+		Store:   st,
+		Drivers: map[agent.Provider]agent.Driver{agent.Codex: fakeDrv},
+		Logger:  logger,
+	})
+	defer mgr.Close()
+
+	e := &engine{
+		logger:         logger,
+		env:            []string{"PATH=" + binDir},
+		tools:          config.Tools{Codex: codexBin},
+		builtInDrivers: map[agent.Provider]agent.Driver{agent.Codex: fakeDrv},
+		sessions:       mgr,
+	}
+	e.setCustomAgents(customStore)
+	defer func() {
+		// Restore default enabled state in global provider registry after test.
+		agent.RegisterProviderInfo(agent.ProviderInfo{ID: agent.Codex, Name: "Codex", Protocol: agent.ProtocolCodex, BuiltIn: true, Enabled: true})
+	}()
+
+	if !slices.Contains(mgr.Providers(), agent.Codex) {
+		t.Fatalf("expected Codex registered initially, got %v", mgr.Providers())
+	}
+
+	// Disable built-in Codex → unregistered immediately and persisted in agents.json.
+	if _, err := e.setAgentEnabled(context.Background(), agent.Codex, false); err != nil {
+		t.Fatalf("setAgentEnabled(codex, false): %v", err)
+	}
+	if slices.Contains(mgr.Providers(), agent.Codex) {
+		t.Fatalf("expected Codex unregistered after disable, got %v", mgr.Providers())
+	}
+	if info, ok := agent.LookupProviderInfo(agent.Codex); !ok || info.Enabled {
+		t.Fatalf("expected Codex ProviderInfo.Enabled=false, got (%+v, %v)", info, ok)
+	}
+
+	// Reopen store to verify disabled state persists across restarts.
+	reopened, err := config.OpenCustomAgents(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.IsDisabled(agent.Codex) {
+		t.Fatal("expected Codex disabled state persisted in agents.json")
+	}
+
+	// Re-enable built-in Codex → registered immediately without restart.
+	if _, err := e.setAgentEnabled(context.Background(), agent.Codex, true); err != nil {
+		t.Fatalf("setAgentEnabled(codex, true): %v", err)
+	}
+	if !slices.Contains(mgr.Providers(), agent.Codex) {
+		t.Fatalf("expected Codex re-registered after enable, got %v", mgr.Providers())
 	}
 }

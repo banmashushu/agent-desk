@@ -40,10 +40,9 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 				ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
 					m.generalSettings(c, tk)
 					m.appearanceSettings(c, tk)
+					m.agentsSettings(c, tk)
 					m.choiceSettings(c, tk)
 					m.workflowSettings(c, tk)
-					m.toolSettings(c, tk)
-					m.agentsSettings(c, tk)
 					m.archivedSettings(c, tk)
 					m.worktreeSettings(c, tk)
 					m.automationSettings(c, tk)
@@ -56,6 +55,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (m *Model) generalSettings(c *ui.Context, tk *theme.Tokens) {
+	h := m.settings.hooks
 	settingsSection(c, tk, locales.SettingsGeneral(), func() {
 		settingRow(c, tk, locales.SettingsLanguage(), locales.SettingsLanguageDesc(), func() {
 			before := m.settings.language
@@ -64,7 +64,7 @@ func (m *Model) generalSettings(c *ui.Context, tk *theme.Tokens) {
 			})
 			m.chooseLanguage(before)
 		})
-		cur := m.settings.hooks.Store.Get()
+		cur := h.Store.Get()
 		editor := cur.Editor
 		settingRow(c, tk, locales.SettingsEditor(), locales.SettingsEditorDesc(), func() {
 			ui.Box(c).Width(200).Children(func() {
@@ -74,6 +74,15 @@ func (m *Model) generalSettings(c *ui.Context, tk *theme.Tokens) {
 		if editor != cur.Editor {
 			cur.Editor = editor
 			m.saveChoices(cur)
+		}
+		ui.Box(c).Height(1).Background(tk.BorderSecondary)
+		m.toolRow(c, tk, "git", "Git", &m.settings.tools.Git, h.InUse.Git)
+		if m.settings.tools.Git != cur.Tools.Git || m.settings.toolErr["git"] != "" {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if action.Button(c.Key(itemKey("save-git")), locales.SettingsToolSave(), action.ButtonProps{Size: theme.Small}).Clicked() {
+					m.saveTools()
+				}
+			})
 		}
 	})
 }
@@ -86,23 +95,15 @@ func languageOptions() []field.SelectOption {
 	return options
 }
 
-// choiceSettings are the switches, each kept as soon as it flips.
+// choiceSettings keeps global New Sessions defaults and notification switches.
+// Per-agent permissions and child models live inside each agent card under AI Agents.
 func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	cur := m.settings.hooks.Store.Get()
 	next := cur.Clone()
-	providers := m.settingsProviders()
 	settingsSection(c, tk, locales.SettingsNewSessions(), func() {
 		switchRow(c, tk, &next.Worktree, locales.SettingsWorktree(), locales.SettingsWorktreeDesc())
-		ui.Text(c, locales.SettingsPermissionDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-		for _, p := range providers {
-			perm := next.Permission(p)
-			permissionRow(c, tk, &perm, p, agentPermissionLabel(p))
-			if perm != next.Permission(p) {
-				next.SetPermission(p, perm)
-			}
-		}
+		ui.Text(c, locales.SettingsNewSessionsAgentHint()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 	})
-	m.childModelSettings(c, tk, &next.ChildModels, providers)
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		switchRow(c, tk, &next.Notify.Approvals, locales.SettingsNotifyApprovals(), "")
@@ -112,27 +113,6 @@ func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	if !next.Equal(cur) {
 		m.saveChoices(next)
 	}
-}
-
-// settingsProviders returns the three built-in engines followed by every
-// additional enabled discovered or custom agent registered in core.
-func (m *Model) settingsProviders() []agent.Provider {
-	out := []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity}
-	seen := map[agent.Provider]bool{
-		agent.Codex:       true,
-		agent.Claude:      true,
-		agent.Antigravity: true,
-	}
-	if m.core != nil {
-		for _, p := range m.core.Providers() {
-			if p == "" || seen[p] {
-				continue
-			}
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func agentPermissionLabel(p agent.Provider) string {
@@ -148,68 +128,16 @@ func agentPermissionLabel(p agent.Provider) string {
 	}
 }
 
-func (m *Model) toolSettings(c *ui.Context, tk *theme.Tokens) {
-	h := m.settings.hooks
-	settingsSection(c, tk, locales.SettingsTools(), func() {
-		ui.Text(c, locales.SettingsToolsDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-		m.toolRow(c, tk, "claude", "Claude", &m.settings.tools.Claude, h.InUse.Claude)
-		m.toolRow(c, tk, "codex", "Codex", &m.settings.tools.Codex, h.InUse.Codex)
-		m.toolRow(c, tk, "antigravity", "Antigravity (agy)", &m.settings.tools.Antigravity, h.InUse.Antigravity)
-		m.toolRow(c, tk, "git", "Git", &m.settings.tools.Git, h.InUse.Git)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if action.Button(c, locales.SettingsToolSave(), action.ButtonProps{}).Clicked() {
-				m.saveTools()
-			}
-			if m.hasUpgradeableCLI() {
-				anyBusy := m.anyCLIUpgrading()
-				lbl := locales.ToolUpgradeAll()
-				if anyBusy {
-					lbl = locales.ToolUpgrading()
-				}
-				if action.Button(c, lbl, action.ButtonProps{Size: theme.Small}).Disabled(anyBusy).Clicked() {
-					m.upgradeAllCLIs()
-				}
-			}
-			if m.needsRestart() {
-				ui.Text(c, locales.SettingsRestartHint()).Grow(1).FontSize(tk.FontSizeSM).TextColor(tk.WarningText)
-				if action.Button(c, locales.SettingsRestart(), action.ButtonProps{Variant: action.Primary}).Clicked() && h.Relaunch != nil {
-					h.Relaunch()
-				}
-			}
-		})
-	})
-}
-
 func (m *Model) toolRow(c *ui.Context, tk *theme.Tokens, key, name string, path *string, inUse string) {
 	problem := m.settings.toolErr[key]
-	upgradeable := key == "claude" || key == "codex" || key == "antigravity"
-	ver := m.settings.toolVersions[key]
-	upgrading := m.settings.toolUpgrading[key]
 	st := m.settings.toolStatus[key]
-	bin := effectiveToolBin(*path, inUse)
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			formLabel(c, tk, name)
-			if ver != "" {
-				ui.Text(c, ver).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
-			}
-			ui.Spacer(c)
-			if upgradeable && bin != "" {
-				lbl := locales.ToolUpgrade()
-				if upgrading {
-					lbl = locales.ToolUpgrading()
-				}
-				if action.Button(c.Key(itemKey("upgrade:"+key)), lbl, action.ButtonProps{Size: theme.Small}).
-					Label(locales.ToolUpgrade() + " " + name).Disabled(upgrading).Clicked() {
-					m.startCLIUpgrade(key, name, bin)
-				}
-			}
-		})
+		formLabel(c, tk, name)
 		placeholder := inUse
 		if placeholder == "" {
 			placeholder = locales.SettingsToolNotFound()
 		}
-		field.Input(c, path, field.InputProps{Placeholder: placeholder, Invalid: problem != ""}).Label(name)
+		field.Input(c, path, field.InputProps{Size: theme.Small, Placeholder: placeholder, Invalid: problem != ""}).Label(name)
 		switch {
 		case problem != "":
 			ui.Text(c, problem).FontSize(tk.FontSizeSM).TextColor(tk.ErrorText)

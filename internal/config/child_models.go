@@ -69,14 +69,3 @@ func (m *ChildModels) Set(p agent.Provider, model string) {
 	}
 }
 
-// Of points at the model chosen for built-in agent p's children.
-func (m *ChildModels) Of(p agent.Provider) *string {
-	switch p {
-	case agent.Claude:
-		return &m.Claude
-	case agent.Antigravity:
-		return &m.Antigravity
-	default:
-		return &m.Codex
-	}
-}

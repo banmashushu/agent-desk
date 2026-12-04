@@ -58,11 +58,19 @@ func openSettingsPage(t *testing.T, r *settingsRig) *ui.Tester {
 func TestTheSettingsPageOpensAndCloses(t *testing.T) {
 	r := newSettingsRig(t)
 	tt := openSettingsPage(t, r)
-	for _, want := range []string{locales.SettingsGeneral(), locales.SettingsNewSessions(), locales.SettingsNotifications(),
-		locales.SettingsTools(), locales.SettingsWorktrees(), locales.SettingsToolInUse("/opt/bin/claude"), locales.SettingsWorktreesEmpty()} {
+	for _, want := range []string{locales.SettingsGeneral(), locales.SettingsAgentsTitle(), locales.SettingsNewSessions(), locales.SettingsNotifications(),
+		locales.SettingsWorktrees(), locales.SettingsWorktreesEmpty()} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	// Expand Claude card to verify the in-use path is shown inside its unified profile drawer.
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " Claude"); err != nil {
+		t.Fatalf("expand Claude card: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.SettingsToolInUse("/opt/bin/claude")) {
+		t.Errorf("missing %q in expanded Claude drawer", locales.SettingsToolInUse("/opt/bin/claude"))
 	}
 	if err := tt.Click(locales.SettingsBack()); err != nil {
 		t.Fatal(err)
@@ -118,6 +126,10 @@ func TestChoosingALanguageSwitchesIt(t *testing.T) {
 func TestProgramPathsAreCheckedThenKept(t *testing.T) {
 	r := newSettingsRig(t)
 	tt := openSettingsPage(t, r)
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " Codex"); err != nil {
+		t.Fatalf("expand Codex card: %v", err)
+	}
+	tt.Frame()
 	clickRole(t, tt, ui.RoleTextField, "Codex")
 	tt.Type("codex")
 	if err := tt.Click(locales.SettingsToolSave()); err != nil {
@@ -264,10 +276,23 @@ func TestNewSessionsStartFromTheSettings(t *testing.T) {
 func TestTheSettingsChooseEachAgentsStartingPermission(t *testing.T) {
 	r := newSettingsRig(t)
 	tt := openSettingsPage(t, r)
+	// Installed built-ins show permission summaries on their cards and full pickers when expanded.
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " Codex"); err != nil {
+		t.Fatalf("expand Codex: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.SettingsAgentsConfigure() + " Claude"); err != nil {
+		t.Fatalf("expand Claude: %v", err)
+	}
+	tt.Frame()
 	for _, want := range []string{locales.SettingsCodexPermission(), locales.SettingsClaudePermission(), locales.PermissionEdit(), locales.PermissionAsk()} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	// Uninstalled Antigravity folds into the "Not installed" drawer instead of cluttering active cards.
+	if !tt.HasText(locales.SettingsAgentsNotInstalled("1")) {
+		t.Errorf("expected uninstalled Antigravity folded into Not installed (1); texts = %q", tt.Texts())
 	}
 }
 

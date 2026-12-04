@@ -203,7 +203,7 @@ func (a *actor) hasOrthogonalPlanMode() bool {
 		_, ok := a.sess.(agent.PlanModeSetter)
 		return ok
 	}
-	return a.meta.Provider == agent.Codex
+	return agent.CapabilitiesFor(a.meta.Provider).OrthogonalPlanMode
 }
 
 // wirePermission is the permission mode sent to the underlying driver.

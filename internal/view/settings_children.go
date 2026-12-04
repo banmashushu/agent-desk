@@ -11,17 +11,6 @@ import (
 
 type childModelKey agent.Provider
 
-// childModelSettings choose the model each agent runs when a session hands
-// it work.
-func (m *Model) childModelSettings(c *ui.Context, tk *theme.Tokens, models *config.ChildModels, providers []agent.Provider) {
-	settingsSection(c, tk, locales.SettingsChildAgents(), func() {
-		ui.Text(c, locales.SettingsChildModelDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-		for _, p := range providers {
-			m.childModelRow(c, tk, models, p, agentChildModelLabel(p))
-		}
-	})
-}
-
 func agentChildModelLabel(p agent.Provider) string {
 	switch p {
 	case agent.Codex:

@@ -78,21 +78,22 @@ func permissionName(perm agent.Permission) string {
 }
 
 func permissionDetail(p agent.Provider, perm agent.Permission) string {
+	caps := agent.CapabilitiesFor(p)
 	switch {
 	case perm == agent.PermissionPlan:
 		return locales.PermissionPlanDetail()
 	case perm == agent.PermissionEdit && p == agent.Claude:
 		return locales.PermissionEditClaude()
-	case perm == agent.PermissionEdit && p == agent.Antigravity:
-		return locales.PermissionEditAntigravity()
-	case perm == agent.PermissionEdit:
+	case perm == agent.PermissionEdit && caps.EditFreedomLevel >= 3:
 		return locales.PermissionEditCodex()
+	case perm == agent.PermissionEdit:
+		return locales.PermissionEditAntigravity()
 	case perm == agent.PermissionAuto && p == agent.Claude:
 		return locales.PermissionAutoClaude()
-	case perm == agent.PermissionAuto && p == agent.Antigravity:
-		return locales.PermissionAutoAntigravity()
-	case perm == agent.PermissionAuto:
+	case perm == agent.PermissionAuto && caps.EditFreedomLevel >= 3:
 		return locales.PermissionAutoCodex()
+	case perm == agent.PermissionAuto:
+		return locales.PermissionAutoAntigravity()
 	default:
 		return locales.PermissionAskDetail()
 	}

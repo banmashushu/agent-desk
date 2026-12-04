@@ -12850,24 +12850,132 @@ func (msgs Messages) GitTreeTagDeleteConfirmOk() string {
 	return Catalog.Format(msgs.locale, "gitTreeTagDeleteConfirmOk", nil)
 }
 
-// SettingsAgentsTitle says "Auto-Discovered & Custom AI Agents"
+// SettingsAgentsTitle says "AI Agents"
 // in the language the app shows.
 func SettingsAgentsTitle() string { return In(i18n.Locale()).SettingsAgentsTitle() }
 
-// SettingsAgentsTitle says "Auto-Discovered & Custom AI Agents"
+// SettingsAgentsTitle says "AI Agents"
 // in the language of msgs.
 func (msgs Messages) SettingsAgentsTitle() string {
 	return Catalog.Format(msgs.locale, "settingsAgentsTitle", nil)
 }
 
-// SettingsAgentsDesc says "Automatically detects installed AI coding CLIs (ZCode, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Copilot, AtomCo…"
+// SettingsAgentsDesc says "Manage built-in, auto-discovered (ACP / CLI), and custom AI coding agents in one place — toggle on/off, set default…"
 // in the language the app shows.
 func SettingsAgentsDesc() string { return In(i18n.Locale()).SettingsAgentsDesc() }
 
-// SettingsAgentsDesc says "Automatically detects installed AI coding CLIs (ZCode, OpenCode, Gemini CLI, Goose, Kimi, Qwen, Kiro, Copilot, AtomCo…"
+// SettingsAgentsDesc says "Manage built-in, auto-discovered (ACP / CLI), and custom AI coding agents in one place — toggle on/off, set default…"
 // in the language of msgs.
 func (msgs Messages) SettingsAgentsDesc() string {
 	return Catalog.Format(msgs.locale, "settingsAgentsDesc", nil)
+}
+
+// SettingsAgentsBuiltInBadge says "Built-in"
+// in the language the app shows.
+func SettingsAgentsBuiltInBadge() string { return In(i18n.Locale()).SettingsAgentsBuiltInBadge() }
+
+// SettingsAgentsBuiltInBadge says "Built-in"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsBuiltInBadge() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsBuiltInBadge", nil)
+}
+
+// SettingsAgentsConfigure says "Configure"
+// in the language the app shows.
+func SettingsAgentsConfigure() string { return In(i18n.Locale()).SettingsAgentsConfigure() }
+
+// SettingsAgentsConfigure says "Configure"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsConfigure() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsConfigure", nil)
+}
+
+// SettingsAgentsCollapse says "Done"
+// in the language the app shows.
+func SettingsAgentsCollapse() string { return In(i18n.Locale()).SettingsAgentsCollapse() }
+
+// SettingsAgentsCollapse says "Done"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsCollapse() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsCollapse", nil)
+}
+
+// SettingsAgentsNotInstalled says "Not installed ({count})"
+// in the language the app shows.
+func SettingsAgentsNotInstalled(count string) string {
+	return In(i18n.Locale()).SettingsAgentsNotInstalled(count)
+}
+
+// SettingsAgentsNotInstalled says "Not installed ({count})"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsNotInstalled(count string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsNotInstalled", map[string]any{"count": count})
+}
+
+// SettingsAgentsNotInstalledHint says "Install the CLI or specify a custom path below to enable it."
+// in the language the app shows.
+func SettingsAgentsNotInstalledHint() string {
+	return In(i18n.Locale()).SettingsAgentsNotInstalledHint()
+}
+
+// SettingsAgentsNotInstalledHint says "Install the CLI or specify a custom path below to enable it."
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsNotInstalledHint() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsNotInstalledHint", nil)
+}
+
+// SettingsAgentsStatusDisabled says "Disabled"
+// in the language the app shows.
+func SettingsAgentsStatusDisabled() string { return In(i18n.Locale()).SettingsAgentsStatusDisabled() }
+
+// SettingsAgentsStatusDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsStatusDisabled() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsStatusDisabled", nil)
+}
+
+// SettingsAgentsSummaryPerm says "Perm: {perm}"
+// in the language the app shows.
+func SettingsAgentsSummaryPerm(perm string) string {
+	return In(i18n.Locale()).SettingsAgentsSummaryPerm(perm)
+}
+
+// SettingsAgentsSummaryPerm says "Perm: {perm}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsSummaryPerm(perm string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsSummaryPerm", map[string]any{"perm": perm})
+}
+
+// SettingsAgentsSummaryChild says "Child: {model}"
+// in the language the app shows.
+func SettingsAgentsSummaryChild(model string) string {
+	return In(i18n.Locale()).SettingsAgentsSummaryChild(model)
+}
+
+// SettingsAgentsSummaryChild says "Child: {model}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsSummaryChild(model string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsSummaryChild", map[string]any{"model": model})
+}
+
+// SettingsAgentsBinaryOverride says "Custom executable path (optional)"
+// in the language the app shows.
+func SettingsAgentsBinaryOverride() string { return In(i18n.Locale()).SettingsAgentsBinaryOverride() }
+
+// SettingsAgentsBinaryOverride says "Custom executable path (optional)"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsBinaryOverride() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsBinaryOverride", nil)
+}
+
+// SettingsNewSessionsAgentHint says "Per-agent default permissions and child agent models are configured inside each agent card under AI Agents above."
+// in the language the app shows.
+func SettingsNewSessionsAgentHint() string { return In(i18n.Locale()).SettingsNewSessionsAgentHint() }
+
+// SettingsNewSessionsAgentHint says "Per-agent default permissions and child agent models are configured inside each agent card under AI Agents above."
+// in the language of msgs.
+func (msgs Messages) SettingsNewSessionsAgentHint() string {
+	return Catalog.Format(msgs.locale, "settingsNewSessionsAgentHint", nil)
 }
 
 // SettingsAgentsRescan says "Rescan Installed Agents"

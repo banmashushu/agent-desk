@@ -134,7 +134,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 						m.composerDraftWorktreeToggle(c, tk)
 					})
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
-						if s.Provider == agent.Codex {
+						if agent.CapabilitiesFor(s.Provider).SupportsServiceTier {
 							m.composerFastToggle(c, tk, s)
 						}
 						m.composerSettingsMenu(c, tk, s)
@@ -165,7 +165,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
 					m.contextMeter(c, tk, s)
-					if s.Provider == agent.Codex {
+					if agent.CapabilitiesFor(s.Provider).SupportsServiceTier {
 						m.composerFastToggle(c, tk, s)
 					}
 					m.composerSettingsMenu(c, tk, s)
@@ -463,8 +463,8 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 				})
 			}
 
-			// 2b. Fast Mode toggle (Codex serviceTier).
-			if s.Provider == agent.Codex {
+			// 2b. Fast Mode toggle (serviceTier, e.g. Codex Fast Mode).
+			if agent.CapabilitiesFor(s.Provider).SupportsServiceTier {
 				ui.Box(c).Height(1).Background(tk.BorderSecondary)
 				fastOn := isFastServiceTier(s.ServiceTier)
 				if settingsChoiceRow(c.Key(menuKey{"fast-row", id}), tk, locales.ComposerFastMode(), "", fastOn) {

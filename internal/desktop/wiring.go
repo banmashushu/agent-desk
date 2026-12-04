@@ -202,12 +202,13 @@ type engine struct {
 	agyServer   *antigravity.Server
 	agyRestarts int
 
-	discoveryMu  sync.Mutex
-	customAgents *config.CustomAgentsStore
-	discovered   []agent.ProviderInfo
-	lazyACP      map[agent.Provider]*antigravity.LazyACPDriver
-	activeSpec   map[agent.Provider]agentDriverKey
-	scanAgents   func(context.Context) []agent.ProviderInfo
+	discoveryMu    sync.Mutex
+	customAgents   *config.CustomAgentsStore
+	discovered     []agent.ProviderInfo
+	builtInDrivers map[agent.Provider]agent.Driver
+	lazyACP        map[agent.Provider]*antigravity.LazyACPDriver
+	activeSpec     map[agent.Provider]agentDriverKey
+	scanAgents     func(context.Context) []agent.ProviderInfo
 }
 
 // newEngine sets up what the window needs without waiting on any agent:
@@ -341,6 +342,12 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 	} else {
 		e.logger.Info("agy not found; Antigravity sessions are off", "error", err)
 	}
+	e.discoveryMu.Lock()
+	e.builtInDrivers = make(map[agent.Provider]agent.Driver, len(drivers))
+	for p, d := range drivers {
+		e.builtInDrivers[p] = d
+	}
+	e.discoveryMu.Unlock()
 	return drivers
 }
 
@@ -355,11 +362,13 @@ func (e *engine) start() {
 			}
 		}
 	}
-	go e.sessions.HydrateImported(e.ctx, agent.Claude)
-	if e.agyPath != "" {
+	if e.isBuiltInEnabled(agent.Claude) {
+		go e.sessions.HydrateImported(e.ctx, agent.Claude)
+	}
+	if e.agyPath != "" && e.isBuiltInEnabled(agent.Antigravity) {
 		go e.startAntigravity()
 	}
-	if e.codexPath != "" {
+	if e.codexPath != "" && e.isBuiltInEnabled(agent.Codex) {
 		e.startCodex()
 	}
 	e.desk.RefreshQuotas()
@@ -376,6 +385,12 @@ func (e *engine) start() {
 }
 
 func (e *engine) startCodex() {
+	e.mu.Lock()
+	if e.server != nil || e.ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
+	e.mu.Unlock()
 	ctx, cancel := context.WithTimeout(e.ctx, startTimeout)
 	defer cancel()
 	home, _ := os.UserHomeDir()
@@ -432,6 +447,12 @@ func (e *engine) watchCodex(srv *codex.Server) {
 }
 
 func (e *engine) startAntigravity() {
+	e.mu.Lock()
+	if e.agyServer != nil || e.ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
+	e.mu.Unlock()
 	ctx, cancel := context.WithTimeout(e.ctx, startTimeout)
 	defer cancel()
 	home, _ := os.UserHomeDir()

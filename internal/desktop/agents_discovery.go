@@ -54,15 +54,23 @@ func clonePermissionArgs(in map[agent.Permission][]string) map[agent.Permission]
 	return out
 }
 
-// setCustomAgents attaches the ~/.agent-desk/agents.json store and immediately
-// registers saved custom agent display metadata so existing sessions render
-// proper names and badges before background PATH discovery completes.
+// setCustomAgents attaches the ~/.agent-desk/agents.json store, applies any
+// disabled state for built-in agents, and immediately registers saved custom
+// agent display metadata so existing sessions render proper names and badges
+// before background PATH discovery completes.
 func (e *engine) setCustomAgents(store *config.CustomAgentsStore) {
 	e.discoveryMu.Lock()
 	e.customAgents = store
 	e.discoveryMu.Unlock()
 	if store == nil {
 		return
+	}
+	for _, p := range []agent.Provider{agent.Claude, agent.Codex, agent.Antigravity} {
+		info := e.builtInInfo(p)
+		agent.RegisterProviderInfo(info)
+		if !info.Enabled && e.sessions != nil {
+			e.sessions.UnregisterDriver(p)
+		}
 	}
 	for _, ca := range store.List() {
 		agent.RegisterProviderInfo(agent.ProviderInfo{
@@ -77,6 +85,48 @@ func (e *engine) setCustomAgents(store *config.CustomAgentsStore) {
 
 			PermissionArgs: clonePermissionArgs(ca.PermissionArgs),
 		})
+	}
+}
+
+func (e *engine) isBuiltInEnabled(p agent.Provider) bool {
+	e.discoveryMu.Lock()
+	store := e.customAgents
+	e.discoveryMu.Unlock()
+	return store == nil || !store.IsDisabled(p)
+}
+
+func (e *engine) builtInBinary(p agent.Provider) string {
+	switch p {
+	case agent.Claude:
+		return e.tools.Claude
+	case agent.Codex:
+		return e.tools.Codex
+	case agent.Antigravity:
+		return e.tools.Antigravity
+	default:
+		return ""
+	}
+}
+
+func (e *engine) builtInInfo(p agent.Provider) agent.ProviderInfo {
+	var proto agent.Protocol
+	var name string
+	switch p {
+	case agent.Claude:
+		proto, name = agent.ProtocolClaude, "Claude"
+	case agent.Codex:
+		proto, name = agent.ProtocolCodex, "Codex"
+	case agent.Antigravity:
+		proto, name = agent.ProtocolACP, "Antigravity"
+	}
+	return agent.ProviderInfo{
+		ID:       p,
+		Name:     name,
+		Protocol: proto,
+		Binary:   e.builtInBinary(p),
+		BuiltIn:  true,
+		Enabled:  e.isBuiltInEnabled(p),
+		Caps:     agent.DefaultCapabilities(p, proto),
 	}
 }
 
@@ -328,6 +378,7 @@ func (e *engine) setAgentEnabled(ctx context.Context, id agent.Provider, enabled
 	e.discoveryMu.Lock()
 	store := e.customAgents
 	cached := cloneProviderInfos(e.discovered)
+	builtInDrv := e.builtInDrivers[id]
 	e.discoveryMu.Unlock()
 
 	if store == nil {
@@ -335,6 +386,25 @@ func (e *engine) setAgentEnabled(ctx context.Context, id agent.Provider, enabled
 	}
 	if err := store.SetEnabled(id, enabled); err != nil {
 		return cached, err
+	}
+	if id.BuiltIn() {
+		info := e.builtInInfo(id)
+		info.Enabled = enabled
+		agent.RegisterProviderInfo(info)
+		if e.sessions != nil {
+			if enabled && builtInDrv != nil {
+				e.sessions.RegisterDriver(id, builtInDrv)
+				if id == agent.Codex && e.codexPath != "" && e.ctx != nil {
+					go e.startCodex()
+				}
+				if id == agent.Antigravity && e.agyPath != "" && e.ctx != nil {
+					go e.startAntigravity()
+				}
+			} else if !enabled {
+				e.sessions.UnregisterDriver(id)
+			}
+		}
+		return cached, nil
 	}
 	found := false
 	for i := range cached {
@@ -391,15 +461,31 @@ func (e *engine) testDiscoveredAgent(ctx context.Context, id agent.Provider) (st
 		}
 	}
 	if !found {
-		var ok bool
-		info, ok = agent.LookupProviderInfo(id)
-		if !ok {
-			return "", fmt.Errorf("agent %q not found", id)
+		if id.BuiltIn() {
+			info = e.builtInInfo(id)
+			found = true
+		} else {
+			var ok bool
+			info, ok = agent.LookupProviderInfo(id)
+			if !ok {
+				return "", fmt.Errorf("agent %q not found", id)
+			}
 		}
 	}
-	resolved := discovery.ResolveExecutable(info.Binary, e.env)
+	bin := info.Binary
+	if bin == "" && id.BuiltIn() {
+		switch id {
+		case agent.Claude:
+			bin = "claude"
+		case agent.Codex:
+			bin = "codex"
+		case agent.Antigravity:
+			bin = "agy"
+		}
+	}
+	resolved := discovery.ResolveExecutable(bin, e.env)
 	if resolved == "" {
-		return "", fmt.Errorf("executable %q not found on PATH", info.Binary)
+		return "", fmt.Errorf("executable %q not found on PATH", bin)
 	}
 
 	protoLabel := strings.ToUpper(string(info.Protocol))

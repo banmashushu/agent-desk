@@ -335,3 +335,52 @@ func TestPromptContextInjectedOnlyOnTurnOneWithoutPollutingTranscript(t *testing
 		t.Fatalf("PromptContext called %d times, want 1", calls)
 	}
 }
+
+func TestDiscoveredACPAgentQueuesFollowUpWhileBusy(t *testing.T) {
+	zcode := agent.Provider("zcode")
+	agent.RegisterProviderInfo(agent.ProviderInfo{
+		ID:       zcode,
+		Name:     "ZCode",
+		Protocol: agent.ProtocolACP,
+		Enabled:  true,
+	})
+	defer agent.UnregisterProviderInfo(zcode)
+
+	zdrv := newFakeDriver()
+	h := newHarnessWith(t, func(o *Options) {
+		o.Drivers[zcode] = zdrv
+	})
+	id, err := h.m.NewSession(zcode, "/repo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Send(id, "first turn"); err != nil {
+		t.Fatal(err)
+	}
+	agentSide := <-zdrv.started
+	if got := <-agentSide.sent; got != "first turn" {
+		t.Fatalf("first turn = %q", got)
+	}
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"})
+	h.session(id, status(agent.StatusWorking))
+
+	// Sending a second message while ZCode (ACP) is busy MUST queue instead of steering immediately.
+	if err := h.m.Send(id, "queued follow-up"); err != nil {
+		t.Fatal(err)
+	}
+	snap := h.session(id, func(s agent.Snapshot) bool { return len(s.Queued) == 1 })
+	if snap.Queued[0].Text != "queued follow-up" {
+		t.Fatalf("queued = %+v", snap.Queued)
+	}
+	select {
+	case steered := <-agentSide.sent:
+		t.Fatalf("discovered ACP agent steered mid-turn instead of queuing: %q", steered)
+	default:
+	}
+
+	// Once turn 1 finishes, the queued follow-up is delivered automatically.
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	if got := <-agentSide.sent; got != "queued follow-up" {
+		t.Fatalf("released queued message = %q, want %q", got, "queued follow-up")
+	}
+}
