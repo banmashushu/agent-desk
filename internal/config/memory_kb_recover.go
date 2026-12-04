@@ -88,9 +88,12 @@ func recoverKBAsides(root string) error {
 func recoverKBAside(aside string) (string, error) {
 	base, _ := kbAsideTarget(filepath.Base(aside))
 	full := filepath.Join(filepath.Dir(aside), base)
-	err := linkNoClobber(aside, full)
+	moved, err := publishNoClobber(aside, full)
 	if err == nil {
-		return "", os.Remove(aside)
+		if moved {
+			return "", nil
+		}
+		return "", os.Remove(aside) // the same file is now linked at full
 	}
 	if !errors.Is(err, errKBTargetExists) {
 		return "", err
@@ -102,9 +105,12 @@ func recoverKBAside(aside string) (string, error) {
 	if cur, err := os.ReadFile(full); err == nil && bytes.Equal(cur, prev) {
 		return "", os.Remove(aside)
 	}
-	copyPath, err := publishKBConflictCopy(aside, full)
+	copyPath, moved, err := publishKBConflictCopy(aside, full)
 	if err != nil {
 		return "", err
+	}
+	if moved {
+		return filepath.Base(copyPath), nil
 	}
 	return filepath.Base(copyPath), os.Remove(aside)
 }

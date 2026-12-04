@@ -284,9 +284,7 @@ func commitKBWrite(root string, w kbExportWrite, taken, planned map[string]struc
 }
 
 // commitKBCreate writes data to a new file at rel without ever replacing an
-// existing file: the complete temp file is hard-linked into place, which
-// fails if the target exists. Without hard-link support it falls back to an
-// exclusive create.
+// existing file: the complete temp file is published with publishNoClobber.
 func commitKBCreate(root, rel string, data []byte) error {
 	full, err := kbTargetWithin(root, rel)
 	if err != nil {
@@ -297,84 +295,66 @@ func commitKBCreate(root, rel string, data []byte) error {
 		return err
 	}
 	runKBCommitHook(kbStageCheck, rel)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(full)+".*")
+	tmpName, err := writeKBTemp(dir, filepath.Base(full), data)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return err
-	}
+	moved := false
+	defer func() {
+		if !moved {
+			_ = os.Remove(tmpName) // our private temp name, never published
+		}
+	}()
 	runKBCommitHook(kbStagePublish, rel)
-	return linkNoClobber(tmpName, full)
+	moved, err = publishNoClobber(tmpName, full)
+	return err
 }
 
-// linkNoClobber publishes the complete file src at dst without ever
-// replacing an existing dst: a hard link fails when dst exists. Where hard
-// links are unsupported it falls back to copyNoClobber. Returns
-// errKBTargetExists when dst exists; on any other error nothing of ours is
-// left at dst.
-func linkNoClobber(src, dst string) error {
-	linkErr := os.Link(src, dst)
+// ErrKBNoSafePublish reports that a knowledge base file could not be put in
+// place because this file system supports neither hard links nor an atomic
+// no-replace rename. Nothing was replaced; previous files are kept (an
+// original moved aside stays as a recoverable ".kbprev" file).
+var ErrKBNoSafePublish = errors.New("memory: cannot publish knowledge base file without risking an overwrite on this file system")
+
+// Indirections for tests: simulate file systems without hard links, and
+// failures while writing the prepared temp file.
+var (
+	kbLinkFile        = os.Link
+	kbRenameNoReplace = renameNoReplace
+	kbWriteTemp       = func(f *os.File, data []byte) error {
+		if _, err := f.Write(data); err != nil {
+			return err
+		}
+		return f.Sync()
+	}
+)
+
+// publishNoClobber puts the complete file src at dst in one atomic step that
+// fails if dst exists: a hard link (src stays, moved=false) or, where links
+// are unsupported, a no-replace rename (src moves, moved=true). Nothing is
+// ever written into dst incrementally, so a failure leaves no partial file
+// there and there is never anything at dst to clean up by name. Returns
+// errKBTargetExists when dst exists, and ErrKBNoSafePublish when neither
+// primitive is available.
+func publishNoClobber(src, dst string) (moved bool, err error) {
+	linkErr := kbLinkFile(src, dst)
 	if linkErr == nil {
-		return nil
+		return false, nil
 	}
 	if errors.Is(linkErr, fs.ErrExist) {
-		return errKBTargetExists
+		return false, errKBTargetExists
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
+	if _, err := os.Lstat(src); err != nil {
+		return false, err
 	}
-	return copyNoClobber(data, dst, writeAllAndSync)
-}
-
-func writeAllAndSync(f *os.File, data []byte) error {
-	if _, err := f.Write(data); err != nil {
-		return err
+	renameErr := kbRenameNoReplace(src, dst)
+	if renameErr == nil {
+		return true, nil
 	}
-	return f.Sync()
-}
-
-// copyNoClobber exclusively creates dst and writes data with write. If
-// writing, syncing, or closing fails, the partial file is removed — but only
-// while dst is still the very file we created, so a file someone else put at
-// dst meanwhile is never deleted — and the error is returned, so a partial
-// file is never reported as a complete replacement.
-func copyNoClobber(data []byte, dst string, write func(*os.File, []byte) error) error {
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if errors.Is(err, fs.ErrExist) {
-		return errKBTargetExists
+	if errors.Is(renameErr, fs.ErrExist) {
+		return false, errKBTargetExists
 	}
-	if err != nil {
-		return err
-	}
-	ours, statErr := f.Stat()
-	werr := write(f, data)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		return nil
-	}
-	if statErr == nil {
-		if now, err := os.Lstat(dst); err == nil && os.SameFile(ours, now) {
-			_ = os.Remove(dst)
-		}
-	}
-	return werr
+	return false, fmt.Errorf("%w (link: %v; no-replace rename: %v)", ErrKBNoSafePublish, linkErr, renameErr)
 }
 
 // commitKBUpdate replaces an existing file only if the file it actually
@@ -429,7 +409,12 @@ func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string,
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmpName)
+	tmpMoved := false
+	defer func() {
+		if !tmpMoved {
+			_ = os.Remove(tmpName) // our private temp name, never published
+		}
+	}()
 
 	runKBCommitHook(kbStagePublish, rel)
 	aside, err := reserveKBAsideName(dir, filepath.Base(full))
@@ -451,7 +436,7 @@ func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string,
 	if kbFileHash(moved) != expectHash {
 		return "", restoreKBAside(aside, full, errKBTargetChanged)
 	}
-	if err := linkNoClobber(tmpName, full); err != nil {
+	if tmpMoved, err = publishNoClobber(tmpName, full); err != nil {
 		// Nothing of ours was published. Put the previous file back, or, if
 		// the path was taken meanwhile, keep it as a conflict copy next to
 		// the newer file.
@@ -473,37 +458,42 @@ func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string,
 // was linked back successfully. cause is returned, annotated with where the
 // moved file was kept when it could not go back.
 func restoreKBAside(aside, full string, cause error) error {
-	err := linkNoClobber(aside, full)
+	moved, err := publishNoClobber(aside, full)
 	if err == nil {
-		_ = os.Remove(aside)
+		if !moved {
+			_ = os.Remove(aside) // the same file is now linked at full
+		}
 		return cause
 	}
 	if !errors.Is(err, errKBTargetExists) {
 		return fmt.Errorf("%w (previous file kept at %s: %v)", cause, aside, err)
 	}
-	copyPath, cerr := publishKBConflictCopy(aside, full)
+	copyPath, moved, cerr := publishKBConflictCopy(aside, full)
 	if cerr != nil {
 		return fmt.Errorf("%w (previous file kept at %s: %v)", cause, aside, cerr)
 	}
-	_ = os.Remove(aside)
+	if !moved {
+		_ = os.Remove(aside) // the same file is now linked at copyPath
+	}
 	return fmt.Errorf("%w (displaced version kept at %s)", cause, filepath.Base(copyPath))
 }
 
-// publishKBConflictCopy links src next to full as "<name>.conflict-N.md"
-// without clobbering anything and returns the path used.
-func publishKBConflictCopy(src, full string) (string, error) {
+// publishKBConflictCopy publishes src next to full as "<name>.conflict-N.md"
+// without clobbering anything and returns the path used and whether src was
+// moved there (rather than linked).
+func publishKBConflictCopy(src, full string) (string, bool, error) {
 	stem := strings.TrimSuffix(full, filepath.Ext(full))
 	for n := 1; n <= maxKBCreateAttempts; n++ {
 		candidate := fmt.Sprintf("%s.conflict-%d.md", stem, n)
-		err := linkNoClobber(src, candidate)
+		moved, err := publishNoClobber(src, candidate)
 		if err == nil {
-			return candidate, nil
+			return candidate, moved, nil
 		}
 		if !errors.Is(err, errKBTargetExists) {
-			return "", err
+			return "", false, err
 		}
 	}
-	return "", errors.New("memory: no free conflict copy name")
+	return "", false, errors.New("memory: no free conflict copy name")
 }
 
 func writeKBTemp(dir, base string, data []byte) (string, error) {
@@ -517,10 +507,7 @@ func writeKBTemp(dir, base string, data []byte) (string, error) {
 		_ = os.Remove(name)
 		return "", err
 	}
-	if _, err := tmp.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Sync(); err != nil {
+	if err := kbWriteTemp(tmp, data); err != nil {
 		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {

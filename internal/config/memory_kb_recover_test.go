@@ -152,49 +152,6 @@ func TestKBInterruptedMoveRecoveryKeepsNewerFile(t *testing.T) {
 	}
 }
 
-// The copy fallback never leaves a partial file that looks complete, and never
-// deletes a file someone else put at the path.
-func TestCopyNoClobberFailureNeverLeavesPartialOrDeletesOthers(t *testing.T) {
-	dir := t.TempDir()
-	dst := filepath.Join(dir, "note.md")
-	shortWrite := func(f *os.File, data []byte) error {
-		if _, err := f.Write(data[:len(data)/2]); err != nil {
-			return err
-		}
-		return errors.New("simulated short write")
-	}
-	if err := copyNoClobber([]byte("complete body"), dst, shortWrite); err == nil {
-		t.Fatal("short write reported as success")
-	}
-	if _, err := os.Stat(dst); !os.IsNotExist(err) {
-		t.Fatalf("partial file left at the path: %v", err)
-	}
-
-	replacedThenFail := func(f *os.File, data []byte) error {
-		if _, err := f.Write(data[:3]); err != nil {
-			return err
-		}
-		atomicSave(t, dst, "theirs")
-		return errors.New("simulated sync failure")
-	}
-	if err := copyNoClobber([]byte("complete body"), dst, replacedThenFail); err == nil {
-		t.Fatal("failed copy reported as success")
-	}
-	if got := readTestFile(t, dst); got != "theirs" {
-		t.Fatalf("someone else's file was removed or changed: %q", got)
-	}
-
-	if err := copyNoClobber([]byte("x"), dst, writeAllAndSync); !errors.Is(err, errKBTargetExists) {
-		t.Fatalf("copy over an existing file = %v, want errKBTargetExists", err)
-	}
-	if err := linkNoClobber(filepath.Join(dir, "missing.tmp"), filepath.Join(dir, "other.md")); err == nil {
-		t.Fatal("publishing a missing source reported success")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "other.md")); !os.IsNotExist(err) {
-		t.Fatalf("failed publish created the target: %v", err)
-	}
-}
-
 func TestKBAsideTargetNames(t *testing.T) {
 	cases := map[string]string{
 		".release-steps.md.4242.kbprev": "release-steps.md",
