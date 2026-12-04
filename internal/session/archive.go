@@ -353,7 +353,7 @@ func (m *Manager) SetBranch(sessionID, branch string) error {
 // metaSnapshot is a stored session as a snapshot without its transcript.
 func metaSnapshot(meta store.SessionMeta) agent.Snapshot {
 	return agent.Snapshot{
-		ID: meta.ID, Title: meta.Title, Provider: meta.Provider, Model: meta.Model, Status: meta.Status,
+		ID: meta.ID, Title: meta.Title, Provider: meta.Provider, ProviderID: meta.ProviderID, Model: meta.Model, Status: meta.Status,
 		Cwd: meta.Cwd, ParentID: meta.ParentID, UpdatedAt: meta.UpdatedAt,
 		ModelChoice: meta.ModelChoice, Effort: meta.Effort, Permission: agent.FitPermission(meta.Provider, meta.Permission),
 		Worktree: meta.Worktree, Branch: meta.Branch, Base: meta.Base, Repo: meta.Repo, Env: splitEnvText(meta.EnvText), Usage: meta.Usage,

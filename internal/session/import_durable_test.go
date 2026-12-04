@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/router"
 	"agent-desk/internal/store"
 )
 
@@ -135,6 +136,32 @@ func TestBringingBackADuplicateImportIsRefused(t *testing.T) {
 	}
 	if len(m.Archived()) != 1 {
 		t.Fatalf("the archived record should stay archived: %+v", m.Archived())
+	}
+}
+
+func TestLegacyDuplicateImportsCountOneThreadForBudgets(t *testing.T) {
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
+	old := store.SessionMeta{
+		ID: "arch1", Provider: agent.Claude, ProviderID: "thread-1", Archived: true, UpdatedAt: now,
+		Usage: agent.Usage{Input: 1_000_000, Daily: "2026-12-04=1000000"},
+	}
+	live := old
+	live.ID, live.Archived = "live1", false
+	if err := st.PutAll([]store.SessionMeta{old, live}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(Options{Store: st})
+	defer m.Close()
+	snaps := m.UsageSnapshots()
+	if len(snaps) != 2 || len(m.Sessions()) != 1 || len(m.Archived()) != 1 {
+		t.Fatal("the archived and active local sessions should keep their separate identities")
+	}
+	if got := router.DailySpendUSD(snaps, now); got != 3 {
+		t.Fatalf("daily estimate for two copies of one thread = %v, want $3", got)
 	}
 }
 
