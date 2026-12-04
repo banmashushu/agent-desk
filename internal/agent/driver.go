@@ -267,6 +267,9 @@ type SessionHistory struct {
 	// Total is how many items the whole history has, when Items are only
 	// its newest; 0 when Items are all of it.
 	Total int
+	// NativeItemIDs maps stable imported item IDs to the live provider's
+	// item IDs when a loader returns the complete, ordered history.
+	NativeItemIDs map[string]string
 }
 
 // SessionHistoryLoader is a Driver that can load historical transcript items

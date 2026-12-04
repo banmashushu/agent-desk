@@ -293,15 +293,21 @@ func snapshotNeedsStepsBackfill(snap agent.Snapshot) bool {
 	return false
 }
 
-// SyncSession reloads newer turns and context usage from the external CLI
-// provider for an existing session.
+// SyncSession reloads an idle session and waits for the actor to persist and
+// publish the result. A local turn that overtakes the load keeps its history.
 func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.ctx.Err() != nil {
+		return agent.ErrClosed
+	}
 	a, err := m.actor(sessionID)
 	if err != nil {
 		return err
 	}
-	snap := *a.published.Load()
-	if snap.AtWork() {
+	snap := a.published.Load()
+	if snap.AtWork() || a.pendingWork.Load() > 0 {
 		return ErrBusy
 	}
 	var providerID string
@@ -319,17 +325,50 @@ func (m *Manager) SyncSession(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	hctx, cancel := context.WithTimeout(ctx, importHistoryTimeout)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
 	hist, err := loader.LoadExternalHistory(hctx, agent.ExternalSession{
 		Provider:   snap.Provider,
 		ProviderID: providerID,
 		Title:      snap.Title,
 		Cwd:        snap.Cwd,
 	})
-	cancel()
+	if m.ctx.Err() != nil {
+		return agent.ErrClosed
+	}
 	if err != nil {
 		return err
 	}
-	return m.queue(sessionID, cmdHydrate{hist: hist, replace: true})
+	if err := hctx.Err(); err != nil {
+		return err
+	}
+	result := make(chan error, 1)
+	cmd := cmdHydrate{hist: hist, replace: true, ctx: hctx, before: snap, providerID: providerID, result: result}
+	// Archive and restore can replace the actor for the same ID while a CLI
+	// is reading. Queue the result only on the actor whose history we read.
+	m.mu.Lock()
+	queued := !m.closed && m.actors[sessionID] == a && a.inbox.push(cmd)
+	m.mu.Unlock()
+	if !queued {
+		return agent.ErrClosed
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-a.done:
+	case <-hctx.Done():
+	}
+	// The actor may have finished the write just before closing.
+	select {
+	case err := <-result:
+		return err
+	default:
+	}
+	if m.ctx.Err() == nil && hctx.Err() != nil {
+		return hctx.Err()
+	}
+	return agent.ErrClosed
 }
 
 // historyToAdd is what of hist a session does not have yet: one with have

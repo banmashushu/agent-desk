@@ -94,13 +94,56 @@ func endWithNewline(f *os.File) error {
 	return err
 }
 
-// Append writes a finished item.
-func (l *Log) Append(it agent.Item) error {
-	line, err := json.Marshal(logRecord{V: logVersion, Item: &logItem{
+func recordFor(it agent.Item) logRecord {
+	return logRecord{V: logVersion, Item: &logItem{
 		ID: it.ID, Kind: kindNames[it.Kind], Text: it.Text, Title: it.Title, Failed: it.Failed,
 		Code: string(it.Code), Ref: it.Ref, Files: it.Files, Checkpoint: it.Checkpoint,
 		Local: it.Local, GenTokens: it.GenTokens, GenDurationMs: it.GenDurationMs,
-	}})
+	}}
+}
+
+// ReplaceItems atomically replaces a transcript when a history sync recovers
+// entries between existing rows and reports whether the replacement took
+// effect. The caller must close its append log first.
+func (s *Sessions) ReplaceItems(id string, items []agent.Item) (bool, error) {
+	path, err := s.logPath(id)
+	if err != nil {
+		return false, err
+	}
+	// Readers tolerate damaged or newer log records. Only replace a log
+	// when all its saved rows can be accounted for in the same order.
+	saved, skipped, err := s.Items(id)
+	if err != nil {
+		return false, err
+	}
+	if skipped > 0 {
+		return false, fmt.Errorf("store: %s contains %d unreadable transcript records", id, skipped)
+	}
+	next := 0
+	for _, old := range saved {
+		for next < len(items) && items[next].ID != old.ID {
+			next++
+		}
+		if next == len(items) {
+			return false, fmt.Errorf("store: replacement for %s is missing saved item %q in order", id, old.ID)
+		}
+		next++
+	}
+	return writeFileAtomic(path, func(f *os.File) error {
+		buf := bufio.NewWriter(f)
+		enc := json.NewEncoder(buf)
+		for _, it := range items {
+			if err := enc.Encode(recordFor(it)); err != nil {
+				return err
+			}
+		}
+		return buf.Flush()
+	})
+}
+
+// Append writes a finished item.
+func (l *Log) Append(it agent.Item) error {
+	line, err := json.Marshal(recordFor(it))
 	if err != nil {
 		return fmt.Errorf("store: encode item: %w", err)
 	}

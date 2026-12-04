@@ -19,13 +19,23 @@ const (
 // directory, synced, then renamed over path, so a crash leaves either the
 // old content or the new. Missing directories are made private.
 func WriteFileAtomic(path string, data []byte) error {
+	_, err := writeFileAtomic(path, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	})
+	return err
+}
+
+// writeFileAtomic also reports whether the rename committed the new file.
+// A subsequent directory sync can fail after the new file is already visible.
+func writeFileAtomic(path string, write func(*os.File) error) (bool, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return fmt.Errorf("store: make %s: %w", dir, err)
+		return false, fmt.Errorf("store: make %s: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
 	if err != nil {
-		return fmt.Errorf("store: temp file in %s: %w", dir, err)
+		return false, fmt.Errorf("store: temp file in %s: %w", dir, err)
 	}
 	name := tmp.Name()
 	ok := false
@@ -36,22 +46,22 @@ func WriteFileAtomic(path string, data []byte) error {
 		}
 	}()
 	if err := tmp.Chmod(filePerm); err != nil {
-		return fmt.Errorf("store: chmod %s: %w", name, err)
+		return false, fmt.Errorf("store: chmod %s: %w", name, err)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("store: write %s: %w", name, err)
+	if err := write(tmp); err != nil {
+		return false, fmt.Errorf("store: write %s: %w", name, err)
 	}
 	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("store: sync %s: %w", name, err)
+		return false, fmt.Errorf("store: sync %s: %w", name, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("store: close %s: %w", name, err)
+		return false, fmt.Errorf("store: close %s: %w", name, err)
 	}
 	if err := os.Rename(name, path); err != nil {
-		return fmt.Errorf("store: rename to %s: %w", path, err)
+		return false, fmt.Errorf("store: rename to %s: %w", path, err)
 	}
 	ok = true
-	return syncDir(dir)
+	return true, syncDir(dir)
 }
 
 // syncDir makes a rename in dir durable: without it a crash can undo the

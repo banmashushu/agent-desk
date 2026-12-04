@@ -41,8 +41,16 @@ type (
 	cmdSetPinned      struct{ pinned bool }
 	cmdSetBranch      struct{ branch string }
 	cmdHydrate        struct {
-		hist    agent.SessionHistory
-		replace bool
+		hist       agent.SessionHistory
+		replace    bool
+		ctx        context.Context
+		before     *agent.Snapshot
+		providerID string
+		result     chan error
+	}
+	historySyncReply struct {
+		result chan error
+		err    error
 	}
 	// cmdSetPermission changes how freely the session's agent works.
 	cmdSetPermission struct {
@@ -163,6 +171,10 @@ type actor struct {
 	// revokeMCP ends the started agent's access to the MCP server.
 	revokeMCP func()
 	log       *store.Log
+	// A replacement renamed into place but still needs a durable directory entry.
+	historyNeedsSync bool
+	// Manual requests wait until their transcript and metadata are published.
+	historyReplies []historySyncReply
 	// archiving is set once the session is being archived: however the
 	// actor stops, it writes the session down as archived.
 	archiving atomic.Bool
@@ -357,29 +369,11 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdSetBranch:
 		a.meta.Branch = m.branch
 	case cmdHydrate:
-		if len(a.items) == 0 || m.replace {
-			add, skipped := historyToAdd(historyHave(a.items), a.meta.HistorySkipped, m.hist)
-			a.meta.HistorySkipped = skipped
-			for _, it := range add {
-				a.appendItem(it)
-			}
-			a.syncLog()
-		}
-		if m.hist.Model != "" && (a.meta.Model == "" || m.replace) {
-			a.meta.Model = m.hist.Model
-		}
-		if m.hist.Usage.ContextWindow > 0 && (a.meta.Usage.ContextWindow == 0 || m.replace) {
-			a.meta.Usage.ContextUsed = m.hist.Usage.ContextUsed
-			a.meta.Usage.ContextWindow = m.hist.Usage.ContextWindow
-		}
-		if m.hist.Usage.Tokens() > 0 && (a.meta.Usage.Tokens() == 0 || m.replace) {
-			a.meta.Usage.Input = m.hist.Usage.Input
-			a.meta.Usage.Cached = m.hist.Usage.Cached
-			a.meta.Usage.Output = m.hist.Usage.Output
-		}
-		if len(m.hist.Steps) > 0 && (len(a.steps) == 0 || m.replace) {
-			a.steps = append([]agent.Step(nil), m.hist.Steps...)
-			a.meta.StepsJSON = encodeStepsJSON(a.steps)
+		err := a.hydrateHistory(ctx, m)
+		if m.result != nil {
+			a.historyReplies = append(a.historyReplies, historySyncReply{result: m.result, err: err})
+		} else if err != nil {
+			a.m.opts.Logger.Warn("session: loading history into the transcript failed", "session", a.id, "error", err)
 		}
 	case cmdSetPermission:
 		a.setPermission(ctx, m.permission)
@@ -933,15 +927,23 @@ func (a *actor) resetIdleTimer() {
 
 // publish writes changed metadata, then shows the session as it is now.
 func (a *actor) publish() {
+	var persistErr error
 	if a.meta != a.saved {
-		if err := a.m.opts.Store.Put(a.meta); err != nil {
-			a.m.opts.Logger.Warn("session: saving the session failed", "session", a.id, "error", err)
+		if persistErr = a.m.opts.Store.Put(a.meta); persistErr != nil {
+			a.m.opts.Logger.Warn("session: saving the session failed", "session", a.id, "error", persistErr)
 		} else {
 			a.saved = a.meta
 		}
 	}
 	snap := a.snapshot()
 	a.published.Store(&snap)
+	for _, reply := range a.historyReplies {
+		if persistErr != nil {
+			reply.err = errors.Join(reply.err, persistErr)
+		}
+		reply.result <- reply.err
+	}
+	a.historyReplies = nil
 	if a.permitSeq != 0 {
 		a.m.donePermit(a.id, a.permitSeq)
 		a.permitSeq = 0
