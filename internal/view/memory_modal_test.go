@@ -163,3 +163,57 @@ func TestMemoryModalDraftInboxApproveIgnoreAndKBExport(t *testing.T) {
 		t.Fatalf("expected exported .agent-desk/kb/INDEX.md: %v", err)
 	}
 }
+
+// A failed "ignore forever" write must surface an error toast and leave the
+// draft in the inbox so the user can retry.
+func TestMemoryModalIgnoreDraftFailureShowsErrorAndKeepsDraft(t *testing.T) {
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsStore, err := config.Open(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem, err := config.OpenMemories(filepath.Join(dir, "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, added, err := mem.AddDraft(config.MemoryEntry{
+		Project:  proj,
+		Category: config.MemoryCategoryBuildTest,
+		Title:    "Ignore transient failure",
+		Content:  "Noise draft.",
+	})
+	if err != nil || !added {
+		t.Fatalf("AddDraft = (%v, %v)", added, err)
+	}
+	// Block the ignore list: a non-empty directory where the file should go.
+	if err := os.MkdirAll(filepath.Join(dir, "memory-ignored.json", "blocker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	core := newFakeCore()
+	core.sessions = []agent.Snapshot{{ID: "s1", Title: "Dev session", Provider: agent.Codex, Cwd: proj, Repo: proj}}
+	m := NewModel(core)
+	m.UseSettings(Settings{Store: settingsStore, Memories: mem, Locale: func() string { return "en" }})
+	m.Select("s1")
+	tt := ui.NewTester(m.Root, 1280, 900)
+	if err := tt.Click(locales.MemoryTitle()); err != nil {
+		t.Fatalf("click sidebar knowledge base: %v", err)
+	}
+	if err := tt.Click("ignore " + d.ID); err != nil {
+		t.Fatalf("click ignore: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(locales.MemorySaveFailed()) {
+		t.Fatalf("no error toast after failed ignore; texts = %q", tt.Texts())
+	}
+	if tt.HasText(locales.MemoryDraftIgnored()) {
+		t.Fatalf("success toast shown for a failed ignore; texts = %q", tt.Texts())
+	}
+	if got := mem.DraftCountForProject(proj); got != 1 {
+		t.Fatalf("draft count after failed ignore = %d, want 1", got)
+	}
+}

@@ -345,7 +345,10 @@ func (m *Model) memoryDraftCard(c *ui.Context, tk *theme.Tokens, st *config.Memo
 				m.openEditMemoryForm(e, true)
 			}
 			if action.Button(c.Key(memoryModalKey("ignore:"+e.ID)), locales.MemoryDraftIgnore(), action.ButtonProps{Size: theme.Small}).Label("ignore " + e.ID).Shrink(0).Clicked() {
-				if err := st.DismissDraft(e.ID, true); err == nil {
+				if err := st.DismissDraft(e.ID, true); err != nil {
+					// The draft stays in the inbox so the user can retry.
+					m.toast(feedback.ToastProps{Title: locales.MemorySaveFailed(), Description: err.Error(), Type: feedback.ToastError})
+				} else {
 					m.toast(feedback.ToastProps{Title: locales.MemoryDraftIgnored(), Type: feedback.ToastInfo})
 				}
 			}

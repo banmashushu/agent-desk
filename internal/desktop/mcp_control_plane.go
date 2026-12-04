@@ -196,6 +196,17 @@ func (w *workspaceControlPlane) SaveMemory(sessionID, category, title, content s
 	if mem == nil {
 		return mcpserver.MemoryHit{}, errors.New("project memory store unavailable")
 	}
+	// Only the four supported categories (or their aliases) are accepted; the
+	// category also names the export directory, so unknown values are refused
+	// here and again by the store.
+	var cat config.MemoryCategory
+	if strings.TrimSpace(category) != "" {
+		norm, ok := config.NormalizeMemoryCategory(category)
+		if !ok {
+			return mcpserver.MemoryHit{}, fmt.Errorf("unknown memory category %q: use pitfall, architecture, build, or convention", category)
+		}
+		cat = norm
+	}
 	proj := w.projectDir(sessionID)
 	if proj == "" {
 		return mcpserver.MemoryHit{}, errors.New("cannot determine session workspace directory")
@@ -206,7 +217,7 @@ func (w *workspaceControlPlane) SaveMemory(sessionID, category, title, content s
 	}
 	saved, err := mem.Upsert(config.MemoryEntry{
 		Project:  proj,
-		Category: config.MemoryCategory(strings.ToLower(strings.TrimSpace(category))),
+		Category: cat,
 		Title:    title,
 		Content:  content,
 		Source:   source,

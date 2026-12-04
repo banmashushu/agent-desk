@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agent-desk/internal/agent"
@@ -70,5 +71,30 @@ func TestWorkspaceControlPlaneBlackboardPersistenceAndMemorySearch(t *testing.T)
 	hits2, err := cp2.SearchMemory("", "locales")
 	if err != nil || len(hits2) != 1 {
 		t.Fatalf("SearchMemory(locales) = (%+v, %v), want 1 hit", hits2, err)
+	}
+}
+
+// MCP memory_save only accepts the supported categories (or their aliases);
+// an unknown value is refused before anything is stored.
+func TestSaveMemoryRejectsUnknownCategory(t *testing.T) {
+	mem, err := config.OpenMemories(filepath.Join(t.TempDir(), "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := newWorkspaceControlPlane(nil)
+	cp.attachStores(mem, nil)
+
+	_, err = cp.SaveMemory("s1", "misc", "Title", "Body")
+	if err == nil || !strings.Contains(err.Error(), "unknown memory category") {
+		t.Fatalf("SaveMemory(misc) error = %v, want unknown category", err)
+	}
+	// A known alias passes the category check; it then fails only because this
+	// fake control plane has no session to resolve a workspace from.
+	_, err = cp.SaveMemory("s1", "arch", "Title", "Body")
+	if err == nil || strings.Contains(err.Error(), "unknown memory category") {
+		t.Fatalf("SaveMemory(arch) error = %v, want a non-category error", err)
+	}
+	if got := len(mem.ListForProject("")); got != 0 {
+		t.Fatalf("rejected memory was stored: %d entries", got)
 	}
 }
