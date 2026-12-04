@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.3 (2026-12-04)
+
+### Highlights
+- **Multi-Project Sidebar Overhaul (Default-Collapsed Sub-Agents, Persisted Folds/Pins & Project Filter)**:
+  - Completed sub-agent subtrees now collapse by default under their parent session with a right-pinned toggle pill (`▸ N` / `▸ active/total`), auto-expanding whenever a child is working, waiting, selected, or matched by search/filters.
+  - Persisted project collapse (`sidebarFoldedProjects`) and pin (`sidebarPinnedProjects`) states to `settings.json` across restarts, added per-project activity/waiting badges and a **Recent 5 + Show more…** cap for completed trees while keeping active, pinned, unread, and selected sessions visible.
+  - Added a top **All projects** dropdown filter, a sidebar **Collapse All / Expand All** toggle, and a project right-click menu with **Pin Project**, **Show Only This Project**, **Collapse Other Projects**, and 1-click **Archive Finished Sessions**.
+- **Session-Scoped, Draggable & Auto-Detaching Live Chrome Preview**:
+  - Scoped the floating Chrome Use PiP preview strictly to its owning conversation (never leaking across unrelated sessions or full-page views like Settings/Overview/Workflow Canvas) and added smooth header drag-to-move with viewport clamping and double-click corner reset.
+  - Automatically detaches Chrome debugger control (`detach_tab` / `Target.detachFromTarget`) and dismisses the live PiP preview as soon as a session's turn finishes (`Done` / `Interrupted` / `Failed` / closed).
+
+
 ## v0.6.2 (2026-12-04)
 
 ### Highlights
@@ -11,7 +23,6 @@
   - Extended `Settings` (`ProviderPermissions`) and `ChildModels` (`Extra`) to persist default permissions and sub-agent models for any auto-discovered or custom agent, and dynamically listed all enabled providers under **Settings → New Sessions** and **Settings → Child Agents**.
 - **Auto-Clear Stale Task Steps on New Turns**:
   - Starting a new turn (via user send or `TurnStarted`) now automatically clears leftover steps from the previous turn so finished or abandoned checklists never keep spinning into a new turn, while preserving live steps during mid-turn steers and on session reopen.
-
 
 ## v0.6.1 (2026-12-03)
 
