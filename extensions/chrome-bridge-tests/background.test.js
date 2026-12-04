@@ -246,3 +246,57 @@ test("corrupt stored secret falls back to pairing instead of hanging", async () 
   assert.equal("bridgeSecret" in storage, false);
   assert.equal((await popup({ type: "status" })).state, "needs_pairing");
 });
+
+// Replays the desktop's bridge calls for one turn that selected tab 11 then
+// tab 22 and was then released. Before the fix only tab 22 was detached and
+// the extension kept counting tab 11; now every tab of the turn is detached.
+async function authedSocket(env) {
+  const { Auth, storage, sockets } = env;
+  const secret = Uint8Array.from({ length: 32 }, (_, i) => i);
+  storage.bridgeInstanceId = "instance-fixture-0001";
+  storage.bridgeSecret = Auth.b64urlEncode(secret);
+  const ws = sockets.at(-1);
+  ws.open();
+  const ns = "server-nonce-fixture-000000000007";
+  ws.deliver({ event: "auth_challenge", v: 1, nonce: ns });
+  await settle();
+  const a = ws.sent.at(-1).auth;
+  ws.deliver({ event: "auth_ok", mac: await Auth.bridgeMAC(secret, "server", ORIGIN, a.instanceId, ns, a.clientNonce) });
+  await settle();
+  return ws;
+}
+
+test("replayed release of a two-tab turn leaves no attached tab", async () => {
+  const env = loadBackground();
+  const ws = await authedSocket(env);
+  let id = 100;
+  const call = async (action, params) => {
+    ws.deliver({ id: ++id, action, params });
+    await settle();
+  };
+  await call("attach_tab", { tabId: "11" });
+  await call("attach_tab", { tabId: "22" });
+  assert.equal((await env.popup({ type: "status" })).attachedCount, 2);
+  // Desktop release now sends detach_tab for every tab of the turn.
+  await call("detach_tab", { tabId: "11" });
+  await call("detach_tab", { tabId: "22" });
+  assert.equal((await env.popup({ type: "status" })).attachedCount, 0);
+});
+
+test("release of one session keeps a tab another session still holds", async () => {
+  const env = loadBackground();
+  const ws = await authedSocket(env);
+  let id = 200;
+  const call = async (action, params) => {
+    ws.deliver({ id: ++id, action, params });
+    await settle();
+  };
+  // A: 11 then 22; B: 11. Releasing A detaches only 22.
+  await call("attach_tab", { tabId: "11" });
+  await call("attach_tab", { tabId: "22" });
+  await call("attach_tab", { tabId: "11" });
+  await call("detach_tab", { tabId: "22" });
+  assert.equal((await env.popup({ type: "status" })).attachedCount, 1);
+  await call("detach_tab", { tabId: "11" }); // B's release
+  assert.equal((await env.popup({ type: "status" })).attachedCount, 0);
+});

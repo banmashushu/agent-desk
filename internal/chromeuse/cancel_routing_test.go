@@ -23,8 +23,8 @@ func newTwoSessionManager(t *testing.T) (*Manager, *[]string, *sync.Mutex) {
 	m.byBridgeTab[a.targetID] = a
 	m.sessions["task-B"] = b
 	m.byBridgeTab[b.targetID] = b
-	m.markActive("task-A", "read", "fixture", "https://example.invalid/a", true, nil)
-	m.markActive("task-B", "read", "fixture", "https://example.invalid/b", true, nil)
+	m.markActive(context.Background(), "task-A", "read", "fixture", "https://example.invalid/a", true, nil)
+	m.markActive(context.Background(), "task-B", "read", "fixture", "https://example.invalid/b", true, nil)
 	var mu sync.Mutex
 	var interrupted []string
 	m.SetOnUserCancel(func(id string) {
@@ -93,11 +93,21 @@ func TestCancelActiveSessionsTabClearsActiveIndicator(t *testing.T) {
 	if len(got) != 1 || got[0] != "task-B" {
 		t.Fatalf("expected task-B interrupted, got %v", got)
 	}
-	if m.IsActive() {
-		t.Fatalf("active indicator must clear when the active session's tab is canceled")
+	// B's own activity ends; task-A acted within its hold window, so the
+	// global indicator now names A instead of clearing (per-session model).
+	if !m.IsActive() {
+		t.Fatalf("task-A is still within its hold window")
 	}
-	if len(updates) == 0 || updates[len(updates)-1].Active {
-		t.Fatalf("expected an inactive status update, got %+v", updates)
+	if len(updates) == 0 {
+		t.Fatalf("expected a status update for task-B")
+	}
+	if u := updates[len(updates)-1]; u.Active || u.SessionID != "task-B" || u.ActiveSession != "task-A" {
+		t.Fatalf("expected task-B inactive with task-A remaining, got %+v", u)
+	}
+	// Once A's activity ends too, nothing is left.
+	m.ReleaseSession("task-A")
+	if m.IsActive() {
+		t.Fatalf("no session left active")
 	}
 	if err := m.checkNotStopped("task-A"); err != nil {
 		t.Fatalf("task-A must keep working: %v", err)

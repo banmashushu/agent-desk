@@ -35,6 +35,11 @@ type shell struct {
 	watcher     *workspaceWatcher
 	win         *mygo.Window
 	unfollow    func()
+	// Chrome status updates may arrive out of order: hudGate orders the
+	// floating HUD (callback goroutines), uiGate the window state (main
+	// thread).
+	chromeHUDGate chromeSeqGate
+	chromeUIGate  chromeSeqGate
 }
 
 func newShell(eng *engine, settings *config.Store, templates *config.Templates, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
@@ -103,11 +108,13 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				return eng.chrome.UnpairBridge()
 			},
 			OpenExtensionDir: openChromeExtensionDir,
-			FocusChromeTab: func() error {
+			FocusChromeTab: func(sessionID string) error {
 				if eng.chrome == nil {
 					return errors.New("chromeuse unavailable")
 				}
-				return eng.chrome.FocusLastTab(context.Background())
+				// Focus the tab of the session the preview belongs to; never
+				// the most recently active (possibly other) session's tab.
+				return eng.chrome.FocusSessionTab(context.Background(), sessionID)
 			},
 			CheckPermissions: func() view.ComputerPerms {
 				if eng.computer == nil {
@@ -247,53 +254,17 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if sid != "" {
 				_ = eng.desk.Interrupt(sid)
 			}
-			if eng.chrome.IsActive() {
-				return
-			}
-			if eng.computer != nil && !eng.computer.IsActive() {
-				eng.computer.HideHUD()
-			}
-			if s.win != nil {
-				s.win.Update(func() {
-					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true, SessionID: sid})
-				})
-			}
+			// The canceled session's preview and the shared indicators follow
+			// the manager's sequenced status updates (sent before this call),
+			// so a late cancel cannot remove a newer frame of the same session.
 		})
 		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
-			if u.Active {
-				sub := u.Action
-				if u.Host != "" {
-					sub = u.Host + " · " + u.Action
-				}
-				if eng.computer != nil {
-					eng.computer.ShowHUD("Agent 正在后台操作 Chrome", sub)
-				}
-				if s.win != nil {
-					frame := view.ChromeLiveFrame{
-						Active:    true,
-						SessionID: u.SessionID,
-						Title:     u.Title,
-						Host:      u.Host,
-						Action:    u.Action,
-						ViaBridge: u.ViaBridge,
-						PNG:       u.PreviewPNG,
-					}
-					s.win.Update(func() {
-						s.model.SetComputerControlActive(true, "Chrome")
-						s.model.UpdateChromePreview(frame)
-					})
-				}
-				return
-			}
-			if eng.computer != nil && !eng.computer.IsActive() {
-				eng.computer.HideHUD()
+			computerActive := eng.computer != nil && eng.computer.IsActive()
+			if eng.computer != nil {
+				consumeChromeHUD(&s.chromeHUDGate, eng.computer, u, computerActive)
 			}
 			if s.win != nil {
-				s.win.Update(func() {
-					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: u.Released, SessionID: u.SessionID})
-				})
+				s.win.Update(func() { consumeChromeUI(&s.chromeUIGate, s.model, u, computerActive) })
 			}
 		})
 	}
@@ -533,7 +504,11 @@ func (s *shell) syncChromeSessions() {
 	if s.eng == nil || s.eng.chrome == nil || s.eng.desk == nil {
 		return
 	}
-	bound := s.eng.chrome.BoundSessions()
+	// Chrome's snapshot first, then the sessions': a turn that starts and
+	// uses Chrome after the first snapshot changes the session's generation,
+	// so the conditional release below skips it. Sessions that were removed
+	// are not busy and are still released (the fallback for closed ones).
+	bound := s.eng.chrome.BoundSessionGens()
 	if len(bound) == 0 {
 		return
 	}
@@ -544,9 +519,7 @@ func (s *shell) syncChromeSessions() {
 			busy[snap.ID] = true
 		}
 	}
-	for _, sid := range bound {
-		if !busy[sid] {
-			s.eng.chrome.ReleaseSession(sid)
-		}
+	for _, b := range chromeReleasePlan(bound, busy) {
+		s.eng.chrome.ReleaseSessionIfUnchanged(b.SessionID, b.Gen)
 	}
 }

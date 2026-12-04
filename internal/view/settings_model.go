@@ -115,10 +115,12 @@ type AutomationHooks struct {
 	// UnpairChromeExtension forgets the paired extension instance.
 	UnpairChromeExtension func() error
 	OpenExtensionDir      func() error
-	FocusChromeTab        func() error
-	CheckPermissions      func() ComputerPerms
-	RequestPermissions    func(screen, accessibility bool) ComputerPerms
-	EmergencyStop         func()
+	// FocusChromeTab focuses the Chrome tab of the session whose live
+	// preview was clicked; it must not fall back to another session's tab.
+	FocusChromeTab     func(sessionID string) error
+	CheckPermissions   func() ComputerPerms
+	RequestPermissions func(screen, accessibility bool) ComputerPerms
+	EmergencyStop      func()
 }
 
 // settingsState is the settings page's own state.

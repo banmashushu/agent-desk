@@ -168,6 +168,7 @@ func TestReleaseSessionDetachesTabAndEmitsReleasedStatus(t *testing.T) {
 		return config.BrowserUseSettings{Enabled: true, AllowedOrigins: "http://127.0.0.1:*"}
 	}, nil)
 	defer mgr.Close()
+	mgr.pairing = newBridgePairing("") // memory only: never touch the real pairing file
 
 	port, err := mgr.StartBridgeOn(0)
 	if err != nil {

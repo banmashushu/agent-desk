@@ -212,6 +212,21 @@ func newFixtureManager(t *testing.T) *Manager {
 type fakeExtension struct {
 	mu      sync.Mutex
 	actions []string
+	// calls records "action:tabId" for requests that name a tab.
+	calls []string
+}
+
+// callsOf returns the tab IDs of recorded calls of one action, in order.
+func (f *fakeExtension) callsOf(action string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if a, tab, ok := strings.Cut(c, ":"); ok && a == action {
+			out = append(out, tab)
+		}
+	}
+	return out
 }
 
 func (f *fakeExtension) seen() []string {
@@ -230,6 +245,22 @@ func (f *fakeExtension) seen() []string {
 // synthetic extension. onAction may run side effects before the reply.
 func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string)) *fakeExtension {
 	t.Helper()
+	var hook func(action, tab string) string
+	if onAction != nil {
+		hook = func(action, _ string) string {
+			onAction(action)
+			return ""
+		}
+	}
+	return attachFakeExtensionFn(t, m, hook)
+}
+
+// attachFakeExtensionFn is attachFakeExtension whose hook sees the tab and
+// may block or fail a request (a non-empty return is sent as the error).
+// Requests are answered concurrently, like the real extension, so a blocked
+// request does not hold up others.
+func attachFakeExtensionFn(t *testing.T, m *Manager, hook func(action, tab string) string) *fakeExtension {
+	t.Helper()
 	gen, _ := pairFixture(t, m.pairing, testInstanceID)
 	server, client := net.Pipe()
 	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
@@ -247,6 +278,7 @@ func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string))
 	}
 	go bc.readLoop()
 	f := &fakeExtension{}
+	var writeMu sync.Mutex
 	go func() {
 		br := bufio.NewReader(client)
 		for {
@@ -257,24 +289,39 @@ func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string))
 			var req struct {
 				ID     int64  `json:"id"`
 				Action string `json:"action"`
+				Params struct {
+					TabID json.RawMessage `json:"tabId"`
+				} `json:"params"`
 			}
 			if json.Unmarshal(payload, &req) != nil || req.ID == 0 {
 				continue
 			}
 			f.mu.Lock()
 			f.actions = append(f.actions, req.Action)
+			if tab := strings.Trim(string(req.Params.TabID), `"`); tab != "" && tab != "null" {
+				f.calls = append(f.calls, req.Action+":"+tab)
+			}
 			f.mu.Unlock()
-			if onAction != nil {
-				onAction(req.Action)
-			}
-			var result any = map[string]any{"ok": true}
-			if req.Action == "list_tabs" {
-				result = []bridgeTabInfo{{TargetID: "fixture-B", Title: "fixture", URL: "https://example.invalid/b"}}
-			}
-			b, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
-			if writeClientFrameForTest(client, b) != nil {
-				return
-			}
+			tab := strings.Trim(string(req.Params.TabID), `"`)
+			id, action := req.ID, req.Action
+			go func() {
+				errMsg := ""
+				if hook != nil {
+					errMsg = hook(action, tab)
+				}
+				resp := map[string]any{"id": id}
+				if errMsg != "" {
+					resp["error"] = errMsg
+				} else if action == "list_tabs" {
+					resp["result"] = []bridgeTabInfo{{TargetID: "fixture-B", Title: "fixture", URL: "https://example.invalid/b"}}
+				} else {
+					resp["result"] = map[string]any{"ok": true}
+				}
+				b, _ := json.Marshal(resp)
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				_ = writeClientFrameForTest(client, b)
+			}()
 		}
 	}()
 	return f
@@ -411,8 +458,10 @@ func TestStopDuringSelectTabDoesNotRegisterOrPreview(t *testing.T) {
 	if active {
 		t.Fatalf("stopped session must not be shown active")
 	}
-	if got := ext.seen(); len(got) != 1 || got[0] != "attach_tab" {
-		t.Fatalf("no preview/metadata calls after the stop, got %v", got)
+	// The attach itself succeeded, so it is undone (nobody else holds
+	// fixture-Z); nothing else (metadata, preview) may follow.
+	if got := ext.seen(); len(got) != 2 || got[0] != "attach_tab" || got[1] != "detach_tab" {
+		t.Fatalf("expected attach then its cleanup only, got %v", got)
 	}
 }
 
@@ -420,11 +469,11 @@ func TestMarkActiveIgnoredForStoppedSession(t *testing.T) {
 	m := newFixtureManager(t)
 	addFixtureTabs(m)
 	m.handleBridgeDetach("fixture-A", "canceled_by_user")
-	m.markActive("task-A", "late", "fixture", "https://example.invalid/a", true, nil)
+	m.markActive(context.Background(), "task-A", "late", "fixture", "https://example.invalid/a", true, nil)
 	if m.IsActive() {
 		t.Fatalf("a late markActive must not revive a canceled session")
 	}
-	m.markActive("task-B", "read", "fixture", "https://example.invalid/b", true, nil)
+	m.markActive(context.Background(), "task-B", "read", "fixture", "https://example.invalid/b", true, nil)
 	if !m.IsActive() {
 		t.Fatalf("task-B must still be able to become active")
 	}

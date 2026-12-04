@@ -108,6 +108,16 @@ func (m *Model) UpdateChromePreview(frame ChromeLiveFrame) {
 	}
 }
 
+// focusChromePreview asks the desktop to focus the tab of the session that
+// owns the clicked preview (not whichever session acted last).
+func (m *Model) focusChromePreview(sessionID string) {
+	if m.settings.hooks == nil || m.settings.hooks.Automation.FocusChromeTab == nil {
+		return
+	}
+	focus := m.settings.hooks.Automation.FocusChromeTab
+	m.background(func() { _ = focus(sessionID) })
+}
+
 // visibleChromePreview returns the preview belonging to the currently visible
 // conversation (primary or split pane), never leaking across unrelated sessions
 // or full-page overlays like Settings / Overview / Workflow Canvas.
@@ -245,7 +255,7 @@ func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 
 			if m.settings.hooks != nil && m.settings.hooks.Automation.FocusChromeTab != nil {
 				if action.ActionIcon(c, lucide.ExternalLink(), small(locales.ChromePreviewFocus())).Clicked() {
-					go func() { _ = m.settings.hooks.Automation.FocusChromeTab() }()
+					m.focusChromePreview(e.sessionID)
 				}
 			}
 			if e.active && m.settings.hooks != nil && m.settings.hooks.Automation.EmergencyStop != nil {

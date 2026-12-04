@@ -72,6 +72,18 @@ type bridgeConn struct {
 }
 
 func (c *bridgeConn) Call(ctx context.Context, action string, params any) (json.RawMessage, error) {
+	wait, err := c.send(action, params)
+	if err != nil {
+		return nil, err
+	}
+	return wait(ctx)
+}
+
+// send writes a request and returns a function that waits for its reply.
+// Splitting the two lets a caller order the write against other writes (the
+// extension handles one socket's messages in order) without holding that
+// ordering while the reply is pending.
+func (c *bridgeConn) send(action string, params any) (func(context.Context) (json.RawMessage, error), error) {
 	id := c.nextID.Add(1)
 	ch := make(chan bridgeResponse, 1)
 	c.mu.Lock()
@@ -91,15 +103,17 @@ func (c *bridgeConn) Call(ctx context.Context, action string, params any) (json.
 		c.dropPending(id)
 		return nil, err
 	}
-	select {
-	case res := <-ch:
-		return res.result, res.err
-	case <-ctx.Done():
-		c.dropPending(id)
-		return nil, ctx.Err()
-	case <-c.done:
-		return nil, errors.New("chromeuse: extension bridge disconnected")
-	}
+	return func(ctx context.Context) (json.RawMessage, error) {
+		select {
+		case res := <-ch:
+			return res.result, res.err
+		case <-ctx.Done():
+			c.dropPending(id)
+			return nil, ctx.Err()
+		case <-c.done:
+			return nil, errors.New("chromeuse: extension bridge disconnected")
+		}
+	}, nil
 }
 
 func (c *bridgeConn) dropPending(id int64) {
