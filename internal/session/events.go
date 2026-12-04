@@ -237,6 +237,7 @@ func (a *actor) endTurn(ctx context.Context, e agent.TurnEnded) {
 		}
 		a.pendingQueue = kept
 	}
+	a.turnFinished() // before a follow-up starts the next turn
 	if a.releaseHeld(ctx) {
 		return
 	}
@@ -340,6 +341,7 @@ func (a *actor) disconnected(e agent.Disconnected) {
 		a.setStatus(agent.StatusInterrupted)
 		a.syncLog()
 		a.pendingQueue = keep
+		a.turnFinished() // before the kept message starts the next turn
 		if a.releaseHeld(a.m.ctx) {
 			return // the message the user asked for starts the agent again
 		}
@@ -424,6 +426,8 @@ func (a *actor) syncLog() error {
 func (a *actor) setStatus(st agent.Status) {
 	if !st.Busy() {
 		a.nextTurnSettings = false // the turn that kept the old settings is over
+	} else if !a.meta.Status.Busy() {
+		a.turnFinishedSent = false // a new turn: its end is to be told
 	}
 	now := a.m.opts.Now()
 	a.timeWork(st, now)

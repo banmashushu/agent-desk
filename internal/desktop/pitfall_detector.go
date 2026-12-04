@@ -111,6 +111,7 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		}
 	}
 
+	edited := false
 	for i := failIdx + 1; i < len(turn); i++ {
 		it := turn[i]
 		if it.Kind != agent.ItemTool {
@@ -123,13 +124,21 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 				break
 			}
 		}
-		if isEditToolTitle(it.Title) {
+		if isEditToolTitle(it.Title) && !it.Failed {
+			edited = true
 			for _, f := range extractPathsFromText(it.Title + " " + it.Text) {
 				addFile(f)
 			}
 		}
 	}
 	if passIdx < 0 {
+		return config.MemoryEntry{}, false
+	}
+	// A closed loop needs a fix to stand on: an edit between the failure
+	// and the related success, or a corrected invocation (the same command
+	// with settings or flags added). The same command merely passing again
+	// is no fix (a flake, or another cause), and a draft would claim one.
+	if !edited && !correctedInvocation(failItem.Title, passItem.Title) {
 		return config.MemoryEntry{}, false
 	}
 
@@ -314,6 +323,11 @@ func commandStem(title string) string {
 	return strings.ToLower(bin)
 }
 
+// stemsRelated reports whether a succeeding command b verifies what the
+// failing command a did: the same command (stem), or, for build and test
+// commands of one tool, another of them (a failed `go build` verified by
+// `go test`). Merely sharing the program is not enough: `go version`
+// passing says nothing about a failed `go test`.
 func stemsRelated(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -323,7 +337,43 @@ func stemsRelated(a, b string) bool {
 	}
 	af := strings.Fields(a)
 	bf := strings.Fields(b)
-	return len(af) > 0 && len(bf) > 0 && af[0] == bf[0]
+	if len(af) == 0 || len(bf) == 0 || af[0] != bf[0] {
+		return false
+	}
+	return len(af) > 1 && len(bf) > 1 && isBuildOrTestStem(a) && isBuildOrTestStem(b)
+}
+
+// correctedInvocation reports whether pass is fail run again with something
+// added (an environment setting, a flag), every word of fail kept: the
+// command itself was the fix, as `go build` failing and `CGO_ENABLED=0 go
+// build` passing.
+func correctedInvocation(fail, pass string) bool {
+	ff := strings.Fields(stripToolPrefix(fail))
+	pf := strings.Fields(stripToolPrefix(pass))
+	if len(pf) <= len(ff) {
+		return false
+	}
+	have := map[string]int{}
+	for _, w := range pf {
+		have[w]++
+	}
+	for _, w := range ff {
+		if have[w] == 0 {
+			return false
+		}
+		have[w]--
+	}
+	return true
+}
+
+func stripToolPrefix(s string) string {
+	s = strings.TrimSpace(s)
+	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:"} {
+		if strings.HasPrefix(s, p) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, p))
+		}
+	}
+	return s
 }
 
 func isBuildOrTestStem(stem string) bool {
