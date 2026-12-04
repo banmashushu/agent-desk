@@ -65,13 +65,18 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 
 // emptyContent invites the user to start a session or open the getting started guide.
 func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
-	ui.Column(c).Margin(ui.Auto).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, locales.ChatEmpty()).TextColor(tk.TextDescription)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Margin(ui.Auto).Gap(14).Padding(24).MaxWidth(400).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(48, 48).Radius(14).Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Sparkles()).FontSize(22).TextColor(tk.Primary)
+		})
+		ui.Text(c, locales.AppName()).FontSize(tk.FontSizeXL).FontWeight(600).TextColor(tk.TextHeading)
+		ui.Text(c, locales.ChatEmpty()).FontSize(tk.FontSize).TextColor(tk.TextDescription)
+		ui.Row(c).Gap(8).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 			if action.Button(c, locales.NewSessionTitle(), action.ButtonProps{Variant: action.Primary}).Clicked() {
 				m.openNewSession()
 			}
-			if action.Button(c, locales.OnboardingOpen(), action.ButtonProps{}).Clicked() {
+			if action.Button(c, locales.OnboardingOpen(), action.ButtonProps{Variant: action.Text}).Clicked() {
 				m.OpenOnboarding()
 			}
 		})
@@ -79,59 +84,78 @@ func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	ui.Row(c).Height(46).Shrink(0).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
-		m.titleEditor(c, tk, s)
-		display.Tag(c, providerName(s.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
-		if s.ParentID != "" {
-			if parent, ok := m.session(s.ParentID); ok {
-				back := ui.ButtonBase(c).Label(locales.ChildBackToParent()).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
-				back.Children(func() {
-					display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing, Icon: lucide.CornerUpLeft()}).Shrink(0)
-				})
-				if back.Clicked() {
-					m.OpenSession(parent.ID)
-				}
-			} else {
-				display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
-			}
-		}
-		if branch, ahead, behind := m.liveBranchInfo(s); branch != "" {
-			label := branch
-			if ahead > 0 {
-				label += " ↑" + strconv.Itoa(ahead)
-			}
-			if behind > 0 {
-				label += " ↓" + strconv.Itoa(behind)
-			}
-			btn := ui.ButtonBase(c).Label(locales.GitTreeOpen()).Row().Gap(4).Padding(0, 6).Height(22).
-				MaxWidth(170).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
-			if btn.Hovered() {
-				btn.Background(tk.FillTertiary)
-			}
-			btn.Children(func() {
-				ui.Icon(c, lucide.GitBranch()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
-				ui.Text(c, label).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+	ui.Column(c).Shrink(0).Children(func() {
+		ui.Row(c).Height(46).PaddingX(18).Gap(10).AlignItems(ui.Center).Children(func() {
+			m.titleEditor(c, tk, s)
+			// Quiet typographic provider metadata instead of an extra grey capsule.
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				providerAvatar(c, tk, s.Provider, agent.StatusIdle, 18)
+				ui.Text(c, providerName(s.Provider)).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
 			})
-			if btn.Clicked() {
-				m.OpenGitTree()
+			if s.ParentID != "" {
+				if parent, ok := m.session(s.ParentID); ok {
+					back := ui.ButtonBase(c).Label(locales.ChildBackToParent()).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+					back.Children(func() {
+						display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing, Icon: lucide.CornerUpLeft()}).Shrink(0)
+					})
+					if back.Clicked() {
+						m.OpenSession(parent.ID)
+					}
+				} else {
+					display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+				}
 			}
-		}
-		ui.Spacer(c).MinWidth(8)
-		display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
-		if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {
-			if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-				m.retryLastUserMessage(s)
+			if branch, ahead, behind := m.liveBranchInfo(s); branch != "" {
+				label := branch
+				if ahead > 0 {
+					label += " ↑" + strconv.Itoa(ahead)
+				}
+				if behind > 0 {
+					label += " ↓" + strconv.Itoa(behind)
+				}
+				btn := ui.ButtonBase(c).Label(locales.GitTreeOpen()).Row().Gap(4).Padding(0, 6).Height(22).
+					MaxWidth(170).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+				if btn.Hovered() {
+					btn.Background(tk.FillQuaternary)
+				}
+				btn.Children(func() {
+					ui.Icon(c, lucide.GitBranch()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+					ui.Text(c, label).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+				})
+				if btn.Clicked() {
+					m.OpenGitTree()
+				}
 			}
-		}
-		termIcon := lucide.PanelBottom()
-		if m.termOpen {
-			termIcon = lucide.PanelBottomClose()
-		}
-		if action.ActionIcon(c, termIcon, small(locales.TerminalTitle())).Label(locales.TerminalTitle()).Shrink(0).Clicked() {
-			m.ToggleTerminal()
-		}
-		m.sessionMoreMenu(c, tk, s)
+			ui.Spacer(c).MinWidth(8)
+			// Reserve semantic colored pills for active/attention states; keep Done/Idle calm.
+			if s.Status == agent.StatusDone || s.Status == agent.StatusIdle {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+					dot := tk.TextTertiary
+					if s.Status == agent.StatusDone {
+						dot = tk.Success
+					}
+					ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+					ui.Text(c, sessionStatus(s)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
+				})
+			} else {
+				display.Tag(c, sessionStatus(s), display.TagProps{Size: theme.Small, Color: sessionStatusColor(s)}).Shrink(0)
+			}
+			if (s.Status == agent.StatusFailed || s.Status == agent.StatusInterrupted) && hasLastUserMessage(s) {
+				if action.Button(c, locales.RetryLast(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+					m.retryLastUserMessage(s)
+				}
+			}
+			termIcon := lucide.PanelBottom()
+			if m.termOpen {
+				termIcon = lucide.PanelBottomClose()
+			}
+			if action.ActionIcon(c, termIcon, small(locales.TerminalTitle())).Label(locales.TerminalTitle()).Shrink(0).Clicked() {
+				m.ToggleTerminal()
+			}
+			m.sessionMoreMenu(c, tk, s)
+		})
+		ui.Box(c).Height(1).Background(tk.BorderSecondary)
 	})
 }
 
@@ -342,7 +366,7 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			return
 		}
 		m.item(c, tk, s, e.item, rowKey(s.ID, e.item.ID), e.streaming)
-	}).Grow(1).Basis(0).Padding(16, 24).Gap(16).Justify(ui.End).Children(func() {
+	}).Grow(1).Basis(0).Padding(20, 28).Gap(20).Justify(ui.End).Children(func() {
 		if totalRows == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
 		}
@@ -438,7 +462,8 @@ func (m *Model) transcriptLoadEarlierRow(c *ui.Context, tk *theme.Tokens, sessio
 func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
-		ui.Column(c).AlignItems(ui.End).Gap(4).Children(func() {
+		msgCol := ui.Column(c).AlignItems(ui.End).Gap(4)
+		msgCol.Children(func() {
 			if it.Text != "" {
 				preview, totalLines, long := userMessagePreview(it.Text)
 				expanded := m.openUserMsgs[key]
@@ -446,7 +471,8 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 				if long && !expanded {
 					shown = preview
 				}
-				ui.Column(c).Padding(8, 12).Gap(4).Radius(14).Background(tk.FillTertiary).MaxWidth(560).Children(func() {
+				ui.Column(c).Padding(10, 14).Gap(4).Radius(16).Background(tk.BgContainerSecondary).
+					Border(1, tk.BorderSecondary).MaxWidth(580).Children(func() {
 					ui.Text(c, shown).Selectable().FontSize(m.chatSize()).LineHeight(chatLineHeight).TextColor(tk.Text)
 					if long {
 						lbl := locales.UserMsgExpand(strconv.Itoa(totalLines))
@@ -466,7 +492,11 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 				m.sentFiles(c, tk, it)
 			}
 			if it.Text != "" || it.Checkpoint != "" {
-				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				actOpacity := float32(0.32)
+				if msgCol.Hovered() {
+					actOpacity = 1
+				}
+				ui.Row(c).Gap(2).AlignItems(ui.Center).Opacity(actOpacity).Children(func() {
 					if it.Text != "" {
 						if action.ActionIcon(c, lucide.Pencil(), small(locales.EditPrompt())).Label(locales.EditPrompt() + " " + it.ID).Clicked() {
 							m.queueDraftReplace(s.ID, it.Text)

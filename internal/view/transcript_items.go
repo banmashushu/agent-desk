@@ -33,7 +33,8 @@ func rowKey(sessionID, itemID string) string { return sessionID + "/" + itemID }
 func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	tk := theme.TokensOf(c)
 	renderedMD, htmlSnippet := m.cachedReplyView(key, s.Cwd, it.Text, streaming)
-	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
+	replyCol := ui.Column(c).MaxWidth(760).Gap(6)
+	replyCol.Children(func() {
 		markdown.Markdown(c, renderedMD, markdown.MarkdownProps{
 			Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
 			OnLink: func(u string) {
@@ -48,7 +49,11 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 				})
 			}
 		} else if strings.TrimSpace(it.Text) != "" {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			barOpacity := float32(0.32)
+			if replyCol.Hovered() || htmlSnippet != "" || m.copied == key {
+				barOpacity = 1
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Opacity(barOpacity).Children(func() {
 				m.copyButton(c, key, it.Text)
 				if s.ID != "" {
 					if action.ActionIcon(c.Key(itemKey("quote:"+key)), lucide.CornerUpLeft(), small(locales.ReplyQuote())).

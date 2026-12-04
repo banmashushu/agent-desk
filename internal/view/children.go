@@ -57,8 +57,8 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		label += " · " + locales.ChildTasksRunning(strconv.Itoa(running))
 	}
 	open := !m.foldedChildren[s.ID]
-	ui.Column(c).Margin(0, 16, 8, 16).Padding(8).Gap(4).Radius(tk.BorderRadius).
-		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+	ui.Column(c).Margin(0, 20, 6, 20).Padding(8, 10).Gap(4).Radius(tk.BorderRadius).
+		Border(1, tk.BorderSecondary).Background(tk.BgContainerSecondary).Children(func() {
 		if len(idleKids) > 0 {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() {

@@ -11,9 +11,21 @@ import (
 	"agent-desk/locales"
 )
 
-func TestTheDefaultAppearanceKeepsLobesTheme(t *testing.T) {
-	if themeFor("", config.DefaultFontSize) != theme.Default() {
-		t.Fatal("the default look made a theme of its own")
+func TestTheDefaultAppearanceBuildsCachedThemePresets(t *testing.T) {
+	def := themeFor("", config.DefaultFontSize)
+	if def == nil || themeFor("", config.DefaultFontSize) != def {
+		t.Fatal("the default look was not cached")
+	}
+	paper := themeForPreset(config.ThemePaper, "", config.DefaultFontSize)
+	slate := themeForPreset(config.ThemeSlate, "", config.DefaultFontSize)
+	if paper == def || slate == def || paper == slate {
+		t.Fatal("expected distinct cached theme configs per preset")
+	}
+	if def.Tokens(false).BgLayout == def.Tokens(false).BgContainer {
+		t.Fatal("expected light surface separation between BgLayout and BgContainer")
+	}
+	if def.Tokens(true).BgLayout == def.Tokens(true).BgContainer {
+		t.Fatal("expected dark surface separation between BgLayout and BgContainer")
 	}
 }
 

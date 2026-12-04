@@ -87,7 +87,7 @@ func (m *Model) sidebarActiveSection(c *ui.Context, tk *theme.Tokens) {
 	}
 
 	ui.Column(c.Key(activeStripKey("card"))).Shrink(0).Margin(0, 8, 6, 8).Padding(5, 6).Gap(2).
-		Radius(tk.BorderRadius).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+		Radius(tk.BorderRadius).Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 		// Compact collapsible header.
 		hdr := ui.ButtonBase(c.Key(activeStripKey("hdr"))).Label(locales.SidebarActiveAgents(strconv.Itoa(len(active)))).
 			Row().Height(22).Padding(0, 4).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)

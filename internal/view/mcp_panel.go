@@ -28,8 +28,8 @@ func (m *Model) mcpSection(c *ui.Context, tk *theme.Tokens) {
 			connected++
 		}
 	}
-	ui.Column(c).Padding(12).Gap(6).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
-		Border(1, tk.BorderSecondary).Children(func() {
+	ui.Box(c).Height(1).Background(tk.BorderSecondary)
+	ui.Column(c).Padding(12).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, locales.PanelMCP()).Grow(1).FontWeight(600).TextColor(tk.Text)
 			display.Tag(c, fmt.Sprintf("%d/%d", connected, len(s.MCPServers)), display.TagProps{Size: theme.Small})

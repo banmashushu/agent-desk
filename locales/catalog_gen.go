@@ -8926,6 +8926,56 @@ func (msgs Messages) SettingsAppearance() string {
 	return Catalog.Format(msgs.locale, "settingsAppearance", nil)
 }
 
+// SettingsTheme says "Color theme"
+// in the language the app shows.
+func SettingsTheme() string { return In(i18n.Locale()).SettingsTheme() }
+
+// SettingsTheme says "Color theme"
+// in the language of msgs.
+func (msgs Messages) SettingsTheme() string {
+	return Catalog.Format(msgs.locale, "settingsTheme", nil)
+}
+
+// SettingsThemeDesc says "Surface palette and accent tone for both light and dark mode."
+// in the language the app shows.
+func SettingsThemeDesc() string { return In(i18n.Locale()).SettingsThemeDesc() }
+
+// SettingsThemeDesc says "Surface palette and accent tone for both light and dark mode."
+// in the language of msgs.
+func (msgs Messages) SettingsThemeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsThemeDesc", nil)
+}
+
+// SettingsThemeDefault says "Alabaster & Graphite"
+// in the language the app shows.
+func SettingsThemeDefault() string { return In(i18n.Locale()).SettingsThemeDefault() }
+
+// SettingsThemeDefault says "Alabaster & Graphite"
+// in the language of msgs.
+func (msgs Messages) SettingsThemeDefault() string {
+	return Catalog.Format(msgs.locale, "settingsThemeDefault", nil)
+}
+
+// SettingsThemePaper says "Warm Paper"
+// in the language the app shows.
+func SettingsThemePaper() string { return In(i18n.Locale()).SettingsThemePaper() }
+
+// SettingsThemePaper says "Warm Paper"
+// in the language of msgs.
+func (msgs Messages) SettingsThemePaper() string {
+	return Catalog.Format(msgs.locale, "settingsThemePaper", nil)
+}
+
+// SettingsThemeSlate says "Ocean Slate"
+// in the language the app shows.
+func SettingsThemeSlate() string { return In(i18n.Locale()).SettingsThemeSlate() }
+
+// SettingsThemeSlate says "Ocean Slate"
+// in the language of msgs.
+func (msgs Messages) SettingsThemeSlate() string {
+	return Catalog.Format(msgs.locale, "settingsThemeSlate", nil)
+}
+
 // SettingsFont says "Font"
 // in the language the app shows.
 func SettingsFont() string { return In(i18n.Locale()).SettingsFont() }

@@ -14,13 +14,21 @@ const (
 	MinFontSize         = 11
 	MaxFontSize         = 22
 	maxFontName         = 100
+
+	// Theme presets for Agent Desk's surface & accent palette.
+	ThemeDefault = ""         // Alabaster (light) / Ink Graphite (dark)
+	ThemePaper   = "paper"    // Warm Paper (light) / Warm Espresso Ink (dark)
+	ThemeSlate   = "slate"    // Cool Mineral (light) / Deep Ocean Slate (dark)
 )
 
 // ErrBadFont is returned for a font family no font could be named.
 var ErrBadFont = errors.New("config: the font name is not a font's")
 
-// Appearance is how the window's text looks.
+// Appearance is how the window's surfaces and text look.
 type Appearance struct {
+	// Theme selects the color palette preset ("" = Alabaster/Ink Graphite,
+	// "paper" = Warm Paper, "slate" = Ocean Slate).
+	Theme string `json:"theme,omitempty"`
 	// Font is the family of the interface's text, "" for the system's.
 	Font string `json:"font,omitempty"`
 	// FontSize is the size of the interface's text, and ChatFontSize that
@@ -28,6 +36,16 @@ type Appearance struct {
 	// default.
 	FontSize     float32 `json:"fontSize,omitempty"`
 	ChatFontSize float32 `json:"chatFontSize,omitempty"`
+}
+
+// EffectiveTheme normalizes unknown theme names to ThemeDefault.
+func (a Appearance) EffectiveTheme() string {
+	switch a.Theme {
+	case ThemePaper, ThemeSlate:
+		return a.Theme
+	default:
+		return ThemeDefault
+	}
 }
 
 // UISize is the interface's text size, within bounds.

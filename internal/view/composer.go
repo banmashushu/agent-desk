@@ -55,15 +55,15 @@ func (m *Model) queueDraftReplace(id, next string) {
 
 func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle, primary bool) {
 	id := s.ID
-	edge := tk.Fill
+	edge := tk.Border
 	if tk.Dark {
-		edge = tk.FillSecondary
+		edge = tk.Border
 	}
 	text := m.draft(id)
 	bound := m.boundDraft(id)
-	ui.Column(c.Key(sessionKey(id))).Radius(21).Border(1, edge).Background(tk.BgElevated).
-		Padding(6, 8, 6, 8).Gap(6).
-		Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04)).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.05)).
+	ui.Column(c.Key(sessionKey(id))).Radius(18).Border(1, edge).Background(tk.BgElevated).
+		Padding(8, 12, 8, 12).Gap(6).
+		Shadow(0, 2, 6, 0, ui.RGBA(15, 23, 42, 0.045)).Shadow(0, 10, 28, 0, ui.RGBA(15, 23, 42, 0.06)).
 		Children(func() {
 			draftMode := isDraftSession(id)
 			placeholder := locales.ComposerPlaceholder()

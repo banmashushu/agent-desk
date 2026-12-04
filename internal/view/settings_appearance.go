@@ -16,10 +16,14 @@ import (
 func (m *Model) appearanceSettings(c *ui.Context, tk *theme.Tokens) {
 	cur := m.settings.hooks.Store.Get()
 	next := cur.Appearance
+	preset := next.EffectiveTheme()
 	font := next.Font
 	uiSize := strconv.Itoa(int(next.UISize()))
 	chat := strconv.Itoa(int(next.ChatSize()))
 	settingsSection(c, tk, locales.SettingsAppearance(), func() {
+		settingRow(c, tk, locales.SettingsTheme(), locales.SettingsThemeDesc(), func() {
+			selectBox(c, &preset, themePresetOptions(), locales.SettingsTheme())
+		})
 		settingRow(c, tk, locales.SettingsFont(), locales.SettingsFontDesc(), func() {
 			selectBox(c, &font, fontOptions(font), locales.SettingsFont())
 		})
@@ -30,12 +34,21 @@ func (m *Model) appearanceSettings(c *ui.Context, tk *theme.Tokens) {
 			selectBox(c, &chat, sizeOptions(config.DefaultChatFontSize), locales.SettingsChatFontSize())
 		})
 	})
+	next.Theme = preset
 	next.Font = font
 	next.FontSize = sizeOf(uiSize, config.DefaultFontSize)
 	next.ChatFontSize = sizeOf(chat, config.DefaultChatFontSize)
 	if next != cur.Appearance {
 		cur.Appearance = next
 		m.saveChoices(cur)
+	}
+}
+
+func themePresetOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: config.ThemeDefault, Label: locales.SettingsThemeDefault()},
+		{Value: config.ThemePaper, Label: locales.SettingsThemePaper()},
+		{Value: config.ThemeSlate, Label: locales.SettingsThemeSlate()},
 	}
 }
 

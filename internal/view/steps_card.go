@@ -33,8 +33,8 @@ func (m *Model) stepsCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	folded := m.foldedSteps[s.ID]
 	running := s.Status == agent.StatusWorking
 
-	ui.Column(c.Key(stepsCardKey(s.ID))).Shrink(0).Margin(0, 16, 8, 16).Padding(10, 14).Gap(8).
-		Radius(12).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
+	ui.Column(c.Key(stepsCardKey(s.ID))).Shrink(0).Margin(0, 20, 6, 20).Padding(8, 12).Gap(6).
+		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainerSecondary).Children(func() {
 		// Collapsible summary row.
 		hdr := ui.ButtonBase(c).Label(locales.StepsToggle()).Row().Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		hdr.Children(func() {

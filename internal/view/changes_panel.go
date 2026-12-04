@@ -32,8 +32,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 	if ok {
 		res = m.core.Changes(s)
 	}
-	ui.Column(c).Padding(12).Gap(8).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
-		Border(1, tk.BorderSecondary).Children(func() {
+	ui.Column(c).Padding(12).Gap(8).Children(func() {
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, locales.PanelChanges()).Grow(1).FontWeight(600).TextColor(tk.Text)
 			if ok && res.State != changes.NotRepo {

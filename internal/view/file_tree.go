@@ -74,8 +74,8 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if changeCount > 0 {
 		changesLabel += " (" + strconv.Itoa(changeCount) + ")"
 	}
-	ui.Row(c).Padding(3).Gap(4).Radius(tk.BorderRadius).Background(tk.FillQuaternary).
-		Border(1, tk.BorderSecondary).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(3).Gap(3).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
+		AlignItems(ui.Center).Children(func() {
 		tabs := []struct {
 			idx   int
 			icon  *ui.SVG

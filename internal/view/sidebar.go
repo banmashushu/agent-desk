@@ -250,20 +250,21 @@ func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string,
 }
 
 func (m *Model) draftSidebarRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	outer := ui.Row(c).Height(48).Padding(0, 4, 0, 6).Gap(2).
+	outer := ui.Row(c).Height(42).Padding(0, 6, 0, 6).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius).Background(tk.FillSecondary)
 	outer.Children(func() {
-		row := ui.ButtonBase(c).Label(locales.NewSessionTitle()).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
+		ui.Box(c).Size(2.5, 18).Radius(2).Background(tk.Primary).Shrink(0)
+		row := ui.ButtonBase(c).Label(locales.NewSessionTitle()).Row().Grow(1).MinWidth(0).Height(42).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
-			providerAvatar(c, tk, s.Provider, agent.StatusIdle, 28)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, locales.NewSessionTitle()).FontWeight(500).TextColor(tk.Text).SingleLine()
+			providerAvatar(c, tk, s.Provider, agent.StatusIdle, 22)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, locales.NewSessionTitle()).FontSize(13).FontWeight(500).TextColor(tk.Text).SingleLine()
 				sub := providerName(s.Provider)
 				if m.newSession.worktree {
 					sub += " · " + locales.DraftWorktreeShort()
 				}
-				ui.Text(c, sub).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+				ui.Text(c, sub).FontSize(11).TextColor(tk.TextDescription).SingleLine()
 			})
 		})
 		if row.Clicked() {
@@ -296,7 +297,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 	if m.unread(s) {
 		name += ", " + locales.SessionUnread()
 	}
-	outer := ui.Row(c).Height(48).Padding(0, 4, 0, 6+float32(r.depth)*16).Gap(2).
+	outer := ui.Row(c).Height(42).Padding(0, 4, 0, 6+float32(r.depth)*14).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius)
 	if active {
 		outer.Background(tk.FillSecondary)
@@ -306,21 +307,27 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		outer.Background(tk.FillQuaternary)
 	}
 	outer.Children(func() {
-		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(48).Gap(8).
+		if active {
+			ui.Box(c).Size(2.5, 18).Radius(2).Background(tk.Primary).Shrink(0)
+		}
+		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(42).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
-			providerAvatar(c, tk, s.Provider, avatarStatus(s), 28)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			providerAvatar(c, tk, s.Provider, avatarStatus(s), 22)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				text := tk.TextSecondary
 				if active {
 					text = tk.Text
 				}
-				label := ui.Text(c, title).TextColor(text).SingleLine()
+				label := ui.Text(c, title).FontSize(13).TextColor(text).SingleLine()
+				if active {
+					label.FontWeight(500)
+				}
 				if m.unread(s) {
 					label.FontWeight(600).TextColor(tk.Text)
 				}
 				ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
-					FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+					FontSize(11).TextColor(tk.TextDescription).SingleLine()
 			})
 			waitingTag(c, s)
 			if inSplit {

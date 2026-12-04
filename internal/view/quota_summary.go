@@ -24,8 +24,8 @@ const (
 // window, red once one is nearly used up, as the side panel's room goes to
 // the changes. A click shows it all, reset cards too.
 func (m *Model) quotaSummary(c *ui.Context, tk *theme.Tokens) {
-	row := ui.ButtonBase(c).Label(locales.QuotaShow()).Row().Gap(8).Padding(8, 12).AlignItems(ui.Center).
-		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Cursor(ui.CursorPointer)
+	row := ui.ButtonBase(c).Label(locales.QuotaShow()).FillWidth().Row().Gap(8).Padding(10, 12).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer)
 	if row.Hovered() {
 		row.Background(tk.FillQuaternary)
 	}

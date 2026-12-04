@@ -140,7 +140,9 @@ func (m *Model) titleBar(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-// windowTitle names what the window shows: a page, or the session.
+// windowTitle names what the window shows: a page, or the selected session's
+// project workspace breadcrumb (avoiding duplicating the session title shown
+// directly below in sessionHeader).
 func (m *Model) windowTitle() string {
 	switch {
 	case m.settingsOpen:
@@ -151,6 +153,13 @@ func (m *Model) windowTitle() string {
 		return locales.WfCanvasTitle()
 	}
 	if s, ok := m.Selected(); ok {
+		if proj := projectOf(s); proj != "" && proj != "." {
+			name := m.projectDisplayName(proj)
+			if branch, _, _ := m.liveBranchInfo(s); branch != "" {
+				return name + "  /  " + branch
+			}
+			return name
+		}
 		return sessionTitle(s)
 	}
 	return locales.AppName()
