@@ -450,7 +450,14 @@ func askToQuit(busy int, restart bool) bool {
 	if restart {
 		title, confirm = locales.RestartTitle(), locales.SettingsRestart()
 	}
+	parent := mygo.FocusedWindow()
+	if parent == nil {
+		if ws := mygo.Windows(); len(ws) > 0 {
+			parent = ws[0]
+		}
+	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent:        parent,
 		Type:          mygo.MessageWarning,
 		Message:       title,
 		Detail:        locales.QuitDetail(strconv.Itoa(busy)),

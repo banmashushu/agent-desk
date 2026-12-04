@@ -140,7 +140,11 @@ func (m *Model) openFilePicker(id string) {
 
 // pickFilesDialog shows the system's picker for files; nil when canceled.
 func pickFilesDialog() ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{Title: locales.AttachFiles(), Multiple: true})
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:   activeDialogParent(),
+		Title:    locales.AttachFiles(),
+		Multiple: true,
+	})
 }
 
 // attachedChips show the files and collapsed large-text pastes of the next

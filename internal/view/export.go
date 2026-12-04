@@ -109,6 +109,7 @@ func exportSlug(title string) string {
 func saveExportDialog(defaultName string) (string, error) {
 	home, _ := os.UserHomeDir()
 	return mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:      activeDialogParent(),
 		Title:       locales.ExportMarkdown(),
 		DefaultPath: filepath.Join(home, defaultName),
 		Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},

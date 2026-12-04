@@ -632,7 +632,7 @@ func (m *Model) chooseFolder() {
 	pick, post := m.pickFolder, m.post
 	m.background(func() {
 		path, err := pick()
-		post(func() {
+		m.toMain(post, func() {
 			m.newSession.picking = false
 			if err != nil {
 				slog.Warn("the folder picker failed", "error", err)
@@ -645,9 +645,24 @@ func (m *Model) chooseFolder() {
 	})
 }
 
+// activeDialogParent returns the currently focused or open MyGo window so
+// native macOS open/save panels present as non-blocking window sheets
+// (beginSheetModalForWindow:completionHandler:) instead of synchronous
+// application-modal runModal loops that can freeze the main thread.
+func activeDialogParent() *mygo.Window {
+	if w := mygo.FocusedWindow(); w != nil {
+		return w
+	}
+	if ws := mygo.Windows(); len(ws) > 0 {
+		return ws[0]
+	}
+	return nil
+}
+
 func pickFolderDialog() (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title: locales.NewSessionFolder(), Directory: true, CreateDirectories: true,
+		Parent: activeDialogParent(),
+		Title:  locales.NewSessionFolder(), Directory: true, CreateDirectories: true,
 	})
 	if err != nil || len(paths) == 0 {
 		return "", err

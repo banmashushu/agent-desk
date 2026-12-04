@@ -91,7 +91,7 @@ func (m *Model) chooseEnvFolder() {
 	pick, post := m.pickFolder, m.post
 	m.background(func() {
 		dir, err := pick()
-		post(func() {
+		m.toMain(post, func() {
 			m.envDlg.picking = false
 			if err != nil {
 				slog.Warn("picking an environment folder failed", "error", err)
