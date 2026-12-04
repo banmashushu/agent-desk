@@ -30,9 +30,24 @@ var (
 	errKBTargetChanged = errors.New("memory: knowledge base target changed since it was checked")
 )
 
-// kbBeforeCommit, when set by tests, runs right before each file commit so a
-// concurrent editor can be simulated between planning and writing.
-var kbBeforeCommit func(rel string)
+// kbCommitStage names the points in a file commit where tests may simulate
+// a concurrent editor.
+type kbCommitStage int
+
+const (
+	kbStageCheck   kbCommitStage = iota // before the target is compared with the plan
+	kbStagePublish                      // after the last comparison, right before replacement
+	kbStageAside                        // update only: after the old file was moved aside
+)
+
+// kbCommitHook, when set by tests, runs at each kbCommitStage.
+var kbCommitHook func(stage kbCommitStage, rel string)
+
+func runKBCommitHook(stage kbCommitStage, rel string) {
+	if kbCommitHook != nil {
+		kbCommitHook(stage, rel)
+	}
+}
 
 // existingKBPaths returns the lowercased slash paths of every file and
 // directory under root, so new exports never reuse a path that is taken on
@@ -74,11 +89,13 @@ type kbLinkUpdate struct {
 // Targets are planned before anything is written, and each write is checked
 // again at its commit point: a new file never replaces a file that appeared
 // after planning (the note moves to the next free name), and an existing file
-// is updated only while its bytes still equal those Agent Desk last wrote.
-// If such a file changed in the meantime it is left untouched, its link and
-// the index are not updated, and ErrKBExportConflict is returned; a retry
-// then lists both copies. Every target stays inside the KB root. The return
-// value counts entries present in the KB after the export.
+// is replaced only if the file actually replaced still has the bytes Agent
+// Desk last wrote (see commitKBUpdate). If it changed — even after the last
+// comparison — no saved version is lost, nothing of ours is recorded as
+// synced, the index is left alone, and ErrKBExportConflict is returned; a
+// retry then lists every copy. Every target stays inside the KB root. On
+// success INDEX.md and the returned count are rebuilt from the files on disk
+// after the writes, so they include files that appeared during the export.
 func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
 	if s == nil {
 		return 0, errors.New("memory store unavailable")
@@ -92,19 +109,7 @@ func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
 		return 0, err
 	}
 
-	s.mu.Lock()
-	var jsonEntries []MemoryEntry
-	for _, m := range s.list {
-		if m.IsActive() && !m.IsGlobal() && m.Project != "" && filepath.Clean(m.Project) == projectDir {
-			jsonEntries = append(jsonEntries, cloneListedEntry(m))
-		}
-	}
-	s.mu.Unlock()
-	sortMemoryEntries(jsonEntries)
-
-	kbEntries := LoadMarkdownKB(kbRoot, projectDir, MemoryScopeProject)
-	kbEntries = appendUnloadedLinkedKB(kbRoot, projectDir, jsonEntries, kbEntries)
-	merged := mergeJSONWithKB(jsonEntries, kbEntries)
+	jsonEntries, merged := s.projectKBView(projectDir, kbRoot)
 
 	taken, err := existingKBPaths(kbRoot)
 	if err != nil {
@@ -118,7 +123,7 @@ func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
 	for _, w := range writes {
 		rel, hash, err := commitKBWrite(kbRoot, w, taken, planned)
 		if errors.Is(err, errKBTargetChanged) {
-			conflicts = append(conflicts, w.rel)
+			conflicts = append(conflicts, w.rel+": "+err.Error())
 			continue
 		}
 		if err != nil {
@@ -136,14 +141,38 @@ func (s *MemoryStore) ExportProjectKB(projectDir string) (int, error) {
 		return 0, writeErr
 	}
 	if len(conflicts) > 0 {
-		return 0, fmt.Errorf("%w: %s", ErrKBExportConflict, strings.Join(conflicts, ", "))
+		return 0, fmt.Errorf("%w: %s", ErrKBExportConflict, strings.Join(conflicts, "; "))
 	}
 
-	relByID := make(map[string]string, len(updates))
-	for _, u := range updates {
-		relByID[u.id] = u.rel
+	// Build the index and count from what is on disk now, not from the
+	// pre-write snapshot: a note moved to a new name because another file
+	// appeared at its planned path is listed together with that file.
+	_, final := s.projectKBView(projectDir, kbRoot)
+	relByID := make(map[string]string, len(final.links))
+	for id, link := range final.links {
+		if link.state == kbJSONInSync || link.state == kbJSONWins {
+			relByID[id] = link.rel
+		}
 	}
-	return writeKBIndex(kbRoot, merged, relByID)
+	return writeKBIndex(kbRoot, final, relByID)
+}
+
+// projectKBView snapshots the project's active JSON entries and merges them
+// with the Markdown files currently under kbRoot.
+func (s *MemoryStore) projectKBView(projectDir, kbRoot string) ([]MemoryEntry, kbMergeResult) {
+	s.mu.Lock()
+	var jsonEntries []MemoryEntry
+	for _, m := range s.list {
+		if m.IsActive() && !m.IsGlobal() && m.Project != "" && filepath.Clean(m.Project) == projectDir {
+			jsonEntries = append(jsonEntries, cloneListedEntry(m))
+		}
+	}
+	s.mu.Unlock()
+	sortMemoryEntries(jsonEntries)
+
+	kbEntries := LoadMarkdownKB(kbRoot, projectDir, MemoryScopeProject)
+	kbEntries = appendUnloadedLinkedKB(kbRoot, projectDir, jsonEntries, kbEntries)
+	return jsonEntries, mergeJSONWithKB(jsonEntries, kbEntries)
 }
 
 // appendUnloadedLinkedKB adds linked files that LoadMarkdownKB skipped (for
@@ -262,9 +291,7 @@ func commitKBCreate(root, rel string, data []byte) error {
 	if err := ensureKBDirWithin(root, dir); err != nil {
 		return err
 	}
-	if kbBeforeCommit != nil {
-		kbBeforeCommit(rel)
-	}
+	runKBCommitHook(kbStageCheck, rel)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(full)+".*")
 	if err != nil {
 		return err
@@ -285,14 +312,28 @@ func commitKBCreate(root, rel string, data []byte) error {
 	if err := os.Chmod(tmpName, 0o644); err != nil {
 		return err
 	}
-	linkErr := os.Link(tmpName, full)
+	runKBCommitHook(kbStagePublish, rel)
+	return linkNoClobber(tmpName, full)
+}
+
+// linkNoClobber publishes the complete file src at dst without ever
+// replacing an existing dst: a hard link fails when dst exists. Where hard
+// links are unsupported it falls back to an exclusive create and copy (dst
+// is then briefly partial, but still never replaces another file).
+// Returns errKBTargetExists when dst exists.
+func linkNoClobber(src, dst string) error {
+	linkErr := os.Link(src, dst)
 	if linkErr == nil {
 		return nil
 	}
 	if errors.Is(linkErr, fs.ErrExist) {
 		return errKBTargetExists
 	}
-	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return errKBTargetExists
 	}
@@ -301,25 +342,46 @@ func commitKBCreate(root, rel string, data []byte) error {
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(full)
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
 }
 
-// commitKBUpdate rewrites an existing file only while its bytes still hash to
-// expectHash, keeping frontmatter lines Agent Desk does not own.
+// commitKBUpdate replaces an existing file only if the file it actually
+// replaces still has the bytes seen at plan time (expectHash).
+//
+// A plain check-then-rename cannot guarantee that: an editor may save between
+// the check and the rename, and the rename would silently discard that save.
+// Instead the current file is first moved aside (rename is atomic, so the
+// file that is moved is exactly the one being replaced, including any save
+// that landed before it), and only that moved file is compared:
+//
+//   - it matches: the new version is linked into the now-free path without
+//     clobbering. If an editor created the path again in the meantime, their
+//     file stays and nothing of ours is published (conflict).
+//   - it differs: someone saved after our last look. Their file is linked
+//     back into place without clobbering; if the path was taken again by a
+//     newer save, their earlier file is kept as a visible conflict copy next
+//     to it. Nothing of ours is published (conflict).
+//
+// No step ever overwrites a file, so every version an editor saved through
+// an atomic rename survives, and a conflict is always reported. Editors that
+// rewrite the open file in place are not covered by this protocol.
 func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string, error) {
 	full, err := kbTargetWithin(root, rel)
 	if err != nil {
 		return "", err
 	}
-	if err := ensureKBDirWithin(root, filepath.Dir(full)); err != nil {
+	dir := filepath.Dir(full)
+	if err := ensureKBDirWithin(root, dir); err != nil {
 		return "", err
 	}
-	if kbBeforeCommit != nil {
-		kbBeforeCommit(rel)
-	}
+	runKBCommitHook(kbStageCheck, rel)
 	raw, err := os.ReadFile(full)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errKBTargetChanged
@@ -331,10 +393,127 @@ func commitKBUpdate(root, rel string, e MemoryEntry, expectHash string) (string,
 		return "", errKBTargetChanged
 	}
 	data := []byte(patchMarkdownKBFile(string(raw), e))
-	if err := store.WriteFileAtomic(full, data); err != nil {
+	tmpName, err := writeKBTemp(dir, filepath.Base(full), data)
+	if err != nil {
 		return "", err
 	}
+	defer os.Remove(tmpName)
+
+	runKBCommitHook(kbStagePublish, rel)
+	aside, err := reserveKBAsideName(dir, filepath.Base(full))
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(full, aside); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", errKBTargetChanged // deleted meanwhile: publish nothing
+		}
+		return "", err
+	}
+	runKBCommitHook(kbStageAside, rel)
+
+	moved, err := os.ReadFile(aside)
+	if err != nil {
+		return "", restoreKBAside(aside, full, err)
+	}
+	if kbFileHash(moved) != expectHash {
+		return "", restoreKBAside(aside, full, errKBTargetChanged)
+	}
+	if err := linkNoClobber(tmpName, full); err != nil {
+		// The moved-aside file is our own previous version (verified above);
+		// whatever now sits at the path is newer and stays untouched.
+		_ = os.Remove(aside)
+		if errors.Is(err, errKBTargetExists) {
+			return "", errKBTargetChanged
+		}
+		return "", err
+	}
+	_ = os.Remove(aside)
 	return kbFileHash(data), nil
+}
+
+// restoreKBAside puts a moved-aside file back without clobbering. If the
+// path was taken again meanwhile, the moved file is kept as a conflict copy
+// (or, failing that, stays at its aside name); it is never deleted unless it
+// was linked back successfully. cause is returned, annotated with where the
+// moved file was kept when it could not go back.
+func restoreKBAside(aside, full string, cause error) error {
+	err := linkNoClobber(aside, full)
+	if err == nil {
+		_ = os.Remove(aside)
+		return cause
+	}
+	if !errors.Is(err, errKBTargetExists) {
+		return fmt.Errorf("%w (previous file kept at %s: %v)", cause, aside, err)
+	}
+	copyPath, cerr := publishKBConflictCopy(aside, full)
+	if cerr != nil {
+		return fmt.Errorf("%w (previous file kept at %s: %v)", cause, aside, cerr)
+	}
+	_ = os.Remove(aside)
+	return fmt.Errorf("%w (displaced version kept at %s)", cause, filepath.Base(copyPath))
+}
+
+// publishKBConflictCopy links src next to full as "<name>.conflict-N.md"
+// without clobbering anything and returns the path used.
+func publishKBConflictCopy(src, full string) (string, error) {
+	stem := strings.TrimSuffix(full, filepath.Ext(full))
+	for n := 1; n <= maxKBCreateAttempts; n++ {
+		candidate := fmt.Sprintf("%s.conflict-%d.md", stem, n)
+		err := linkNoClobber(src, candidate)
+		if err == nil {
+			return candidate, nil
+		}
+		if !errors.Is(err, errKBTargetExists) {
+			return "", err
+		}
+	}
+	return "", errors.New("memory: no free conflict copy name")
+}
+
+func writeKBTemp(dir, base string, data []byte) (string, error) {
+	tmp, err := os.CreateTemp(dir, "."+base+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	name := tmp.Name()
+	fail := func(err error) (string, error) {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
+// reserveKBAsideName returns an unused hidden name (not ending in .md, so it
+// is never loaded as a note) to move the current file to.
+func reserveKBAsideName(dir, base string) (string, error) {
+	f, err := os.CreateTemp(dir, "."+base+".*.prev")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	_ = f.Close()
+	// Free the name for the rename; it is random and hidden, so nothing else
+	// claims it in between.
+	if err := os.Remove(name); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 func (s *MemoryStore) applyKBLinks(updates []kbLinkUpdate) error {

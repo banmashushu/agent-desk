@@ -9,11 +9,22 @@ import (
 	"testing"
 )
 
-// setKBBeforeCommit installs the commit hook for one test.
+// setKBCommitHook installs the commit hook for one test.
+func setKBCommitHook(t *testing.T, fn func(stage kbCommitStage, rel string)) {
+	t.Helper()
+	kbCommitHook = fn
+	t.Cleanup(func() { kbCommitHook = nil })
+}
+
+// setKBBeforeCommit runs fn at the check stage (before the target is
+// compared with the plan).
 func setKBBeforeCommit(t *testing.T, fn func(rel string)) {
 	t.Helper()
-	kbBeforeCommit = fn
-	t.Cleanup(func() { kbBeforeCommit = nil })
+	setKBCommitHook(t, func(stage kbCommitStage, rel string) {
+		if stage == kbStageCheck {
+			fn(rel)
+		}
+	})
 }
 
 func storedEntry(t *testing.T, memPath, id string) map[string]any {
@@ -103,7 +114,8 @@ func TestPatchMarkdownKBFileKeepsUnknownFrontmatter(t *testing.T) {
 }
 
 // A2: a file created at the planned path after planning is never replaced;
-// the note moves to the next free name, and link and index follow it.
+// the note moves to the next free name, link and index follow it, and the
+// index and count of this same export include the other file too.
 func TestKBExportCreateDoesNotReplaceFileCreatedAfterPlanning(t *testing.T) {
 	dir := t.TempDir()
 	proj := filepath.Join(dir, "repo")
@@ -128,8 +140,8 @@ func TestKBExportCreateDoesNotReplaceFileCreatedAfterPlanning(t *testing.T) {
 	})
 
 	n, err := st.ExportProjectKB(proj)
-	if err != nil || n != 1 || !fired {
-		t.Fatalf("ExportProjectKB = (%d, %v), hook fired=%v", n, err, fired)
+	if err != nil || n != 2 || !fired {
+		t.Fatalf("ExportProjectKB = (%d, %v), hook fired=%v; want 2 entries", n, err, fired)
 	}
 	if got := readTestFile(t, editorPath); got != editorRaw {
 		t.Fatalf("file created after planning was replaced:\n%s", got)
@@ -141,8 +153,20 @@ func TestKBExportCreateDoesNotReplaceFileCreatedAfterPlanning(t *testing.T) {
 	if got := storedEntry(t, memPath, e.ID)["kbPath"]; got != "pitfall/fresh-note-2.md" {
 		t.Fatalf("stored kbPath = %v, want pitfall/fresh-note-2.md", got)
 	}
-	if index := readTestFile(t, filepath.Join(kbRoot, "INDEX.md")); !strings.Contains(index, "(pitfall/fresh-note-2.md)") {
-		t.Fatalf("INDEX.md does not link the moved note:\n%s", index)
+	index := readTestFile(t, filepath.Join(kbRoot, "INDEX.md"))
+	for _, link := range []string{"(pitfall/fresh-note.md)", "(pitfall/fresh-note-2.md)"} {
+		if !strings.Contains(index, link) {
+			t.Fatalf("INDEX.md missing %s:\n%s", link, index)
+		}
+	}
+	fresh, err := OpenMemories(filepath.Join(t.TempDir(), "fresh.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := contentsOf(fresh.ListForProject(proj))
+	want := []string{"Body from Agent Desk.", "Editor draft saved meanwhile."}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("fresh store contents = %v, want %v", got, want)
 	}
 }
 
@@ -192,7 +216,7 @@ func TestKBExportUpdateIsBoundToCheckedVersion(t *testing.T) {
 		t.Fatalf("index rewritten despite conflict:\n%s", got)
 	}
 
-	kbBeforeCommit = nil
+	kbCommitHook = nil
 	n, err := st.ExportProjectKB(proj)
 	if err != nil || n != 1 {
 		t.Fatalf("retry ExportProjectKB = (%d, %v), want (1, nil)", n, err)
