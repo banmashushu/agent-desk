@@ -203,8 +203,25 @@ func (g Git) untracked(ctx context.Context, root string) ([]FileChange, string, 
 // newFile shows an untracked file as an added one. Only a regular file is
 // read: a link could point outside the repository, and a pipe never ends.
 func newFile(root, path string) (FileChange, string, bool) {
+	return newFileLimited(root, path, maxNewFile)
+}
+
+// newFileLimited is newFile reading at most limit bytes of the file.
+func newFileLimited(root, path string, limit int) (FileChange, string, bool) {
+	data, mode, fileTrunc, err := readHeadLimit(filepath.Join(root, path), limit)
+	return newFilePatch(path, data, mode, fileTrunc, err, false)
+}
+
+// newFilePatch shows data, the head of the new file path, as an added file.
+// When the read was cut short and atCut is set, the text ends where the
+// last whole character read ends, and nothing is said of how the file
+// itself ends: only that much of it is shown.
+func newFilePatch(path string, data []byte, mode os.FileMode, fileTrunc bool, err error, atCut bool) (FileChange, string, bool) {
 	fc := FileChange{Path: path, Status: "added", Untracked: true}
-	data, mode, fileTrunc, err := readHead(filepath.Join(root, path))
+	cutKnown := atCut && fileTrunc && err == nil
+	if cutKnown {
+		data = []byte(TrimPartialRune(string(data)))
+	}
 	modeStr := "100644"
 	if mode&0o111 != 0 {
 		modeStr = "100755"
@@ -227,7 +244,7 @@ func newFile(root, path string) (FileChange, string, bool) {
 	for _, l := range lines {
 		b.WriteString("+" + strings.TrimSuffix(l, "\n") + "\n")
 	}
-	if !bytes.HasSuffix(data, []byte("\n")) {
+	if !cutKnown && !bytes.HasSuffix(data, []byte("\n")) {
 		b.WriteString("\\ No newline at end of file\n")
 	}
 	return fc, b.String(), fileTrunc
@@ -236,6 +253,12 @@ func newFile(root, path string) (FileChange, string, bool) {
 var errNotRegular = errors.New("gitx: not a regular file")
 
 func readHead(path string) ([]byte, os.FileMode, bool, error) {
+	return readHeadLimit(path, maxNewFile)
+}
+
+// readHeadLimit reads at most limit bytes of a regular file, and says
+// whether there was more.
+func readHeadLimit(path string, limit int) ([]byte, os.FileMode, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, 0, false, err
@@ -248,13 +271,13 @@ func readHead(path string) ([]byte, os.FileMode, bool, error) {
 		return nil, info.Mode(), false, err
 	}
 	defer f.Close()
-	buf := make([]byte, maxNewFile+1)
+	buf := make([]byte, limit+1)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && n == 0 && !errors.Is(err, io.EOF) {
 		return nil, info.Mode(), false, err
 	}
-	if n > maxNewFile {
-		return buf[:maxNewFile], info.Mode(), true, nil
+	if n > limit {
+		return buf[:limit], info.Mode(), true, nil
 	}
 	return buf[:n], info.Mode(), false, nil
 }

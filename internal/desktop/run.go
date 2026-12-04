@@ -54,7 +54,9 @@ func Run() {
 	envs := openEnvironments(dir, logger)
 	if eng.workspace != nil {
 		eng.workspace.attachStores(memories, workflows)
-		eng.workspace.attachBlackboard(filepath.Join(dir, "blackboard.json"))
+		if err := eng.workspace.attachBlackboard(filepath.Join(dir, "blackboard.json")); err != nil {
+			logger.Warn("the shared blackboard file is kept as it is and not written until it reads", "error", err)
+		}
 	}
 	if eng.remote != nil {
 		eng.remote.AttachStores(settings, envs)

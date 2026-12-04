@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/store"
 	"agent-desk/internal/workflow"
@@ -42,8 +42,16 @@ type workspaceControlPlane struct {
 	memories  *config.MemoryStore
 	wfCatalog *config.Workflows
 	boardPath string
+	// boardErr is why the file at boardPath could not be read: until it
+	// reads, no write goes to it, so a file this did not understand is
+	// never replaced with what little the process holds.
+	boardErr error
 	// boards maps root session ID -> persistent blackboard record for multi-agent state exchange.
 	boards map[string]blackboardRecord
+	// sessions lists the sessions, and gitOverride is the git, in place of
+	// the engine's, in tests.
+	sessions    func() []agent.Snapshot
+	gitOverride *gitx.Git
 }
 
 func newWorkspaceControlPlane(eng *engine) *workspaceControlPlane {
@@ -61,18 +69,31 @@ func (w *workspaceControlPlane) attachStores(memories *config.MemoryStore, wfCat
 }
 
 // attachBlackboard binds a JSON file path for persisting per-tree multi-agent
-// blackboards across app restarts and loads any existing entries.
-func (w *workspaceControlPlane) attachBlackboard(path string) {
+// blackboards across app restarts and loads any existing entries. A missing
+// or empty file is an empty blackboard. A file that cannot be read or
+// parsed is not: the error is returned and kept, writes are refused until
+// a later attempt reads it, and the file is left as it is. With no path the
+// blackboard lives in memory only.
+func (w *workspaceControlPlane) attachBlackboard(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return
-	}
-	var loaded map[string]blackboardRecord
-	if raw, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-		_ = json.Unmarshal(raw, &loaded)
+		return nil
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.boardPath = path
+	return w.loadBoardsLocked()
+}
+
+// loadBoardsLocked reads boardPath into the boards not held yet, and keeps
+// in boardErr why it could not.
+func (w *workspaceControlPlane) loadBoardsLocked() error {
+	loaded, err := readBlackboard(w.boardPath)
+	if err != nil {
+		w.boardErr = fmt.Errorf("shared blackboard %s is unreadable: %w", w.boardPath, err)
+		return w.boardErr
+	}
+	w.boardErr = nil
 	for root, rec := range loaded {
 		if len(rec.Values) == 0 {
 			continue
@@ -81,7 +102,27 @@ func (w *workspaceControlPlane) attachBlackboard(path string) {
 			w.boards[root] = rec
 		}
 	}
-	w.mu.Unlock()
+	return nil
+}
+
+// readBlackboard is the blackboards saved at path: none when the file is
+// missing or blank.
+func readBlackboard(path string) (map[string]blackboardRecord, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil, nil
+	}
+	var loaded map[string]blackboardRecord
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return nil, err
+	}
+	return loaded, nil
 }
 
 // buildSessionContext returns a token-budgeted progressive disclosure knowledge
@@ -114,11 +155,23 @@ func (w *workspaceControlPlane) captureTurnPitfalls(snap agent.Snapshot) {
 	}
 }
 
-func (w *workspaceControlPlane) sessionByID(id string) (agent.Snapshot, bool) {
+// allSessions are the engine's sessions, or the test's.
+func (w *workspaceControlPlane) allSessions() ([]agent.Snapshot, bool) {
+	if w.sessions != nil {
+		return w.sessions(), true
+	}
 	if w.eng == nil || w.eng.sessions == nil {
+		return nil, false
+	}
+	return w.eng.sessions.Sessions(), true
+}
+
+func (w *workspaceControlPlane) sessionByID(id string) (agent.Snapshot, bool) {
+	all, ok := w.allSessions()
+	if !ok {
 		return agent.Snapshot{}, false
 	}
-	for _, s := range w.eng.sessions.Sessions() {
+	for _, s := range all {
 		if s.ID == id {
 			return s, true
 		}
@@ -129,10 +182,10 @@ func (w *workspaceControlPlane) sessionByID(id string) (agent.Snapshot, bool) {
 // rootSessionID walks ParentID links so a parent session and all its children
 // share the same blackboard namespace.
 func (w *workspaceControlPlane) rootSessionID(sessionID string) string {
-	if w.eng == nil || w.eng.sessions == nil {
+	all, ok := w.allSessions()
+	if !ok {
 		return sessionID
 	}
-	all := w.eng.sessions.Sessions()
 	byID := make(map[string]agent.Snapshot, len(all))
 	for _, s := range all {
 		byID[s.ID] = s
@@ -246,6 +299,10 @@ func (w *workspaceControlPlane) KVGet(sessionID, key string) (string, bool, erro
 	return val, ok, nil
 }
 
+// KVSet stores value under key on the caller's tree's blackboard. With a
+// file bound, the new blackboards are written first and take effect only
+// once written: a failed write leaves the old values, and the boards the
+// limit would evict, in place, and says so.
 func (w *workspaceControlPlane) KVSet(sessionID, key, value string) error {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -257,18 +314,31 @@ func (w *workspaceControlPlane) KVSet(sessionID, key, value string) error {
 	root := w.rootSessionID(sessionID)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	rec := w.boards[root]
-	if rec.Values == nil {
-		rec.Values = map[string]string{}
+	if w.boardErr != nil {
+		// Read the file again: it may have been fixed since.
+		if err := w.loadBoardsLocked(); err != nil {
+			return err
+		}
 	}
-	if _, exists := rec.Values[key]; !exists && len(rec.Values) >= maxBlackboardKeys {
+	old := w.boards[root]
+	if _, exists := old.Values[key]; !exists && len(old.Values) >= maxBlackboardKeys {
 		return fmt.Errorf("blackboard reached maximum of %d keys", maxBlackboardKeys)
 	}
-	rec.Values[key] = value
-	rec.UpdatedAt = time.Now().UTC()
-	w.boards[root] = rec
-	w.pruneBoardsLocked()
-	_ = w.saveBoardsLocked()
+	values := make(map[string]string, len(old.Values)+1)
+	for k, v := range old.Values {
+		values[k] = v
+	}
+	values[key] = value
+	next := make(map[string]blackboardRecord, len(w.boards)+1)
+	for r, rec := range w.boards {
+		next[r] = rec
+	}
+	next[root] = blackboardRecord{Values: values, UpdatedAt: time.Now().UTC()}
+	next = prunedBoards(next)
+	if err := w.saveBoardsLocked(next); err != nil {
+		return fmt.Errorf("shared blackboard not saved: %w", err)
+	}
+	w.boards = next
 	return nil
 }
 
@@ -284,40 +354,47 @@ func (w *workspaceControlPlane) KVList(sessionID string) (map[string]string, err
 	return out, nil
 }
 
-func (w *workspaceControlPlane) pruneBoardsLocked() {
-	if len(w.boards) <= maxBlackboardBoards {
-		return
+// prunedBoards is boards with only the maxBlackboardBoards most recently
+// updated kept; boards itself when within the limit.
+func prunedBoards(boards map[string]blackboardRecord) map[string]blackboardRecord {
+	if len(boards) <= maxBlackboardBoards {
+		return boards
 	}
 	type pair struct {
 		root string
 		t    time.Time
 	}
-	pairs := make([]pair, 0, len(w.boards))
-	for root, rec := range w.boards {
+	pairs := make([]pair, 0, len(boards))
+	for root, rec := range boards {
 		pairs = append(pairs, pair{root: root, t: rec.UpdatedAt})
 	}
 	sort.Slice(pairs, func(i, j int) bool { return pairs[i].t.After(pairs[j].t) })
 	next := make(map[string]blackboardRecord, maxBlackboardBoards)
 	for _, p := range pairs[:maxBlackboardBoards] {
-		next[p.root] = w.boards[p.root]
+		next[p.root] = boards[p.root]
 	}
-	w.boards = next
+	return next
 }
 
-func (w *workspaceControlPlane) saveBoardsLocked() error {
+// saveBoardsLocked writes boards to boardPath, if one is bound.
+func (w *workspaceControlPlane) saveBoardsLocked(boards map[string]blackboardRecord) error {
 	if w.boardPath == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(w.boardPath), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(w.boards, "", "  ")
+	data, err := json.MarshalIndent(boards, "", "  ")
 	if err != nil {
 		return err
 	}
 	return store.WriteFileAtomic(w.boardPath, append(data, '\n'))
 }
 
+// AgentDiff is what agentID, a session in the caller's tree, changed in its
+// folder since its base, or HEAD when it has none: committed, staged and
+// unstaged edits, and new files git does not track yet, ignored files left
+// out, as the Changes panel shows them.
 func (w *workspaceControlPlane) AgentDiff(callerID, agentID string) (string, error) {
 	if strings.TrimSpace(agentID) == "" {
 		return "", errors.New("agent_id is required")
@@ -332,31 +409,154 @@ func (w *workspaceControlPlane) AgentDiff(callerID, agentID string) (string, err
 	if !ok || s.Cwd == "" {
 		return "", fmt.Errorf("agent session %q not found", agentID)
 	}
-	gitBin := w.eng.tools.Git
-	if gitBin == "" {
-		gitBin = "git"
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	return renderAgentDiff(ctx, w.git(), s.Cwd, s.Base)
+}
 
-	var diffArgs []string
-	if s.Base != "" {
-		diffArgs = []string{"diff", "--stat", "--patch", s.Base}
-	} else {
-		diffArgs = []string{"diff", "--stat", "--patch", "HEAD"}
+// git is the git the engine found, as its worktrees use it.
+func (w *workspaceControlPlane) git() gitx.Git {
+	if w.gitOverride != nil {
+		return *w.gitOverride
 	}
-	cmd := exec.CommandContext(ctx, gitBin, diffArgs...)
-	cmd.Dir = s.Cwd
-	cmd.Env = w.eng.env
-	out, err := cmd.CombinedOutput()
+	if w.eng != nil && w.eng.worktrees != nil {
+		return w.eng.worktrees.Git
+	}
+	g := gitx.Git{Path: "git"}
+	if w.eng != nil {
+		if w.eng.tools.Git != "" {
+			g.Path = w.eng.tools.Git
+		}
+		g.Env = w.eng.env
+	}
+	return g
+}
+
+// agentDiffLimits bound what AgentDiff reads: no more than its reply can
+// show, and a list of new files long enough to count most trees.
+var agentDiffLimits = gitx.SummaryLimits{
+	PatchBytes:   maxAgentDiffChars,
+	ListBytes:    1 << 20,
+	NewFiles:     64,
+	NewFileBytes: 16 << 10,
+}
+
+// agentDiffNoteRoom is kept free in a reply for the notes saying what was
+// left out; every note is shorter.
+const agentDiffNoteRoom = 160
+
+// renderAgentDiff is what dir changed since base ("" for HEAD), at most
+// maxAgentDiffChars bytes of it in all: the number of files, as many whole
+// file lines as fit, how many more there are, then as much of the patch as
+// fits, and whether it was cut.
+func renderAgentDiff(ctx context.Context, g gitx.Git, dir, base string) (string, error) {
+	sum, err := g.Summary(ctx, dir, base, agentDiffLimits)
 	if err != nil {
-		return "", fmt.Errorf("git diff failed: %s", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git diff failed: %w", err)
 	}
-	text := strings.TrimSpace(string(out))
-	if len(text) > maxAgentDiffChars {
-		text = text[:maxAgentDiffChars] + "\n… (diff truncated at 32 KB)"
+	if len(sum.Files) == 0 {
+		return "", nil
 	}
-	return text, nil
+	return formatAgentDiff(sum, maxAgentDiffChars), nil
+}
+
+// formatAgentDiff lays sum out within budget bytes.
+func formatAgentDiff(sum gitx.ChangeSummary, budget int) string {
+	var b strings.Builder
+	added, deleted, uncounted := 0, 0, 0
+	for _, f := range sum.Files {
+		added += f.Added
+		deleted += f.Deleted
+		if f.Untracked && f.PatchTruncated {
+			uncounted++ // its Added counts only what was read
+		}
+	}
+	total := fmt.Sprintf("%d", len(sum.Files))
+	if sum.ListTruncated {
+		total = fmt.Sprintf("at least %d", len(sum.Files))
+	}
+	switch {
+	case uncounted == 0 && !sum.ListTruncated:
+		fmt.Fprintf(&b, "%s files changed, +%d -%d\n", total, added, deleted)
+	case sum.ListTruncated:
+		// New files only add lines: deletions are all counted.
+		fmt.Fprintf(&b, "%s files changed, at least +%d -%d (new files not all listed or read)\n", total, added, deleted)
+	default:
+		fmt.Fprintf(&b, "%s files changed, at least +%d -%d (%d new files not fully read)\n", total, added, deleted, uncounted)
+	}
+	listed := 0
+	for _, f := range sum.Files {
+		line := agentDiffLine(f)
+		if b.Len()+len(line)+agentDiffNoteRoom > budget {
+			break
+		}
+		b.WriteString(line)
+		listed++
+	}
+	allListed := listed == len(sum.Files) && !sum.ListTruncated
+	if !allListed {
+		more := fmt.Sprintf("%d", len(sum.Files)-listed)
+		if sum.ListTruncated {
+			more = "at least " + more
+		}
+		fmt.Fprintf(&b, " … %s more files not listed (%d listed)\n", more, listed)
+	}
+	b.WriteString("\n")
+	patch := strings.TrimRight(sum.Patch, "\n")
+	cut := sum.Truncated
+	if room := budget - b.Len() - agentDiffNoteRoom; len(patch) > room {
+		patch, cut = cutPatch(patch, max(room, 0)), true
+	}
+	b.WriteString(patch)
+	if cut {
+		if allListed {
+			fmt.Fprintf(&b, "\n… (patch truncated; all %d changed files are listed above)", len(sum.Files))
+		} else {
+			b.WriteString("\n… (patch truncated; the file list above is incomplete too)")
+		}
+	}
+	text := b.String()
+	if len(text) > budget { // not reached: the notes fit agentDiffNoteRoom
+		text = gitx.TrimPartialRune(text[:budget])
+	}
+	return text
+}
+
+// agentDiffLine is one file's line in an agent diff.
+func agentDiffLine(f gitx.FileChange) string {
+	mark := "M"
+	switch f.Status {
+	case "added":
+		mark = "A"
+	case "deleted":
+		mark = "D"
+	}
+	note := fmt.Sprintf("+%d -%d", f.Added, f.Deleted)
+	switch {
+	case f.Binary:
+		note = "binary"
+	case f.Untracked && f.PatchTruncated:
+		note = "not all read"
+	}
+	if f.Untracked {
+		note += ", untracked"
+	}
+	if f.PatchTruncated {
+		note += ", patch incomplete"
+	}
+	return fmt.Sprintf(" %s %s (%s)\n", mark, f.Path, note)
+}
+
+// cutPatch is at most n bytes of patch, ending at a line where one is near.
+func cutPatch(patch string, n int) string {
+	if n >= len(patch) {
+		return patch
+	}
+	cut := gitx.TrimPartialRune(patch[:n])
+	if i := strings.LastIndexByte(cut, '\n'); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return cut
 }
 
 func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workflowID, task string, worktree bool) (mcpserver.WorkflowRunInfo, error) {
