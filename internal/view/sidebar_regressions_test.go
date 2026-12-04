@@ -65,12 +65,17 @@ func TestProjectArchiveFinishedArchivesExactlyWhatItCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// The project heading's menu is drawn in the window (lobe
+	// overlay.ContextMenu), so its items are found and clicked as text.
 	label := locales.SidebarArchiveProjectDone("1")
-	if !slices.Contains(tt.Menu(), label) {
-		t.Fatalf("menu = %q, want %q", tt.Menu(), label)
+	if !tt.HasText(locales.SidebarPinProject()) || !tt.HasText(locales.SidebarCollapseOthers()) {
+		t.Fatalf("the project menu did not open; texts=%q", tt.Texts())
 	}
-	if err := tt.ChooseMenuItem(label); err != nil {
-		t.Fatal(err)
+	if !tt.HasText(label) {
+		t.Fatalf("the project menu should offer %q; texts=%q", label, tt.Texts())
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("project menu item: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
 	if got := archivedIDs(core); !slices.Equal(got, []string{"s-hit"}) {
@@ -211,63 +216,108 @@ func TestSidebarRowTextFollowsTheInterfaceSize(t *testing.T) {
 	}
 }
 
-func sidebarRig(t *testing.T, size float32) (*Model, *ui.Tester) {
-	t.Helper()
-	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := store.Get()
-	st.Appearance.FontSize = size
-	if err := store.Save(st); err != nil {
-		t.Fatal(err)
-	}
-	core := newFakeCore()
-	core.replace([]agent.Snapshot{
-		{ID: "r0", Title: "Shown in the chat", Cwd: "/src/shop", Provider: agent.Claude, Status: agent.StatusDone},
-		{ID: "r1", Title: "Readable title", Cwd: "/src/shop", Provider: agent.Codex, Status: agent.StatusDone},
-	})
-	m := NewModel(core)
-	m.UseSettings(Settings{Store: store, Locale: func() string { return "en" }})
-	return m, ui.NewTester(m.Root, 1280, 820)
+// rowTester draws only what draw draws, under the default theme at the
+// interface text size size: no title bar, chat, active-agents strip or other
+// rows that could show the same text.
+func rowTester(size float32, draw func(c *ui.Context, tk *theme.Tokens)) *ui.Tester {
+	tt := ui.NewTester(func(c *ui.Context) {
+		themeFor("", size).Apply(c)
+		tk := theme.TokensOf(c)
+		ui.Column(c).Width(320).Children(func() { draw(c, tk) })
+	}, 400, 200)
+	tt.Frame()
+	return tt
 }
 
-func TestSidebarRowsStayReadableAtTheLargestSize(t *testing.T) {
-	small, smallT := sidebarRig(t, config.DefaultFontSize)
-	big, bigT := sidebarRig(t, config.MaxFontSize)
-	for _, m := range []*Model{small, big} {
-		m.Select("r0") // r1 is drawn only in the sidebar
+type rowBoxes struct {
+	row, title, sub ui.Rect
+}
+
+// sessionRowBoxes draws one unread session row alone: being unread, the
+// row's button is named "<title>, <unread>", so the title text is the only
+// element named just <title> and Find returns the text itself.
+func sessionRowBoxes(t *testing.T, size float32) rowBoxes {
+	t.Helper()
+	m := NewModel(newFakeCore())
+	s := agent.Snapshot{ID: "row-under-test", Title: "Readable title", Cwd: "/src/shop", Provider: agent.Codex, Status: agent.StatusDone, UpdatedAt: time.Now()}
+	delete(m.seen, s.ID)
+	if !m.unread(s) {
+		t.Fatal("the row under test should be unread")
 	}
-	smallT.Frame()
-	bigT.Frame()
-	sub := providerName(agent.Codex) + " · " + sessionStatus(agent.Snapshot{Status: agent.StatusDone})
-	st, ok1 := smallT.Find("Readable title")
-	bt, ok2 := bigT.Find("Readable title")
-	bs, ok3 := bigT.Find(sub)
+	tt := rowTester(size, func(c *ui.Context, tk *theme.Tokens) {
+		m.sessionRow(c, tk, sidebarItem{row: sessionRow{Snapshot: s}})
+	})
+	name := s.Title + ", " + locales.SessionUnread()
+	sub := providerName(s.Provider) + " · " + sessionStatus(s)
+	row, ok1 := tt.Find(name)
+	title, ok2 := tt.Find(s.Title)
+	subtitle, ok3 := tt.Find(sub)
 	if !ok1 || !ok2 || !ok3 {
-		t.Fatalf("rows not drawn: %v %v %v; texts=%q", ok1, ok2, ok3, bigT.Texts())
+		t.Fatalf("size %v: row %v title %v subtitle %v; texts=%q", size, ok1, ok2, ok3, tt.Texts())
 	}
-	if bt.H < st.H*1.3 {
-		t.Fatalf("title height %v at %v vs %v at %v: the row ignores the interface size", bt.H, config.MaxFontSize, st.H, config.DefaultFontSize)
+	if title.H >= row.H*0.9 {
+		t.Fatalf("size %v: %q found the row (%+v), not its title text", size, s.Title, title)
 	}
-	if bs.Y < bt.Y+bt.H-0.5 {
-		t.Fatalf("subtitle %+v overlaps title %+v at the largest size", bs, bt)
+	return rowBoxes{row, title, subtitle}
+}
+
+// draftRowBoxes draws the draft row alone. Its button and its title text
+// both read the new-session title, so title is whichever Find returns; sub
+// (provider · worktree) is unique.
+func draftRowBoxes(t *testing.T, size float32) rowBoxes {
+	t.Helper()
+	m := NewModel(newFakeCore())
+	m.newSession.worktree = true
+	s := agent.Snapshot{ID: draftSessionID, Provider: agent.Codex}
+	tt := rowTester(size, func(c *ui.Context, tk *theme.Tokens) {
+		m.draftSidebarRow(c, tk, s)
+	})
+	first, ok1 := tt.Find(locales.NewSessionTitle())
+	sub, ok2 := tt.Find(providerName(s.Provider) + " · " + locales.DraftWorktreeShort())
+	if !ok1 || !ok2 {
+		t.Fatalf("size %v: draft title %v subtitle %v; texts=%q", size, ok1, ok2, tt.Texts())
+	}
+	return rowBoxes{title: first, sub: sub}
+}
+
+// The title and the line under it grow with the interface's text size and
+// stay apart and inside their row, for session rows and the draft row.
+func TestSidebarRowsStayReadableAtTheLargestSize(t *testing.T) {
+	small := sessionRowBoxes(t, config.DefaultFontSize)
+	big := sessionRowBoxes(t, config.MaxFontSize)
+	if big.title.H < small.title.H*1.3 || big.sub.H < small.sub.H*1.3 {
+		t.Fatalf("session row text did not grow: title %v→%v, subtitle %v→%v", small.title.H, big.title.H, small.sub.H, big.sub.H)
+	}
+	for _, b := range []rowBoxes{small, big} {
+		if b.sub.Y < b.title.Y+b.title.H-0.5 {
+			t.Fatalf("subtitle %+v overlaps title %+v", b.sub, b.title)
+		}
+		if b.title.Y < b.row.Y-0.5 || b.sub.Y+b.sub.H > b.row.Y+b.row.H+0.5 {
+			t.Fatalf("text outside its row: row %+v title %+v subtitle %+v", b.row, b.title, b.sub)
+		}
+	}
+	if big.row.H <= small.row.H {
+		t.Fatalf("the row did not grow with its text: %v→%v", small.row.H, big.row.H)
 	}
 
-	// The draft row too.
-	for _, m := range []*Model{small, big} {
-		m.openNewSessionAt(t.TempDir())
-		m.newSession.worktree = true
+	for _, size := range []float32{config.DefaultFontSize, config.MaxFontSize} {
+		b := draftRowBoxes(t, size)
+		tk := themeFor("", size).Tokens(false)
+		titleSize, _ := sidebarRowText(tk)
+		if b.title.H < sidebarRowHeight(tk)*0.9 {
+			// Find returned the title text itself.
+			if b.sub.Y < b.title.Y+b.title.H-0.5 {
+				t.Fatalf("size %v: draft subtitle %+v overlaps title %+v", size, b.sub, b.title)
+			}
+		} else if b.sub.Y-b.title.Y < titleSize || b.sub.Y+b.sub.H > b.title.Y+b.title.H+0.5 {
+			// Find returned the row's button: a title line at least
+			// titleSize tall must fit between its top and the subtitle,
+			// and the subtitle stays inside it.
+			t.Fatalf("size %v: draft row %+v has no room for a %v title above subtitle %+v", size, b.title, titleSize, b.sub)
+		}
 	}
-	smallT.Frame()
-	bigT.Frame()
-	draftSub := providerName(big.draftSnapshot().Provider) + " · " + locales.DraftWorktreeShort()
-	ds, ok1 := smallT.Find(draftSub)
-	db, ok2 := bigT.Find(draftSub)
-	if !ok1 || !ok2 {
-		t.Fatalf("draft rows not drawn: %v %v; texts=%q", ok1, ok2, bigT.Texts())
-	}
-	if db.H < ds.H*1.3 {
-		t.Fatalf("draft subtitle height %v vs %v: the draft row ignores the interface size", db.H, ds.H)
+	ds, db := draftRowBoxes(t, config.DefaultFontSize), draftRowBoxes(t, config.MaxFontSize)
+	if db.sub.H < ds.sub.H*1.3 || db.title.H <= ds.title.H {
+		t.Fatalf("draft row did not grow: subtitle %v→%v, title %v→%v", ds.sub.H, db.sub.H, ds.title.H, db.title.H)
 	}
 }
