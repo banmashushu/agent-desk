@@ -575,6 +575,9 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 		}
 		return
 	}
+	if !running {
+		a.clearSteps()
+	}
 	if len(a.approvals) > 0 {
 		a.beforeWaiting = agent.StatusWorking
 		a.setStatus(agent.StatusWaiting)

@@ -89,23 +89,62 @@ func languageOptions() []field.SelectOption {
 // choiceSettings are the switches, each kept as soon as it flips.
 func (m *Model) choiceSettings(c *ui.Context, tk *theme.Tokens) {
 	cur := m.settings.hooks.Store.Get()
-	next := cur
+	next := cur.Clone()
+	providers := m.settingsProviders()
 	settingsSection(c, tk, locales.SettingsNewSessions(), func() {
 		switchRow(c, tk, &next.Worktree, locales.SettingsWorktree(), locales.SettingsWorktreeDesc())
 		ui.Text(c, locales.SettingsPermissionDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
-		permissionRow(c, tk, &next.CodexPermission, agent.Codex, locales.SettingsCodexPermission())
-		permissionRow(c, tk, &next.ClaudePermission, agent.Claude, locales.SettingsClaudePermission())
-		permissionRow(c, tk, &next.AntigravityPermission, agent.Antigravity, locales.SettingsAntigravityPermission())
+		for _, p := range providers {
+			perm := next.Permission(p)
+			permissionRow(c, tk, &perm, p, agentPermissionLabel(p))
+			if perm != next.Permission(p) {
+				next.SetPermission(p, perm)
+			}
+		}
 	})
-	m.childModelSettings(c, tk, &next.ChildModels)
+	m.childModelSettings(c, tk, &next.ChildModels, providers)
 	settingsSection(c, tk, locales.SettingsNotifications(), func() {
 		ui.Text(c, locales.SettingsNotifyDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		switchRow(c, tk, &next.Notify.Approvals, locales.SettingsNotifyApprovals(), "")
 		switchRow(c, tk, &next.Notify.Finished, locales.SettingsNotifyFinished(), "")
 		switchRow(c, tk, &next.Notify.Quota, locales.SettingsNotifyQuota(), "")
 	})
-	if next != cur {
+	if !next.Equal(cur) {
 		m.saveChoices(next)
+	}
+}
+
+// settingsProviders returns the three built-in engines followed by every
+// additional enabled discovered or custom agent registered in core.
+func (m *Model) settingsProviders() []agent.Provider {
+	out := []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity}
+	seen := map[agent.Provider]bool{
+		agent.Codex:       true,
+		agent.Claude:      true,
+		agent.Antigravity: true,
+	}
+	if m.core != nil {
+		for _, p := range m.core.Providers() {
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func agentPermissionLabel(p agent.Provider) string {
+	switch p {
+	case agent.Codex:
+		return locales.SettingsCodexPermission()
+	case agent.Claude:
+		return locales.SettingsClaudePermission()
+	case agent.Antigravity:
+		return locales.SettingsAntigravityPermission()
+	default:
+		return locales.SettingsAgentPermission(providerName(p))
 	}
 }
 

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,11 +32,12 @@ type Settings struct {
 	// Worktree is the new-session dialog's default: a session in its own
 	// git worktree.
 	Worktree bool `json:"worktree"`
-	// CodexPermission, ClaudePermission and AntigravityPermission are how freely
-	// the sessions the user starts work at first.
-	CodexPermission       agent.Permission `json:"codexPermission"`
-	ClaudePermission      agent.Permission `json:"claudePermission"`
-	AntigravityPermission agent.Permission `json:"antigravityPermission"`
+	// CodexPermission, ClaudePermission, AntigravityPermission, and
+	// ProviderPermissions are how freely the sessions the user starts work at first.
+	CodexPermission       agent.Permission                    `json:"codexPermission"`
+	ClaudePermission      agent.Permission                    `json:"claudePermission"`
+	AntigravityPermission agent.Permission                    `json:"antigravityPermission"`
+	ProviderPermissions   map[agent.Provider]agent.Permission `json:"providerPermissions,omitempty"`
 	// ChildModels are the models the agents a session starts run.
 	ChildModels ChildModels `json:"childModels"`
 	// Notify chooses the system notifications shown while agent-desk is
@@ -101,8 +104,57 @@ func (s Settings) Permission(p agent.Provider) agent.Permission {
 	case agent.Antigravity:
 		return agent.FitPermission(p, s.AntigravityPermission)
 	default:
+		if perm, ok := s.ProviderPermissions[p]; ok && perm != "" {
+			return agent.FitPermission(p, perm)
+		}
 		return agent.DefaultPermission(p)
 	}
+}
+
+// SetPermission sets the default new-session permission for provider p.
+func (s *Settings) SetPermission(p agent.Provider, perm agent.Permission) {
+	switch p {
+	case agent.Claude:
+		s.ClaudePermission = perm
+	case agent.Codex:
+		s.CodexPermission = perm
+	case agent.Antigravity:
+		s.AntigravityPermission = perm
+	default:
+		if perm == "" || perm == agent.DefaultPermission(p) {
+			delete(s.ProviderPermissions, p)
+			if len(s.ProviderPermissions) == 0 {
+				s.ProviderPermissions = nil
+			}
+			return
+		}
+		if s.ProviderPermissions == nil {
+			s.ProviderPermissions = map[agent.Provider]agent.Permission{}
+		}
+		s.ProviderPermissions[p] = perm
+	}
+}
+
+// Clone returns a copy of s whose maps can be modified independently.
+func (s Settings) Clone() Settings {
+	if len(s.ProviderPermissions) > 0 {
+		s.ProviderPermissions = maps.Clone(s.ProviderPermissions)
+	} else {
+		s.ProviderPermissions = nil
+	}
+	s.ChildModels = s.ChildModels.Clone()
+	return s
+}
+
+// Equal reports whether s and other represent the same settings.
+func (s Settings) Equal(other Settings) bool {
+	if !maps.Equal(s.ProviderPermissions, other.ProviderPermissions) ||
+		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) {
+		return false
+	}
+	s.ProviderPermissions, other.ProviderPermissions = nil, nil
+	s.ChildModels.Extra, other.ChildModels.Extra = nil, nil
+	return reflect.DeepEqual(s, other)
 }
 
 // ErrBadPermission is returned for a permission an agent does not offer.
@@ -113,6 +165,11 @@ func (s Settings) checkPermissions() error {
 		!slices.Contains(agent.Permissions(agent.Claude), s.ClaudePermission) ||
 		(s.AntigravityPermission != "" && !slices.Contains(agent.Permissions(agent.Antigravity), s.AntigravityPermission)) {
 		return ErrBadPermission
+	}
+	for p, perm := range s.ProviderPermissions {
+		if perm != "" && !slices.Contains(agent.Permissions(p), perm) {
+			return ErrBadPermission
+		}
 	}
 	return nil
 }
@@ -221,16 +278,23 @@ func Open(path string) (*Store, error) {
 	read.CodexPermission = agent.FitPermission(agent.Codex, read.CodexPermission)
 	read.ClaudePermission = agent.FitPermission(agent.Claude, read.ClaudePermission)
 	read.AntigravityPermission = agent.FitPermission(agent.Antigravity, read.AntigravityPermission)
+	for p, perm := range read.ProviderPermissions {
+		if p == "" || perm == "" {
+			delete(read.ProviderPermissions, p)
+			continue
+		}
+		read.ProviderPermissions[p] = agent.FitPermission(p, perm)
+	}
 	read.Version = Version
-	s.cur = read
+	s.cur = read.Clone()
 	return s, nil
 }
 
-// Get returns the settings.
+// Get returns a copy of the settings.
 func (s *Store) Get() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cur
+	return s.cur.Clone()
 }
 
 // Save checks the paths next changes and keeps it. Bad settings, or a
@@ -238,6 +302,7 @@ func (s *Store) Get() Settings {
 func (s *Store) Save(next Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	next = next.Clone()
 	if err := next.Tools.CheckChanged(s.cur.Tools); err != nil {
 		return err
 	}
@@ -255,6 +320,6 @@ func (s *Store) Save(next Settings) error {
 	if err := store.WriteFileAtomic(s.path, data); err != nil {
 		return fmt.Errorf("config: save: %w", err)
 	}
-	s.cur = next
+	s.cur = next.Clone()
 	return nil
 }

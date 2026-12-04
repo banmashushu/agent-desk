@@ -233,3 +233,64 @@ func TestAnApprovalBetweenTurnsLeavesTheStatusAsItWas(t *testing.T) {
 	agentSide.emit(agent.ApprovalResolved{ID: "bg"})
 	h.session(id, status(agent.StatusDone))
 }
+
+func TestNewTurnClearsPreviousStepsButSteerKeepsLiveSteps(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "turn 1")
+	stale := []agent.Step{
+		{Title: "step 1", Status: agent.StepDone},
+		{Title: "step 2", Status: agent.StepInProgress},
+	}
+	agentSide.emit(agent.TurnStarted{TurnID: "t1"}, agent.PlanUpdated{Steps: stale})
+	h.session(id, func(s agent.Snapshot) bool {
+		return s.Status == agent.StatusWorking && len(s.Steps) == 2
+	})
+
+	// Steering while turn 1 is still working must preserve turn 1's live steps.
+	if err := h.m.Send(id, "steer mid-turn"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-agentSide.sent; got != "steer mid-turn" {
+		t.Fatalf("steer = %q", got)
+	}
+	snap := h.session(id, func(s agent.Snapshot) bool {
+		return len(s.Items) >= 2
+	})
+	if len(snap.Steps) != 2 {
+		t.Fatalf("steer cleared active steps: %+v", snap.Steps)
+	}
+
+	// Finish turn 1 leaving an unfinished in_progress step behind.
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, func(s agent.Snapshot) bool {
+		return s.Status == agent.StatusDone && len(s.Steps) == 2
+	})
+
+	// Starting turn 2 must immediately clear the previous turn's stale steps
+	// before any new TurnStarted or PlanUpdated arrives.
+	if err := h.m.Send(id, "turn 2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-agentSide.sent; got != "turn 2" {
+		t.Fatalf("turn 2 = %q", got)
+	}
+	h.session(id, func(s agent.Snapshot) bool {
+		return s.Status == agent.StatusWorking && len(s.Steps) == 0
+	})
+
+	// A fresh PlanUpdated in turn 2 renders normally, and an autonomous next
+	// TurnStarted also clears prior steps.
+	fresh := []agent.Step{{Title: "turn 2 work", Status: agent.StepInProgress}}
+	agentSide.emit(agent.TurnStarted{TurnID: "t2"}, agent.PlanUpdated{Steps: fresh})
+	h.session(id, func(s agent.Snapshot) bool {
+		return len(s.Steps) == 1 && s.Steps[0].Title == "turn 2 work"
+	})
+	agentSide.emit(agent.TurnEnded{Status: agent.StatusDone})
+	h.session(id, status(agent.StatusDone))
+
+	agentSide.emit(agent.TurnStarted{TurnID: "t3"})
+	h.session(id, func(s agent.Snapshot) bool {
+		return s.Status == agent.StatusWorking && len(s.Steps) == 0
+	})
+}

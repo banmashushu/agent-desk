@@ -223,3 +223,35 @@ func TestOnboardingShowsAutoDiscoveredAgents(t *testing.T) {
 		t.Fatal("should not show no-CLI warning when an auto-discovered agent is ready")
 	}
 }
+
+func TestSettingsShowsDiscoveredAgentsInPermissionsAndChildModels(t *testing.T) {
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zcode := agent.Provider("zcode")
+	agent.RegisterProviderInfo(agent.ProviderInfo{
+		ID:       zcode,
+		Name:     "ZCode",
+		Protocol: agent.ProtocolACP,
+		Enabled:  true,
+	})
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Codex, agent.Claude, agent.Antigravity, zcode}
+	m := NewModel(core)
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+	})
+	m.OpenSettings()
+
+	tt := ui.NewTester(m.Root, 1280, 3200)
+	tt.Frame()
+
+	if _, ok := tt.Find(locales.SettingsAgentPermission("ZCode")); !ok {
+		t.Fatal("expected ZCode permission row in New Sessions settings")
+	}
+	if _, ok := tt.Find(locales.SettingsAgentChildModel("ZCode")); !ok {
+		t.Fatal("expected ZCode child model row in Child Agents settings")
+	}
+}

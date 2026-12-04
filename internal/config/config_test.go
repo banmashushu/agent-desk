@@ -28,7 +28,7 @@ func TestAMissingFileGivesTheDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.Get()
-	if got != Defaults() || !got.Notify.Approvals || !got.Notify.Finished || got.Version != Version {
+	if !got.Equal(Defaults()) || !got.Notify.Approvals || !got.Notify.Finished || got.Version != Version {
 		t.Fatalf("defaults = %+v", got)
 	}
 }
@@ -44,14 +44,14 @@ func TestSavedSettingsAreReadBackPrivately(t *testing.T) {
 	if err := s.Save(next); err != nil {
 		t.Fatal(err)
 	}
-	if s.Get() != next {
+	if !s.Get().Equal(next) {
 		t.Fatalf("Get after Save = %+v", s.Get())
 	}
 	again, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Get() != next {
+	if !again.Get().Equal(next) {
 		t.Fatalf("read back = %+v, want %+v", again.Get(), next)
 	}
 	if runtime.GOOS != "windows" {
@@ -81,7 +81,7 @@ func TestAnUnreadableFileIsAnError(t *testing.T) {
 	if err == nil {
 		t.Fatal("corrupt settings opened")
 	}
-	if s == nil || s.Get() != Defaults() {
+	if s == nil || !s.Get().Equal(Defaults()) {
 		t.Fatal("a corrupt file still gives a store with the defaults")
 	}
 }
@@ -109,7 +109,7 @@ func TestBadToolPathsAreNotSaved(t *testing.T) {
 		if !errors.As(err, &bad) || bad.Tool != tc.field || !errors.Is(err, tc.want) {
 			t.Errorf("Save(%+v) = %v", tc.tools, err)
 		}
-		if s.Get() != Defaults() {
+		if !s.Get().Equal(Defaults()) {
 			t.Fatalf("a bad path was kept: %+v", s.Get())
 		}
 	}

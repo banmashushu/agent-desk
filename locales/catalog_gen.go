@@ -2160,6 +2160,18 @@ func (msgs Messages) SettingsClaudePermission() string {
 	return Catalog.Format(msgs.locale, "settingsClaudePermission", nil)
 }
 
+// SettingsAgentPermission says "{name} sessions start in"
+// in the language the app shows.
+func SettingsAgentPermission(name string) string {
+	return In(i18n.Locale()).SettingsAgentPermission(name)
+}
+
+// SettingsAgentPermission says "{name} sessions start in"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentPermission(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentPermission", map[string]any{"name": name})
+}
+
 // SettingsPermissionDesc says "Agents a session starts follow its permission, never working more freely than it does; under Approve for me they appr…"
 // in the language the app shows.
 func SettingsPermissionDesc() string { return In(i18n.Locale()).SettingsPermissionDesc() }
@@ -9442,6 +9454,18 @@ func SettingsAntigravityChildModel() string { return In(i18n.Locale()).SettingsA
 // in the language of msgs.
 func (msgs Messages) SettingsAntigravityChildModel() string {
 	return Catalog.Format(msgs.locale, "settingsAntigravityChildModel", nil)
+}
+
+// SettingsAgentChildModel says "{name} agents run"
+// in the language the app shows.
+func SettingsAgentChildModel(name string) string {
+	return In(i18n.Locale()).SettingsAgentChildModel(name)
+}
+
+// SettingsAgentChildModel says "{name} agents run"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentChildModel(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentChildModel", map[string]any{"name": name})
 }
 
 // SidebarActiveAgents says "Running ({count})"

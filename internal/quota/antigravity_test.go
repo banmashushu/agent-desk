@@ -178,3 +178,61 @@ func TestAntigravityPrimaryWindowsPrioritizesGemini(t *testing.T) {
 		t.Fatalf("PrimaryWindows = %+v, want only Gemini windows", primary)
 	}
 }
+
+func TestAntigravityCLIUsageParsingAndFallback(t *testing.T) {
+	sample := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[
+			{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.872,"reset_time":"2026-12-08T06:02:59Z"},
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.978,"reset_time":"2026-12-04T04:46:18Z"}
+		]},
+		{"name":"Claude and GPT models","buckets":[
+			{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-07T14:47:00Z"},
+			{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","disabled":true,"remaining_fraction":1}
+		]}
+	]}}}`)
+
+	src := AntigravityCLI{
+		Path: "/fake/agy",
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "/fake/agy" || len(args) != 2 || args[0] != "usage" || args[1] != "--json" {
+				t.Fatalf("unexpected command: %s %v", name, args)
+			}
+			return sample, nil
+		},
+	}
+	snap, err := src.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	// Disabled 3p-5h bucket is omitted, and Gemini 5h precedes Gemini weekly.
+	if len(snap.Windows) != 3 {
+		t.Fatalf("got %d windows (%+v), want 3", len(snap.Windows), snap.Windows)
+	}
+	if snap.Windows[0].Label != "Gemini" || snap.Windows[0].Kind != FiveHour || snap.Windows[0].UsedPercent != 2.2 {
+		t.Fatalf("window[0] = %+v", snap.Windows[0])
+	}
+	if snap.Windows[1].Label != "Gemini" || snap.Windows[1].Kind != Weekly || snap.Windows[1].UsedPercent != 12.8 {
+		t.Fatalf("window[1] = %+v", snap.Windows[1])
+	}
+	if snap.Windows[2].Label != "Claude / GPT" || snap.Windows[2].Kind != Weekly || snap.Windows[2].UsedPercent != 100 {
+		t.Fatalf("window[2] = %+v", snap.Windows[2])
+	}
+
+	// Verify fallback triggers when agy usage fails.
+	fb := AntigravityCLI{
+		Path: "/fake/agy",
+		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return nil, context.DeadlineExceeded
+		},
+		Fallback: CodexBar{
+			Provider: "antigravity",
+			Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+				return []byte(`[{"provider":"antigravity","usage":{"extraRateWindows":[{"id":"antigravity-quota-summary-gemini-5h","title":"Gemini 5-hour","window":{"usedPercent":5,"windowMinutes":300}}]}}]`), nil
+			},
+		},
+	}
+	fbSnap, err := fb.Fetch(context.Background())
+	if err != nil || len(fbSnap.Windows) != 1 || fbSnap.Windows[0].Label != "Gemini" {
+		t.Fatalf("fallback = %+v, err = %v", fbSnap, err)
+	}
+}

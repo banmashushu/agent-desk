@@ -221,11 +221,15 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		opts.Ledger = l
 	}
 	drivers := e.findAgents(settings.Get().Tools, &opts)
+	var codexBarAgy quota.ClaudeSource
 	if cli, ok := quota.FindCodexBar(quota.DefaultCodexBarPath); ok {
 		opts.Claude = quota.CodexBar{Path: cli, Env: e.env, Provider: "claude"}
-		if e.agyPath != "" {
-			opts.Antigravity = quota.CodexBar{Path: cli, Env: e.env, Provider: "antigravity"}
-		}
+		codexBarAgy = quota.CodexBar{Path: cli, Env: e.env, Provider: "antigravity"}
+	}
+	if e.agyPath != "" {
+		opts.Antigravity = quota.AntigravityCLI{Path: e.agyPath, Env: e.env, Fallback: codexBarAgy}
+	} else if codexBarAgy != nil {
+		opts.Antigravity = codexBarAgy
 	}
 	e.quotas = quota.NewService(opts)
 	sessions, err := openSessions(logger)

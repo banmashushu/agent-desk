@@ -223,7 +223,7 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 		}
 	})
 
-	if next != cur {
+	if !next.Equal(cur) {
 		m.saveChoices(next)
 	}
 }

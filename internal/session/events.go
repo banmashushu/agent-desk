@@ -64,6 +64,7 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 		a.reportDue = false
 		a.turnError = ""
 		a.suggestion = ""
+		a.clearSteps()
 		a.resetStreamTiming()
 		a.lastActivityAt = a.m.opts.Now()
 		if a.meta.Status == agent.StatusWaiting {
@@ -108,6 +109,14 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 	case agent.BackgroundTasks:
 		a.backgroundChanged(e.Tasks)
 	}
+}
+
+func (a *actor) clearSteps() {
+	if len(a.steps) == 0 && a.meta.StepsJSON == "" {
+		return
+	}
+	a.steps = nil
+	a.meta.StepsJSON = ""
 }
 
 func encodeStepsJSON(steps []agent.Step) string {
