@@ -260,22 +260,38 @@ func sidebarNavItemBadge(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label st
 	return row.Clicked()
 }
 
+// sidebarRowText is the size of a session row's title and of the line
+// under it: a step under the interface's body and small text, 13 and 11 at
+// the default 14, so they follow the interface's text size as it is set.
+func sidebarRowText(tk *theme.Tokens) (title, sub float32) {
+	return tk.FontSize - 1, tk.FontSizeSM - 1
+}
+
+// sidebarRowHeight is a session row's height: 42 at the default text size,
+// growing with larger text so its two lines still fit.
+func sidebarRowHeight(tk *theme.Tokens) float32 {
+	title, sub := sidebarRowText(tk)
+	return 42 + max(0, title+sub-24)*1.4
+}
+
 func (m *Model) draftSidebarRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	outer := ui.Row(c).Height(42).Padding(0, 6, 0, 6).Gap(4).
+	titleSize, subSize := sidebarRowText(tk)
+	rowH := sidebarRowHeight(tk)
+	outer := ui.Row(c).Height(rowH).Padding(0, 6, 0, 6).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius).Background(tk.FillSecondary)
 	outer.Children(func() {
 		ui.Box(c).Size(2.5, 18).Radius(2).Background(tk.Primary).Shrink(0)
-		row := ui.ButtonBase(c).Label(locales.NewSessionTitle()).Row().Grow(1).MinWidth(0).Height(42).Gap(8).
+		row := ui.ButtonBase(c).Label(locales.NewSessionTitle()).Row().Grow(1).MinWidth(0).Height(rowH).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
 			providerAvatar(c, tk, s.Provider, agent.StatusIdle, 22)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, locales.NewSessionTitle()).FontSize(13).FontWeight(500).TextColor(tk.Text).SingleLine()
+				ui.Text(c, locales.NewSessionTitle()).FontSize(titleSize).FontWeight(500).TextColor(tk.Text).SingleLine()
 				sub := providerName(s.Provider)
 				if m.newSession.worktree {
 					sub += " · " + locales.DraftWorktreeShort()
 				}
-				ui.Text(c, sub).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+				ui.Text(c, sub).FontSize(subSize).TextColor(tk.TextDescription).SingleLine()
 			})
 		})
 		if row.Clicked() {
@@ -308,7 +324,9 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 	if m.unread(s) {
 		name += ", " + locales.SessionUnread()
 	}
-	outer := ui.Row(c).Height(42).Padding(0, 4, 0, 6+float32(r.depth)*14).Gap(4).
+	titleSize, subSize := sidebarRowText(tk)
+	rowH := sidebarRowHeight(tk)
+	outer := ui.Row(c).Height(rowH).Padding(0, 4, 0, 6+float32(r.depth)*14).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius)
 	if active {
 		outer.Background(tk.FillSecondary)
@@ -321,7 +339,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		if active {
 			ui.Box(c).Size(2.5, 18).Radius(2).Background(tk.Primary).Shrink(0)
 		}
-		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(42).Gap(8).
+		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(rowH).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 		row.Children(func() {
 			providerAvatar(c, tk, s.Provider, avatarStatus(s), 22)
@@ -330,7 +348,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 				if active {
 					text = tk.Text
 				}
-				label := ui.Text(c, title).FontSize(13).TextColor(text).SingleLine()
+				label := ui.Text(c, title).FontSize(titleSize).TextColor(text).SingleLine()
 				if active {
 					label.FontWeight(500)
 				}
@@ -338,7 +356,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 					label.FontWeight(600).TextColor(tk.Text)
 				}
 				ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
-					FontSize(11).TextColor(tk.TextDescription).SingleLine()
+					FontSize(subSize).TextColor(tk.TextDescription).SingleLine()
 			})
 			waitingTag(c, s)
 			if inSplit {
