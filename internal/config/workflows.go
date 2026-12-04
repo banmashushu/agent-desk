@@ -688,13 +688,22 @@ func (w *Workflows) Catalog(projectDir string, providers []agent.Provider) Workf
 		slugs[i] = string(p)
 	}
 	var catalog WorkflowCatalog
-	seen := make(map[string]bool)
+	positions := make(map[string]int)
 	for _, graphs := range [][]WorkflowGraph{BuiltInWorkflowGraphs(slugs), w.List(), LoadProjectWorkflows(projectDir)} {
 		for _, g := range graphs {
-			if g.ID != "" && !seen[g.ID] {
-				seen[g.ID] = true
-				catalog = append(catalog, g)
+			if g.ID == "" {
+				continue
 			}
+			if i, ok := positions[g.ID]; ok {
+				// Older personal copies can retain a project's ID. In that
+				// project the repository's graph owns the existing picker row.
+				if g.FromProject && !catalog[i].BuiltIn && !catalog[i].FromProject {
+					catalog[i] = g
+				}
+				continue
+			}
+			positions[g.ID] = len(catalog)
+			catalog = append(catalog, g)
 		}
 	}
 	return catalog
