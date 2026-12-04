@@ -198,7 +198,7 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_agent_diff",
-		Description: "Inspect the git diff (--stat and patch) of a child agent session's working directory or worktree.",
+		Description: "Inspect what a child agent session changed in its working directory or worktree since its base: committed, staged and unstaged edits and new untracked files (ignored files excluded), as a file list with line counts and the patch.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in agentDiffInput) (*mcp.CallToolResult, map[string]any, error) {
 		if err := s.live(sessionID); err != nil {
 			return nil, nil, err
