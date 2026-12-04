@@ -950,7 +950,7 @@ func (a *actor) publish() {
 func (a *actor) snapshot() agent.Snapshot {
 	n := len(a.items)
 	s := agent.Snapshot{
-		ID: a.meta.ID, Title: a.meta.Title, Provider: a.meta.Provider, Model: a.meta.Model,
+		ID: a.meta.ID, Title: a.meta.Title, Provider: a.meta.Provider, ProviderID: a.meta.ProviderID, Model: a.meta.Model,
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
 		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,

@@ -133,6 +133,31 @@ func TestSelectFallsBackToDiscoveredAgentWhenQuotaEnginesExhausted(t *testing.T)
 	}
 }
 
+func TestSelectRespectsDisabledFallbackWhenPreferredCannotRun(t *testing.T) {
+	cfg := config.DefaultRoutingSettings()
+	cfg.AutoFallback = false
+	req := Request{
+		Preferred: agent.Claude, AllowFallback: true, Settings: cfg,
+		Available: []agent.Provider{agent.Codex},
+	}
+	if dec, err := Select(req); !errors.Is(err, ErrNoAvailableProvider) {
+		t.Fatalf("unavailable preferred engine: got (%+v, %v)", dec, err)
+	}
+
+	req.Available = append(req.Available, agent.Claude)
+	req.Exclude = []agent.Provider{agent.Claude}
+	if dec, err := Select(req); !errors.Is(err, ErrNoAvailableProvider) {
+		t.Fatalf("retry after rate limit: got (%+v, %v)", dec, err)
+	}
+
+	req.Preferred = AutoProvider
+	req.Exclude = nil
+	req.Quotas = []quota.Snapshot{snap(agent.Claude, 99), snap(agent.Codex, 20)}
+	if dec, err := Select(req); err != nil || dec.Provider != agent.Codex {
+		t.Fatalf("explicit auto selection: got (%+v, %v), want Codex", dec, err)
+	}
+}
+
 func TestSelectExcludeAfterRateLimitAndDailyBudgetGuardrail(t *testing.T) {
 	cfg := config.DefaultRoutingSettings()
 	cfg.DailyBudgetUSD = 10.0
@@ -207,5 +232,59 @@ func TestDailyAndTreeSpendUSD(t *testing.T) {
 	// root total (1M*3 + 0.1M*15 = $4.50) + child total ($3.50) = $8.00
 	if tree < 7.95 || tree > 8.05 {
 		t.Fatalf("TreeSpendUSD = %.4f, want ~8.00", tree)
+	}
+}
+
+func TestThreadSpendPreservesDatesProvidersAndLocalTreeEdges(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	old := agent.Snapshot{
+		ID: "root", Provider: agent.Claude, ProviderID: "same",
+		Usage: agent.Usage{Input: 1_000_000, Daily: "2026-12-03=1000000"},
+	}
+	copyToday := old
+	copyToday.ID, copyToday.ParentID = "archived-copy", "root"
+	copyToday.Usage.Daily = "2026-12-04=1000000"
+	live := copyToday
+	live.ID = "live-copy"
+	live.Usage = agent.Usage{Input: 1_500_000, Daily: "2026-12-04=1500000"}
+	sessions := []agent.Snapshot{
+		old, copyToday, live,
+		{ID: "grandchild", ParentID: copyToday.ID, Provider: agent.Codex, ProviderID: "same", UpdatedAt: now, Usage: agent.Usage{Input: 1_000_000}},
+		{ID: "local-1", ParentID: live.ID, Provider: agent.Claude, UpdatedAt: now, Usage: agent.Usage{Input: 1_000_000}},
+		{ID: "local-2", ParentID: "root", Provider: agent.Claude, UpdatedAt: now, Usage: agent.Usage{Input: 500_000}},
+	}
+	if got := DailySpendUSD(sessions, now); got != 11.5 {
+		t.Fatalf("today = %v, want $11.50", got)
+	}
+	if got := DailySpendUSD(sessions, now.AddDate(0, 0, -1)); got != 3 {
+		t.Fatalf("yesterday = %v, want $3", got)
+	}
+	if got := TreeSpendUSD(sessions, "root"); got != 14.5 {
+		t.Fatalf("root tree = %v, want $14.50 including both dates and all descendants", got)
+	}
+	if got := TreeSpendUSD(sessions, copyToday.ID); got != 5.5 {
+		t.Fatalf("subtree = %v, want $5.50 from its own two members", got)
+	}
+}
+
+func TestThreadSpendPrefersRecordedDaysAndUpdatedUsageDetails(t *testing.T) {
+	now := time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
+	old := agent.Snapshot{
+		ID: "root", Provider: agent.Claude, ProviderID: "thread", UpdatedAt: now.Add(-time.Hour),
+		Usage: agent.Usage{Input: 1_000_000, Daily: "2026-12-04=1000000"},
+	}
+	refined := old
+	refined.ID, refined.ParentID, refined.UpdatedAt = "refined", "root", now
+	refined.Usage.Cached = 1_000_000 // same token count, now known to be cached
+	undated := old
+	undated.ID, undated.ParentID = "import", "root"
+	undated.Usage = agent.Usage{Input: 2_000_000} // thread lifetime, with no daily breakdown
+	for _, rows := range [][]agent.Snapshot{{old, refined, undated}, {undated, refined, old}} {
+		if got := DailySpendUSD(rows, now); got != 0.3 {
+			t.Fatalf("recorded daily cost after cache detail arrived = %v, want $0.30", got)
+		}
+		if got := TreeSpendUSD(rows, "root"); got != 6 {
+			t.Fatalf("lifetime cost including the known day = %v, want $6", got)
+		}
 	}
 }

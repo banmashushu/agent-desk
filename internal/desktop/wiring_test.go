@@ -16,9 +16,71 @@ import (
 	"agent-desk/internal/config"
 	"agent-desk/internal/orchestrator"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/router"
+	"agent-desk/internal/session"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func TestRoutingBudgetsIncludeAnArchivedChild(t *testing.T) {
+	rig := newBoundaryRig(t)
+	e := &engine{sessions: rig.m, settings: testSettings(t)}
+	settings := e.settings.Get()
+	settings.Routing.DailyBudgetUSD = 3
+	if err := e.settings.Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	rootID := rig.newSession(t, dir)
+	id, err := rig.m.Create(session.Spec{ParentID: rootID, Provider: agent.Claude, Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.New(orchestrator.Options{Sessions: rig.m, TreeMaxCostUSD: func() float64 { return 3 }})
+	if err := rig.m.Send(id, "review"); err != nil {
+		t.Fatal(err)
+	}
+	side := rig.start(t)
+	rig.log.waitFor(t, "send:review")
+	side.emit(agent.UsageReported{Usage: agent.Usage{Input: 1_000_000}})
+	side.emit(agent.TurnEnded{Status: agent.StatusDone})
+	rig.session(t, id, func(s agent.Snapshot) bool { return s.Status == agent.StatusDone && s.Usage.Input == 1_000_000 })
+
+	checkBudget := func(phase string) {
+		t.Helper()
+		if _, err := e.routeProvider(agent.Claude, true, true, nil); !errors.Is(err, router.ErrDailyBudgetExceeded) {
+			t.Fatalf("%s: background route = %v, want daily budget reached", phase, err)
+		}
+		if _, err := orch.CreateAgent(rootID, orchestrator.CreateRequest{Agent: "claude", Prompt: "review again"}); !errors.Is(err, orchestrator.ErrBudgetExceeded) {
+			t.Fatalf("%s: creating another child = %v, want tree budget reached", phase, err)
+		}
+	}
+	checkBudget("active")
+	if err := rig.m.Archive(id); err != nil {
+		t.Fatal(err)
+	}
+	checkBudget("archiving")
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rig.m.Archived()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the child did not finish archiving")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	checkBudget("archived")
+	if _, err := rig.m.Unarchive(id); err != nil {
+		t.Fatal(err)
+	}
+	checkBudget("restored")
+
+	settings.Routing.DailyBudgetUSD = 4
+	if err := e.settings.Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.routeProvider(agent.Claude, true, true, nil); err != nil {
+		t.Fatalf("restored session should count its $3 only once: %v", err)
+	}
+}
 
 func TestUnreadableLedgerIsANilInterfaceAndNothingPanics(t *testing.T) {
 	home := t.TempDir()

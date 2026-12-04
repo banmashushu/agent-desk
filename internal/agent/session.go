@@ -274,8 +274,10 @@ type Snapshot struct {
 	ID       string
 	Title    string
 	Provider Provider
-	Model    string
-	Status   Status
+	// ProviderID is the CLI's thread ID. Legacy duplicate imports can share it.
+	ProviderID string `json:"-"`
+	Model      string
+	Status     Status
 	// Items are the finished items, oldest first.
 	Items []Item
 	// Live is the item being streamed, or nil when none is. When it

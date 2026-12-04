@@ -35,6 +35,9 @@ func (o *Orchestrator) SendPrompt(callerID, id, prompt string) error {
 	if tree[id].ParentID != callerID {
 		return ErrNotDirect
 	}
+	if err := o.checkTreeSpend(root(tree, callerID)); err != nil {
+		return err
+	}
 	owed, err := o.assign(tree, callerID, id)
 	if err != nil {
 		return err

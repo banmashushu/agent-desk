@@ -176,7 +176,7 @@ func Select(req Request) (Decision, error) {
 		}
 
 		// Preferred is unavailable or excluded (e.g. just hit 429).
-		if !req.AllowFallback {
+		if !req.AllowFallback || !cfg.AutoFallback {
 			return Decision{}, fmt.Errorf("%w: %q", ErrNoAvailableProvider, preferred)
 		}
 		reason := ReasonDefaultFallback
@@ -302,38 +302,110 @@ func IsQuotaErrorText(msg string) bool {
 	return false
 }
 
-// DailySpendUSD sums estimated USD spend across sessions for the calendar day
-// of now (in now's location). Uses per-day token buckets from Usage.Daily
-// proportioned against total estimated session cost, and falls back to total
-// session cost when UpdatedAt is today and Daily is empty.
+// DailySpendUSD estimates spend for the calendar day in now's location.
 func DailySpendUSD(sessions []agent.Snapshot, now time.Time) float64 {
-	dayKey := now.Format(agent.DayLayout)
-	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	day := now.Format(agent.DayLayout)
+	return sumThreadSpend(sessions, nil, func(aliases []*agent.Snapshot) float64 {
+		var recorded, inferred spendReading
+		for _, s := range aliases {
+			reading := sessionSpend(s)
+			days := s.Usage.DailyTokens()
+			if len(days) > 0 {
+				if tokens := days[day]; tokens > 0 {
+					recorded = recorded.mostComplete(reading.portion(tokens))
+				}
+			} else if !s.UpdatedAt.IsZero() && s.UpdatedAt.In(now.Location()).Format(agent.DayLayout) == day {
+				inferred = inferred.mostComplete(reading)
+			}
+		}
+		if recorded.tokens > 0 {
+			return recorded.usd
+		}
+		return inferred.usd
+	})
+}
+
+// Older installs could import an archived CLI thread a second time. Keep
+// all local parent links when deciding membership, then count each external
+// thread within the selected sessions. Unidentified sessions stand alone.
+func sumThreadSpend(sessions []agent.Snapshot, include func(string) bool, estimate func([]*agent.Snapshot) float64) float64 {
+	type threadKey struct {
+		provider agent.Provider
+		external string
+	}
+	aliases := make(map[threadKey][]*agent.Snapshot)
 	var total float64
-	for _, s := range sessions {
-		cost := agent.EstimateCostUSD(s.Provider, s.Model, s.Usage)
-		if cost <= 0 {
+	for i := range sessions {
+		s := &sessions[i]
+		if include != nil && !include(s.ID) {
 			continue
 		}
-		days := s.Usage.DailyTokens()
-		if len(days) > 0 {
-			todayTok := days[dayKey]
-			if todayTok <= 0 {
-				continue
-			}
-			allTok := s.Usage.Tokens()
-			if allTok <= 0 || todayTok >= allTok {
-				total += cost
-			} else {
-				total += cost * (float64(todayTok) / float64(allTok))
-			}
+		if s.ProviderID == "" {
+			total += estimate([]*agent.Snapshot{s})
 			continue
 		}
-		if !s.UpdatedAt.IsZero() && !s.UpdatedAt.Before(startOfDay) {
-			total += cost
-		}
+		k := threadKey{s.Provider, s.ProviderID}
+		aliases[k] = append(aliases[k], s)
+	}
+	for _, group := range aliases {
+		total += estimate(group)
 	}
 	return total
+}
+
+type spendReading struct {
+	tokens  int64
+	usd     float64
+	updated time.Time
+}
+
+func sessionSpend(s *agent.Snapshot) spendReading {
+	return spendReading{tokens: s.Usage.Tokens(), usd: agent.EstimateCostUSD(s.Provider, s.Model, s.Usage), updated: s.UpdatedAt}
+}
+
+// mostComplete takes the larger recorded token count for the same period.
+// On equal counts a newer snapshot can refine the model or cached input.
+func (r spendReading) mostComplete(other spendReading) spendReading {
+	if other.tokens != r.tokens {
+		if other.tokens > r.tokens {
+			return other
+		}
+		return r
+	}
+	if other.updated.After(r.updated) || (other.updated.Equal(r.updated) && other.usd > r.usd) {
+		return other
+	}
+	return r
+}
+
+func (r spendReading) portion(tokens int64) spendReading {
+	if r.tokens > 0 && tokens < r.tokens {
+		r.usd *= float64(tokens) / float64(r.tokens)
+	}
+	r.tokens = tokens
+	return r
+}
+
+// Cumulative snapshots overlap, while non-overlapping recorded days can
+// establish more spend than any one local copy retained.
+func lifetimeThreadSpend(aliases []*agent.Snapshot) float64 {
+	if len(aliases) == 1 {
+		return sessionSpend(aliases[0]).usd
+	}
+	var lifetime spendReading
+	byDay := make(map[string]spendReading)
+	for _, s := range aliases {
+		reading := sessionSpend(s)
+		lifetime = lifetime.mostComplete(reading)
+		for day, tokens := range s.Usage.DailyTokens() {
+			byDay[day] = byDay[day].mostComplete(reading.portion(tokens))
+		}
+	}
+	var dated float64
+	for _, reading := range byDay {
+		dated += reading.usd
+	}
+	return max(lifetime.usd, dated)
 }
 
 // TreeSpendUSD sums estimated USD spend across a root session and all of its
@@ -360,11 +432,5 @@ func TreeSpendUSD(sessions []agent.Snapshot, rootID string) float64 {
 		}
 		return false
 	}
-	var total float64
-	for _, s := range sessions {
-		if belongsToRoot(s.ID) {
-			total += agent.EstimateCostUSD(s.Provider, s.Model, s.Usage)
-		}
-	}
-	return total
+	return sumThreadSpend(sessions, belongsToRoot, lifetimeThreadSpend)
 }

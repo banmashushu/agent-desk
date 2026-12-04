@@ -2,10 +2,12 @@ package orchestrator
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/router"
 )
 
 // MaxTreeTime bounds how long the agents of one session tree work on their
@@ -20,6 +22,20 @@ var ErrOutOfTime = errors.New("orchestrator: the agents of this session tree hav
 // ErrBudgetExceeded is returned when a tree reached its configured estimated
 // USD spend guardrail.
 var ErrBudgetExceeded = errors.New("orchestrator: this session tree reached its estimated USD budget")
+
+// checkTreeSpend checks the root's recorded spend before another task is assigned.
+func (o *Orchestrator) checkTreeSpend(rootID string) error {
+	if o.treeMaxCost == nil {
+		return nil
+	}
+	limit := o.treeMaxCost()
+	if limit > 0 {
+		if spent := router.TreeSpendUSD(o.s.UsageSnapshots(), rootID); spent >= limit {
+			return fmt.Errorf("%w (%s / %s)", ErrBudgetExceeded, agent.FormatCostUSD(spent), agent.FormatCostUSD(limit))
+		}
+	}
+	return nil
+}
 
 // budget is a tree's clock. gen tells its timers apart, so one set before
 // the user wound the clock back does nothing.

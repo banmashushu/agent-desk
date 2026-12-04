@@ -86,13 +86,12 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 	}
 	o.createMu.Lock()
 	defer o.createMu.Unlock()
-	snaps := o.s.Sessions()
-	tree := index(snaps)
+	tree := index(o.s.Sessions())
 	caller, ok := tree[callerID]
 	if !ok {
 		return CreateResult{}, fmt.Errorf("%w: %q", agent.ErrUnknownSession, callerID)
 	}
-	if err := o.mayCreate(tree, snaps, callerID); err != nil {
+	if err := o.mayCreate(tree, callerID); err != nil {
 		return CreateResult{}, err
 	}
 	title := tidyTitle(req.Title, req.Prompt)
@@ -153,7 +152,7 @@ func (o *Orchestrator) adoptChild(tree map[string]agent.Snapshot, callerID, id, 
 // mayCreate checks that the caller may have another child: not too deep,
 // not too many in its tree, the tree still has time, and estimated spend is
 // within any configured USD guardrail.
-func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, snaps []agent.Snapshot, callerID string) error {
+func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, callerID string) error {
 	if depth(tree, callerID)+1 > MaxDepth {
 		return ErrTooDeep
 	}
@@ -164,12 +163,8 @@ func (o *Orchestrator) mayCreate(tree map[string]agent.Snapshot, snaps []agent.S
 	if err := o.stillGoing(callerID); err != nil {
 		return err
 	}
-	if o.treeMaxCost != nil {
-		if capUSD := o.treeMaxCost(); capUSD > 0 {
-			if spent := router.TreeSpendUSD(snaps, rootID); spent >= capUSD {
-				return fmt.Errorf("%w (%s / %s)", ErrBudgetExceeded, agent.FormatCostUSD(spent), agent.FormatCostUSD(capUSD))
-			}
-		}
+	if err := o.checkTreeSpend(rootID); err != nil {
+		return err
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()

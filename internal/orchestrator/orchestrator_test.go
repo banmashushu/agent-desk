@@ -64,6 +64,8 @@ func (f *fakeSessions) Sessions() []agent.Snapshot {
 
 func (f *fakeSessions) Providers() []agent.Provider { return f.providers }
 
+func (f *fakeSessions) UsageSnapshots() []agent.Snapshot { return f.Sessions() }
+
 func (f *fakeSessions) Create(spec session.Spec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

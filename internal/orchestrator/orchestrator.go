@@ -41,6 +41,8 @@ var (
 // Sessions is the session engine; see session.Manager.
 type Sessions interface {
 	Sessions() []agent.Snapshot
+	// UsageSnapshots includes archived children that have already incurred spend.
+	UsageSnapshots() []agent.Snapshot
 	Providers() []agent.Provider
 	Create(session.Spec) (string, error)
 	Deliver(sessionID string, notes []agent.Item, text string) error
