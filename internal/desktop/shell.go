@@ -103,11 +103,13 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				return eng.chrome.UnpairBridge()
 			},
 			OpenExtensionDir: openChromeExtensionDir,
-			FocusChromeTab: func() error {
+			FocusChromeTab: func(sessionID string) error {
 				if eng.chrome == nil {
 					return errors.New("chromeuse unavailable")
 				}
-				return eng.chrome.FocusLastTab(context.Background())
+				// Focus the tab of the session the preview belongs to; never
+				// the most recently active (possibly other) session's tab.
+				return eng.chrome.FocusSessionTab(context.Background(), sessionID)
 			},
 			CheckPermissions: func() view.ComputerPerms {
 				if eng.computer == nil {
@@ -247,18 +249,11 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if sid != "" {
 				_ = eng.desk.Interrupt(sid)
 			}
+			stillActive := ""
 			if eng.chrome.IsActive() {
-				return
+				stillActive = "chrome"
 			}
-			if eng.computer != nil && !eng.computer.IsActive() {
-				eng.computer.HideHUD()
-			}
-			if s.win != nil {
-				s.win.Update(func() {
-					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true, SessionID: sid})
-				})
-			}
+			s.applyChromeIdle(sid, true, stillActive)
 		})
 		eng.chrome.SetOnStatus(func(u chromeuse.StatusUpdate) {
 			if u.Active {
@@ -286,15 +281,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				}
 				return
 			}
-			if eng.computer != nil && !eng.computer.IsActive() {
-				eng.computer.HideHUD()
-			}
-			if s.win != nil {
-				s.win.Update(func() {
-					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: u.Released, SessionID: u.SessionID})
-				})
-			}
+			s.applyChromeIdle(u.SessionID, u.Released, u.ActiveSession)
 		})
 	}
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs)
@@ -549,4 +536,26 @@ func (s *shell) syncChromeSessions() {
 			s.eng.chrome.ReleaseSession(sid)
 		}
 	}
+}
+
+// applyChromeIdle handles a non-active Chrome update for sessionID: its own
+// preview is always updated, while the shared HUD and titlebar emergency-stop
+// pill are cleared only when no other session is still driving Chrome
+// (stillActive) and Computer Use is idle.
+func (s *shell) applyChromeIdle(sessionID string, released bool, stillActive string) {
+	computerActive := s.eng.computer != nil && s.eng.computer.IsActive()
+	fx := chromeIdleEffectsFor(stillActive, computerActive)
+	if fx.hideHUD && s.eng.computer != nil {
+		s.eng.computer.HideHUD()
+	}
+	if s.win == nil {
+		return
+	}
+	frame := view.ChromeLiveFrame{Active: false, Released: released, SessionID: sessionID}
+	s.win.Update(func() {
+		if fx.clearControl {
+			s.model.SetComputerControlActive(false, "")
+		}
+		s.model.UpdateChromePreview(frame)
+	})
 }

@@ -212,6 +212,21 @@ func newFixtureManager(t *testing.T) *Manager {
 type fakeExtension struct {
 	mu      sync.Mutex
 	actions []string
+	// calls records "action:tabId" for requests that name a tab.
+	calls []string
+}
+
+// callsOf returns the tab IDs of recorded calls of one action, in order.
+func (f *fakeExtension) callsOf(action string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if a, tab, ok := strings.Cut(c, ":"); ok && a == action {
+			out = append(out, tab)
+		}
+	}
+	return out
 }
 
 func (f *fakeExtension) seen() []string {
@@ -257,12 +272,18 @@ func attachFakeExtension(t *testing.T, m *Manager, onAction func(action string))
 			var req struct {
 				ID     int64  `json:"id"`
 				Action string `json:"action"`
+				Params struct {
+					TabID json.RawMessage `json:"tabId"`
+				} `json:"params"`
 			}
 			if json.Unmarshal(payload, &req) != nil || req.ID == 0 {
 				continue
 			}
 			f.mu.Lock()
 			f.actions = append(f.actions, req.Action)
+			if tab := strings.Trim(string(req.Params.TabID), `"`); tab != "" && tab != "null" {
+				f.calls = append(f.calls, req.Action+":"+tab)
+			}
 			f.mu.Unlock()
 			if onAction != nil {
 				onAction(req.Action)
