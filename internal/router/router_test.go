@@ -133,6 +133,31 @@ func TestSelectFallsBackToDiscoveredAgentWhenQuotaEnginesExhausted(t *testing.T)
 	}
 }
 
+func TestSelectRespectsDisabledFallbackWhenPreferredCannotRun(t *testing.T) {
+	cfg := config.DefaultRoutingSettings()
+	cfg.AutoFallback = false
+	req := Request{
+		Preferred: agent.Claude, AllowFallback: true, Settings: cfg,
+		Available: []agent.Provider{agent.Codex},
+	}
+	if dec, err := Select(req); !errors.Is(err, ErrNoAvailableProvider) {
+		t.Fatalf("unavailable preferred engine: got (%+v, %v)", dec, err)
+	}
+
+	req.Available = append(req.Available, agent.Claude)
+	req.Exclude = []agent.Provider{agent.Claude}
+	if dec, err := Select(req); !errors.Is(err, ErrNoAvailableProvider) {
+		t.Fatalf("retry after rate limit: got (%+v, %v)", dec, err)
+	}
+
+	req.Preferred = AutoProvider
+	req.Exclude = nil
+	req.Quotas = []quota.Snapshot{snap(agent.Claude, 99), snap(agent.Codex, 20)}
+	if dec, err := Select(req); err != nil || dec.Provider != agent.Codex {
+		t.Fatalf("explicit auto selection: got (%+v, %v), want Codex", dec, err)
+	}
+}
+
 func TestSelectExcludeAfterRateLimitAndDailyBudgetGuardrail(t *testing.T) {
 	cfg := config.DefaultRoutingSettings()
 	cfg.DailyBudgetUSD = 10.0

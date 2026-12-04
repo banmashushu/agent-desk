@@ -73,3 +73,31 @@ func TestCreateAgentSupportsAutoRoutingFallbackAndTreeBudgetGuardrail(t *testing
 		t.Fatalf("expected ErrBudgetExceeded, got %v", err)
 	}
 }
+
+func TestSendPromptChecksSpendAcrossTheCallersTree(t *testing.T) {
+	s := newFake()
+	s.snaps["parent"] = agent.Snapshot{ID: "parent", ParentID: "root", Provider: agent.Codex}
+	s.snaps["leaf"] = agent.Snapshot{ID: "leaf", ParentID: "parent", Provider: agent.Codex}
+	s.snaps["sibling"] = agent.Snapshot{
+		ID: "sibling", ParentID: "root", Provider: agent.Claude,
+		Usage: agent.Usage{Input: 1_000_000}, // $3 on the sibling
+	}
+	s.snaps["other"] = agent.Snapshot{ID: "other", Provider: agent.Claude}
+	s.snaps["other-child"] = agent.Snapshot{ID: "other-child", ParentID: "other", Provider: agent.Codex}
+	capUSD := 3.0
+	o := New(Options{Sessions: s, After: (&timers{}).after, TreeMaxCostUSD: func() float64 { return capUSD }})
+
+	if err := o.SendPrompt("parent", "leaf", "review the next change"); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("follow-up at the tree cap = %v, want ErrBudgetExceeded", err)
+	}
+	if s.snaps["leaf"].Reporting || len(s.deliveries()) != 0 {
+		t.Fatal("the rejected follow-up assigned work to the child")
+	}
+	if err := o.SendPrompt("other", "other-child", "continue"); err != nil {
+		t.Fatalf("follow-up in a separate tree: %v", err)
+	}
+	capUSD = 0
+	if err := o.SendPrompt("parent", "leaf", "continue"); err != nil {
+		t.Fatalf("follow-up with the cap disabled: %v", err)
+	}
+}

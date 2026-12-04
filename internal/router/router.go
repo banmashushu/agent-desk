@@ -176,7 +176,7 @@ func Select(req Request) (Decision, error) {
 		}
 
 		// Preferred is unavailable or excluded (e.g. just hit 429).
-		if !req.AllowFallback {
+		if !req.AllowFallback || !cfg.AutoFallback {
 			return Decision{}, fmt.Errorf("%w: %q", ErrNoAvailableProvider, preferred)
 		}
 		reason := ReasonDefaultFallback

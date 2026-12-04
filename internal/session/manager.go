@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -415,6 +416,27 @@ func (m *Manager) Sessions() []agent.Snapshot {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+	return out
+}
+
+// UsageSnapshots includes active and archived sessions in spend estimates,
+// including sessions moving between the two. Each session is counted once.
+func (m *Manager) UsageSnapshots() []agent.Snapshot {
+	m.mu.Lock()
+	live := maps.Clone(m.leaving)
+	maps.Copy(live, m.actors)
+	m.mu.Unlock()
+
+	saved := m.opts.Store.List()
+	out := make([]agent.Snapshot, 0, len(saved))
+	for _, a := range live {
+		out = append(out, *a.published.Load())
+	}
+	for _, meta := range saved {
+		if live[meta.ID] == nil {
+			out = append(out, metaSnapshot(meta))
+		}
+	}
 	return out
 }
 

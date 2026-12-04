@@ -326,19 +326,21 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 // routeProvider resolves the healthiest eligible provider using live quotas,
 // configured fallback chains, and today's estimated local USD spend.
 func (e *engine) routeProvider(preferred agent.Provider, allowFallback, background bool, exclude []agent.Provider) (router.Decision, error) {
+	cfg := config.DefaultRoutingSettings()
+	if e.settings != nil {
+		cfg = e.settings.Get().Routing
+	}
 	var avail []agent.Provider
-	var sessions []agent.Snapshot
+	var dailySpend float64
 	if e.sessions != nil {
 		avail = e.sessions.Providers()
-		sessions = e.sessions.Sessions()
+		if background && cfg.DailyBudgetUSD > 0 {
+			dailySpend = router.DailySpendUSD(e.sessions.UsageSnapshots(), time.Now())
+		}
 	}
 	var quotas []quota.Snapshot
 	if e.quotas != nil {
 		quotas = e.quotas.Snapshots()
-	}
-	cfg := config.DefaultRoutingSettings()
-	if e.settings != nil {
-		cfg = e.settings.Get().Routing
 	}
 	return router.Select(router.Request{
 		Preferred:     preferred,
@@ -348,7 +350,7 @@ func (e *engine) routeProvider(preferred agent.Provider, allowFallback, backgrou
 		Available:     avail,
 		Quotas:        quotas,
 		Settings:      cfg,
-		DailySpendUSD: router.DailySpendUSD(sessions, time.Now()),
+		DailySpendUSD: dailySpend,
 	})
 }
 
