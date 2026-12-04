@@ -44,7 +44,7 @@
   "quotaCardUsing": "使用中…",
   "quotaCardUnknown": "结果未知",
   "quotaCardRetry": "重试",
-  "quotaClaudeHint": "跑一轮 Claude 会话后，这里会显示它的额度；装了 CodexBar 也能看到。",
+  "quotaClaudeHint": "安装 Claude Code 或跑一轮 Claude 会话后，这里会显示它的额度。",
   "confirmTitle": "确定使用这张重置卡？",
   "confirmOk": "确定使用",
   "confirmCancel": "取消",

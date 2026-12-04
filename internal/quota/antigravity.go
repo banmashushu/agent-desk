@@ -12,14 +12,11 @@ import (
 	"agent-desk/internal/proc"
 )
 
-// AntigravityCLI reads Antigravity quota directly via `agy usage --json`,
-// avoiding any dependency on CodexBar. If Fallback is set and the CLI probe
-// fails, Fetch falls back to it.
+// AntigravityCLI reads Antigravity quota directly via `agy usage --json`.
 type AntigravityCLI struct {
-	Path     string
-	Env      []string
-	Fallback ClaudeSource
-	Run      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	Path string
+	Env  []string
+	Run  func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 type agyUsageOutput struct {
@@ -48,22 +45,6 @@ type agyUsageBucket struct {
 
 // Fetch runs `agy usage --json` and converts its quota groups into Windows.
 func (a AntigravityCLI) Fetch(ctx context.Context) (Snapshot, error) {
-	snap, err := a.fetchCLI(ctx)
-	if err == nil && len(snap.Windows) > 0 {
-		return snap, nil
-	}
-	if a.Fallback != nil {
-		if fb, ferr := a.Fallback.Fetch(ctx); ferr == nil && len(fb.Windows) > 0 {
-			return fb, nil
-		}
-	}
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return Snapshot{}, fmt.Errorf("quota: agy usage returned no quota windows")
-}
-
-func (a AntigravityCLI) fetchCLI(ctx context.Context) (Snapshot, error) {
 	run := a.Run
 	if run == nil {
 		run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -74,7 +55,36 @@ func (a AntigravityCLI) fetchCLI(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("quota: agy usage: %w", err)
 	}
-	return parseAntigravityCLIUsage(out)
+	snap, err := parseAntigravityCLIUsage(out)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(snap.Windows) == 0 {
+		return Snapshot{}, fmt.Errorf("quota: agy usage returned no quota windows")
+	}
+	return snap, nil
+}
+
+func hasFiveHourWindow(windows []Window) bool {
+	for _, w := range windows {
+		if w.Kind == FiveHour {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWeeklyWindow(windows []Window) bool {
+	for _, w := range windows {
+		if w.Kind == Weekly {
+			return true
+		}
+	}
+	return false
+}
+
+func isCompleteAntigravitySummary(windows []Window) bool {
+	return hasFiveHourWindow(windows) && hasWeeklyWindow(windows)
 }
 
 func parseAntigravityCLIUsage(raw []byte) (Snapshot, error) {

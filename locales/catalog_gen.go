@@ -476,11 +476,11 @@ func (msgs Messages) QuotaCardRetry() string {
 	return Catalog.Format(msgs.locale, "quotaCardRetry", nil)
 }
 
-// QuotaClaudeHint says "Claude's quota shows here after a Claude session runs a turn, or with CodexBar installed."
+// QuotaClaudeHint says "Claude's quota shows here when Claude Code is installed or after a Claude session runs a turn."
 // in the language the app shows.
 func QuotaClaudeHint() string { return In(i18n.Locale()).QuotaClaudeHint() }
 
-// QuotaClaudeHint says "Claude's quota shows here after a Claude session runs a turn, or with CodexBar installed."
+// QuotaClaudeHint says "Claude's quota shows here when Claude Code is installed or after a Claude session runs a turn."
 // in the language of msgs.
 func (msgs Messages) QuotaClaudeHint() string {
 	return Catalog.Format(msgs.locale, "quotaClaudeHint", nil)

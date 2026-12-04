@@ -50,25 +50,6 @@ func TestClaudeCLIUsageParsingAndFallback(t *testing.T) {
 	if snap.Windows[2].Kind != Weekly || snap.Windows[2].Label != "Fable" || snap.Windows[2].UsedPercent != 0 {
 		t.Fatalf("window[2] = %+v, want weekly Fable 0%%", snap.Windows[2])
 	}
-
-	// Verify fallback triggers when claude CLI fails.
-	fb := ClaudeCLI{
-		Path: "/fake/claude",
-		Now:  func() time.Time { return now },
-		Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
-			return nil, context.DeadlineExceeded
-		},
-		Fallback: CodexBar{
-			Provider: "claude",
-			Run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
-				return []byte(`[{"provider":"claude","usage":{"loginMethod":"Max","primary":{"usedPercent":15,"windowMinutes":300}}}]`), nil
-			},
-		},
-	}
-	fbSnap, err := fb.Fetch(context.Background())
-	if err != nil || fbSnap.Plan != "Max" || len(fbSnap.Windows) != 1 || fbSnap.Windows[0].UsedPercent != 15 {
-		t.Fatalf("fallback = %+v, err = %v", fbSnap, err)
-	}
 }
 
 func TestParseClaudeResetTimeYearRolloverAndTimeOnly(t *testing.T) {

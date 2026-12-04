@@ -51,7 +51,7 @@
   "quotaCardUsing": "Using…",
   "quotaCardUnknown": "Outcome unknown",
   "quotaCardRetry": "Retry",
-  "quotaClaudeHint": "Claude's quota shows here after a Claude session runs a turn, or with CodexBar installed.",
+  "quotaClaudeHint": "Claude's quota shows here when Claude Code is installed or after a Claude session runs a turn.",
   "confirmTitle": "Use this reset card?",
   "confirmOk": "Use it",
   "confirmCancel": "Cancel",

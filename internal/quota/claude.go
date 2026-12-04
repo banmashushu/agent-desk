@@ -15,13 +15,12 @@ import (
 
 // ClaudeCLI reads Claude Code subscription quota directly via the built-in
 // zero-token `claude -p /usage --output-format json --no-session-persistence`
-// local command, avoiding any dependency on CodexBar.
+// local command.
 type ClaudeCLI struct {
-	Path     string
-	Env      []string
-	Fallback ClaudeSource
-	Now      func() time.Time
-	Run      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	Path string
+	Env  []string
+	Now  func() time.Time
+	Run  func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 type claudeUsageJSON struct {
@@ -38,18 +37,13 @@ type claudeAuthStatusJSON struct {
 // and parses its session and weekly usage windows.
 func (c ClaudeCLI) Fetch(ctx context.Context) (Snapshot, error) {
 	snap, err := c.fetchCLI(ctx)
-	if err == nil && len(snap.Windows) > 0 {
-		return snap, nil
-	}
-	if c.Fallback != nil {
-		if fb, ferr := c.Fallback.Fetch(ctx); ferr == nil && len(fb.Windows) > 0 {
-			return fb, nil
-		}
-	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{}, fmt.Errorf("quota: claude /usage returned no quota windows")
+	if len(snap.Windows) == 0 {
+		return Snapshot{}, fmt.Errorf("quota: claude /usage returned no quota windows")
+	}
+	return snap, nil
 }
 
 func (c ClaudeCLI) fetchCLI(ctx context.Context) (Snapshot, error) {

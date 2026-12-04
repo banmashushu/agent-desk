@@ -233,10 +233,10 @@ func (s *Service) refreshAntigravity(ctx context.Context) {
 }
 
 // mergeAntigravityWindows protects the complete 4-bucket Antigravity CLI
-// summary (Gemini 5h/weekly + Claude/GPT 5h/weekly) against transient degraded
-// CodexBar fallbacks that drop weekly buckets, drop Gemini 5h, or fall back to
-// unlabeled/OtherWindow IDE entries. Expired windows whose reset time has
-// already passed are never carried forward.
+// summary (Gemini 5h/weekly + Claude/GPT 5h/weekly) against transient partial
+// responses that drop weekly buckets, drop Gemini 5h, or return unlabeled
+// OtherWindow entries. Expired windows whose reset time has already passed are
+// never carried forward.
 func mergeAntigravityWindows(prev, next []Window, now time.Time) []Window {
 	if isCompleteAntigravitySummary(next) {
 		return next
