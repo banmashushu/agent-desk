@@ -208,8 +208,20 @@ func newFile(root, path string) (FileChange, string, bool) {
 
 // newFileLimited is newFile reading at most limit bytes of the file.
 func newFileLimited(root, path string, limit int) (FileChange, string, bool) {
-	fc := FileChange{Path: path, Status: "added", Untracked: true}
 	data, mode, fileTrunc, err := readHeadLimit(filepath.Join(root, path), limit)
+	return newFilePatch(path, data, mode, fileTrunc, err, false)
+}
+
+// newFilePatch shows data, the head of the new file path, as an added file.
+// When the read was cut short and atCut is set, the text ends where the
+// last whole character read ends, and nothing is said of how the file
+// itself ends: only that much of it is shown.
+func newFilePatch(path string, data []byte, mode os.FileMode, fileTrunc bool, err error, atCut bool) (FileChange, string, bool) {
+	fc := FileChange{Path: path, Status: "added", Untracked: true}
+	cutKnown := atCut && fileTrunc && err == nil
+	if cutKnown {
+		data = []byte(TrimPartialRune(string(data)))
+	}
 	modeStr := "100644"
 	if mode&0o111 != 0 {
 		modeStr = "100755"
@@ -232,7 +244,7 @@ func newFileLimited(root, path string, limit int) (FileChange, string, bool) {
 	for _, l := range lines {
 		b.WriteString("+" + strings.TrimSuffix(l, "\n") + "\n")
 	}
-	if !bytes.HasSuffix(data, []byte("\n")) {
+	if !cutKnown && !bytes.HasSuffix(data, []byte("\n")) {
 		b.WriteString("\\ No newline at end of file\n")
 	}
 	return fc, b.String(), fileTrunc

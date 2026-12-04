@@ -5,23 +5,27 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
-// loggingGit is g run through a script that writes every command line git
-// gets to a log, one per line.
-func loggingGit(t *testing.T, g Git) (Git, func() []string) {
+// tracedGit is g with git's own trace of every command it runs written to a
+// file, as git does on any system; commands returns the git commands run.
+func tracedGit(t *testing.T, g Git) (Git, func() []string) {
 	t.Helper()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "argv.log")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GIT_ARGV_LOG\"\nexec \"$REAL_GIT\" \"$@\"\n"
-	wrapper := filepath.Join(dir, "git")
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	logged := Git{Path: wrapper, Env: append(append([]string(nil), g.Env...), "GIT_ARGV_LOG="+log, "REAL_GIT="+g.Path)}
-	return logged, func() []string {
-		raw, _ := os.ReadFile(log)
-		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	log := filepath.Join(t.TempDir(), "trace.log")
+	traced := Git{Path: g.Path, Env: append(append([]string(nil), g.Env...), "GIT_TRACE="+log)}
+	return traced, func() []string {
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatalf("no git trace: %v", err)
+		}
+		var cmds []string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if _, cmd, ok := strings.Cut(line, "trace: built-in: "); ok {
+				cmds = append(cmds, cmd)
+			}
+		}
+		return cmds
 	}
 }
 
@@ -48,12 +52,16 @@ func TestSummaryShowsWithoutMergeWork(t *testing.T) {
 	}
 	f.Close()
 
-	logged, argv := loggingGit(t, g)
-	sum, err := logged.Summary(ctxT(t), repo, "", summaryTestLimits)
+	traced, commands := tracedGit(t, g)
+	sum, err := traced.Summary(ctxT(t), repo, "", summaryTestLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range argv() {
+	ran := commands()
+	if !strings.Contains(strings.Join(ran, "\n"), "ls-files --others") {
+		t.Fatalf("the trace does not show Summary's commands: %q", ran)
+	}
+	for _, line := range ran {
 		for _, merge := range []string{"--cached", "symbolic-ref", "--left-right", "--binary"} {
 			if strings.Contains(line, merge) {
 				t.Fatalf("Summary ran %q, which only the merge view needs", line)
@@ -132,5 +140,41 @@ func TestTrimPartialRune(t *testing.T) {
 		if got := TrimPartialRune(in); got != want {
 			t.Errorf("TrimPartialRune(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestSummaryCutsANewFileAtAWholeCharacter(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	body := strings.Repeat("界", 6000) // three bytes each
+	write(t, filepath.Join(repo, "zh.txt"), body)
+	lim := SummaryLimits{PatchBytes: 64 << 10, ListBytes: 1 << 20, NewFiles: 4, NewFileBytes: 16 << 10}
+	sum, err := g.Summary(ctxT(t), repo, "", lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(sum.Patch) {
+		t.Fatal("the summary's patch is not valid UTF-8")
+	}
+	if strings.Contains(sum.Patch, "No newline at end of file") {
+		t.Fatal("a file read in part is said to end without a newline")
+	}
+	if len(sum.Files) != 1 || !sum.Files[0].PatchTruncated || !strings.Contains(sum.Patch, "+"+strings.Repeat("界", (16<<10)/3)) {
+		t.Fatalf("summary = %+v", sum.Files)
+	}
+
+	// The merge patch, and the Changes view of a file it reads whole, are
+	// as before.
+	patch, err := g.Patch(ctxT(t), repo, "HEAD")
+	if err != nil || !strings.Contains(string(patch), "+"+body) {
+		t.Fatalf("merge patch lost the file: %v", err)
+	}
+	write(t, filepath.Join(repo, "zh.txt"), "中文 and English")
+	ch, err := g.Changes(ctxT(t), repo, "")
+	if err != nil || !strings.Contains(ch.Patch, "+中文 and English\n\\ No newline at end of file\n") || ch.Files[0].PatchTruncated {
+		t.Fatalf("Changes = %q, %v", ch.Patch, err)
+	}
+	sum, err = g.Summary(ctxT(t), repo, "", lim)
+	if err != nil || sum.Patch != ch.Patch || sum.Truncated {
+		t.Fatalf("a whole small file reads differently in Summary: %q vs %q, %v", sum.Patch, ch.Patch, err)
 	}
 }

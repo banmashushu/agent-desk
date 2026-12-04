@@ -113,7 +113,13 @@ func TestAgentDiffCutsALargePatchButListsEveryFile(t *testing.T) {
 	if len(got) > maxAgentDiffChars {
 		t.Fatalf("diff is %d bytes, over %d", len(got), maxAgentDiffChars)
 	}
-	for _, want := range []string{"3 files changed", "M tracked.txt (+3000 -2)", "A a-big.txt (not all read, untracked, patch incomplete)", "A z-small.txt (not all read, untracked, patch incomplete)",
+	// The new files' 5001 lines were not read: the total is a lower bound,
+	// and says so.
+	header, _, _ := strings.Cut(got, "\n")
+	if header != "3 files changed, at least +3000 -2 (2 new files not fully read)" {
+		t.Fatalf("header = %q", header)
+	}
+	for _, want := range []string{"M tracked.txt (+3000 -2)", "A a-big.txt (not all read, untracked, patch incomplete)", "A z-small.txt (not all read, untracked, patch incomplete)",
 		"patch truncated; all 3 changed files are listed above"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("diff lacks %q:\n%.800s", want, got)
@@ -215,5 +221,51 @@ func TestAgentDiffKeepsToTheCallersTreeAndTheChildsBase(t *testing.T) {
 	}
 	if _, err := cp.AgentDiff("stranger", "child"); err == nil {
 		t.Fatal("a session outside the tree read the child's diff")
+	}
+}
+
+func TestAgentDiffHeaderIsExactWhenEverythingWasRead(t *testing.T) {
+	r := newDiffRepo(t)
+	r.write(t, "tracked.txt", "one\nTWO\nthree\n")
+	r.write(t, "new.txt", "a\nb\n")
+	header, _, _ := strings.Cut(r.diff(t), "\n")
+	if header != "2 files changed, +3 -1" {
+		t.Fatalf("header = %q", header)
+	}
+}
+
+func TestAgentDiffOfANewFileCutInsideACharacterIsValidUTF8(t *testing.T) {
+	const char = "界" // three bytes
+	for _, tc := range []struct {
+		name, body string
+		cut        bool
+	}{
+		// 6000 characters: the read limit falls inside one.
+		{"cut-inside", strings.Repeat(char, 6000), true},
+		// Exactly at the limit, and one byte over it.
+		{"exact", strings.Repeat("a", agentDiffLimits.NewFileBytes-3) + char, false},
+		{"one-over", strings.Repeat("a", agentDiffLimits.NewFileBytes-2) + char, true},
+		// A whole small file with no final newline, in both scripts.
+		{"whole", "中文 and English", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newDiffRepo(t)
+			r.write(t, "note.txt", tc.body)
+			got := r.diff(t)
+			if !utf8.ValidString(got) {
+				t.Fatalf("diff is not valid UTF-8: %q", got[max(0, len(got)-80):])
+			}
+			if len(got) > maxAgentDiffChars {
+				t.Fatalf("diff is %d bytes", len(got))
+			}
+			saysNoNewline := strings.Contains(got, "No newline at end of file")
+			if tc.cut {
+				if saysNoNewline || !strings.Contains(got, "patch incomplete") {
+					t.Fatalf("a cut file is shown as whole or said to end without a newline:\n%s", got[max(0, len(got)-200):])
+				}
+			} else if !saysNoNewline || strings.Contains(got, "patch incomplete") || !strings.Contains(got, "+"+tc.body) {
+				t.Fatalf("a whole file is not shown whole:\n%s", got[max(0, len(got)-200):])
+			}
+		})
 	}
 }

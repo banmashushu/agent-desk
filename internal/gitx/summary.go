@@ -3,6 +3,7 @@ package gitx
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,7 +26,8 @@ type SummaryLimits struct {
 type ChangeSummary struct {
 	// Files are the changed files: tracked ones, then new ones git does
 	// not track, ignored files left out. A new file whose body is not all
-	// in Patch has PatchTruncated set.
+	// in Patch has PatchTruncated set, and its Added counts only the lines
+	// read, none when it was not read.
 	Files []FileChange
 	// Patch is the unified diff, new files included.
 	Patch string
@@ -62,6 +64,9 @@ func (g Git) Summary(ctx context.Context, dir, base string, lim SummaryLimits) (
 	if err != nil {
 		return ChangeSummary{}, err
 	}
+	if cut {
+		patch = TrimPartialRune(patch)
+	}
 	out := ChangeSummary{Files: files, Truncated: cut}
 	names, listCut, err := s.runCapped(ctx, root, lim.ListBytes, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
@@ -86,7 +91,8 @@ func (g Git) Summary(ctx context.Context, dir, base string, lim SummaryLimits) (
 			continue
 		}
 		read++
-		fc, text, fileCut := newFileLimited(root, path, lim.NewFileBytes)
+		data, mode, fileCut, rerr := readHeadLimit(filepath.Join(root, path), lim.NewFileBytes)
+		fc, text, _ := newFilePatch(path, data, mode, fileCut, rerr, true)
 		if room := lim.PatchBytes - b.Len(); len(text) > room {
 			text, fileCut = TrimPartialRune(text[:room]), true
 		}

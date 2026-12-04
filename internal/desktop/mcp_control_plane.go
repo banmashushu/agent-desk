@@ -452,16 +452,27 @@ func renderAgentDiff(ctx context.Context, g gitx.Git, dir, base string) (string,
 // formatAgentDiff lays sum out within budget bytes.
 func formatAgentDiff(sum gitx.ChangeSummary, budget int) string {
 	var b strings.Builder
-	added, deleted := 0, 0
+	added, deleted, uncounted := 0, 0, 0
 	for _, f := range sum.Files {
 		added += f.Added
 		deleted += f.Deleted
+		if f.Untracked && f.PatchTruncated {
+			uncounted++ // its Added counts only what was read
+		}
 	}
 	total := fmt.Sprintf("%d", len(sum.Files))
 	if sum.ListTruncated {
 		total = fmt.Sprintf("at least %d", len(sum.Files))
 	}
-	fmt.Fprintf(&b, "%s files changed, +%d -%d\n", total, added, deleted)
+	switch {
+	case uncounted == 0 && !sum.ListTruncated:
+		fmt.Fprintf(&b, "%s files changed, +%d -%d\n", total, added, deleted)
+	case sum.ListTruncated:
+		// New files only add lines: deletions are all counted.
+		fmt.Fprintf(&b, "%s files changed, at least +%d -%d (new files not all listed or read)\n", total, added, deleted)
+	default:
+		fmt.Fprintf(&b, "%s files changed, at least +%d -%d (%d new files not fully read)\n", total, added, deleted, uncounted)
+	}
 	listed := 0
 	for _, f := range sum.Files {
 		line := agentDiffLine(f)
