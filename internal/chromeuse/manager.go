@@ -340,13 +340,14 @@ func (m *Manager) markActive(sessionID, action, title, rawURL string, viaBridge 
 			m.mu.Unlock()
 			return
 		}
+		prevSession := m.activeSession
 		m.active = false
 		m.activeSession = ""
 		m.idleTimer = nil
 		cb := m.onStatus
 		m.mu.Unlock()
 		if cb != nil {
-			cb(StatusUpdate{Active: false})
+			cb(StatusUpdate{Active: false, SessionID: prevSession})
 		}
 	})
 	cb := m.onStatus

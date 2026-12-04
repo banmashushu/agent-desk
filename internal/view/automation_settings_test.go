@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
 	"agent-desk/locales"
 )
@@ -87,5 +88,72 @@ func TestAutomationSettingsAndEmergencyStopPill(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("klogs-insight.chowbus.com") {
 		t.Fatalf("expected live browser preview PiP card header to show current host")
+	}
+}
+
+func TestChromeLivePreviewScopedToSessionAndDraggable(t *testing.T) {
+	core := newFakeCore()
+	core.sessions = []agent.Snapshot{
+		{ID: "sess-a", Title: "Session A", Provider: agent.Claude, Status: agent.StatusWorking},
+		{ID: "sess-b", Title: "Session B", Provider: agent.Codex, Status: agent.StatusDone},
+	}
+	model := NewModel(core)
+	model.Select("sess-a")
+
+	img := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	img.Set(0, 0, color.RGBA{G: 200, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	model.UpdateChromePreview(ChromeLiveFrame{
+		Active:    true,
+		SessionID: "sess-a",
+		Host:      "127.0.0.1:8766",
+		Action:    "点击 e3",
+		PNG:       buf.Bytes(),
+	})
+
+	tt := ui.NewTester(model.Root, 1280, 800)
+	tt.Frame()
+	if !tt.HasText("127.0.0.1:8766") {
+		t.Fatalf("expected Chrome preview to appear on owning session sess-a")
+	}
+
+	// Switching to another session must hide sess-a's preview.
+	model.Select("sess-b")
+	tt.Frame()
+	if tt.HasText("127.0.0.1:8766") {
+		t.Fatalf("Chrome preview for sess-a leaked onto unrelated session sess-b")
+	}
+
+	// Switching back to sess-a restores the preview.
+	model.Select("sess-a")
+	tt.Frame()
+	if !tt.HasText("127.0.0.1:8766") {
+		t.Fatalf("expected Chrome preview to reappear when returning to sess-a")
+	}
+
+	// Dragging the header moves the PiP card and persists its clamped position.
+	before, ok := tt.Find("127.0.0.1:8766")
+	if !ok {
+		t.Fatal("could not locate preview header node for drag")
+	}
+	startX := before.X + before.W/2
+	startY := before.Y + before.H/2
+	tt.Press(startX, startY)
+	tt.Move(startX-110, startY+70)
+	tt.Move(startX-220, startY+140)
+	tt.Release(startX-220, startY+140)
+	tt.Frame()
+	if !model.chromePreview.hasPos {
+		t.Fatal("expected dragging preview header to record custom PiP position")
+	}
+	after, ok := tt.Find("127.0.0.1:8766")
+	if !ok {
+		t.Fatal("preview header disappeared after drag")
+	}
+	if after.X >= before.X-100 || after.Y <= before.Y+60 {
+		t.Fatalf("preview did not move as expected: before=(%.1f,%.1f) after=(%.1f,%.1f)", before.X, before.Y, after.X, after.Y)
 	}
 }

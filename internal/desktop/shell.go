@@ -253,7 +253,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if s.win != nil {
 				s.win.Update(func() {
 					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false})
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, SessionID: sid})
 				})
 			}
 		})
@@ -269,6 +269,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 				if s.win != nil {
 					frame := view.ChromeLiveFrame{
 						Active:    true,
+						SessionID: u.SessionID,
 						Title:     u.Title,
 						Host:      u.Host,
 						Action:    u.Action,
@@ -288,7 +289,7 @@ func newShell(eng *engine, settings *config.Store, templates *config.Templates, 
 			if s.win != nil {
 				s.win.Update(func() {
 					s.model.SetComputerControlActive(false, "")
-					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false})
+					s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, SessionID: u.SessionID})
 				})
 			}
 		})
