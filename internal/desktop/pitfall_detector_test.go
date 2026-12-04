@@ -303,3 +303,65 @@ func TestATestBuildFailureIsCheckedByTheTestCommand(t *testing.T) {
 		t.Fatalf("drafts = %+v", got)
 	}
 }
+
+// The output of the run that would close the loop is read for what it
+// says of the failed test: its own package's result, counts as numbers,
+// and any failure it shows, whatever the process's exit.
+func TestAFailedTestIsCheckedByWhatTheRunReports(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "repo")
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go", Text: "Updated internal/parser/parse.go"}
+	run := func(title, out string) agent.Item {
+		return agent.Item{Kind: agent.ItemTool, Title: title, Text: out}
+	}
+	pyFailed := agent.Item{Kind: agent.ItemTool, Title: "pytest tests/test_parser.py", Failed: true,
+		Text: "FAILED tests/test_parser.py::test_empty - AssertionError: assert 0 == 1\n1 failed in 0.12s"}
+	pyEdit := agent.Item{Kind: agent.ItemTool, Title: "edit_file src/parser.py", Text: "Updated src/parser.py"}
+
+	closes := map[string][]agent.Item{
+		"the failed package ok, another without test files": {goTestFailed, edit,
+			run("go test ./...", "ok   fixture/internal/parser 0.04s\n?    fixture/internal/tools [no test files]")},
+		"a count of ten passed": {pyFailed, pyEdit,
+			run("pytest tests/test_parser.py", "10 tests passed in 0.30s")},
+	}
+	for name, tools := range closes {
+		t.Run("closes: "+name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, tools...)); len(got) != 1 {
+				t.Fatalf("drafts = %+v", got)
+			}
+		})
+	}
+
+	open := map[string][]agent.Item{
+		"another package ok, the failed one ran no test": {goTestFailed, edit,
+			run("go test ./...", "ok   fixture/internal/formatter 0.02s\nok   fixture/internal/parser 0.01s [no tests to run]")},
+		"only another package ok": {goTestFailed, edit,
+			run("go test ./...", "ok   fixture/internal/formatter 0.02s")},
+		"the process succeeded, the output shows the test failing": {goTestFailed, edit,
+			run("go test ./internal/parser/... | tee test.log", "--- FAIL: TestEmpty (0.00s)\nFAIL\nFAIL fixture/internal/parser 0.04s")},
+		"no ok line at all": {goTestFailed, edit,
+			run("go test ./internal/parser/...", `{"Action":"pass","Package":"fixture/internal/parser"}`)},
+		"a count of zero passed": {pyFailed, pyEdit,
+			run("pytest tests/test_parser.py", "0 passed, 1 skipped in 0.05s")},
+		"passed and failed counted": {pyFailed, pyEdit,
+			run("pytest tests/test_parser.py", "9 passed, 1 failed in 0.30s")},
+		"no summary understood": {pyFailed, pyEdit,
+			run("pytest tests/test_parser.py", "all good")},
+	}
+	for name, tools := range open {
+		t.Run("open: "+name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, tools...)); len(got) != 0 {
+				t.Fatalf("drafts = %+v", got)
+			}
+		})
+	}
+
+	// After a run that still shows the failure, a real one closes the loop,
+	// once.
+	got := detectSessionPitfalls(failFixSnap(proj, goTestFailed, edit,
+		run("go test ./internal/parser/... | tee test.log", "--- FAIL: TestEmpty (0.00s)\nFAIL\nFAIL fixture/internal/parser 0.04s"),
+		run("go test ./internal/parser/...", "ok   fixture/internal/parser 0.03s"),
+	))
+	if len(got) != 1 || !strings.Contains(got[0].Content, "TestEmpty") {
+		t.Fatalf("drafts = %+v", got)
+	}
+}

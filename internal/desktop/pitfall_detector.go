@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -724,11 +726,54 @@ func targetCovers(p, t string) bool {
 // When that is not certain the success is passed over, and no "fixed"
 // draft is made from it. Other failures (as a build failing to compile)
 // are checked by any related build or test command that succeeds.
+//
+// Output that shows a failure wins over the process's success (a test run
+// piped through tee exits 0 though its tests failed).
 func checksFailure(fail, pass agent.Item) bool {
+	if showsFailure(pass.Text) {
+		return false
+	}
 	if !isTestAssertionFailure(fail) {
 		return true
 	}
-	return runsTests(pass)
+	return runsTests(fail, pass)
+}
+
+var (
+	// failedCount matches a summary counting failures ("1 failed", "2
+	// failing", "3 errors"); a count of 0 is none.
+	failedCount = regexp.MustCompile(`(?i)\b(\d+)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?)\b`)
+	// passedCount matches a summary counting tests that passed ("10
+	// passed", "5 passing", "10 tests passed").
+	passedCount = regexp.MustCompile(`(?i)\b(\d+)\s+(?:tests?\s+)?(?:passed|passing)\b`)
+)
+
+// showsFailure reports whether a test run's output says something failed:
+// a Go "--- FAIL" or "FAIL" result line, a pytest "FAILED" line, or a
+// summary counting at least one failure.
+func showsFailure(out string) bool {
+	for _, line := range outputLines(out) {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "--- FAIL") || t == "FAIL" || strings.HasPrefix(t, "FAIL\t") ||
+			strings.HasPrefix(t, "FAIL ") || strings.HasPrefix(t, "FAILED ") {
+			return true
+		}
+	}
+	return anyCount(failedCount, out)
+}
+
+// anyCount reports whether re finds a count above zero in out.
+func anyCount(re *regexp.Regexp, out string) bool {
+	for _, m := range re.FindAllStringSubmatch(out, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func outputLines(out string) []string {
+	return strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
 }
 
 // testFailureMarkers show tests that ran and failed, not a build that did.
@@ -767,15 +812,16 @@ var noRunFlags = map[string]bool{
 	"--listTests": true, "--list-tests": true, "--no-run": true,
 }
 
-// noTestsRan are outputs of a test command that ran no test.
-var noTestsRan = []string{
-	"no test files", "no tests to run", "no tests ran", "no tests found", "no test suite found", "0 tests",
-}
-
-// runsTests reports whether a successful command certainly ran tests: a
-// test command with no flag that only builds or lists them, no filter that
-// selects none, and no output saying none ran.
-func runsTests(it agent.Item) bool {
+// runsTests reports whether a successful command certainly ran the tests
+// that failed in fail: a test command with no flag that only builds or
+// lists them and no filter that selects none, whose output shows them run.
+// For Go, that is an "ok" line for each package the failure was in that
+// does not say "[no tests to run]" (packages with "[no test files]" have
+// no test that could have failed, and other packages say nothing about
+// it); with the package unknown, every "ok" line must have run tests. For
+// other tools, a summary counting tests passed. Output not understood is
+// no evidence.
+func runsTests(fail, it agent.Item) bool {
 	stem := commandStem(it.Title)
 	if !isTestStem(stem) {
 		return false
@@ -791,11 +837,75 @@ func runsTests(it agent.Item) bool {
 			return false
 		}
 	}
-	low := strings.ToLower(it.Text)
-	for _, m := range noTestsRan {
-		if strings.Contains(low, m) {
+	if strings.HasPrefix(stem, "go ") {
+		return goRanFailedPackages(fail.Text, it.Text)
+	}
+	return anyCount(passedCount, it.Text)
+}
+
+// goRanFailedPackages reads Go test output: whether every package of the
+// failure has an "ok" line that ran tests.
+func goRanFailedPackages(failOut, passOut string) bool {
+	type result struct {
+		pkg string
+		ran bool
+	}
+	var oks []result
+	for _, line := range outputLines(passOut) {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "ok" {
+			oks = append(oks, result{pkg: f[1], ran: !strings.Contains(line, "[no tests to run]")})
+		}
+	}
+	if len(oks) == 0 {
+		return false
+	}
+	targets := goFailedPackages(failOut)
+	if len(targets) == 0 {
+		for _, r := range oks {
+			if !r.ran {
+				return false // it may be the package that failed
+			}
+		}
+		return true
+	}
+	for _, target := range targets {
+		if !slices.ContainsFunc(oks, func(r result) bool { return r.ran && samePackage(r.pkg, target) }) {
 			return false
 		}
 	}
 	return true
+}
+
+// goFailedPackages are the packages a Go test failure names: its "FAIL
+// <package>" lines, or else the directories of the _test.go files it cites.
+func goFailedPackages(out string) []string {
+	var pkgs []string
+	for _, line := range outputLines(out) {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "FAIL" && !strings.HasPrefix(f[1], "[") {
+			pkgs = append(pkgs, f[1])
+		}
+	}
+	if len(pkgs) > 0 {
+		return pkgs
+	}
+	seen := map[string]bool{}
+	for _, p := range extractPathsFromText(out) {
+		if strings.HasSuffix(p, "_test.go") {
+			dir := path.Dir(filepath.ToSlash(p))
+			if !seen[dir] {
+				seen[dir] = true
+				pkgs = append(pkgs, dir)
+			}
+		}
+	}
+	return pkgs
+}
+
+// samePackage reports whether import path pkg is the package target names:
+// the same import path, or the directory it ends in.
+func samePackage(pkg, target string) bool {
+	target = strings.TrimSuffix(strings.TrimPrefix(target, "./"), "/")
+	return pkg == target || strings.HasSuffix(pkg, "/"+target)
 }
