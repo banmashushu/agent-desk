@@ -27,6 +27,8 @@ const (
 	panelTabChanges   = 0
 	panelTabFiles     = 1
 	panelTabPreview   = 2
+	panelTabBranch    = 3
+	panelTabTasks     = 4
 	maxTreeDepth      = 12
 	maxTreeVisibleRow = 1200
 )
@@ -74,7 +76,11 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if changeCount > 0 {
 		changesLabel += " (" + strconv.Itoa(changeCount) + ")"
 	}
-	ui.Row(c).Padding(3).Gap(3).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
+	tasksLabel := locales.PanelTabTasks()
+	if tc := m.sessionTaskCount(s); tc > 0 {
+		tasksLabel += " (" + strconv.Itoa(tc) + ")"
+	}
+	ui.Row(c).Padding(3).Gap(2).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
 		AlignItems(ui.Center).Children(func() {
 		tabs := []struct {
 			idx   int
@@ -82,6 +88,8 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			label string
 		}{
 			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel},
+			{panelTabBranch, lucide.GitBranch(), locales.PanelTabBranch()},
+			{panelTabTasks, lucide.ListChecks(), tasksLabel},
 			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles()},
 		}
 		if m.webPreview.active {
@@ -94,7 +102,7 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		for _, tb := range tabs {
 			active := m.fileTree.tab == tb.idx
 			btn := ui.ButtonBase(c.Key(fileTreeKey("tab:"+strconv.Itoa(tb.idx)))).Label(tb.label).
-				Row().Grow(1).Basis(0).Height(26).Gap(5).Justify(ui.Center).AlignItems(ui.Center).
+				Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 4).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
 				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 			if active {
 				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
@@ -106,8 +114,8 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				if active {
 					col = tk.Text
 				}
-				ui.Icon(c, tb.icon).FontSize(12).TextColor(col).Shrink(0)
-				txt := ui.Text(c, tb.label).FontSize(12).TextColor(col).SingleLine()
+				ui.Icon(c, tb.icon).FontSize(11).TextColor(col).Shrink(0)
+				txt := ui.Text(c, tb.label).FontSize(11).TextColor(col).SingleLine()
 				if active {
 					txt.FontWeight(600)
 				}

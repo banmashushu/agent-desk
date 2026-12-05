@@ -557,38 +557,53 @@ func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
 	cur := k.Text()
 	*m.draft(id) = cur
 	if s, ok := m.session(id); ok {
-		if ac, open := m.activeCompletion(s, cur); open && len(ac.items) > 0 {
-			switch k.Key {
-			case ui.KeyDown:
-				m.completeIdx = (m.completeIdx + 1) % len(ac.items)
-				return true
-			case ui.KeyUp:
-				if m.completeIdx <= 0 {
-					m.completeIdx = len(ac.items) - 1
+		if ac, open := m.activeCompletion(s, cur); open {
+			if ac.trigger == '@' && ac.query == "" && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) {
+				if k.Key == ui.KeyRight {
+					m.completeTab = (m.completeTab + 1) % completeTabCount
 				} else {
-					m.completeIdx--
+					m.completeTab = (m.completeTab + completeTabCount - 1) % completeTabCount
 				}
-				return true
-			case ui.KeyEscape:
-				m.completeDismissed = true
-				return true
-			case ui.KeyTab:
-				item := ac.items[max(m.completeIdx, 0)]
-				next := m.acceptCompletion(id, cur, ac.start, item)
-				m.queueDraftReplace(id, next)
 				m.completeIdx = 0
+				m.completeShown = -1
 				return true
-			case ui.KeyEnter:
-				if m.completeIdx < 0 {
-					break // nothing picked: the text goes as typed
-				}
-				item := ac.items[m.completeIdx]
-				if ac.trigger != '/' || !item.exact {
+			}
+			if len(ac.items) > 0 {
+				switch k.Key {
+				case ui.KeyDown:
+					m.completeIdx = (m.completeIdx + 1) % len(ac.items)
+					return true
+				case ui.KeyUp:
+					if m.completeIdx <= 0 {
+						m.completeIdx = len(ac.items) - 1
+					} else {
+						m.completeIdx--
+					}
+					return true
+				case ui.KeyEscape:
+					m.completeDismissed = true
+					return true
+				case ui.KeyTab:
+					item := ac.items[max(m.completeIdx, 0)]
 					next := m.acceptCompletion(id, cur, ac.start, item)
 					m.queueDraftReplace(id, next)
 					m.completeIdx = 0
 					return true
+				case ui.KeyEnter:
+					if m.completeIdx < 0 {
+						break // nothing picked: the text goes as typed
+					}
+					item := ac.items[m.completeIdx]
+					if ac.trigger != '/' || !item.exact {
+						next := m.acceptCompletion(id, cur, ac.start, item)
+						m.queueDraftReplace(id, next)
+						m.completeIdx = 0
+						return true
+					}
 				}
+			} else if k.Key == ui.KeyEscape {
+				m.completeDismissed = true
+				return true
 			}
 		}
 		if (k.Key == ui.KeyUp || k.Key == ui.KeyDown) && !strings.Contains(cur, "\n") {

@@ -21,7 +21,7 @@ const (
 	// maxActivity bounds the line saying what a child does now.
 	maxActivity = 90
 	// childListHeight bounds the strip of children; more scroll.
-	childListHeight = 180
+	childListHeight = 220
 )
 
 // children are the sessions s started, in the order they came.
@@ -71,7 +71,7 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				}
 			})
 			if open {
-				ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
+				ui.Scroll(c).MaxHeight(childListHeight).Gap(6).Children(func() {
 					for _, k := range kids {
 						m.childRow(c.Key(sessionKey(k.ID)), tk, k)
 					}
@@ -79,7 +79,7 @@ func (m *Model) childTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			}
 		} else {
 			ui.Collapsible(c, label, &open, func() {
-				ui.Scroll(c).MaxHeight(childListHeight).Gap(2).Children(func() {
+				ui.Scroll(c).MaxHeight(childListHeight).Gap(6).Children(func() {
 					for _, k := range kids {
 						m.childRow(c.Key(sessionKey(k.ID)), tk, k)
 					}
@@ -125,58 +125,82 @@ func (m *Model) archiveDoneChildren(kids []agent.Snapshot) {
 	})
 }
 
-// childRow is one agent: a click opens it and focuses its composer, an idle
-// child can be continued, merged or archived, and one at work has a stop
-// button of its own beside it.
+// childRow is one delegated sub-agent card: Antumi-style bordered white card
+// showing provider avatar, model/engine, live activity excerpt, status badge,
+// and direct Open / Continue / Merge / Stop / Archive actions.
 func (m *Model) childRow(c *ui.Context, tk *theme.Tokens, k agent.Snapshot) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		open := ui.ButtonBase(c).Label(locales.ChildOpen()+" "+sessionTitle(k)).Row().Grow(1).MinWidth(0).
-			Padding(4, 6).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
-		if open.Hovered() {
-			open.Background(tk.FillTertiary)
-		}
-		open.Children(func() {
-			providerAvatar(c, tk, k.Provider, avatarStatus(k), 22)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, sessionTitle(k)).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
-				ui.Text(c, providerName(k.Provider)+" · "+activity(k)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
-			})
-			if n := len(k.Approvals); n > 0 {
-				display.Tag(c, locales.ChildWaiting(strconv.Itoa(n)), display.TagProps{Size: theme.Small, Color: display.TagWarning})
+	ui.Column(c).FillWidth().Padding(8, 10).Gap(6).Radius(tk.BorderRadius).
+		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		// Top row: avatar + title + status tags + quick action icons.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			open := ui.ButtonBase(c).Label(locales.ChildOpen()+" "+sessionTitle(k)).Row().Grow(1).MinWidth(0).
+				Padding(2, 4).Gap(8).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if open.Hovered() {
+				open.Background(tk.FillQuaternary)
 			}
-			display.Tag(c, sessionStatus(k), display.TagProps{Size: theme.Small, Color: sessionStatusColor(k)})
-		})
-		if open.Clicked() {
-			m.openAndFocusChild(k.ID)
-		}
-		if !atWork(k) {
-			cont := action.ActionIcon(c.Key(menuKey{"child-continue", k.ID}), lucide.MessageSquarePlus(), small(locales.ChildContinue())).
-				Label(locales.ChildContinue() + " " + sessionTitle(k))
-			if cont.Clicked() {
+			open.Children(func() {
+				providerAvatar(c, tk, k.Provider, avatarStatus(k), 24)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, sessionTitle(k)).FontSize(tk.FontSizeSM).FontWeight(600).TextColor(tk.Text).SingleLine().Shrink(1).MinWidth(0)
+						meta := providerName(k.Provider)
+						if k.Model != "" {
+							meta += " · " + shortModelName(k.Model)
+						}
+						ui.Text(c, meta).FontSize(11).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+					})
+					ui.Text(c, providerName(k.Provider)+" · "+activity(k)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
+				})
+				if n := len(k.Approvals); n > 0 {
+					display.Tag(c, locales.ChildWaiting(strconv.Itoa(n)), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+				}
+				display.Tag(c, sessionStatus(k), display.TagProps{Size: theme.Small, Color: sessionStatusColor(k)}).Shrink(0)
+				ui.Row(c).Gap(3).Padding(2, 7).Radius(tk.BorderRadiusSM).Background(tk.PrimaryBg).
+					AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, locales.ChildCardOpen()).FontSize(11).FontWeight(500).TextColor(tk.PrimaryText).SingleLine()
+					ui.Icon(c, lucide.ChevronRight()).FontSize(11).TextColor(tk.PrimaryText).Shrink(0)
+				})
+			})
+			if open.Clicked() {
 				m.openAndFocusChild(k.ID)
 			}
-		}
-		m.mergeButton(c, k)
-		if atWork(k) {
-			stop := action.ActionIcon(c.Key(menuKey{"child-stop", k.ID}), lucide.Square(), small(locales.ComposerStop())).
-				Label(locales.ComposerStop() + " " + sessionTitle(k))
-			if stop.Clicked() {
-				m.stopChild(c, k)
+			if !atWork(k) {
+				cont := action.ActionIcon(c.Key(menuKey{"child-continue", k.ID}), lucide.MessageSquarePlus(), small(locales.ChildContinue())).
+					Label(locales.ChildContinue() + " " + sessionTitle(k))
+				if cont.Clicked() {
+					m.openAndFocusChild(k.ID)
+				}
 			}
-		} else {
-			arch := action.ActionIcon(c.Key(menuKey{"child-archive", k.ID}), lucide.Archive(), small(locales.ChildArchive())).
-				Label(locales.ChildArchive() + " " + sessionTitle(k)).
-				Disabled(treeBusy(m.sessions, k.ID))
-			if arch.Clicked() {
-				m.archive(k)
+			m.mergeButton(c, k)
+			if atWork(k) {
+				stop := action.ActionIcon(c.Key(menuKey{"child-stop", k.ID}), lucide.Square(), small(locales.ComposerStop())).
+					Label(locales.ComposerStop() + " " + sessionTitle(k))
+				if stop.Clicked() {
+					m.stopChild(c, k)
+				}
+			} else {
+				arch := action.ActionIcon(c.Key(menuKey{"child-archive", k.ID}), lucide.Archive(), small(locales.ChildArchive())).
+					Label(locales.ChildArchive() + " " + sessionTitle(k)).
+					Disabled(treeBusy(m.sessions, k.ID))
+				if arch.Clicked() {
+					m.archive(k)
+				}
 			}
-		}
+		})
 	})
 }
 
 func (m *Model) openAndFocusChild(id string) {
 	m.OpenSession(id)
 	m.focusComposer = true
+}
+
+func shortModelName(model string) string {
+	s := strings.TrimSpace(model)
+	if len(s) > 28 {
+		return s[:28] + "…"
+	}
+	return s
 }
 
 func (m *Model) stopChild(c *ui.Context, k agent.Snapshot) {

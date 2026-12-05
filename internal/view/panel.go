@@ -26,8 +26,6 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 				Border(1, edge).Clip().Children(func() {
 				s, _ := m.Selected()
 				ui.Column(c).Shrink(0).Children(func() {
-					m.quotaSummary(c, tk)
-					ui.Box(c).Height(1).Background(tk.BorderSecondary)
 					ui.Box(c).Padding(8, 10, 6, 10).Children(func() {
 						m.panelTabBar(c, tk, s)
 					})
@@ -38,14 +36,19 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 					return
 				}
 				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-					if m.fileTree.tab == panelTabFiles {
+					switch m.fileTree.tab {
+					case panelTabFiles:
 						ui.Box(c).Padding(6, 6, 10, 6).Children(func() {
 							m.fileTreeSection(c, tk, s)
 						})
-						return
+					case panelTabBranch:
+						m.panelBranchSection(c, tk, s)
+					case panelTabTasks:
+						m.panelTasksSection(c, tk, s)
+					default:
+						m.changesSection(c, tk)
+						m.mcpSection(c, tk)
 					}
-					m.changesSection(c, tk)
-					m.mcpSection(c, tk)
 				})
 			})
 		})

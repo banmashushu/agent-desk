@@ -68,6 +68,7 @@ func (m *Model) Root(c *ui.Context) {
 			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
 		})
+		m.statusBar(c, tk)
 		feedback.ToastHost(c, feedback.ToastHostProps{})
 		m.quotaModal(c, tk) // under the reset card's confirmation
 		m.confirmDialog(c, tk)

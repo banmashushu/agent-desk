@@ -187,9 +187,12 @@ type Model struct {
 	// Completion popup state for /, $, @ in the composer.
 	completeIdx int
 	// completeShown is the highlighted item last scrolled into sight.
-	completeShown      int
-	completeToken      string
-	completeDismissed  bool
+	completeShown     int
+	completeTab       int
+	completeToken     string
+	completeDismissed bool
+	// panelGit caches the compact Branch & Commit Graph shown in the right side panel.
+	panelGit panelGitState
 	composerInput      ui.Handle
 	splitComposerInput ui.Handle
 	focusComposer      bool

@@ -2,6 +2,7 @@ package view
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -18,9 +19,16 @@ import (
 type composerKey string
 
 const (
-	maxFileCompletions  = 8
-	maxSkillCompletions = 10
-	maxPopupHeight      = 240
+	maxFileCompletions    = 8
+	maxSkillCompletions   = 10
+	maxSessionCompletions = 6
+	maxPopupHeight        = 240
+
+	completeTabAll      = 0
+	completeTabAgents   = 1
+	completeTabFiles    = 2
+	completeTabSessions = 3
+	completeTabCount    = 4
 )
 
 type completionItem struct {
@@ -30,6 +38,9 @@ type completionItem struct {
 	badge  string
 	icon   *ui.SVG
 	insert string
+	// quotaText shows live headroom (e.g. "5h 18%") on agent rows in @ popups.
+	quotaText string
+	quotaHigh bool
 	// exact marks a slash command whose name already matches what was typed,
 	// so Enter runs the command instead of only inserting a space.
 	exact bool
@@ -39,11 +50,12 @@ type completionItem struct {
 }
 
 type activeCompletion struct {
-	trigger byte // '/', '$', or '@'
-	start   int  // byte offset of the trigger in the draft
-	query   string
-	token   string
-	items   []completionItem
+	trigger   byte // '/', '$', or '@'
+	start     int  // byte offset of the trigger in the draft
+	query     string
+	token     string
+	items     []completionItem
+	tabCounts [completeTabCount]int
 }
 
 // completionToken finds an active '/', '$' or '@' token at the end of text.
@@ -85,21 +97,50 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 	tok := string(trigger) + query
 	fresh := tok != m.completeToken
 	if fresh {
+		prevTrigger := byte(0)
+		if len(m.completeToken) > 0 {
+			prevTrigger = m.completeToken[0]
+		}
 		m.completeToken = tok
 		m.completeIdx = 0
 		m.completeDismissed = false
+		if trigger != '@' || prevTrigger != '@' {
+			m.completeTab = completeTabAll
+		}
 	}
 	if m.completeDismissed {
 		return activeCompletion{}, false
 	}
 	var items []completionItem
+	var tabCounts [completeTabCount]int
 	switch trigger {
 	case '/':
 		items = m.slashCompletions(s, query)
 	case '$':
 		items = m.skillCompletions(s, start, query)
 	case '@':
-		items = append(m.agentCompletions(query), m.fileCompletions(s, query)...)
+		agents := m.agentCompletions(query)
+		files := m.fileCompletions(s, query)
+		sessions := m.sessionCompletions(s, query)
+		tabCounts = [completeTabCount]int{
+			len(agents) + len(files) + len(sessions),
+			len(agents),
+			len(files),
+			len(sessions),
+		}
+		switch m.completeTab {
+		case completeTabAgents:
+			items = agents
+		case completeTabFiles:
+			items = files
+		case completeTabSessions:
+			items = sessions
+		default:
+			items = make([]completionItem, 0, tabCounts[0])
+			items = append(items, agents...)
+			items = append(items, files...)
+			items = append(items, sessions...)
+		}
 	}
 	if fresh && trigger == '/' && len(items) > 0 && items[0].pick != nil {
 		// Only workflows match: the text may be the agent's own command,
@@ -110,7 +151,7 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 	if len(items) > 0 && m.completeIdx >= len(items) {
 		m.completeIdx = len(items) - 1
 	}
-	return activeCompletion{trigger: trigger, start: start, query: query, token: tok, items: items}, true
+	return activeCompletion{trigger: trigger, start: start, query: query, token: tok, items: items, tabCounts: tabCounts}, true
 }
 
 func (m *Model) slashCompletions(s agent.Snapshot, query string) []completionItem {
@@ -203,6 +244,42 @@ func (m *Model) fileCompletions(s agent.Snapshot, query string) []completionItem
 	return out
 }
 
+// sessionCompletions matches recent non-archived sessions so @ can cite a
+// previous conversation directly in the composer prompt.
+func (m *Model) sessionCompletions(cur agent.Snapshot, query string) []completionItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []completionItem
+	for _, sess := range m.sessions {
+		if sess.ID == cur.ID || isDraftSession(sess.ID) {
+			continue
+		}
+		title := sessionTitle(sess)
+		prov := providerName(sess.Provider)
+		if q != "" &&
+			!strings.Contains(strings.ToLower(title), q) &&
+			!strings.Contains(strings.ToLower(prov), q) &&
+			!strings.Contains(strings.ToLower(sess.Branch), q) {
+			continue
+		}
+		desc := locales.CompleteSessionRef()
+		if sess.Branch != "" {
+			desc = sess.Branch + " · " + desc
+		}
+		out = append(out, completionItem{
+			key:    "session:" + sess.ID,
+			label:  title,
+			desc:   desc,
+			badge:  prov,
+			icon:   lucide.MessageSquareText(),
+			insert: "[Ref: " + title + " (" + prov + ")] ",
+		})
+		if len(out) >= maxSessionCompletions {
+			break
+		}
+	}
+	return out
+}
+
 func matchSkills(skills []agent.Skill, query string, limit int) []agent.Skill {
 	if len(skills) == 0 || limit <= 0 {
 		return nil
@@ -246,33 +323,94 @@ func (m *Model) slashHints(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if !ok {
 		return
 	}
-	if len(ac.items) == 0 {
+	if len(ac.items) == 0 && ac.trigger != '@' {
 		// For '/' stay silent when no command matches (unknown agent commands
-		// are allowed as-is); for '@' and '$' show a brief empty state.
+		// are allowed as-is); for '$' show a brief empty state.
 		if ac.trigger == '/' {
 			return
 		}
-		empty := locales.CompleteFilesEmpty()
-		if ac.trigger == '$' {
-			empty = locales.CompleteSkillsEmpty()
-		}
 		ui.Box(c).Margin(0, 16, 6, 16).Padding(8, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
-			ui.Text(c, empty).FontSize(12).TextColor(tk.TextDescription)
+			ui.Text(c, locales.CompleteSkillsEmpty()).FontSize(12).TextColor(tk.TextDescription)
 		})
 		return
 	}
-	ui.Column(c).Margin(0, 16, 6, 16).Padding(4).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
-		ui.Scroll(c).MaxHeight(maxPopupHeight).Gap(1).Children(func() {
-			for i, item := range ac.items {
-				row := m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
-				if i == m.completeIdx && m.completeShown != i {
-					// Only as the highlight moves, so the list scrolls freely.
-					row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
-					m.completeShown = i
-				}
+	ui.Column(c).Margin(0, 16, 6, 16).Padding(4).Gap(3).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
+		if ac.trigger == '@' {
+			m.completeTabHeader(c, tk, ac)
+		}
+		if len(ac.items) == 0 {
+			empty := locales.CompleteFilesEmpty()
+			if m.completeTab == completeTabSessions {
+				empty = locales.CompleteSessionsEmpty()
 			}
-		})
+			ui.Box(c).Padding(8, 10).Children(func() {
+				ui.Text(c, empty).FontSize(12).TextColor(tk.TextDescription)
+			})
+		} else {
+			ui.Scroll(c).MaxHeight(maxPopupHeight).Gap(1).Children(func() {
+				for i, item := range ac.items {
+					row := m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
+					if i == m.completeIdx && m.completeShown != i {
+						// Only as the highlight moves, so the list scrolls freely.
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+						m.completeShown = i
+					}
+				}
+			})
+		}
+		if ac.trigger == '@' {
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+			ui.Row(c).Padding(2, 8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.CompleteFooterHint()).FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+			})
+		}
 	})
+}
+
+func (m *Model) completeTabHeader(c *ui.Context, tk *theme.Tokens, ac activeCompletion) {
+	tabs := [completeTabCount]struct {
+		idx   int
+		label string
+	}{
+		{completeTabAll, locales.CompleteTabAll()},
+		{completeTabAgents, locales.CompleteTabAgents()},
+		{completeTabFiles, locales.CompleteTabFiles()},
+		{completeTabSessions, locales.CompleteTabSessions()},
+	}
+	ui.Row(c).Padding(2, 4).Gap(4).AlignItems(ui.Center).Children(func() {
+		for _, tb := range tabs {
+			active := m.completeTab == tb.idx
+			lbl := tb.label
+			if n := ac.tabCounts[tb.idx]; n > 0 {
+				lbl += " " + strconv.Itoa(n)
+			}
+			btn := ui.ButtonBase(c.Key(itemKey("ctab:"+strconv.Itoa(tb.idx)))).Label(lbl).
+				Row().Height(22).Padding(0, 8).AlignItems(ui.Center).
+				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if active {
+				btn.Background(tk.PrimaryBg)
+			} else if btn.Hovered() {
+				btn.Background(tk.FillQuaternary)
+			}
+			btn.Children(func() {
+				col := tk.TextSecondary
+				if active {
+					col = tk.PrimaryText
+				}
+				t := ui.Text(c, lbl).FontSize(11).TextColor(col).SingleLine()
+				if active {
+					t.FontWeight(600)
+				}
+			})
+			if btn.Clicked() {
+				m.completeTab = tb.idx
+				m.completeIdx = 0
+				m.completeShown = -1
+				m.focusComposer = true
+			}
+		}
+	})
+	ui.Box(c).Height(1).Background(tk.BorderSecondary)
 }
 
 func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start int, item completionItem, selected bool) ui.Element {
@@ -298,6 +436,15 @@ func (m *Model) completionRow(c *ui.Context, tk *theme.Tokens, id string, start 
 		}
 		if item.desc != "" {
 			ui.Text(c, item.desc).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextDescription).SingleLine()
+		} else {
+			ui.Spacer(c)
+		}
+		if item.quotaText != "" {
+			col := display.TagColor("")
+			if item.quotaHigh {
+				col = display.TagError
+			}
+			display.Tag(c, item.quotaText, display.TagProps{Size: theme.Small, Color: col}).Shrink(0)
 		}
 	})
 	if row.Clicked() {

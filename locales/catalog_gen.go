@@ -13969,3 +13969,203 @@ func DraftStashDiscard() string { return In(i18n.Locale()).DraftStashDiscard() }
 func (msgs Messages) DraftStashDiscard() string {
 	return Catalog.Format(msgs.locale, "draftStashDiscard", nil)
 }
+
+// StatusBarTerminal says "Terminal"
+// in the language the app shows.
+func StatusBarTerminal() string { return In(i18n.Locale()).StatusBarTerminal() }
+
+// StatusBarTerminal says "Terminal"
+// in the language of msgs.
+func (msgs Messages) StatusBarTerminal() string {
+	return Catalog.Format(msgs.locale, "statusBarTerminal", nil)
+}
+
+// StatusBarSettings says "Settings"
+// in the language the app shows.
+func StatusBarSettings() string { return In(i18n.Locale()).StatusBarSettings() }
+
+// StatusBarSettings says "Settings"
+// in the language of msgs.
+func (msgs Messages) StatusBarSettings() string {
+	return Catalog.Format(msgs.locale, "statusBarSettings", nil)
+}
+
+// StatusBarShortcuts says "Shortcuts"
+// in the language the app shows.
+func StatusBarShortcuts() string { return In(i18n.Locale()).StatusBarShortcuts() }
+
+// StatusBarShortcuts says "Shortcuts"
+// in the language of msgs.
+func (msgs Messages) StatusBarShortcuts() string {
+	return Catalog.Format(msgs.locale, "statusBarShortcuts", nil)
+}
+
+// PanelTabBranch says "Branch"
+// in the language the app shows.
+func PanelTabBranch() string { return In(i18n.Locale()).PanelTabBranch() }
+
+// PanelTabBranch says "Branch"
+// in the language of msgs.
+func (msgs Messages) PanelTabBranch() string {
+	return Catalog.Format(msgs.locale, "panelTabBranch", nil)
+}
+
+// PanelTabTasks says "Tasks"
+// in the language the app shows.
+func PanelTabTasks() string { return In(i18n.Locale()).PanelTabTasks() }
+
+// PanelTabTasks says "Tasks"
+// in the language of msgs.
+func (msgs Messages) PanelTabTasks() string {
+	return Catalog.Format(msgs.locale, "panelTabTasks", nil)
+}
+
+// PanelBranchFullGraph says "Full Graph"
+// in the language the app shows.
+func PanelBranchFullGraph() string { return In(i18n.Locale()).PanelBranchFullGraph() }
+
+// PanelBranchFullGraph says "Full Graph"
+// in the language of msgs.
+func (msgs Messages) PanelBranchFullGraph() string {
+	return Catalog.Format(msgs.locale, "panelBranchFullGraph", nil)
+}
+
+// PanelBranchRecentCommits says "Recent commits"
+// in the language the app shows.
+func PanelBranchRecentCommits() string { return In(i18n.Locale()).PanelBranchRecentCommits() }
+
+// PanelBranchRecentCommits says "Recent commits"
+// in the language of msgs.
+func (msgs Messages) PanelBranchRecentCommits() string {
+	return Catalog.Format(msgs.locale, "panelBranchRecentCommits", nil)
+}
+
+// PanelTasksEmpty says "No sub-agents, background tasks, or active checklist steps in this session."
+// in the language the app shows.
+func PanelTasksEmpty() string { return In(i18n.Locale()).PanelTasksEmpty() }
+
+// PanelTasksEmpty says "No sub-agents, background tasks, or active checklist steps in this session."
+// in the language of msgs.
+func (msgs Messages) PanelTasksEmpty() string {
+	return Catalog.Format(msgs.locale, "panelTasksEmpty", nil)
+}
+
+// PanelTasksSubAgents says "Sub-agents"
+// in the language the app shows.
+func PanelTasksSubAgents() string { return In(i18n.Locale()).PanelTasksSubAgents() }
+
+// PanelTasksSubAgents says "Sub-agents"
+// in the language of msgs.
+func (msgs Messages) PanelTasksSubAgents() string {
+	return Catalog.Format(msgs.locale, "panelTasksSubAgents", nil)
+}
+
+// PanelTasksChecklist says "Checklist"
+// in the language the app shows.
+func PanelTasksChecklist() string { return In(i18n.Locale()).PanelTasksChecklist() }
+
+// PanelTasksChecklist says "Checklist"
+// in the language of msgs.
+func (msgs Messages) PanelTasksChecklist() string {
+	return Catalog.Format(msgs.locale, "panelTasksChecklist", nil)
+}
+
+// CompleteTabAll says "All"
+// in the language the app shows.
+func CompleteTabAll() string { return In(i18n.Locale()).CompleteTabAll() }
+
+// CompleteTabAll says "All"
+// in the language of msgs.
+func (msgs Messages) CompleteTabAll() string {
+	return Catalog.Format(msgs.locale, "completeTabAll", nil)
+}
+
+// CompleteTabAgents says "Agents"
+// in the language the app shows.
+func CompleteTabAgents() string { return In(i18n.Locale()).CompleteTabAgents() }
+
+// CompleteTabAgents says "Agents"
+// in the language of msgs.
+func (msgs Messages) CompleteTabAgents() string {
+	return Catalog.Format(msgs.locale, "completeTabAgents", nil)
+}
+
+// CompleteTabFiles says "Files"
+// in the language the app shows.
+func CompleteTabFiles() string { return In(i18n.Locale()).CompleteTabFiles() }
+
+// CompleteTabFiles says "Files"
+// in the language of msgs.
+func (msgs Messages) CompleteTabFiles() string {
+	return Catalog.Format(msgs.locale, "completeTabFiles", nil)
+}
+
+// CompleteTabSessions says "Sessions"
+// in the language the app shows.
+func CompleteTabSessions() string { return In(i18n.Locale()).CompleteTabSessions() }
+
+// CompleteTabSessions says "Sessions"
+// in the language of msgs.
+func (msgs Messages) CompleteTabSessions() string {
+	return Catalog.Format(msgs.locale, "completeTabSessions", nil)
+}
+
+// CompleteSessionsEmpty says "No matching sessions"
+// in the language the app shows.
+func CompleteSessionsEmpty() string { return In(i18n.Locale()).CompleteSessionsEmpty() }
+
+// CompleteSessionsEmpty says "No matching sessions"
+// in the language of msgs.
+func (msgs Messages) CompleteSessionsEmpty() string {
+	return Catalog.Format(msgs.locale, "completeSessionsEmpty", nil)
+}
+
+// CompleteFooterHint says "↑↓ Navigate · ←→ Category · Enter Select · Esc Close"
+// in the language the app shows.
+func CompleteFooterHint() string { return In(i18n.Locale()).CompleteFooterHint() }
+
+// CompleteFooterHint says "↑↓ Navigate · ←→ Category · Enter Select · Esc Close"
+// in the language of msgs.
+func (msgs Messages) CompleteFooterHint() string {
+	return Catalog.Format(msgs.locale, "completeFooterHint", nil)
+}
+
+// CompleteSessionRef says "Cite session context"
+// in the language the app shows.
+func CompleteSessionRef() string { return In(i18n.Locale()).CompleteSessionRef() }
+
+// CompleteSessionRef says "Cite session context"
+// in the language of msgs.
+func (msgs Messages) CompleteSessionRef() string {
+	return Catalog.Format(msgs.locale, "completeSessionRef", nil)
+}
+
+// ChildCardDelegated says "Delegated"
+// in the language the app shows.
+func ChildCardDelegated() string { return In(i18n.Locale()).ChildCardDelegated() }
+
+// ChildCardDelegated says "Delegated"
+// in the language of msgs.
+func (msgs Messages) ChildCardDelegated() string {
+	return Catalog.Format(msgs.locale, "childCardDelegated", nil)
+}
+
+// ChildCardDetails says "Details"
+// in the language the app shows.
+func ChildCardDetails() string { return In(i18n.Locale()).ChildCardDetails() }
+
+// ChildCardDetails says "Details"
+// in the language of msgs.
+func (msgs Messages) ChildCardDetails() string {
+	return Catalog.Format(msgs.locale, "childCardDetails", nil)
+}
+
+// ChildCardOpen says "Open"
+// in the language the app shows.
+func ChildCardOpen() string { return In(i18n.Locale()).ChildCardOpen() }
+
+// ChildCardOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) ChildCardOpen() string {
+	return Catalog.Format(msgs.locale, "childCardOpen", nil)
+}

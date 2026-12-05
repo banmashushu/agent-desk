@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +15,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	"agent-desk/internal/quota"
 	"agent-desk/internal/router"
 	"agent-desk/locales"
 )
@@ -272,9 +274,11 @@ func (m *Model) agentCompletions(query string) []completionItem {
 		if !agentMatches(q, p, name) {
 			continue
 		}
+		qText, qHigh := m.providerQuotaBadge(p)
 		out = append(out, completionItem{
 			key: "agent:" + string(p), label: "@" + name, desc: locales.DelegateTo(name),
 			icon: lucide.GitFork(), pick: &composerTarget{agents: []agent.Provider{p}},
+			quotaText: qText, quotaHigh: qHigh,
 		})
 	}
 	// One letter is not enough for all: it starts a session for each agent.
@@ -311,6 +315,36 @@ func agentMatches(q string, p agent.Provider, name string) bool {
 		}
 	}
 	return p == agent.Antigravity && strings.HasPrefix("agy", q)
+}
+
+// providerQuotaBadge returns a compact live quota badge (e.g. "5h 18%" or "95%")
+// for provider p so the user sees headroom right inside the @ agent menu.
+func (m *Model) providerQuotaBadge(p agent.Provider) (string, bool) {
+	for _, snap := range m.quotas {
+		if snap.Provider != p || !snap.Available {
+			continue
+		}
+		wins := snap.PrimaryWindows()
+		if len(wins) == 0 {
+			continue
+		}
+		top := wins[0]
+		for _, w := range wins[1:] {
+			if w.UsedPercent > top.UsedPercent {
+				top = w
+			}
+		}
+		pct := strconv.Itoa(int(top.UsedPercent)) + "%"
+		switch top.Kind {
+		case quota.FiveHour:
+			return "5h " + pct, top.UsedPercent >= 85
+		case quota.Weekly:
+			return "7d " + pct, top.UsedPercent >= 85
+		default:
+			return pct, top.UsedPercent >= 85
+		}
+	}
+	return "", false
 }
 
 // workflowCompletions are the DAG workflows / can launch directly from the

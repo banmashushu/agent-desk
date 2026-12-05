@@ -36,7 +36,7 @@ func (m *Model) backgroundTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	ui.Column(c).Margin(0, 16, 8, 16).Padding(8).Gap(4).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 		ui.Collapsible(c, label, &open, func() {
-			ui.Scroll(c).MaxHeight(backgroundListHeight).Gap(2).Children(func() {
+			ui.Scroll(c).MaxHeight(backgroundListHeight).Gap(6).Children(func() {
 				for _, t := range s.Background {
 					m.backgroundTaskRow(c.Key(backgroundTaskKey(t.ID)), tk, s, t, now)
 				}
@@ -46,33 +46,49 @@ func (m *Model) backgroundTasks(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	m.foldedChildren[fold] = !open
 }
 
-// backgroundTaskRow is one task: what it does, how far it got, and its
-// status. Clicking opens the live sub-agent / background task inspector.
+// backgroundTaskRow is one rich sub-agent / background task card: shows kind
+// icon, title, tool/duration progress, optional summary excerpt, status tag,
+// and an accent Details pill opening the live sub-agent inspector.
 func (m *Model) backgroundTaskRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, t agent.BackgroundTask, now time.Time) {
 	title := t.Description
 	if title == "" {
 		title = t.ID
 	}
-	btn := ui.ButtonBase(c).Label(locales.TaskInspect()+" "+title).Row().FillWidth().Gap(8).Padding(4, 6).
-		AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+	btn := ui.ButtonBase(c).Label(locales.TaskInspect()+" "+title).Column().FillWidth().Gap(5).Padding(8, 10).
+		Radius(tk.BorderRadius).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Cursor(ui.CursorPointer)
 	if btn.Hovered() {
-		btn.Background(tk.FillTertiary)
+		btn.Border(1, tk.PrimaryBorder)
 	}
 	btn.Children(func() {
-		icon := lucide.Bot()
-		if t.Kind == "shell" {
-			icon = lucide.SquareTerminal()
-		}
-		ui.Icon(c, icon).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
-			ui.Text(c, taskDetail(t, now)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
-			if t.Summary != "" {
-				ui.Text(c, firstLine(t.Summary)).FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			icon := lucide.Bot()
+			if t.Kind == "shell" {
+				icon = lucide.SquareTerminal()
 			}
+			ui.Box(c).Width(24).Height(24).Radius(12).Background(tk.FillQuaternary).
+				Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, icon).FontSize(13).TextColor(tk.Primary).Shrink(0)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(tk.FontSizeSM).FontWeight(600).TextColor(tk.Text).SingleLine()
+				if det := taskDetail(t, now); det != "" {
+					ui.Text(c, det).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+				}
+			})
+			display.Tag(c, taskStatusLabel(t.Status), display.TagProps{Size: theme.Small, Color: taskStatusColor(t.Status)}).Shrink(0)
+			ui.Row(c).Gap(3).Padding(2, 7).Radius(tk.BorderRadiusSM).Background(tk.PrimaryBg).
+				AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, locales.ChildCardDetails()).FontSize(11).FontWeight(500).TextColor(tk.PrimaryText).SingleLine()
+				ui.Icon(c, lucide.ChevronRight()).FontSize(11).TextColor(tk.PrimaryText).Shrink(0)
+			})
 		})
-		display.Tag(c, taskStatusLabel(t.Status), display.TagProps{Size: theme.Small, Color: taskStatusColor(t.Status)}).Shrink(0)
-		ui.Icon(c, lucide.ChevronRight()).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
+		if t.Summary != "" {
+			ui.Row(c).FillWidth().Gap(6).Padding(4, 8).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).
+				AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Width(2).Height(12).Radius(1).Background(tk.PrimaryBorder).Shrink(0)
+				ui.Text(c, firstLine(t.Summary)).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+			})
+		}
 	})
 	if btn.Clicked() {
 		m.openBackgroundTask(s, t)
