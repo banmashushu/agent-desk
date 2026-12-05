@@ -111,14 +111,38 @@ func (s *session) onInit(raw json.RawMessage) {
 // wireUsage is a turn's tokens as Claude Code reports them: input not read
 // from the cache, input written to it, input read from it, and output.
 type wireUsage struct {
-	Input      int64 `json:"input_tokens"`
-	CacheWrite int64 `json:"cache_creation_input_tokens"`
-	CacheRead  int64 `json:"cache_read_input_tokens"`
-	Output     int64 `json:"output_tokens"`
+	Input      int64       `json:"input_tokens"`
+	CacheWrite int64       `json:"cache_creation_input_tokens"`
+	CacheRead  int64       `json:"cache_read_input_tokens"`
+	Output     int64       `json:"output_tokens"`
+	Iterations []wireUsage `json:"iterations"`
+}
+
+func (u wireUsage) inputTokens() int64 {
+	return u.Input + u.CacheWrite + u.CacheRead
+}
+
+// lastIterationInput returns the input token count of the final non-zero
+// iteration when Claude Code reports per-iteration usage.
+func (u wireUsage) lastIterationInput() int64 {
+	for i := len(u.Iterations) - 1; i >= 0; i-- {
+		if n := u.Iterations[i].inputTokens(); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// contextUsed returns the single-request context fill represented by u.
+func (u wireUsage) contextUsed() int64 {
+	if n := u.lastIterationInput(); n > 0 {
+		return n
+	}
+	return u.inputTokens()
 }
 
 func (u wireUsage) usage() agent.Usage {
-	return agent.Usage{Input: u.Input + u.CacheWrite + u.CacheRead, Cached: u.CacheRead, Output: u.Output}
+	return agent.Usage{Input: u.inputTokens(), Cached: u.CacheRead, Output: u.Output}
 }
 
 func blockID(messageID string, index int) string { return messageID + "#" + strconv.Itoa(index) }
@@ -130,8 +154,10 @@ func (s *session) onStream(raw json.RawMessage) {
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
 			Message struct {
-				ID string `json:"id"`
+				ID    string     `json:"id"`
+				Usage *wireUsage `json:"usage"`
 			} `json:"message"`
+			Usage *wireUsage `json:"usage"`
 			Block struct {
 				Type     string `json:"type"`
 				Text     string `json:"text"`
@@ -156,6 +182,17 @@ func (s *session) onStream(raw json.RawMessage) {
 	switch {
 	case ev.Type == "message_start":
 		s.streamMsg = ev.Message.ID
+		if ev.Message.Usage != nil {
+			if used := ev.Message.Usage.contextUsed(); used > 0 {
+				s.lastContextUsed = used
+			}
+		}
+	case ev.Type == "message_delta":
+		if ev.Usage != nil {
+			if used := ev.Usage.contextUsed(); used > 0 {
+				s.lastContextUsed = used
+			}
+		}
 	case ev.Type == "content_block_start" && ev.Block.Type == "text":
 		s.emitLocked(agent.ItemStarted{Item: agent.Item{ID: blockID(s.streamMsg, ev.Index), Kind: agent.ItemAgent, Text: ev.Block.Text}})
 	case ev.Type == "content_block_start" && ev.Block.Type == "thinking" && ev.Block.Thinking != "":
@@ -197,6 +234,7 @@ func (s *session) onAssistant(raw json.RawMessage) {
 		Message struct {
 			ID      string         `json:"id"`
 			Content []contentBlock `json:"content"`
+			Usage   *wireUsage     `json:"usage"`
 		} `json:"message"`
 	}
 	if !s.decode(raw, &m) || m.Parent != nil {
@@ -205,6 +243,11 @@ func (s *session) onAssistant(raw json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureTurnLocked()
+	if m.Message.Usage != nil {
+		if used := m.Message.Usage.contextUsed(); used > 0 {
+			s.lastContextUsed = used
+		}
+	}
 	base := s.blocks[m.Message.ID]
 	s.blocks[m.Message.ID] = base + len(m.Message.Content)
 	for i, b := range m.Message.Content {
@@ -283,13 +326,29 @@ func (s *session) onResult(raw json.RawMessage) {
 	if m.Usage != nil {
 		u := m.Usage.usage()
 		var cw int64
-		for _, mu := range m.ModelUsage {
-			if mu.ContextWindow > cw {
+		if s.model != "" {
+			if mu, ok := m.ModelUsage[s.model]; ok && mu.ContextWindow > 0 {
 				cw = mu.ContextWindow
 			}
 		}
-		if cw > 0 {
-			u.ContextUsed = u.Input
+		if cw == 0 {
+			for _, mu := range m.ModelUsage {
+				if mu.ContextWindow > cw {
+					cw = mu.ContextWindow
+				}
+			}
+		}
+		// result.usage sums every API round-trip in the turn; ContextUsed must
+		// reflect only the latest single-request occupancy of the context window.
+		ctxUsed := m.Usage.lastIterationInput()
+		if ctxUsed == 0 {
+			ctxUsed = s.lastContextUsed
+		}
+		if ctxUsed == 0 {
+			ctxUsed = u.Input
+		}
+		if cw > 0 && ctxUsed > 0 {
+			u.ContextUsed = ctxUsed
 			u.ContextWindow = cw
 		}
 		s.emitLocked(agent.UsageReported{Usage: u})
@@ -300,6 +359,7 @@ func (s *session) onResult(raw json.RawMessage) {
 	clear(s.blocks)
 	clear(s.tools)
 	clear(s.thinking)
+	s.lastContextUsed = 0
 	left := s.takePendingLocked()
 	s.emitLocked(end)
 	var next any

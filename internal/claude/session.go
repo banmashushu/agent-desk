@@ -61,8 +61,9 @@ type session struct {
 	effort       string            // the effort in force, "" for the default
 	models       []agent.Model     // offered at start
 	skills       []agent.Skill     // offered at start
-	streamMsg    string            // the message stream events belong to
-	blocks       map[string]int    // content blocks seen, by message
+	streamMsg       string            // the message stream events belong to
+	lastContextUsed int64             // input tokens of the latest main-thread API call in the current turn
+	blocks          map[string]int    // content blocks seen, by message
 	tools        map[string]string // titles of running tools, by tool_use ID
 	thinking     map[string]bool   // thinking blocks that emitted ItemStarted
 	tasks        []claudeTask      // TaskCreate/TaskUpdate steps
