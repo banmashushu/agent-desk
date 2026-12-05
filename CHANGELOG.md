@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.7.0 (2026-12-05)
+
+### Highlights
+- **Global Bottom Quota & Workspace Status Bar + Right Inspector Overhaul (M1)**:
+  - Added a compact global bottom status bar (`internal/view/status_bar.go`) with quick Settings/Shortcuts/Daemon controls on the left, live multi-engine quota progress bars in the center, and quick Changes / Branch / Terminal workspace toggles on the right.
+  - Upgraded delegated child sessions and native background sub-agents into structured white-bordered delegation cards with provider avatars, model tags, live excerpts, and accent **Open** / **Details** actions.
+  - Enhanced composer `@` autocomplete with `All | Agents | Files | Sessions` category tabs (clickable & `←`/`→` switchable), live inline quota badges (`5h XX%` / `7d XX%`) on agent rows, past-session `[Ref: ...]` context citations, and a keyboard hint footer.
+  - Expanded the right inspector into four compact tabs: **Changes**, **Branch** (embedded branch switcher, Fetch/Pull/Push, and live commit graph), **Tasks** (unified checklist + delegated sub-agents + background tasks), and **Files** (plus conditional **Preview**).
+- **Multi-Agent Read-Only Group Discussion Mode (M2)**:
+  - Added a dedicated **Group Discussion** workspace (`internal/view/discussion.go`, accessible from the Workspace rail and `⌘K` palette) where 2–5 read-only (`PermissionPlan`) agents with customizable roles and a designated Moderator debate architecture and trade-offs across independent analysis and cross-critique rounds.
+  - Supports interactive `@member` targeted follow-ups, Moderator-synthesized **Discussion Summary** cards, and 1-click **Create Task from Conclusion** handoff directly into a pre-seeded new session draft.
+- **Quota-Reset Auto-Resume & Composer Scheduled Send (M3)**:
+  - Added persistent scheduling (`internal/schedule`, saved to `scheduled-resumes.json`) with a background dispatcher that survives restarts.
+  - Automatically detects 429 / quota-exhausted sessions and surfaces a 1-click **Auto-resume at HH:MM** (aligned to `quota.Snapshot.ResetsAt`) or **Switch Engine** handoff banner, plus a composer clock popover for `15m / 30m / 1h / quota reset` delayed sends with live countdown cards.
+- **Independent Agent Host Daemon (M4)**:
+  - Added `internal/daemon` (`agent-desk --daemon` & `agent-desk daemon <start|status|stop>`) communicating over token-authenticated local IPC (`0600` Unix socket with macOS 104-byte path protection / Windows loopback TCP) with a 512-event sequenced ring buffer for seamless reconnect replay across UI restarts.
+  - Integrated a live **Daemon / Local Host** status pill & start/stop popover directly into the bottom status bar.
+- **Accurate Claude Context Window Reporting**:
+  - Fixed Claude context occupancy to report last-request context size instead of cumulative turn input tokens (`9e41140`).
+
+
 ## v0.6.7 (2026-12-04)
 
 ### Highlights
@@ -17,7 +38,6 @@
 - **Routing, Workflow, Handoff & History Sync Reliability Fixes**:
   - Preserved Plan mode and permission ceilings across cross-engine handoffs, enabled built-in engine recovery after abnormal exit, enforced fallback preferences and retained/archived session budgets without double-counting legacy imports.
   - Preserved duplicate-named legacy templates during migration, honored project workflow overrides, retained drafts & attachments if a workflow target is missing or fails to start, handled queued provider 429/quota retries safely, recovered complete imported Codex tool history without duplicating turns, and acknowledged manual history sync only after durable publication.
-
 
 ## v0.6.6 (2026-12-04)
 
