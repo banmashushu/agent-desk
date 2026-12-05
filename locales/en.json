@@ -1476,5 +1476,15 @@
   "quotaExhaustedTitle": "Quota limit reached for {agent}",
   "quotaExhaustedAutoResume": "Auto-resume at {time}",
   "quotaExhaustedSwitchEngine": "Switch Engine",
-  "quotaExhaustedResumePrompt": "Continue where you left off."
+  "quotaExhaustedResumePrompt": "Continue where you left off.",
+  "daemonStatusOnline": "Daemon",
+  "daemonStatusOffline": "Local Host",
+  "daemonTooltipOnline": "Independent Agent Host Daemon running (PID {pid} · {active} active) — survives UI restarts",
+  "daemonTooltipOffline": "Running agents in-process — click to start independent Agent Host Daemon",
+  "daemonStartedToast": "Started independent Agent Host Daemon (PID {pid})",
+  "daemonStoppedToast": "Stopped Agent Host Daemon",
+  "daemonActionFailed": "Agent Host Daemon action failed",
+  "daemonMenuStart": "Start background Host Daemon",
+  "daemonMenuStop": "Stop Host Daemon",
+  "daemonMenuStatus": "Daemon PID {pid} · {active} active · {total} sessions"
 }

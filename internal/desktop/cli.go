@@ -31,7 +31,7 @@ func RunCLI(args []string) (int, bool) {
 	}
 	cmd := strings.TrimSpace(args[0])
 	switch cmd {
-	case "run", "ci-fix", "agents", "workflows", "version", "-h", "--help", "help":
+	case "run", "ci-fix", "agents", "workflows", "daemon", "--daemon", "version", "-h", "--help", "help":
 	default:
 		// Ignore macOS Finder -psn_* flags, agentdesk:// deep links, etc.
 		return 0, false
@@ -55,6 +55,10 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return runCLIWorkflow(args[1:], stdout, stderr)
 	case "ci-fix":
 		return runCLICIFix(args[1:], stdout, stderr)
+	case "daemon":
+		return runCLIDaemon(args[1:], stdout, stderr)
+	case "--daemon":
+		return runCLIDaemonStart(append([]string{"--foreground"}, args[1:]...), stdout, stderr)
 	default:
 		printCLIUsage(stderr)
 		return 2
@@ -67,6 +71,8 @@ func printCLIUsage(w io.Writer) {
 Usage:
   agent-desk run --workflow <id|file.json> --cwd <dir> --task <prompt> [--worktree] [--timeout 30m] [--json]
   agent-desk ci-fix --cwd <dir> [--branch <name>] [--run-id <id>] [--provider <slug>] [--verify <cmd>] [--max-loops 3] [--worktree] [--json]
+  agent-desk daemon <start|status|stop> [--foreground] [--json]
+  agent-desk --daemon
   agent-desk agents [--json]
   agent-desk workflows [--cwd <dir>] [--json]
   agent-desk version`)

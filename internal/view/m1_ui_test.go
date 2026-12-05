@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/daemon"
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/quota"
 	"agent-desk/locales"
@@ -150,5 +151,52 @@ func TestM1RightPanelBranchAndTasksTabs(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("Tasks tab missing %q in %q", want, strings.Join(tt.Texts(), " | "))
 		}
+	}
+}
+
+func TestM4StatusBarDaemonStartStop(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	started := false
+	stopped := false
+	m.SetDaemonHooks(DaemonHooks{
+		Start: func() (daemon.Status, error) {
+			started = true
+			return daemon.Status{Running: true, PID: 4242, ActiveSessions: 2, TotalSessions: 5}, nil
+		},
+		Stop: func() error {
+			stopped = true
+			return nil
+		},
+	})
+	tt := newTester(t, m)
+
+	if !tt.HasText(locales.DaemonStatusOffline()) {
+		t.Fatalf("expected offline daemon pill in %q", strings.Join(tt.Texts(), " | "))
+	}
+	if err := tt.Click(locales.DaemonStatusOffline()); err != nil {
+		t.Fatalf("click daemon pill: %v", err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.DaemonMenuStart()); err != nil {
+		t.Fatalf("click start daemon: %v", err)
+	}
+	tt.Frame()
+	if !started || !m.daemonStatus.Running || m.daemonStatus.PID != 4242 {
+		t.Fatalf("daemon did not start: started=%v status=%+v", started, m.daemonStatus)
+	}
+	if !tt.HasText(locales.DaemonStatusOnline() + " · 2") {
+		t.Fatalf("expected online daemon pill with active count in %q", strings.Join(tt.Texts(), " | "))
+	}
+	if err := tt.Click(locales.DaemonStatusOnline() + " · 2"); err != nil {
+		t.Fatalf("click online daemon pill: %v", err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.DaemonMenuStop()); err != nil {
+		t.Fatalf("click stop daemon: %v", err)
+	}
+	tt.Frame()
+	if !stopped || m.daemonStatus.Running {
+		t.Fatalf("daemon did not stop: stopped=%v status=%+v", stopped, m.daemonStatus)
 	}
 }

@@ -4,12 +4,32 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/changes"
+	"agent-desk/internal/daemon"
 	"agent-desk/locales"
 )
+
+// DaemonHooks lets the desktop runtime wire independent Agent Host Daemon
+// start/stop/status controls into the global bottom status bar.
+type DaemonHooks struct {
+	Start func() (daemon.Status, error)
+	Stop  func() error
+}
+
+// SetDaemonHooks attaches daemon lifecycle callbacks to the view model.
+func (m *Model) SetDaemonHooks(h DaemonHooks) {
+	m.daemonHooks = &h
+}
+
+// SetDaemonStatus updates the live daemon indicator rendered in the status bar.
+func (m *Model) SetDaemonStatus(st daemon.Status) {
+	m.daemonStatus = st
+}
 
 const statusBarHeight = 28
 
@@ -37,6 +57,9 @@ func (m *Model) statusBar(c *ui.Context, tk *theme.Tokens) {
 				}
 				if statusBarIconButton(c.Key(statusBarKey("shortcuts")), tk, lucide.Keyboard(), locales.StatusBarShortcuts(), m.shortcutsOpen) {
 					m.shortcutsOpen = !m.shortcutsOpen
+				}
+				if m.daemonHooks != nil || m.daemonStatus.Running {
+					m.statusBarDaemon(c, tk)
 				}
 			})
 
@@ -186,4 +209,90 @@ func statusBarPill(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, 
 		}
 	})
 	return btn.Clicked()
+}
+
+func (m *Model) statusBarDaemon(c *ui.Context, tk *theme.Tokens) {
+	st := m.daemonStatus
+	label := locales.DaemonStatusOffline()
+	tip := locales.DaemonTooltipOffline()
+	dotColor := tk.TextTertiary
+	if st.Running {
+		label = locales.DaemonStatusOnline()
+		if st.ActiveSessions > 0 {
+			label += " · " + strconv.Itoa(st.ActiveSessions)
+		}
+		tip = locales.DaemonTooltipOnline(strconv.Itoa(st.PID), strconv.Itoa(st.ActiveSessions))
+		dotColor = tk.Success
+	}
+	trigger := ui.ButtonBase(c.Key(statusBarKey("daemon"))).Label(label).
+		Row().Height(22).Padding(0, 7).Gap(5).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+	if trigger.Hovered() || m.daemonMenuOpen {
+		trigger.Background(tk.FillQuaternary)
+	}
+	trigger.Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+		ui.Text(c, label).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+	})
+	overlay.Tooltip(c, trigger, tip, overlay.TooltipProps{})
+	if m.daemonHooks == nil {
+		return
+	}
+	overlay.Popover(c.Key(statusBarKey("daemon-pop")), trigger, &m.daemonMenuOpen, overlay.PopoverProps{Placement: overlay.Top}, func() {
+		ui.Column(c).Width(240).Gap(6).Children(func() {
+			if st.Running {
+				ui.Text(c, locales.DaemonMenuStatus(
+					strconv.Itoa(st.PID),
+					strconv.Itoa(st.ActiveSessions),
+					strconv.Itoa(st.TotalSessions),
+				)).FontSize(11).TextColor(tk.TextSecondary).Padding(2, 6)
+				if m.daemonHooks.Stop != nil && plusMenuItem(c.Key(statusBarKey("daemon-stop")), tk, lucide.Square(), locales.DaemonMenuStop()) {
+					m.daemonMenuOpen = false
+					m.runDaemonAction(false)
+				}
+			} else {
+				ui.Text(c, locales.DaemonTooltipOffline()).FontSize(11).TextColor(tk.TextDescription).Padding(2, 6)
+				if m.daemonHooks.Start != nil && plusMenuItem(c.Key(statusBarKey("daemon-start")), tk, lucide.Play(), locales.DaemonMenuStart()) {
+					m.daemonMenuOpen = false
+					m.runDaemonAction(true)
+				}
+			}
+		})
+	})
+}
+
+func (m *Model) runDaemonAction(start bool) {
+	if m.daemonBusy || m.daemonHooks == nil {
+		return
+	}
+	m.daemonBusy = true
+	run := func() (daemon.Status, error) {
+		if start {
+			return m.daemonHooks.Start()
+		}
+		return daemon.Status{}, m.daemonHooks.Stop()
+	}
+	finish := func(st daemon.Status, err error) {
+		m.daemonBusy = false
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.DaemonActionFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.daemonStatus = st
+		if start {
+			m.toast(feedback.ToastProps{Title: locales.DaemonStartedToast(strconv.Itoa(st.PID)), Type: feedback.ToastSuccess})
+		} else {
+			m.toast(feedback.ToastProps{Title: locales.DaemonStoppedToast(), Type: feedback.ToastInfo})
+		}
+	}
+	if m.post == nil {
+		st, err := run()
+		finish(st, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		st, err := run()
+		post(func() { finish(st, err) })
+	})
 }

@@ -1435,5 +1435,15 @@
   "quotaExhaustedTitle": "{agent} 额度已耗尽",
   "quotaExhaustedAutoResume": "{time} 恢复后自动续跑",
   "quotaExhaustedSwitchEngine": "切换引擎接管",
-  "quotaExhaustedResumePrompt": "额度已恢复，请从中断处继续完成剩余任务。"
+  "quotaExhaustedResumePrompt": "额度已恢复，请从中断处继续完成剩余任务。",
+  "daemonStatusOnline": "守护进程",
+  "daemonStatusOffline": "本地托管",
+  "daemonTooltipOnline": "独立 Agent 守护进程运行中（PID {pid} · {active} 活跃）— 重启界面不中断任务",
+  "daemonTooltipOffline": "当前由桌面进程直接托管 — 点击启动独立守护进程",
+  "daemonStartedToast": "已启动独立 Agent 守护进程（PID {pid}）",
+  "daemonStoppedToast": "已停止 Agent 守护进程",
+  "daemonActionFailed": "守护进程操作失败",
+  "daemonMenuStart": "启动独立守护进程",
+  "daemonMenuStop": "停止守护进程",
+  "daemonMenuStatus": "PID {pid} · {active} 运行中 · 共 {total} 个会话"
 }

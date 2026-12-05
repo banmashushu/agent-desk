@@ -14595,3 +14595,107 @@ func QuotaExhaustedResumePrompt() string { return In(i18n.Locale()).QuotaExhaust
 func (msgs Messages) QuotaExhaustedResumePrompt() string {
 	return Catalog.Format(msgs.locale, "quotaExhaustedResumePrompt", nil)
 }
+
+// DaemonStatusOnline says "Daemon"
+// in the language the app shows.
+func DaemonStatusOnline() string { return In(i18n.Locale()).DaemonStatusOnline() }
+
+// DaemonStatusOnline says "Daemon"
+// in the language of msgs.
+func (msgs Messages) DaemonStatusOnline() string {
+	return Catalog.Format(msgs.locale, "daemonStatusOnline", nil)
+}
+
+// DaemonStatusOffline says "Local Host"
+// in the language the app shows.
+func DaemonStatusOffline() string { return In(i18n.Locale()).DaemonStatusOffline() }
+
+// DaemonStatusOffline says "Local Host"
+// in the language of msgs.
+func (msgs Messages) DaemonStatusOffline() string {
+	return Catalog.Format(msgs.locale, "daemonStatusOffline", nil)
+}
+
+// DaemonTooltipOnline says "Independent Agent Host Daemon running (PID {pid} · {active} active) — survives UI restarts"
+// in the language the app shows.
+func DaemonTooltipOnline(pid string, active string) string {
+	return In(i18n.Locale()).DaemonTooltipOnline(pid, active)
+}
+
+// DaemonTooltipOnline says "Independent Agent Host Daemon running (PID {pid} · {active} active) — survives UI restarts"
+// in the language of msgs.
+func (msgs Messages) DaemonTooltipOnline(pid string, active string) string {
+	return Catalog.Format(msgs.locale, "daemonTooltipOnline", map[string]any{"pid": pid, "active": active})
+}
+
+// DaemonTooltipOffline says "Running agents in-process — click to start independent Agent Host Daemon"
+// in the language the app shows.
+func DaemonTooltipOffline() string { return In(i18n.Locale()).DaemonTooltipOffline() }
+
+// DaemonTooltipOffline says "Running agents in-process — click to start independent Agent Host Daemon"
+// in the language of msgs.
+func (msgs Messages) DaemonTooltipOffline() string {
+	return Catalog.Format(msgs.locale, "daemonTooltipOffline", nil)
+}
+
+// DaemonStartedToast says "Started independent Agent Host Daemon (PID {pid})"
+// in the language the app shows.
+func DaemonStartedToast(pid string) string { return In(i18n.Locale()).DaemonStartedToast(pid) }
+
+// DaemonStartedToast says "Started independent Agent Host Daemon (PID {pid})"
+// in the language of msgs.
+func (msgs Messages) DaemonStartedToast(pid string) string {
+	return Catalog.Format(msgs.locale, "daemonStartedToast", map[string]any{"pid": pid})
+}
+
+// DaemonStoppedToast says "Stopped Agent Host Daemon"
+// in the language the app shows.
+func DaemonStoppedToast() string { return In(i18n.Locale()).DaemonStoppedToast() }
+
+// DaemonStoppedToast says "Stopped Agent Host Daemon"
+// in the language of msgs.
+func (msgs Messages) DaemonStoppedToast() string {
+	return Catalog.Format(msgs.locale, "daemonStoppedToast", nil)
+}
+
+// DaemonActionFailed says "Agent Host Daemon action failed"
+// in the language the app shows.
+func DaemonActionFailed() string { return In(i18n.Locale()).DaemonActionFailed() }
+
+// DaemonActionFailed says "Agent Host Daemon action failed"
+// in the language of msgs.
+func (msgs Messages) DaemonActionFailed() string {
+	return Catalog.Format(msgs.locale, "daemonActionFailed", nil)
+}
+
+// DaemonMenuStart says "Start background Host Daemon"
+// in the language the app shows.
+func DaemonMenuStart() string { return In(i18n.Locale()).DaemonMenuStart() }
+
+// DaemonMenuStart says "Start background Host Daemon"
+// in the language of msgs.
+func (msgs Messages) DaemonMenuStart() string {
+	return Catalog.Format(msgs.locale, "daemonMenuStart", nil)
+}
+
+// DaemonMenuStop says "Stop Host Daemon"
+// in the language the app shows.
+func DaemonMenuStop() string { return In(i18n.Locale()).DaemonMenuStop() }
+
+// DaemonMenuStop says "Stop Host Daemon"
+// in the language of msgs.
+func (msgs Messages) DaemonMenuStop() string {
+	return Catalog.Format(msgs.locale, "daemonMenuStop", nil)
+}
+
+// DaemonMenuStatus says "Daemon PID {pid} · {active} active · {total} sessions"
+// in the language the app shows.
+func DaemonMenuStatus(pid string, active string, total string) string {
+	return In(i18n.Locale()).DaemonMenuStatus(pid, active, total)
+}
+
+// DaemonMenuStatus says "Daemon PID {pid} · {active} active · {total} sessions"
+// in the language of msgs.
+func (msgs Messages) DaemonMenuStatus(pid string, active string, total string) string {
+	return Catalog.Format(msgs.locale, "daemonMenuStatus", map[string]any{"pid": pid, "active": active, "total": total})
+}

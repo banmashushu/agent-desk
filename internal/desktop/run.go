@@ -85,6 +85,7 @@ func Run() {
 		openSuggestions(dir, logger),
 	)
 	sh.attachSchedules(schedules)
+	sh.attachDaemon(filepath.Join(dir, "daemon"))
 	sh.install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()

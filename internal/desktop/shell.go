@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
+	"agent-desk/internal/daemon"
 	"agent-desk/internal/remote"
 	"agent-desk/internal/router"
 	"agent-desk/internal/schedule"
@@ -330,6 +331,53 @@ func (s *shell) attachSchedules(st *schedule.Store) {
 		}
 		return false, err
 	}, s.eng.logger)
+}
+
+func (s *shell) attachDaemon(dir string) {
+	if dir == "" {
+		return
+	}
+	client := daemon.NewClient(dir)
+	s.model.SetDaemonHooks(view.DaemonHooks{
+		Start: func() (daemon.Status, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return daemon.Status{}, err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			return daemon.SpawnDetached(ctx, dir, exe)
+		},
+		Stop: func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			return client.Shutdown(ctx)
+		},
+	})
+	go func() {
+		poll := func() {
+			ctx, cancel := context.WithTimeout(s.eng.ctx, 600*time.Millisecond)
+			st, err := client.Ping(ctx)
+			cancel()
+			if err != nil {
+				st = daemon.Status{Running: false}
+			}
+			if s.win != nil {
+				s.win.Update(func() { s.model.SetDaemonStatus(st) })
+			}
+		}
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		poll()
+		for {
+			select {
+			case <-s.eng.ctx.Done():
+				return
+			case <-ticker.C:
+				poll()
+			}
+		}
+	}()
 }
 
 // install sets the shell up before the app runs.
