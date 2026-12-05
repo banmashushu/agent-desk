@@ -14419,3 +14419,179 @@ func DiscussionWaiting() string { return In(i18n.Locale()).DiscussionWaiting() }
 func (msgs Messages) DiscussionWaiting() string {
 	return Catalog.Format(msgs.locale, "discussionWaiting", nil)
 }
+
+// ScheduleSendTooltip says "Schedule send"
+// in the language the app shows.
+func ScheduleSendTooltip() string { return In(i18n.Locale()).ScheduleSendTooltip() }
+
+// ScheduleSendTooltip says "Schedule send"
+// in the language of msgs.
+func (msgs Messages) ScheduleSendTooltip() string {
+	return Catalog.Format(msgs.locale, "scheduleSendTooltip", nil)
+}
+
+// ScheduleSendTitle says "Schedule message"
+// in the language the app shows.
+func ScheduleSendTitle() string { return In(i18n.Locale()).ScheduleSendTitle() }
+
+// ScheduleSendTitle says "Schedule message"
+// in the language of msgs.
+func (msgs Messages) ScheduleSendTitle() string {
+	return Catalog.Format(msgs.locale, "scheduleSendTitle", nil)
+}
+
+// ScheduleIn15m says "In 15 minutes"
+// in the language the app shows.
+func ScheduleIn15m() string { return In(i18n.Locale()).ScheduleIn15m() }
+
+// ScheduleIn15m says "In 15 minutes"
+// in the language of msgs.
+func (msgs Messages) ScheduleIn15m() string {
+	return Catalog.Format(msgs.locale, "scheduleIn15m", nil)
+}
+
+// ScheduleIn30m says "In 30 minutes"
+// in the language the app shows.
+func ScheduleIn30m() string { return In(i18n.Locale()).ScheduleIn30m() }
+
+// ScheduleIn30m says "In 30 minutes"
+// in the language of msgs.
+func (msgs Messages) ScheduleIn30m() string {
+	return Catalog.Format(msgs.locale, "scheduleIn30m", nil)
+}
+
+// ScheduleIn1h says "In 1 hour"
+// in the language the app shows.
+func ScheduleIn1h() string { return In(i18n.Locale()).ScheduleIn1h() }
+
+// ScheduleIn1h says "In 1 hour"
+// in the language of msgs.
+func (msgs Messages) ScheduleIn1h() string {
+	return Catalog.Format(msgs.locale, "scheduleIn1h", nil)
+}
+
+// ScheduleAtQuotaReset says "When quota resets ({time})"
+// in the language the app shows.
+func ScheduleAtQuotaReset(time_ string) string { return In(i18n.Locale()).ScheduleAtQuotaReset(time_) }
+
+// ScheduleAtQuotaReset says "When quota resets ({time})"
+// in the language of msgs.
+func (msgs Messages) ScheduleAtQuotaReset(time_ string) string {
+	return Catalog.Format(msgs.locale, "scheduleAtQuotaReset", map[string]any{"time": time_})
+}
+
+// ScheduleScheduledToast says "Scheduled message for {time}"
+// in the language the app shows.
+func ScheduleScheduledToast(time_ string) string {
+	return In(i18n.Locale()).ScheduleScheduledToast(time_)
+}
+
+// ScheduleScheduledToast says "Scheduled message for {time}"
+// in the language of msgs.
+func (msgs Messages) ScheduleScheduledToast(time_ string) string {
+	return Catalog.Format(msgs.locale, "scheduleScheduledToast", map[string]any{"time": time_})
+}
+
+// ScheduleBadgeQuota says "Auto-resume on reset"
+// in the language the app shows.
+func ScheduleBadgeQuota() string { return In(i18n.Locale()).ScheduleBadgeQuota() }
+
+// ScheduleBadgeQuota says "Auto-resume on reset"
+// in the language of msgs.
+func (msgs Messages) ScheduleBadgeQuota() string {
+	return Catalog.Format(msgs.locale, "scheduleBadgeQuota", nil)
+}
+
+// ScheduleBadgeSend says "Scheduled send"
+// in the language the app shows.
+func ScheduleBadgeSend() string { return In(i18n.Locale()).ScheduleBadgeSend() }
+
+// ScheduleBadgeSend says "Scheduled send"
+// in the language of msgs.
+func (msgs Messages) ScheduleBadgeSend() string {
+	return Catalog.Format(msgs.locale, "scheduleBadgeSend", nil)
+}
+
+// ScheduleCountdown says "Runs in {remaining} ({time})"
+// in the language the app shows.
+func ScheduleCountdown(remaining string, time_ string) string {
+	return In(i18n.Locale()).ScheduleCountdown(remaining, time_)
+}
+
+// ScheduleCountdown says "Runs in {remaining} ({time})"
+// in the language of msgs.
+func (msgs Messages) ScheduleCountdown(remaining string, time_ string) string {
+	return Catalog.Format(msgs.locale, "scheduleCountdown", map[string]any{"remaining": remaining, "time": time_})
+}
+
+// ScheduleRunNow says "Run now"
+// in the language the app shows.
+func ScheduleRunNow() string { return In(i18n.Locale()).ScheduleRunNow() }
+
+// ScheduleRunNow says "Run now"
+// in the language of msgs.
+func (msgs Messages) ScheduleRunNow() string {
+	return Catalog.Format(msgs.locale, "scheduleRunNow", nil)
+}
+
+// ScheduleCancel says "Cancel"
+// in the language the app shows.
+func ScheduleCancel() string { return In(i18n.Locale()).ScheduleCancel() }
+
+// ScheduleCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) ScheduleCancel() string {
+	return Catalog.Format(msgs.locale, "scheduleCancel", nil)
+}
+
+// ScheduleCancelledToast says "Cancelled scheduled run"
+// in the language the app shows.
+func ScheduleCancelledToast() string { return In(i18n.Locale()).ScheduleCancelledToast() }
+
+// ScheduleCancelledToast says "Cancelled scheduled run"
+// in the language of msgs.
+func (msgs Messages) ScheduleCancelledToast() string {
+	return Catalog.Format(msgs.locale, "scheduleCancelledToast", nil)
+}
+
+// QuotaExhaustedTitle says "Quota limit reached for {agent}"
+// in the language the app shows.
+func QuotaExhaustedTitle(agent string) string { return In(i18n.Locale()).QuotaExhaustedTitle(agent) }
+
+// QuotaExhaustedTitle says "Quota limit reached for {agent}"
+// in the language of msgs.
+func (msgs Messages) QuotaExhaustedTitle(agent string) string {
+	return Catalog.Format(msgs.locale, "quotaExhaustedTitle", map[string]any{"agent": agent})
+}
+
+// QuotaExhaustedAutoResume says "Auto-resume at {time}"
+// in the language the app shows.
+func QuotaExhaustedAutoResume(time_ string) string {
+	return In(i18n.Locale()).QuotaExhaustedAutoResume(time_)
+}
+
+// QuotaExhaustedAutoResume says "Auto-resume at {time}"
+// in the language of msgs.
+func (msgs Messages) QuotaExhaustedAutoResume(time_ string) string {
+	return Catalog.Format(msgs.locale, "quotaExhaustedAutoResume", map[string]any{"time": time_})
+}
+
+// QuotaExhaustedSwitchEngine says "Switch Engine"
+// in the language the app shows.
+func QuotaExhaustedSwitchEngine() string { return In(i18n.Locale()).QuotaExhaustedSwitchEngine() }
+
+// QuotaExhaustedSwitchEngine says "Switch Engine"
+// in the language of msgs.
+func (msgs Messages) QuotaExhaustedSwitchEngine() string {
+	return Catalog.Format(msgs.locale, "quotaExhaustedSwitchEngine", nil)
+}
+
+// QuotaExhaustedResumePrompt says "Continue where you left off."
+// in the language the app shows.
+func QuotaExhaustedResumePrompt() string { return In(i18n.Locale()).QuotaExhaustedResumePrompt() }
+
+// QuotaExhaustedResumePrompt says "Continue where you left off."
+// in the language of msgs.
+func (msgs Messages) QuotaExhaustedResumePrompt() string {
+	return Catalog.Format(msgs.locale, "quotaExhaustedResumePrompt", nil)
+}

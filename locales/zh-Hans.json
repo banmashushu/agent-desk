@@ -1418,5 +1418,22 @@
   "discussionFollowUpPlaceholder": "随时插话引导，或 @成员名 定向追问…",
   "discussionSend": "发送",
   "discussionReadOnlyBadge": "只读模式",
-  "discussionWaiting": "等待成员发言完成…"
+  "discussionWaiting": "等待成员发言完成…",
+  "scheduleSendTooltip": "定时发送",
+  "scheduleSendTitle": "定时发送消息",
+  "scheduleIn15m": "15 分钟后",
+  "scheduleIn30m": "30 分钟后",
+  "scheduleIn1h": "1 小时后",
+  "scheduleAtQuotaReset": "额度重置后发送（{time}）",
+  "scheduleScheduledToast": "已定时于 {time} 自动发送",
+  "scheduleBadgeQuota": "额度恢复自动续跑",
+  "scheduleBadgeSend": "定时发送",
+  "scheduleCountdown": "{remaining} 后执行（{time}）",
+  "scheduleRunNow": "立即执行",
+  "scheduleCancel": "取消",
+  "scheduleCancelledToast": "已取消定时任务",
+  "quotaExhaustedTitle": "{agent} 额度已耗尽",
+  "quotaExhaustedAutoResume": "{time} 恢复后自动续跑",
+  "quotaExhaustedSwitchEngine": "切换引擎接管",
+  "quotaExhaustedResumePrompt": "额度已恢复，请从中断处继续完成剩余任务。"
 }

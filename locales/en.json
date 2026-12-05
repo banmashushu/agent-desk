@@ -1459,5 +1459,22 @@
   "discussionFollowUpPlaceholder": "Interject or @Agent to steer the discussion…",
   "discussionSend": "Send",
   "discussionReadOnlyBadge": "Read-only",
-  "discussionWaiting": "Waiting for panelists to finish…"
+  "discussionWaiting": "Waiting for panelists to finish…",
+  "scheduleSendTooltip": "Schedule send",
+  "scheduleSendTitle": "Schedule message",
+  "scheduleIn15m": "In 15 minutes",
+  "scheduleIn30m": "In 30 minutes",
+  "scheduleIn1h": "In 1 hour",
+  "scheduleAtQuotaReset": "When quota resets ({time})",
+  "scheduleScheduledToast": "Scheduled message for {time}",
+  "scheduleBadgeQuota": "Auto-resume on reset",
+  "scheduleBadgeSend": "Scheduled send",
+  "scheduleCountdown": "Runs in {remaining} ({time})",
+  "scheduleRunNow": "Run now",
+  "scheduleCancel": "Cancel",
+  "scheduleCancelledToast": "Cancelled scheduled run",
+  "quotaExhaustedTitle": "Quota limit reached for {agent}",
+  "quotaExhaustedAutoResume": "Auto-resume at {time}",
+  "quotaExhaustedSwitchEngine": "Switch Engine",
+  "quotaExhaustedResumePrompt": "Continue where you left off."
 }

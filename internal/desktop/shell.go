@@ -16,6 +16,7 @@ import (
 	"agent-desk/internal/config"
 	"agent-desk/internal/remote"
 	"agent-desk/internal/router"
+	"agent-desk/internal/schedule"
 	"agent-desk/internal/view"
 	"agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -29,6 +30,7 @@ type shell struct {
 	model       *view.Model
 	alerter     *alerter
 	automations *automationScheduler
+	schedules   *schedule.Runner
 	guard       *quitGuard
 	tray        *trayController
 	quickAsk    *quickAskController
@@ -306,6 +308,30 @@ func newShell(eng *engine, settings *config.Store, envs *config.Environments, sn
 	return s
 }
 
+func (s *shell) attachSchedules(st *schedule.Store) {
+	if st == nil {
+		return
+	}
+	s.model.SetScheduleStore(st)
+	st.OnChange(func() {
+		if s.win != nil {
+			s.win.Update(func() { s.model.Refresh() })
+		}
+	})
+	s.schedules = schedule.NewRunner(st, func(e schedule.Entry) (bool, error) {
+		for _, snap := range s.eng.desk.Sessions() {
+			if snap.ID == e.SessionID && snap.AtWork() {
+				return true, nil
+			}
+		}
+		err := s.eng.desk.Send(e.SessionID, e.Prompt)
+		if s.win != nil {
+			s.win.Update(func() { s.model.Refresh() })
+		}
+		return false, err
+	}, s.eng.logger)
+}
+
 // install sets the shell up before the app runs.
 func (s *shell) install() {
 	mygo.App.SetMenu(s.menu())
@@ -337,6 +363,9 @@ func (s *shell) install() {
 		go s.eng.start()
 		go s.alerter.run(s.eng.ctx)
 		go s.automations.run(s.eng.ctx)
+		if s.schedules != nil {
+			s.schedules.Start(s.eng.ctx)
+		}
 		go s.watchBinaryRebuild(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
 		s.eng.desk.Subscribe(s.sleep.sync)
@@ -371,6 +400,9 @@ func (s *shell) install() {
 		if s.unfollow != nil {
 			s.unfollow()
 			s.unfollow = nil
+		}
+		if s.schedules != nil {
+			s.schedules.Stop()
 		}
 		s.watcher.Close()
 		s.quickAsk.destroy()

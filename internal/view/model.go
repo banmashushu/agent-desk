@@ -19,6 +19,7 @@ import (
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/quota"
+	"agent-desk/internal/schedule"
 	"agent-desk/locales"
 )
 
@@ -131,6 +132,10 @@ type Model struct {
 	arenaBox modalBoxSize
 	// discussion is the Antumi-style multi-agent read-only group discussion page.
 	discussion discussionState
+	// scheduleStore persists quota-reset auto-resumes & scheduled delayed sends.
+	scheduleStore        *schedule.Store
+	scheduleMenuOpen     map[string]bool
+	quotaPromptDismissed map[string]int
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.

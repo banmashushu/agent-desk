@@ -15,6 +15,7 @@ import (
 
 	"agent-desk/internal/config"
 	"agent-desk/internal/logx"
+	"agent-desk/internal/schedule"
 	"agent-desk/internal/store"
 	// The catalogs make the app's languages English and Simplified Chinese.
 	"agent-desk/locales"
@@ -67,7 +68,12 @@ func Run() {
 	if eng.remote != nil {
 		eng.remote.AttachStores(settings, envs)
 	}
-	newShell(
+	schedules, err := schedule.Open(filepath.Join(dir, "scheduled-resumes.json"))
+	if err != nil {
+		logger.Warn("opening scheduled-resumes.json failed; using in-memory store", "error", err)
+		schedules = schedule.NewMemoryStore()
+	}
+	sh := newShell(
 		eng,
 		settings,
 		envs,
@@ -77,7 +83,9 @@ func Run() {
 		memories,
 		openPreviewAuth(dir, logger),
 		openSuggestions(dir, logger),
-	).install()
+	)
+	sh.attachSchedules(schedules)
+	sh.install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()
 		log.Fatal(err)
