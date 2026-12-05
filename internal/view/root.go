@@ -64,6 +64,10 @@ func (m *Model) Root(c *ui.Context) {
 				m.workflowCanvasPage(c, tk)
 				return
 			}
+			if m.discussion.open {
+				m.discussionPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
@@ -152,6 +156,8 @@ func (m *Model) windowTitle() string {
 		return locales.OverviewTitle()
 	case m.wfCanvas.open:
 		return locales.WfCanvasTitle()
+	case m.discussion.open:
+		return locales.DiscussionTitle()
 	}
 	if s, ok := m.Selected(); ok {
 		if proj := projectOf(s); proj != "" && proj != "." {

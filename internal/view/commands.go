@@ -79,10 +79,14 @@ func (m *Model) OpenSession(id string) {
 }
 
 // pageOpen reports whether a page hides the session.
-func (m *Model) pageOpen() bool { return m.settingsOpen || m.overviewOpen || m.wfCanvas.open }
+func (m *Model) pageOpen() bool {
+	return m.settingsOpen || m.overviewOpen || m.wfCanvas.open || m.discussion.open
+}
 
 // showSession closes the page over the session, if any.
-func (m *Model) showSession() { m.settingsOpen, m.overviewOpen, m.wfCanvas.open = false, false, false }
+func (m *Model) showSession() {
+	m.settingsOpen, m.overviewOpen, m.wfCanvas.open, m.discussion.open = false, false, false, false
+}
 
 // ToggleInbox shows or hides the actions waiting in every session.
 func (m *Model) ToggleInbox() { m.inboxOpen = !m.inboxOpen }

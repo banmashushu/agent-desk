@@ -122,6 +122,16 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 	}
 	entries := []navEntry{
 		{
+			icon: lucide.MessagesSquare(), label: locales.DiscussionNavTitle(), active: m.discussion.open,
+			click: func() {
+				if m.discussion.open {
+					m.discussion.open = false
+				} else {
+					m.OpenDiscussion()
+				}
+			},
+		},
+		{
 			icon: lucide.Workflow(), label: locales.WfCanvasOpen(), active: m.wfCanvas.open,
 			click: func() {
 				if m.wfCanvas.open {

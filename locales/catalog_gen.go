@@ -14169,3 +14169,253 @@ func ChildCardOpen() string { return In(i18n.Locale()).ChildCardOpen() }
 func (msgs Messages) ChildCardOpen() string {
 	return Catalog.Format(msgs.locale, "childCardOpen", nil)
 }
+
+// DiscussionNavTitle says "Group Discussion"
+// in the language the app shows.
+func DiscussionNavTitle() string { return In(i18n.Locale()).DiscussionNavTitle() }
+
+// DiscussionNavTitle says "Group Discussion"
+// in the language of msgs.
+func (msgs Messages) DiscussionNavTitle() string {
+	return Catalog.Format(msgs.locale, "discussionNavTitle", nil)
+}
+
+// DiscussionTitle says "Multi-Agent Group Discussion"
+// in the language the app shows.
+func DiscussionTitle() string { return In(i18n.Locale()).DiscussionTitle() }
+
+// DiscussionTitle says "Multi-Agent Group Discussion"
+// in the language of msgs.
+func (msgs Messages) DiscussionTitle() string {
+	return Catalog.Format(msgs.locale, "discussionTitle", nil)
+}
+
+// DiscussionDesc says "Bring 2–5 read-only agents together to debate architecture, review trade-offs, and converge on a concrete plan befo…"
+// in the language the app shows.
+func DiscussionDesc() string { return In(i18n.Locale()).DiscussionDesc() }
+
+// DiscussionDesc says "Bring 2–5 read-only agents together to debate architecture, review trade-offs, and converge on a concrete plan befo…"
+// in the language of msgs.
+func (msgs Messages) DiscussionDesc() string {
+	return Catalog.Format(msgs.locale, "discussionDesc", nil)
+}
+
+// DiscussionParticipants says "Participants (2–5)"
+// in the language the app shows.
+func DiscussionParticipants() string { return In(i18n.Locale()).DiscussionParticipants() }
+
+// DiscussionParticipants says "Participants (2–5)"
+// in the language of msgs.
+func (msgs Messages) DiscussionParticipants() string {
+	return Catalog.Format(msgs.locale, "discussionParticipants", nil)
+}
+
+// DiscussionModerator says "Moderator"
+// in the language the app shows.
+func DiscussionModerator() string { return In(i18n.Locale()).DiscussionModerator() }
+
+// DiscussionModerator says "Moderator"
+// in the language of msgs.
+func (msgs Messages) DiscussionModerator() string {
+	return Catalog.Format(msgs.locale, "discussionModerator", nil)
+}
+
+// DiscussionSetModerator says "Make Moderator"
+// in the language the app shows.
+func DiscussionSetModerator() string { return In(i18n.Locale()).DiscussionSetModerator() }
+
+// DiscussionSetModerator says "Make Moderator"
+// in the language of msgs.
+func (msgs Messages) DiscussionSetModerator() string {
+	return Catalog.Format(msgs.locale, "discussionSetModerator", nil)
+}
+
+// DiscussionAddMember says "Add agent"
+// in the language the app shows.
+func DiscussionAddMember() string { return In(i18n.Locale()).DiscussionAddMember() }
+
+// DiscussionAddMember says "Add agent"
+// in the language of msgs.
+func (msgs Messages) DiscussionAddMember() string {
+	return Catalog.Format(msgs.locale, "discussionAddMember", nil)
+}
+
+// DiscussionRolePlaceholder says "Role (e.g. Architect, Reviewer)"
+// in the language the app shows.
+func DiscussionRolePlaceholder() string { return In(i18n.Locale()).DiscussionRolePlaceholder() }
+
+// DiscussionRolePlaceholder says "Role (e.g. Architect, Reviewer)"
+// in the language of msgs.
+func (msgs Messages) DiscussionRolePlaceholder() string {
+	return Catalog.Format(msgs.locale, "discussionRolePlaceholder", nil)
+}
+
+// DiscussionTopicLabel says "Discussion topic"
+// in the language the app shows.
+func DiscussionTopicLabel() string { return In(i18n.Locale()).DiscussionTopicLabel() }
+
+// DiscussionTopicLabel says "Discussion topic"
+// in the language of msgs.
+func (msgs Messages) DiscussionTopicLabel() string {
+	return Catalog.Format(msgs.locale, "discussionTopicLabel", nil)
+}
+
+// DiscussionTopicPlaceholder says "e.g. How should we decouple the agent host daemon from the desktop UI without breaking hot-restart?"
+// in the language the app shows.
+func DiscussionTopicPlaceholder() string { return In(i18n.Locale()).DiscussionTopicPlaceholder() }
+
+// DiscussionTopicPlaceholder says "e.g. How should we decouple the agent host daemon from the desktop UI without breaking hot-restart?"
+// in the language of msgs.
+func (msgs Messages) DiscussionTopicPlaceholder() string {
+	return Catalog.Format(msgs.locale, "discussionTopicPlaceholder", nil)
+}
+
+// DiscussionStart says "Start Discussion"
+// in the language the app shows.
+func DiscussionStart() string { return In(i18n.Locale()).DiscussionStart() }
+
+// DiscussionStart says "Start Discussion"
+// in the language of msgs.
+func (msgs Messages) DiscussionStart() string {
+	return Catalog.Format(msgs.locale, "discussionStart", nil)
+}
+
+// DiscussionStarting says "Starting read-only panelists…"
+// in the language the app shows.
+func DiscussionStarting() string { return In(i18n.Locale()).DiscussionStarting() }
+
+// DiscussionStarting says "Starting read-only panelists…"
+// in the language of msgs.
+func (msgs Messages) DiscussionStarting() string {
+	return Catalog.Format(msgs.locale, "discussionStarting", nil)
+}
+
+// DiscussionNeedTwo says "Select at least 2 participants to start a discussion."
+// in the language the app shows.
+func DiscussionNeedTwo() string { return In(i18n.Locale()).DiscussionNeedTwo() }
+
+// DiscussionNeedTwo says "Select at least 2 participants to start a discussion."
+// in the language of msgs.
+func (msgs Messages) DiscussionNeedTwo() string {
+	return Catalog.Format(msgs.locale, "discussionNeedTwo", nil)
+}
+
+// DiscussionNeedTopic says "Enter a topic for the agents to discuss."
+// in the language the app shows.
+func DiscussionNeedTopic() string { return In(i18n.Locale()).DiscussionNeedTopic() }
+
+// DiscussionNeedTopic says "Enter a topic for the agents to discuss."
+// in the language of msgs.
+func (msgs Messages) DiscussionNeedTopic() string {
+	return Catalog.Format(msgs.locale, "discussionNeedTopic", nil)
+}
+
+// DiscussionRound says "Round {n}"
+// in the language the app shows.
+func DiscussionRound(n string) string { return In(i18n.Locale()).DiscussionRound(n) }
+
+// DiscussionRound says "Round {n}"
+// in the language of msgs.
+func (msgs Messages) DiscussionRound(n string) string {
+	return Catalog.Format(msgs.locale, "discussionRound", map[string]any{"n": n})
+}
+
+// DiscussionNextRound says "Cross-Critique Round"
+// in the language the app shows.
+func DiscussionNextRound() string { return In(i18n.Locale()).DiscussionNextRound() }
+
+// DiscussionNextRound says "Cross-Critique Round"
+// in the language of msgs.
+func (msgs Messages) DiscussionNextRound() string {
+	return Catalog.Format(msgs.locale, "discussionNextRound", nil)
+}
+
+// DiscussionSummarize says "Synthesize Summary"
+// in the language the app shows.
+func DiscussionSummarize() string { return In(i18n.Locale()).DiscussionSummarize() }
+
+// DiscussionSummarize says "Synthesize Summary"
+// in the language of msgs.
+func (msgs Messages) DiscussionSummarize() string {
+	return Catalog.Format(msgs.locale, "discussionSummarize", nil)
+}
+
+// DiscussionSummaryTitle says "Discussion Summary"
+// in the language the app shows.
+func DiscussionSummaryTitle() string { return In(i18n.Locale()).DiscussionSummaryTitle() }
+
+// DiscussionSummaryTitle says "Discussion Summary"
+// in the language of msgs.
+func (msgs Messages) DiscussionSummaryTitle() string {
+	return Catalog.Format(msgs.locale, "discussionSummaryTitle", nil)
+}
+
+// DiscussionCreateTask says "Create Task from Conclusion"
+// in the language the app shows.
+func DiscussionCreateTask() string { return In(i18n.Locale()).DiscussionCreateTask() }
+
+// DiscussionCreateTask says "Create Task from Conclusion"
+// in the language of msgs.
+func (msgs Messages) DiscussionCreateTask() string {
+	return Catalog.Format(msgs.locale, "discussionCreateTask", nil)
+}
+
+// DiscussionCreateTaskToast says "Loaded discussion conclusion into a new task draft"
+// in the language the app shows.
+func DiscussionCreateTaskToast() string { return In(i18n.Locale()).DiscussionCreateTaskToast() }
+
+// DiscussionCreateTaskToast says "Loaded discussion conclusion into a new task draft"
+// in the language of msgs.
+func (msgs Messages) DiscussionCreateTaskToast() string {
+	return Catalog.Format(msgs.locale, "discussionCreateTaskToast", nil)
+}
+
+// DiscussionNew says "New Discussion"
+// in the language the app shows.
+func DiscussionNew() string { return In(i18n.Locale()).DiscussionNew() }
+
+// DiscussionNew says "New Discussion"
+// in the language of msgs.
+func (msgs Messages) DiscussionNew() string {
+	return Catalog.Format(msgs.locale, "discussionNew", nil)
+}
+
+// DiscussionFollowUpPlaceholder says "Interject or @Agent to steer the discussion…"
+// in the language the app shows.
+func DiscussionFollowUpPlaceholder() string { return In(i18n.Locale()).DiscussionFollowUpPlaceholder() }
+
+// DiscussionFollowUpPlaceholder says "Interject or @Agent to steer the discussion…"
+// in the language of msgs.
+func (msgs Messages) DiscussionFollowUpPlaceholder() string {
+	return Catalog.Format(msgs.locale, "discussionFollowUpPlaceholder", nil)
+}
+
+// DiscussionSend says "Send"
+// in the language the app shows.
+func DiscussionSend() string { return In(i18n.Locale()).DiscussionSend() }
+
+// DiscussionSend says "Send"
+// in the language of msgs.
+func (msgs Messages) DiscussionSend() string {
+	return Catalog.Format(msgs.locale, "discussionSend", nil)
+}
+
+// DiscussionReadOnlyBadge says "Read-only"
+// in the language the app shows.
+func DiscussionReadOnlyBadge() string { return In(i18n.Locale()).DiscussionReadOnlyBadge() }
+
+// DiscussionReadOnlyBadge says "Read-only"
+// in the language of msgs.
+func (msgs Messages) DiscussionReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "discussionReadOnlyBadge", nil)
+}
+
+// DiscussionWaiting says "Waiting for panelists to finish…"
+// in the language the app shows.
+func DiscussionWaiting() string { return In(i18n.Locale()).DiscussionWaiting() }
+
+// DiscussionWaiting says "Waiting for panelists to finish…"
+// in the language of msgs.
+func (msgs Messages) DiscussionWaiting() string {
+	return Catalog.Format(msgs.locale, "discussionWaiting", nil)
+}

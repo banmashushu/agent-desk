@@ -70,6 +70,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("new", locales.NewSessionTitle(), "new session create", lucide.SquarePen(), func(*ui.Context) {
 		m.openNewSession()
 	})
+	addAction("discussion", locales.DiscussionNavTitle(), "group discussion debate roundtable multi agent plan", lucide.MessagesSquare(), func(*ui.Context) {
+		m.OpenDiscussion()
+	})
 	addAction("import", locales.ImportButton(), "import cli terminal resume", lucide.FolderInput(), func(*ui.Context) {
 		m.openImportDialog()
 	})

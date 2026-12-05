@@ -129,6 +129,8 @@ type Model struct {
 	// arena is the multi-engine parallel compare race modal.
 	arena    arenaState
 	arenaBox modalBoxSize
+	// discussion is the Antumi-style multi-agent read-only group discussion page.
+	discussion discussionState
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
