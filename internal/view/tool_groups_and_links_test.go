@@ -98,8 +98,11 @@ func TestInterleavedThinkingAndToolsGroupIntoOneCard(t *testing.T) {
 		t.Fatalf("expand unified card: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("ls -1") || !tt.HasText("**Preparing isolated workspace**") {
-		t.Fatalf("expected expanded unified card to reveal both tools and thinking; texts = %q", tt.Texts())
+	if !tt.HasText("ls -1") || !tt.HasText("Preparing isolated workspace") {
+		t.Fatalf("expected expanded unified card to reveal both tools and cleaned thinking; texts = %q", tt.Texts())
+	}
+	if tt.HasText("**Preparing isolated workspace**") {
+		t.Fatalf("expected raw markdown asterisks stripped from thinking summary; texts = %q", tt.Texts())
 	}
 }
 

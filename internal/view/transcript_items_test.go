@@ -129,6 +129,23 @@ func TestThinkingBlockShowsLiveAndCollapsesWhenDone(t *testing.T) {
 	}
 }
 
+func TestCleanThinkingSummaryStripsMarkdownNoise(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"**Checking secret field masking**\nDetails...", "Checking secret field masking"},
+		{"### Preparing a review helper\nMore text", "Preparing a review helper"},
+		{"- `Verifying core runtime logic`", "Verifying core runtime logic"},
+		{"Plain reasoning line", "Plain reasoning line"},
+	}
+	for _, tc := range cases {
+		if got := cleanThinkingSummary(tc.in); got != tc.want {
+			t.Errorf("cleanThinkingSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // named are the elements whose accessible name is name, in order.
 func named(tt *ui.Tester, name string) []ui.AccessInfo {
 	var out []ui.AccessInfo

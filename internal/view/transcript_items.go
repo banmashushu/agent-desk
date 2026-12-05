@@ -123,10 +123,57 @@ func (m *Model) quoteIntoComposer(sessionID, reply string) {
 	m.focusComposer = true
 }
 
-// thinkingCard shows the agent's reasoning or thinking summary: open while
-// streaming so the user sees live progress, collapsed once finished until
-// clicked.
+// cleanThinkingSummary strips raw Markdown formatting (**, *, #, `, bullets)
+// from the first non-empty line of a reasoning block so collapsed summaries
+// read cleanly instead of leaking "**Checking secret field masking**".
+func cleanThinkingSummary(text string) string {
+	s := strings.TrimSpace(firstLine(text))
+	for {
+		prev := s
+		s = strings.TrimSpace(s)
+		s = strings.TrimLeft(s, "#>-• ")
+		s = strings.Trim(s, "*_` ")
+		if s == prev {
+			break
+		}
+	}
+	return s
+}
+
+// toolStepIcon picks a quiet semantic icon for a tool call based on its title.
+func toolStepIcon(title string) *ui.SVG {
+	low := strings.ToLower(strings.TrimSpace(title))
+	switch {
+	case strings.Contains(low, "bash") || strings.Contains(low, "shell") || strings.Contains(low, "exec") ||
+		strings.Contains(low, "terminal") || strings.Contains(low, "node") || strings.Contains(low, "python") ||
+		strings.HasPrefix(low, "go ") || strings.HasPrefix(low, "git ") || strings.HasPrefix(low, "npm ") ||
+		strings.HasPrefix(low, "pnpm ") || strings.HasPrefix(low, "cargo ") || strings.HasPrefix(low, "make "):
+		return lucide.SquareTerminal()
+	case strings.Contains(low, "edit") || strings.Contains(low, "write") || strings.Contains(low, "patch") ||
+		strings.Contains(low, "apply") || strings.Contains(low, "replace"):
+		return lucide.Pencil()
+	case strings.Contains(low, "read") || strings.Contains(low, "view") || strings.Contains(low, "cat ") ||
+		strings.Contains(low, "file"):
+		return lucide.FileText()
+	case strings.Contains(low, "grep") || strings.Contains(low, "search") || strings.Contains(low, "find") ||
+		strings.Contains(low, "glob") || strings.HasPrefix(low, "rg "):
+		return lucide.Search()
+	case strings.Contains(low, "web") || strings.Contains(low, "http") || strings.Contains(low, "fetch") ||
+		strings.Contains(low, "browser") || strings.Contains(low, "chrome"):
+		return lucide.Globe()
+	default:
+		return lucide.Wrench()
+	}
+}
+
+// thinkingCard shows a standalone reasoning block in Antumi's quiet borderless
+// style: expanded while streaming with an accent vertical guide rail and a
+// bounded 240px scroll viewport, collapsing cleanly to a single muted line once done.
 func (m *Model) thinkingCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming bool) {
+	m.thinkingRow(c, tk, it, key, streaming, false)
+}
+
+func (m *Model) thinkingRow(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, streaming, inTimeline bool) {
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
@@ -138,21 +185,40 @@ func (m *Model) thinkingCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key
 	if streaming {
 		label = locales.ThinkingActive()
 	}
-	ui.Column(c).MaxWidth(760).Padding(6, 10).Gap(6).Radius(tk.BorderRadius).
-		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			toggle := ui.ButtonBase(c).Label(label).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	summary := cleanThinkingSummary(it.Text)
+
+	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
+		ui.Row(c).MinHeight(26).Padding(2, 6).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Children(func() {
+			toggle := ui.ButtonBase(c).Label(label).Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).
+				Padding(2, 4).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if toggle.Hovered() {
+				toggle.Background(tk.FillQuaternary)
+			}
 			toggle.Children(func() {
 				chevron := lucide.ChevronRight()
 				if open {
 					chevron = lucide.ChevronDown()
 				}
-				ui.Icon(c, chevron).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
-				ui.Icon(c, lucide.Brain()).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
-				ui.Text(c, label).FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.TextSecondary).Shrink(0)
-				if !open {
-					if summary := firstLine(it.Text); summary != "" {
-						ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
+				ui.Icon(c, chevron).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+				if !inTimeline {
+					if streaming {
+						spinningStepIcon(c, lucide.LoaderCircle(), 12, tk.Primary)
+					} else {
+						ui.Icon(c, lucide.Sparkles()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+					}
+				}
+				if inTimeline && !streaming && !open && summary != "" {
+					// Inside a timeline, the left Sparkles node already identifies this as a
+					// thought — lead directly with the clean reasoning heading.
+					ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+				} else {
+					lblColor := tk.TextSecondary
+					if streaming {
+						lblColor = tk.PrimaryText
+					}
+					ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(lblColor).SingleLine().Shrink(0)
+					if !open && summary != "" {
+						ui.Text(c, "· "+summary).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 					}
 				}
 			})
@@ -163,16 +229,36 @@ func (m *Model) thinkingCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key
 				m.copyButton(c, key, it.Text)
 			}
 		})
-		if open {
-			ui.Text(c, it.Text).FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+		if !open {
+			return
 		}
+		// Antumi-style quiet vertical guide rail + bounded 240px scroll body.
+		railColor := tk.BorderSecondary
+		if streaming {
+			railColor = tk.Primary
+		}
+		lineCount := strings.Count(it.Text, "\n") + 1
+		ui.Row(c).Margin(0, 0, 2, 10).Gap(12).AlignItems(ui.Stretch).Children(func() {
+			ui.Box(c).Width(2).Radius(1).Background(railColor).Shrink(0)
+			body := func() {
+				ui.Text(c, it.Text).FontSize(12).LineHeight(1.6).TextColor(tk.TextDescription).Selectable()
+			}
+			if streaming || lineCount > 7 {
+				ui.Scroll(c).Grow(1).MinWidth(0).MaxHeight(240).Padding(1, 4, 2, 0).Children(body)
+			} else {
+				ui.Box(c).Grow(1).MinWidth(0).Padding(1, 0, 2, 0).Children(body)
+			}
+		})
 	})
 }
 
-// toolCard shows a tool call collapsed to a sleek 1-line row by default so
-// command bursts never flood the transcript. Clicking the row expands/collapses
-// the full output.
+// toolCard shows a standalone tool call in a quiet borderless row; expanding
+// reveals its output inside a recessed monospace block.
 func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key string) {
+	m.toolCallRow(c, tk, it, key, false)
+}
+
+func (m *Model) toolCallRow(c *ui.Context, tk *theme.Tokens, it agent.Item, key string, inTimeline bool) {
 	open := m.openTools[key]
 	hasOutput := strings.TrimSpace(it.Text) != ""
 	lines := 0
@@ -181,26 +267,38 @@ func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key str
 	}
 	urls := m.cachedToolURLs(key, it.Text)
 
-	ui.Column(c).MaxWidth(760).Padding(5, 10).Gap(6).Radius(tk.BorderRadius).
-		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
+		ui.Row(c).MinHeight(26).Padding(2, 6).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Children(func() {
 			toggle := ui.ButtonBase(c).Label(it.Title).Row().Grow(1).MinWidth(0).Gap(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Padding(2, 4).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if toggle.Hovered() {
+				toggle.Background(tk.FillQuaternary)
+			}
 			toggle.Children(func() {
 				if hasOutput {
 					chev := lucide.ChevronRight()
 					if open {
 						chev = lucide.ChevronDown()
 					}
-					ui.Icon(c, chev).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+					ui.Icon(c, chev).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
 				}
-				display.Tag(c, locales.ToolLabel(), display.TagProps{Size: theme.Small}).Shrink(0)
-				ui.Text(c, it.Title).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine()
+				if !inTimeline {
+					iconCol := tk.TextDescription
+					if it.Failed {
+						iconCol = tk.ErrorText
+					}
+					ui.Icon(c, toolStepIcon(it.Title)).FontSize(12).TextColor(iconCol).Shrink(0)
+				}
+				titleCol := tk.TextSecondary
+				if it.Failed {
+					titleCol = tk.ErrorText
+				}
+				ui.Text(c, it.Title).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(titleCol).SingleLine()
 				if it.Failed {
 					display.Tag(c, locales.ToolFailed(), display.TagProps{Size: theme.Small, Color: display.TagError}).Shrink(0)
 				}
 				if hasOutput && !open {
-					ui.Text(c, strconv.Itoa(lines)+"L").Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+					ui.Text(c, strconv.Itoa(lines)+"L").Font("monospace").FontSize(11).TextColor(tk.TextTertiary).Shrink(0)
 				}
 			})
 			if toggle.Clicked() && hasOutput {
@@ -230,37 +328,40 @@ func (m *Model) toolCard(c *ui.Context, tk *theme.Tokens, it agent.Item, key str
 		if !hasOutput || !open {
 			return
 		}
-		if lines > 14 {
-			ui.Scroll(c).MaxHeight(320).Children(func() {
+		ui.Column(c).Margin(0, 0, 2, 10).Padding(8, 10).Gap(6).Radius(tk.BorderRadius).
+			Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+			if lines > 14 {
+				ui.Scroll(c).MaxHeight(300).Children(func() {
+					ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
+				})
+			} else {
 				ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
-			})
-		} else {
-			ui.Text(c, it.Text).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.TextSecondary).Selectable()
-		}
-		if len(urls) > 0 {
-			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				for _, u := range urls {
-					target := u
-					chip := ui.ButtonBase(c.Key(itemKey("tool-url:"+key+":"+target))).Label(target).
-						Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-						Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).Cursor(ui.CursorPointer)
-					if chip.Hovered() {
-						chip.Background(tk.FillSecondary)
+			}
+			if len(urls) > 0 {
+				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					for _, u := range urls {
+						target := u
+						chip := ui.ButtonBase(c.Key(itemKey("tool-url:"+key+":"+target))).Label(target).
+							Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+							Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).Cursor(ui.CursorPointer)
+						if chip.Hovered() {
+							chip.Background(tk.FillSecondary)
+						}
+						chip.Children(func() {
+							ui.Icon(c, lucide.Globe()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+							ui.Text(c, target).Font("monospace").FontSize(11).TextColor(tk.Text).SingleLine().MaxWidth(320)
+						})
+						overlay.Tooltip(c, chip, locales.WebPreviewHint(), overlay.TooltipProps{})
+						if chip.Clicked() {
+							m.HandleWebTargetClick(target, chip.ClickModifiers()&ui.Super != 0)
+						}
 					}
-					chip.Children(func() {
-						ui.Icon(c, lucide.Globe()).FontSize(11).TextColor(tk.Primary).Shrink(0)
-						ui.Text(c, target).Font("monospace").FontSize(11).TextColor(tk.Text).SingleLine().MaxWidth(320)
-					})
-					overlay.Tooltip(c, chip, locales.WebPreviewHint(), overlay.TooltipProps{})
-					if chip.Clicked() {
-						m.HandleWebTargetClick(target, chip.ClickModifiers()&ui.Super != 0)
-					}
-				}
-			})
-		}
-		if action.Button(c, locales.ToolCollapse(), action.ButtonProps{Variant: action.Link, Size: theme.Small}).Clicked() {
-			m.openTools[key] = false
-		}
+				})
+			}
+			if action.Button(c, locales.ToolCollapse(), action.ButtonProps{Variant: action.Link, Size: theme.Small}).Clicked() {
+				m.openTools[key] = false
+			}
+		})
 	})
 }
 

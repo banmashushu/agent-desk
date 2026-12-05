@@ -247,7 +247,7 @@ func (m *Model) bgTaskItems(c *ui.Context, tk *theme.Tokens, items []agent.Item)
 			open := m.bgTaskModal.openThinking[key]
 			ui.Column(c.Key(itemKey(key))).FillWidth().Padding(6, 10).Radius(tk.BorderRadius).
 				Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-				ui.Collapsible(c, locales.ThinkingLabel()+" · "+firstLine(it.Text), &open, func() {
+				ui.Collapsible(c, locales.ThinkingLabel()+" · "+cleanThinkingSummary(it.Text), &open, func() {
 					ui.Text(c, it.Text).FontSize(12).LineHeight(1.5).TextColor(tk.TextDescription).Selectable()
 				}).FontSize(12).TextColor(tk.TextDescription)
 			})

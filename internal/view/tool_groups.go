@@ -160,9 +160,7 @@ func entryOfItem(entries []transcriptEntry, id string) int {
 
 func activityPreview(it agent.Item) string {
 	if it.Kind == agent.ItemThinking {
-		s := strings.TrimSpace(firstLine(it.Text))
-		s = strings.Trim(s, "*#` ")
-		return s
+		return cleanThinkingSummary(it.Text)
 	}
 	return strings.TrimSpace(it.Title)
 }
@@ -206,28 +204,34 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 
 	latestPreview := activityPreview(e.tools[len(e.tools)-1])
 
-	ui.Column(c).MaxWidth(760).Gap(6).Children(func() {
-		ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).
-			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
+		ui.Row(c).MinHeight(28).Padding(2, 4).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Children(func() {
 			toggle := ui.ButtonBase(c).Label(summary).Row().Grow(1).MinWidth(0).Gap(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Padding(3, 6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+			if toggle.Hovered() {
+				toggle.Background(tk.FillQuaternary)
+			}
 			toggle.Children(func() {
 				chev := lucide.ChevronRight()
 				if open {
 					chev = lucide.ChevronDown()
 				}
-				ui.Icon(c, chev).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+				ui.Icon(c, chev).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
 				if e.liveLast {
 					spinningStepIcon(c, lucide.LoaderCircle(), 12, tk.Primary)
 				} else if thinkCount > 0 {
-					ui.Icon(c, lucide.Brain()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+					ui.Icon(c, lucide.Sparkles()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
 				} else {
-					ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+					ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
 				}
-				ui.Text(c, summary).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine().Shrink(0)
+				sumCol := tk.TextSecondary
+				if e.liveLast {
+					sumCol = tk.PrimaryText
+				}
+				ui.Text(c, summary).FontSize(12).FontWeight(500).TextColor(sumCol).SingleLine().Shrink(0)
 				if latestPreview != "" && !open {
-					ui.Text(c, "· "+latestPreview).Grow(1).MinWidth(0).FontSize(11).
-						TextColor(tk.TextDescription).SingleLine()
+					ui.Text(c, "· "+latestPreview).Grow(1).MinWidth(0).FontSize(12).
+						TextColor(tk.TextTertiary).SingleLine()
 				} else {
 					ui.Spacer(c)
 				}
@@ -266,15 +270,56 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 		if !open {
 			return
 		}
-		ui.Column(c).Padding(0, 0, 0, 12).Gap(4).Children(func() {
+		// Antumi-style connected vertical activity timeline: circular node +
+		// hairline connector on the left, borderless thinking & tool steps on the right.
+		ui.Column(c).Padding(2, 0, 2, 6).Gap(0).Children(func() {
 			for idx, it := range e.tools {
 				isLive := e.liveLast && idx == len(e.tools)-1
-				switch it.Kind {
-				case agent.ItemThinking:
-					m.thinkingCard(c.Key(itemKey(it.ID)), tk, it, rowKey(s.ID, it.ID), isLive)
-				case agent.ItemTool:
-					m.toolCard(c.Key(itemKey(it.ID)), tk, it, rowKey(s.ID, it.ID))
+				connected := idx < len(e.tools)-1
+				m.activityTimelineStep(c.Key(itemKey(it.ID)), tk, s.ID, it, isLive, connected)
+			}
+		})
+	})
+}
+
+func (m *Model) activityTimelineStep(c *ui.Context, tk *theme.Tokens, sessionID string, it agent.Item, isLive, connected bool) {
+	nodeBorder := tk.Border
+	nodeIconCol := tk.TextDescription
+	switch {
+	case isLive:
+		nodeBorder = tk.Primary
+		nodeIconCol = tk.Primary
+	case it.Failed:
+		nodeBorder = tk.Error
+		nodeIconCol = tk.ErrorText
+	}
+
+	ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		// Left rail: 20px circular icon node + optional vertical connector line.
+		ui.Column(c).Width(20).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Box(c).Margin(3, 0, 0, 0).Size(20, 20).Radius(10).
+				Background(tk.BgContainer).Border(1, nodeBorder).
+				Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+				switch {
+				case isLive:
+					spinningStepIcon(c, lucide.LoaderCircle(), 11, nodeIconCol)
+				case it.Kind == agent.ItemThinking:
+					ui.Icon(c, lucide.Sparkles()).FontSize(11).TextColor(nodeIconCol).Shrink(0)
+				default:
+					ui.Icon(c, toolStepIcon(it.Title)).FontSize(11).TextColor(nodeIconCol).Shrink(0)
 				}
+			})
+			if connected {
+				ui.Box(c).Width(1).Grow(1).MinHeight(6).Background(tk.BorderSecondary)
+			}
+		})
+		// Right content: borderless thinking or tool step row.
+		ui.Box(c).Grow(1).MinWidth(0).Padding(0, 0, 4, 0).Children(func() {
+			switch it.Kind {
+			case agent.ItemThinking:
+				m.thinkingRow(c, tk, it, rowKey(sessionID, it.ID), isLive, true)
+			case agent.ItemTool:
+				m.toolCallRow(c, tk, it, rowKey(sessionID, it.ID), true)
 			}
 		})
 	})
