@@ -1477,5 +1477,20 @@
   "squadsFieldInstructions": "角色人设与执行指令",
   "squadsFieldEngine": "绑定引擎",
   "squadsFieldPermission": "权限模式",
-  "squadsProfileTag": "角色"
+  "squadsProfileTag": "角色",
+  "panelTabHelper": "小助手",
+  "panelTabPorts": "端口",
+  "helperTitle": "侧边小助手",
+  "helperEmpty": "独立只读上下文：随时查问题、解释改动，绝不污染主会话上下文。",
+  "helperPlaceholder": "向侧边只读小助手提问…",
+  "helperQuoteToMain": "引用到主会话",
+  "helperExplainDiff": "解释当前改动",
+  "helperReset": "重开小助手",
+  "portsTitle": "本地监听端口",
+  "portsEmpty": "当前未检测到本机监听中的 TCP 服务端口。",
+  "portsPreview": "内置预览",
+  "portsStop": "停止进程",
+  "portsStoppedToast": "已停止占用端口 {port} 的进程",
+  "portsStopFailed": "停止进程失败",
+  "daemonAttachedBadge": "守护进程 · 已挂载"
 }

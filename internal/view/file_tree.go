@@ -29,6 +29,8 @@ const (
 	panelTabPreview   = 2
 	panelTabBranch    = 3
 	panelTabTasks     = 4
+	panelTabHelper    = 5
+	panelTabPorts     = 6
 	maxTreeDepth      = 12
 	maxTreeVisibleRow = 1200
 )
@@ -80,7 +82,7 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if tc := m.sessionTaskCount(s); tc > 0 {
 		tasksLabel += " (" + strconv.Itoa(tc) + ")"
 	}
-	ui.Row(c).Padding(3).Gap(2).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
+	ui.Row(c).Padding(3).Gap(2).Wrap().Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
 		AlignItems(ui.Center).Children(func() {
 		tabs := []struct {
 			idx   int
@@ -91,6 +93,8 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			{panelTabBranch, lucide.GitBranch(), locales.PanelTabBranch()},
 			{panelTabTasks, lucide.ListChecks(), tasksLabel},
 			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles()},
+			{panelTabHelper, lucide.Sparkles(), locales.PanelTabHelper()},
+			{panelTabPorts, lucide.Radio(), locales.PanelTabPorts()},
 		}
 		if m.webPreview.active {
 			tabs = append(tabs, struct {
@@ -102,7 +106,7 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		for _, tb := range tabs {
 			active := m.fileTree.tab == tb.idx
 			btn := ui.ButtonBase(c.Key(fileTreeKey("tab:"+strconv.Itoa(tb.idx)))).Label(tb.label).
-				Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 4).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
+				Row().Grow(1).MinWidth(56).Height(25).Padding(0, 5).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
 				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 			if active {
 				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))

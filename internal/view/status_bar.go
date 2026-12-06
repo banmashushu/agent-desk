@@ -31,6 +31,12 @@ func (m *Model) SetDaemonStatus(st daemon.Status) {
 	m.daemonStatus = st
 }
 
+// SetDaemonAttached marks the UI as transparently attached to an external
+// Agent Host Daemon via CoreProxy.
+func (m *Model) SetDaemonAttached(attached bool) {
+	m.daemonAttached = attached
+}
+
 const statusBarHeight = 28
 
 type statusBarKey string
@@ -218,7 +224,9 @@ func (m *Model) statusBarDaemon(c *ui.Context, tk *theme.Tokens) {
 	dotColor := tk.TextTertiary
 	if st.Running {
 		label = locales.DaemonStatusOnline()
-		if st.ActiveSessions > 0 {
+		if m.daemonAttached {
+			label = locales.DaemonAttachedBadge()
+		} else if st.ActiveSessions > 0 {
 			label += " · " + strconv.Itoa(st.ActiveSessions)
 		}
 		tip = locales.DaemonTooltipOnline(strconv.Itoa(st.PID), strconv.Itoa(st.ActiveSessions))

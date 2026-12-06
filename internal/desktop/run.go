@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"agent-desk/internal/config"
+	"agent-desk/internal/daemon"
 	"agent-desk/internal/logx"
 	"agent-desk/internal/schedule"
 	"agent-desk/internal/store"
@@ -85,7 +86,17 @@ func Run() {
 		openSuggestions(dir, logger),
 	)
 	sh.attachSchedules(schedules)
-	sh.attachDaemon(filepath.Join(dir, "daemon"))
+	daemonDir := filepath.Join(dir, "daemon")
+	sh.attachDaemon(daemonDir)
+	if shouldAttachDaemon() {
+		if proxy, err := daemon.NewCoreProxy(eng.desk, daemonDir); err == nil {
+			defer proxy.Close()
+			sh.model.SetDaemonAttached(true)
+			logger.Info("desktop UI attached to independent Agent Host Daemon", "dir", daemonDir)
+		} else {
+			logger.Warn("attach-daemon requested but daemon unavailable; continuing in local mode", "error", err)
+		}
+	}
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.install()
 	if err := mygo.App.Run(); err != nil {
@@ -128,4 +139,16 @@ func tellAndQuit(err error) {
 	if err := mygo.App.Run(); err != nil {
 		log.Print(err)
 	}
+}
+
+func shouldAttachDaemon() bool {
+	if os.Getenv("AGENT_DESK_ATTACH_DAEMON") == "1" {
+		return true
+	}
+	for _, arg := range os.Args[1:] {
+		if arg == "--attach-daemon" {
+			return true
+		}
+	}
+	return false
 }

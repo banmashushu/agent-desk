@@ -35,6 +35,10 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 					m.webPreviewSection(c, tk)
 					return
 				}
+				if m.fileTree.tab == panelTabHelper {
+					m.panelHelperSection(c, tk, s)
+					return
+				}
 				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 					switch m.fileTree.tab {
 					case panelTabFiles:
@@ -45,6 +49,8 @@ func (m *Model) sidePanel(c *ui.Context, tk *theme.Tokens) {
 						m.panelBranchSection(c, tk, s)
 					case panelTabTasks:
 						m.panelTasksSection(c, tk, s)
+					case panelTabPorts:
+						m.panelPortsSection(c, tk)
 					default:
 						m.changesSection(c, tk)
 						m.mcpSection(c, tk)

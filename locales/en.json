@@ -1518,5 +1518,20 @@
   "squadsFieldInstructions": "Role prompt & instructions",
   "squadsFieldEngine": "Engine",
   "squadsFieldPermission": "Permission",
-  "squadsProfileTag": "Profile"
+  "squadsProfileTag": "Profile",
+  "panelTabHelper": "Helper",
+  "panelTabPorts": "Ports",
+  "helperTitle": "Side Helper",
+  "helperEmpty": "Ask quick side questions without polluting your main session context.",
+  "helperPlaceholder": "Ask the read-only side helper…",
+  "helperQuoteToMain": "Quote to main",
+  "helperExplainDiff": "Explain changes",
+  "helperReset": "New helper",
+  "portsTitle": "Listening Ports",
+  "portsEmpty": "No local TCP ports detected listening right now.",
+  "portsPreview": "Preview",
+  "portsStop": "Stop process",
+  "portsStoppedToast": "Stopped process on port {port}",
+  "portsStopFailed": "Could not stop process",
+  "daemonAttachedBadge": "Daemon · Attached"
 }

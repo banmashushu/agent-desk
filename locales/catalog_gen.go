@@ -15019,3 +15019,153 @@ func SquadsProfileTag() string { return In(i18n.Locale()).SquadsProfileTag() }
 func (msgs Messages) SquadsProfileTag() string {
 	return Catalog.Format(msgs.locale, "squadsProfileTag", nil)
 }
+
+// PanelTabHelper says "Helper"
+// in the language the app shows.
+func PanelTabHelper() string { return In(i18n.Locale()).PanelTabHelper() }
+
+// PanelTabHelper says "Helper"
+// in the language of msgs.
+func (msgs Messages) PanelTabHelper() string {
+	return Catalog.Format(msgs.locale, "panelTabHelper", nil)
+}
+
+// PanelTabPorts says "Ports"
+// in the language the app shows.
+func PanelTabPorts() string { return In(i18n.Locale()).PanelTabPorts() }
+
+// PanelTabPorts says "Ports"
+// in the language of msgs.
+func (msgs Messages) PanelTabPorts() string {
+	return Catalog.Format(msgs.locale, "panelTabPorts", nil)
+}
+
+// HelperTitle says "Side Helper"
+// in the language the app shows.
+func HelperTitle() string { return In(i18n.Locale()).HelperTitle() }
+
+// HelperTitle says "Side Helper"
+// in the language of msgs.
+func (msgs Messages) HelperTitle() string {
+	return Catalog.Format(msgs.locale, "helperTitle", nil)
+}
+
+// HelperEmpty says "Ask quick side questions without polluting your main session context."
+// in the language the app shows.
+func HelperEmpty() string { return In(i18n.Locale()).HelperEmpty() }
+
+// HelperEmpty says "Ask quick side questions without polluting your main session context."
+// in the language of msgs.
+func (msgs Messages) HelperEmpty() string {
+	return Catalog.Format(msgs.locale, "helperEmpty", nil)
+}
+
+// HelperPlaceholder says "Ask the read-only side helper…"
+// in the language the app shows.
+func HelperPlaceholder() string { return In(i18n.Locale()).HelperPlaceholder() }
+
+// HelperPlaceholder says "Ask the read-only side helper…"
+// in the language of msgs.
+func (msgs Messages) HelperPlaceholder() string {
+	return Catalog.Format(msgs.locale, "helperPlaceholder", nil)
+}
+
+// HelperQuoteToMain says "Quote to main"
+// in the language the app shows.
+func HelperQuoteToMain() string { return In(i18n.Locale()).HelperQuoteToMain() }
+
+// HelperQuoteToMain says "Quote to main"
+// in the language of msgs.
+func (msgs Messages) HelperQuoteToMain() string {
+	return Catalog.Format(msgs.locale, "helperQuoteToMain", nil)
+}
+
+// HelperExplainDiff says "Explain changes"
+// in the language the app shows.
+func HelperExplainDiff() string { return In(i18n.Locale()).HelperExplainDiff() }
+
+// HelperExplainDiff says "Explain changes"
+// in the language of msgs.
+func (msgs Messages) HelperExplainDiff() string {
+	return Catalog.Format(msgs.locale, "helperExplainDiff", nil)
+}
+
+// HelperReset says "New helper"
+// in the language the app shows.
+func HelperReset() string { return In(i18n.Locale()).HelperReset() }
+
+// HelperReset says "New helper"
+// in the language of msgs.
+func (msgs Messages) HelperReset() string {
+	return Catalog.Format(msgs.locale, "helperReset", nil)
+}
+
+// PortsTitle says "Listening Ports"
+// in the language the app shows.
+func PortsTitle() string { return In(i18n.Locale()).PortsTitle() }
+
+// PortsTitle says "Listening Ports"
+// in the language of msgs.
+func (msgs Messages) PortsTitle() string {
+	return Catalog.Format(msgs.locale, "portsTitle", nil)
+}
+
+// PortsEmpty says "No local TCP ports detected listening right now."
+// in the language the app shows.
+func PortsEmpty() string { return In(i18n.Locale()).PortsEmpty() }
+
+// PortsEmpty says "No local TCP ports detected listening right now."
+// in the language of msgs.
+func (msgs Messages) PortsEmpty() string {
+	return Catalog.Format(msgs.locale, "portsEmpty", nil)
+}
+
+// PortsPreview says "Preview"
+// in the language the app shows.
+func PortsPreview() string { return In(i18n.Locale()).PortsPreview() }
+
+// PortsPreview says "Preview"
+// in the language of msgs.
+func (msgs Messages) PortsPreview() string {
+	return Catalog.Format(msgs.locale, "portsPreview", nil)
+}
+
+// PortsStop says "Stop process"
+// in the language the app shows.
+func PortsStop() string { return In(i18n.Locale()).PortsStop() }
+
+// PortsStop says "Stop process"
+// in the language of msgs.
+func (msgs Messages) PortsStop() string {
+	return Catalog.Format(msgs.locale, "portsStop", nil)
+}
+
+// PortsStoppedToast says "Stopped process on port {port}"
+// in the language the app shows.
+func PortsStoppedToast(port string) string { return In(i18n.Locale()).PortsStoppedToast(port) }
+
+// PortsStoppedToast says "Stopped process on port {port}"
+// in the language of msgs.
+func (msgs Messages) PortsStoppedToast(port string) string {
+	return Catalog.Format(msgs.locale, "portsStoppedToast", map[string]any{"port": port})
+}
+
+// PortsStopFailed says "Could not stop process"
+// in the language the app shows.
+func PortsStopFailed() string { return In(i18n.Locale()).PortsStopFailed() }
+
+// PortsStopFailed says "Could not stop process"
+// in the language of msgs.
+func (msgs Messages) PortsStopFailed() string {
+	return Catalog.Format(msgs.locale, "portsStopFailed", nil)
+}
+
+// DaemonAttachedBadge says "Daemon · Attached"
+// in the language the app shows.
+func DaemonAttachedBadge() string { return In(i18n.Locale()).DaemonAttachedBadge() }
+
+// DaemonAttachedBadge says "Daemon · Attached"
+// in the language of msgs.
+func (msgs Messages) DaemonAttachedBadge() string {
+	return Catalog.Format(msgs.locale, "daemonAttachedBadge", nil)
+}

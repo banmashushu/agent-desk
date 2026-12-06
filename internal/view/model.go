@@ -19,6 +19,7 @@ import (
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/ports"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/schedule"
 	"agent-desk/locales"
@@ -147,6 +148,12 @@ type Model struct {
 	// profilesStore and squads power reusable Agent Profiles & Squads.
 	profilesStore *config.ProfilesStore
 	squads        squadsPageState
+	// helper and portsPanel drive the right inspector Helper & Ports tabs.
+	helper         helperState
+	portsPanel     portsPanelState
+	listPorts      func(context.Context) ([]ports.Entry, error)
+	killPortPID    func(int) error
+	daemonAttached bool
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
