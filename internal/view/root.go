@@ -68,6 +68,10 @@ func (m *Model) Root(c *ui.Context) {
 				m.discussionPage(c, tk)
 				return
 			}
+			if m.squads.open {
+				m.squadsPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
@@ -158,6 +162,8 @@ func (m *Model) windowTitle() string {
 		return locales.WfCanvasTitle()
 	case m.discussion.open:
 		return locales.DiscussionTitle()
+	case m.squads.open:
+		return locales.SquadsTitle()
 	}
 	if s, ok := m.Selected(); ok {
 		if proj := projectOf(s); proj != "" && proj != "." {

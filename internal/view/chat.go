@@ -49,6 +49,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.sessionHeader(c, tk, s)
 		m.findBar(c, tk, s)
 		m.transcriptView(c, tk, s)
+		m.workingStatusBar(c, tk, s)
 		m.approvalCards(c, tk, s)
 		m.childTasks(c, tk, s)
 		m.backgroundTasks(c, tk, s)

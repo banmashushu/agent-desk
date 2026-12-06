@@ -86,6 +86,7 @@ func Run() {
 	)
 	sh.attachSchedules(schedules)
 	sh.attachDaemon(filepath.Join(dir, "daemon"))
+	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()

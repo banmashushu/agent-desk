@@ -14699,3 +14699,323 @@ func DaemonMenuStatus(pid string, active string, total string) string {
 func (msgs Messages) DaemonMenuStatus(pid string, active string, total string) string {
 	return Catalog.Format(msgs.locale, "daemonMenuStatus", map[string]any{"pid": pid, "active": active, "total": total})
 }
+
+// WorkingPhaseThinking says "Thinking…"
+// in the language the app shows.
+func WorkingPhaseThinking() string { return In(i18n.Locale()).WorkingPhaseThinking() }
+
+// WorkingPhaseThinking says "Thinking…"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseThinking() string {
+	return Catalog.Format(msgs.locale, "workingPhaseThinking", nil)
+}
+
+// WorkingPhaseTools says "Running tools…"
+// in the language the app shows.
+func WorkingPhaseTools() string { return In(i18n.Locale()).WorkingPhaseTools() }
+
+// WorkingPhaseTools says "Running tools…"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseTools() string {
+	return Catalog.Format(msgs.locale, "workingPhaseTools", nil)
+}
+
+// WorkingPhaseReplying says "Writing reply…"
+// in the language the app shows.
+func WorkingPhaseReplying() string { return In(i18n.Locale()).WorkingPhaseReplying() }
+
+// WorkingPhaseReplying says "Writing reply…"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseReplying() string {
+	return Catalog.Format(msgs.locale, "workingPhaseReplying", nil)
+}
+
+// WorkingPhaseAsking says "Waiting for your approval"
+// in the language the app shows.
+func WorkingPhaseAsking() string { return In(i18n.Locale()).WorkingPhaseAsking() }
+
+// WorkingPhaseAsking says "Waiting for your approval"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseAsking() string {
+	return Catalog.Format(msgs.locale, "workingPhaseAsking", nil)
+}
+
+// WorkingPhaseBackground says "Running in background…"
+// in the language the app shows.
+func WorkingPhaseBackground() string { return In(i18n.Locale()).WorkingPhaseBackground() }
+
+// WorkingPhaseBackground says "Running in background…"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseBackground() string {
+	return Catalog.Format(msgs.locale, "workingPhaseBackground", nil)
+}
+
+// WorkingPhaseProcessing says "Working…"
+// in the language the app shows.
+func WorkingPhaseProcessing() string { return In(i18n.Locale()).WorkingPhaseProcessing() }
+
+// WorkingPhaseProcessing says "Working…"
+// in the language of msgs.
+func (msgs Messages) WorkingPhaseProcessing() string {
+	return Catalog.Format(msgs.locale, "workingPhaseProcessing", nil)
+}
+
+// SquadsNavTitle says "Agents & Squads"
+// in the language the app shows.
+func SquadsNavTitle() string { return In(i18n.Locale()).SquadsNavTitle() }
+
+// SquadsNavTitle says "Agents & Squads"
+// in the language of msgs.
+func (msgs Messages) SquadsNavTitle() string {
+	return Catalog.Format(msgs.locale, "squadsNavTitle", nil)
+}
+
+// SquadsTitle says "Agent Profiles & Squads"
+// in the language the app shows.
+func SquadsTitle() string { return In(i18n.Locale()).SquadsTitle() }
+
+// SquadsTitle says "Agent Profiles & Squads"
+// in the language of msgs.
+func (msgs Messages) SquadsTitle() string {
+	return Catalog.Format(msgs.locale, "squadsTitle", nil)
+}
+
+// SquadsTabProfiles says "Agent Profiles"
+// in the language the app shows.
+func SquadsTabProfiles() string { return In(i18n.Locale()).SquadsTabProfiles() }
+
+// SquadsTabProfiles says "Agent Profiles"
+// in the language of msgs.
+func (msgs Messages) SquadsTabProfiles() string {
+	return Catalog.Format(msgs.locale, "squadsTabProfiles", nil)
+}
+
+// SquadsTabSquads says "Squads"
+// in the language the app shows.
+func SquadsTabSquads() string { return In(i18n.Locale()).SquadsTabSquads() }
+
+// SquadsTabSquads says "Squads"
+// in the language of msgs.
+func (msgs Messages) SquadsTabSquads() string {
+	return Catalog.Format(msgs.locale, "squadsTabSquads", nil)
+}
+
+// SquadsNewProfile says "New Profile"
+// in the language the app shows.
+func SquadsNewProfile() string { return In(i18n.Locale()).SquadsNewProfile() }
+
+// SquadsNewProfile says "New Profile"
+// in the language of msgs.
+func (msgs Messages) SquadsNewProfile() string {
+	return Catalog.Format(msgs.locale, "squadsNewProfile", nil)
+}
+
+// SquadsNewSquad says "New Squad"
+// in the language the app shows.
+func SquadsNewSquad() string { return In(i18n.Locale()).SquadsNewSquad() }
+
+// SquadsNewSquad says "New Squad"
+// in the language of msgs.
+func (msgs Messages) SquadsNewSquad() string {
+	return Catalog.Format(msgs.locale, "squadsNewSquad", nil)
+}
+
+// SquadsEdit says "Edit"
+// in the language the app shows.
+func SquadsEdit() string { return In(i18n.Locale()).SquadsEdit() }
+
+// SquadsEdit says "Edit"
+// in the language of msgs.
+func (msgs Messages) SquadsEdit() string {
+	return Catalog.Format(msgs.locale, "squadsEdit", nil)
+}
+
+// SquadsSave says "Save"
+// in the language the app shows.
+func SquadsSave() string { return In(i18n.Locale()).SquadsSave() }
+
+// SquadsSave says "Save"
+// in the language of msgs.
+func (msgs Messages) SquadsSave() string {
+	return Catalog.Format(msgs.locale, "squadsSave", nil)
+}
+
+// SquadsDelete says "Delete"
+// in the language the app shows.
+func SquadsDelete() string { return In(i18n.Locale()).SquadsDelete() }
+
+// SquadsDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) SquadsDelete() string {
+	return Catalog.Format(msgs.locale, "squadsDelete", nil)
+}
+
+// SquadsLeadBadge says "Lead · Read-only"
+// in the language the app shows.
+func SquadsLeadBadge() string { return In(i18n.Locale()).SquadsLeadBadge() }
+
+// SquadsLeadBadge says "Lead · Read-only"
+// in the language of msgs.
+func (msgs Messages) SquadsLeadBadge() string {
+	return Catalog.Format(msgs.locale, "squadsLeadBadge", nil)
+}
+
+// SquadsReadOnlyBadge says "Read-only"
+// in the language the app shows.
+func SquadsReadOnlyBadge() string { return In(i18n.Locale()).SquadsReadOnlyBadge() }
+
+// SquadsReadOnlyBadge says "Read-only"
+// in the language of msgs.
+func (msgs Messages) SquadsReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "squadsReadOnlyBadge", nil)
+}
+
+// SquadsDevBadge says "Dev / Test"
+// in the language the app shows.
+func SquadsDevBadge() string { return In(i18n.Locale()).SquadsDevBadge() }
+
+// SquadsDevBadge says "Dev / Test"
+// in the language of msgs.
+func (msgs Messages) SquadsDevBadge() string {
+	return Catalog.Format(msgs.locale, "squadsDevBadge", nil)
+}
+
+// SquadsLeadSection says "Squad Lead"
+// in the language the app shows.
+func SquadsLeadSection() string { return In(i18n.Locale()).SquadsLeadSection() }
+
+// SquadsLeadSection says "Squad Lead"
+// in the language of msgs.
+func (msgs Messages) SquadsLeadSection() string {
+	return Catalog.Format(msgs.locale, "squadsLeadSection", nil)
+}
+
+// SquadsMembersSection says "Squad Members"
+// in the language the app shows.
+func SquadsMembersSection() string { return In(i18n.Locale()).SquadsMembersSection() }
+
+// SquadsMembersSection says "Squad Members"
+// in the language of msgs.
+func (msgs Messages) SquadsMembersSection() string {
+	return Catalog.Format(msgs.locale, "squadsMembersSection", nil)
+}
+
+// SquadsDirectiveSection says "Lead Instructions"
+// in the language the app shows.
+func SquadsDirectiveSection() string { return In(i18n.Locale()).SquadsDirectiveSection() }
+
+// SquadsDirectiveSection says "Lead Instructions"
+// in the language of msgs.
+func (msgs Messages) SquadsDirectiveSection() string {
+	return Catalog.Format(msgs.locale, "squadsDirectiveSection", nil)
+}
+
+// SquadsLaunch says "Launch Squad"
+// in the language the app shows.
+func SquadsLaunch() string { return In(i18n.Locale()).SquadsLaunch() }
+
+// SquadsLaunch says "Launch Squad"
+// in the language of msgs.
+func (msgs Messages) SquadsLaunch() string {
+	return Catalog.Format(msgs.locale, "squadsLaunch", nil)
+}
+
+// SquadsLaunchPlaceholder says "Describe the feature or task to hand off to this squad…"
+// in the language the app shows.
+func SquadsLaunchPlaceholder() string { return In(i18n.Locale()).SquadsLaunchPlaceholder() }
+
+// SquadsLaunchPlaceholder says "Describe the feature or task to hand off to this squad…"
+// in the language of msgs.
+func (msgs Messages) SquadsLaunchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "squadsLaunchPlaceholder", nil)
+}
+
+// SquadsLaunchedToast says "Launched squad “{name}”"
+// in the language the app shows.
+func SquadsLaunchedToast(name string) string { return In(i18n.Locale()).SquadsLaunchedToast(name) }
+
+// SquadsLaunchedToast says "Launched squad “{name}”"
+// in the language of msgs.
+func (msgs Messages) SquadsLaunchedToast(name string) string {
+	return Catalog.Format(msgs.locale, "squadsLaunchedToast", map[string]any{"name": name})
+}
+
+// SquadsProfileSaved says "Saved profile “{name}”"
+// in the language the app shows.
+func SquadsProfileSaved(name string) string { return In(i18n.Locale()).SquadsProfileSaved(name) }
+
+// SquadsProfileSaved says "Saved profile “{name}”"
+// in the language of msgs.
+func (msgs Messages) SquadsProfileSaved(name string) string {
+	return Catalog.Format(msgs.locale, "squadsProfileSaved", map[string]any{"name": name})
+}
+
+// SquadsSquadSaved says "Saved squad “{name}”"
+// in the language the app shows.
+func SquadsSquadSaved(name string) string { return In(i18n.Locale()).SquadsSquadSaved(name) }
+
+// SquadsSquadSaved says "Saved squad “{name}”"
+// in the language of msgs.
+func (msgs Messages) SquadsSquadSaved(name string) string {
+	return Catalog.Format(msgs.locale, "squadsSquadSaved", map[string]any{"name": name})
+}
+
+// SquadsFieldName says "Name"
+// in the language the app shows.
+func SquadsFieldName() string { return In(i18n.Locale()).SquadsFieldName() }
+
+// SquadsFieldName says "Name"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldName() string {
+	return Catalog.Format(msgs.locale, "squadsFieldName", nil)
+}
+
+// SquadsFieldDesc says "Short description"
+// in the language the app shows.
+func SquadsFieldDesc() string { return In(i18n.Locale()).SquadsFieldDesc() }
+
+// SquadsFieldDesc says "Short description"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldDesc() string {
+	return Catalog.Format(msgs.locale, "squadsFieldDesc", nil)
+}
+
+// SquadsFieldInstructions says "Role prompt & instructions"
+// in the language the app shows.
+func SquadsFieldInstructions() string { return In(i18n.Locale()).SquadsFieldInstructions() }
+
+// SquadsFieldInstructions says "Role prompt & instructions"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldInstructions() string {
+	return Catalog.Format(msgs.locale, "squadsFieldInstructions", nil)
+}
+
+// SquadsFieldEngine says "Engine"
+// in the language the app shows.
+func SquadsFieldEngine() string { return In(i18n.Locale()).SquadsFieldEngine() }
+
+// SquadsFieldEngine says "Engine"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldEngine() string {
+	return Catalog.Format(msgs.locale, "squadsFieldEngine", nil)
+}
+
+// SquadsFieldPermission says "Permission"
+// in the language the app shows.
+func SquadsFieldPermission() string { return In(i18n.Locale()).SquadsFieldPermission() }
+
+// SquadsFieldPermission says "Permission"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldPermission() string {
+	return Catalog.Format(msgs.locale, "squadsFieldPermission", nil)
+}
+
+// SquadsProfileTag says "Profile"
+// in the language the app shows.
+func SquadsProfileTag() string { return In(i18n.Locale()).SquadsProfileTag() }
+
+// SquadsProfileTag says "Profile"
+// in the language of msgs.
+func (msgs Messages) SquadsProfileTag() string {
+	return Catalog.Format(msgs.locale, "squadsProfileTag", nil)
+}

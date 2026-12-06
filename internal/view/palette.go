@@ -73,6 +73,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("discussion", locales.DiscussionNavTitle(), "group discussion debate roundtable multi agent plan", lucide.MessagesSquare(), func(*ui.Context) {
 		m.OpenDiscussion()
 	})
+	addAction("squads", locales.SquadsNavTitle(), "agent profiles squads team roles reviewer tester analyst", lucide.Users(), func(*ui.Context) {
+		m.OpenSquads()
+	})
 	addAction("import", locales.ImportButton(), "import cli terminal resume", lucide.FolderInput(), func(*ui.Context) {
 		m.openImportDialog()
 	})

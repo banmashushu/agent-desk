@@ -79,7 +79,10 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 				}
 				if tps, ok := it.TokensPerSecond(); ok {
 					durSec := float64(it.GenDurationMs) / 1000.0
-					ui.Text(c, fmt.Sprintf("%s · %.1fs", formatSpeed(tps), durSec)).
+					ui.Text(c, fmt.Sprintf("↓ %s · %s · %.1fs", formatCompactTokens(it.GenTokens), formatSpeed(tps), durSec)).
+						Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				} else if it.GenTokens > 0 {
+					ui.Text(c, "↓ "+formatCompactTokens(it.GenTokens)).
 						Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 				}
 			})

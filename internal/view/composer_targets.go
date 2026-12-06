@@ -26,8 +26,13 @@ var errWorkflowMissing = errors.New("the selected workflow is no longer availabl
 // session's own agent: the agents to hand it to, picked with @, or the
 // workflow to send it through, picked with /. They do not mix.
 type composerTarget struct {
-	agents   []agent.Provider
-	workflow string // a workflow's key
+	agents    []agent.Provider
+	workflow  string // a workflow's key
+	profileID string // an AgentProfile ID
+}
+
+func (m *Model) setProfileTarget(id, profileID string) {
+	m.setTarget(id, composerTarget{profileID: profileID})
 }
 
 // addAgentTargets tags session id's next message for agents ps too. A
@@ -54,7 +59,7 @@ func (m *Model) dropAgentTarget(id string, p agent.Provider) {
 }
 
 func (m *Model) setTarget(id string, tg composerTarget) {
-	if len(tg.agents) == 0 && tg.workflow == "" {
+	if len(tg.agents) == 0 && tg.workflow == "" && tg.profileID == "" {
 		delete(m.composerTargets, id)
 		return
 	}
@@ -82,7 +87,7 @@ func (m *Model) workflowTargetLabel(id, key string) string {
 // agent. Agent tags go once the task was handed on; a workflow's once sent.
 func (m *Model) sendComposed(id string) error {
 	tg := m.composerTargets[id]
-	if len(tg.agents) == 0 && tg.workflow == "" {
+	if len(tg.agents) == 0 && tg.workflow == "" && tg.profileID == "" {
 		return m.sendFrom(id)
 	}
 	var graph config.WorkflowGraph
@@ -96,6 +101,25 @@ func (m *Model) sendComposed(id string) error {
 	// A command of the composer's own runs as ever; the tags wait for the
 	// next message.
 	if m.runSlash(id) {
+		return nil
+	}
+	if tg.profileID != "" {
+		s, ok := m.session(id)
+		if !ok {
+			return app.ErrUnknownSession
+		}
+		prof, ok := m.profiles().ProfileByID(tg.profileID)
+		if !ok {
+			m.setTarget(id, composerTarget{})
+			return m.sendFrom(id)
+		}
+		draft := strings.TrimSpace(*m.draft(id))
+		if draft == "" {
+			return app.ErrEmptyMessage
+		}
+		m.setTarget(id, composerTarget{})
+		m.queueDraftReplace(id, "")
+		m.delegateToProfile(s, prof, draft)
 		return nil
 	}
 	if len(tg.agents) > 0 {
@@ -134,10 +158,65 @@ func (m *Model) sendLabel(id string) string {
 		}
 		return locales.DelegateTo(strings.Join(names, " · "))
 	}
+	if tg.profileID != "" {
+		if prof, ok := m.profiles().ProfileByID(tg.profileID); ok {
+			return locales.DelegateTo(prof.Name)
+		}
+	}
 	if tg.workflow != "" {
 		return m.workflowTargetLabel(id, tg.workflow)
 	}
 	return locales.ComposerSend()
+}
+
+func (m *Model) delegateToProfile(parent agent.Snapshot, prof config.AgentProfile, prompt string) {
+	cwd := parent.Cwd
+	if cwd == "" {
+		cwd = m.home
+	}
+	perm := prof.Permission
+	if perm == "" {
+		perm = agent.PermissionAsk
+	}
+	if !agent.Supports(prof.Provider, perm) {
+		perm = m.defaultPermission(prof.Provider)
+	}
+	full := prompt
+	if strings.TrimSpace(prof.Instructions) != "" {
+		full = prof.Instructions + "\n\n---\nTask:\n" + prompt
+	}
+	run := func() (string, error) {
+		id, err := m.core.NewSession(app.NewSessionRequest{
+			Provider:   prof.Provider,
+			Cwd:        cwd,
+			Model:      prof.Model,
+			Permission: perm,
+			Worktree:   perm != agent.PermissionPlan,
+		})
+		if err != nil {
+			return "", err
+		}
+		_ = m.core.Rename(id, prof.Name+" · "+firstLine(prompt))
+		_ = m.core.Send(id, full)
+		return id, nil
+	}
+	finish := func(id string, err error) {
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.OpenSession(id)
+	}
+	if m.post == nil {
+		id, err := run()
+		finish(id, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		id, err := run()
+		post(func() { finish(id, err) })
+	})
 }
 
 // planModeChip draws a visible dismissible Plan Mode badge above the composer
@@ -224,10 +303,19 @@ func (m *Model) composerSuggestionBar(c *ui.Context, tk *theme.Tokens, s agent.S
 // a button that takes it off.
 func (m *Model) targetChips(c *ui.Context, tk *theme.Tokens, id string) {
 	tg := m.composerTargets[id]
-	if len(tg.agents) == 0 && tg.workflow == "" {
+	if len(tg.agents) == 0 && tg.workflow == "" && tg.profileID == "" {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Padding(8, 10, 0, 10).Children(func() {
+		if tg.profileID != "" {
+			name := tg.profileID
+			if prof, ok := m.profiles().ProfileByID(tg.profileID); ok {
+				name = prof.Name
+			}
+			if targetChip(c.Key(itemKey("prof:"+tg.profileID)), tk, lucide.Bot(), locales.DelegateTo(name)) {
+				m.setTarget(id, composerTarget{})
+			}
+		}
 		for _, p := range tg.agents {
 			icon := lucide.GitFork()
 			label := locales.DelegateTo(providerName(p))
@@ -373,6 +461,8 @@ func (m *Model) acceptCompletion(id, text string, start int, item completionItem
 	}
 	if item.pick.workflow != "" {
 		m.setWorkflowTarget(id, item.pick.workflow)
+	} else if item.pick.profileID != "" {
+		m.setProfileTarget(id, item.pick.profileID)
 	} else {
 		m.addAgentTargets(id, item.pick.agents...)
 	}

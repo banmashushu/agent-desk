@@ -120,17 +120,21 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 		items = m.skillCompletions(s, start, query)
 	case '@':
 		agents := m.agentCompletions(query)
+		profiles := m.profileCompletions(query)
 		files := m.fileCompletions(s, query)
 		sessions := m.sessionCompletions(s, query)
+		agentTabItems := make([]completionItem, 0, len(agents)+len(profiles))
+		agentTabItems = append(agentTabItems, agents...)
+		agentTabItems = append(agentTabItems, profiles...)
 		tabCounts = [completeTabCount]int{
-			len(agents) + len(files) + len(sessions),
-			len(agents),
+			len(agentTabItems) + len(files) + len(sessions),
+			len(agentTabItems),
 			len(files),
 			len(sessions),
 		}
 		switch m.completeTab {
 		case completeTabAgents:
-			items = agents
+			items = agentTabItems
 		case completeTabFiles:
 			items = files
 		case completeTabSessions:
@@ -139,6 +143,7 @@ func (m *Model) activeCompletion(s agent.Snapshot, text string) (activeCompletio
 			items = make([]completionItem, 0, tabCounts[0])
 			items = append(items, agents...)
 			items = append(items, files...)
+			items = append(items, profiles...)
 			items = append(items, sessions...)
 		}
 	}

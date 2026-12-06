@@ -102,6 +102,14 @@ func openCustomAgents(dir string, logger *slog.Logger) *config.CustomAgentsStore
 	return s
 }
 
+func openProfiles(dir string, logger *slog.Logger) *config.ProfilesStore {
+	s, err := config.OpenProfiles(filepath.Join(dir, "profiles.json"))
+	if err != nil {
+		logger.Warn("agent profiles & squads unreadable", "error", err)
+	}
+	return s
+}
+
 func openWorkflowRuns(dir string, logger *slog.Logger) *workflow.RunStore {
 	s, err := workflow.OpenRunStore(filepath.Join(dir, "workflow-runs.json"))
 	if err != nil {

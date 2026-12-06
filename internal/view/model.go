@@ -142,6 +142,11 @@ type Model struct {
 	daemonHooks    *DaemonHooks
 	daemonMenuOpen bool
 	daemonBusy     bool
+	// turnStarted tracks active turn start times per session for the live working bar.
+	turnStarted map[string]time.Time
+	// profilesStore and squads power reusable Agent Profiles & Squads.
+	profilesStore *config.ProfilesStore
+	squads        squadsPageState
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
