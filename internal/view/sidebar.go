@@ -142,6 +142,16 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 			},
 		},
 		{
+			icon: lucide.Kanban(), label: locales.TasksNavTitle(), active: m.taskBoard.open,
+			click: func() {
+				if m.taskBoard.open {
+					m.taskBoard.open = false
+				} else {
+					m.OpenTaskBoard()
+				}
+			},
+		},
+		{
 			icon: lucide.Workflow(), label: locales.WfCanvasOpen(), active: m.wfCanvas.open,
 			click: func() {
 				if m.wfCanvas.open {

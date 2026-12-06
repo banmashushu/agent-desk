@@ -76,6 +76,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("squads", locales.SquadsNavTitle(), "agent profiles squads team roles reviewer tester analyst", lucide.Users(), func(*ui.Context) {
 		m.OpenSquads()
 	})
+	addAction("task-board", locales.TasksNavTitle(), "task board kanban dependencies todo review done", lucide.Kanban(), func(*ui.Context) {
+		m.OpenTaskBoard()
+	})
 	addAction("import", locales.ImportButton(), "import cli terminal resume", lucide.FolderInput(), func(*ui.Context) {
 		m.openImportDialog()
 	})

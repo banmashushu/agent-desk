@@ -98,6 +98,8 @@ func Run() {
 		}
 	}
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
+	sh.model.SetTasksStore(openTasks(dir, logger))
+	sh.model.SetAccountsStore(openAccounts(dir, logger))
 	sh.install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()

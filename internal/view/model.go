@@ -22,6 +22,7 @@ import (
 	"agent-desk/internal/ports"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/schedule"
+	"agent-desk/internal/tasks"
 	"agent-desk/locales"
 )
 
@@ -154,6 +155,15 @@ type Model struct {
 	listPorts      func(context.Context) ([]ports.Entry, error)
 	killPortPID    func(int) error
 	daemonAttached bool
+	// tasksStore and taskBoard power the 4-column Kanban Task Board with dependency auto-start.
+	tasksStore *tasks.Store
+	taskBoard  taskBoardState
+	// accountsStore powers multi-account switching per provider.
+	accountsStore    *config.AccountsStore
+	accountsMenuOpen bool
+	accountDraftName string
+	accountDraftDir  string
+	accountDraftProv agent.Provider
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.

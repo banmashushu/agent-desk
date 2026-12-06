@@ -2,14 +2,20 @@ package view
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/changes"
+	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
 	"agent-desk/locales"
 )
@@ -67,6 +73,7 @@ func (m *Model) statusBar(c *ui.Context, tk *theme.Tokens) {
 				if m.daemonHooks != nil || m.daemonStatus.Running {
 					m.statusBarDaemon(c, tk)
 				}
+				m.statusBarAccounts(c, tk)
 			})
 
 			ui.Box(c).Width(1).Height(12).Background(tk.BorderSecondary).Shrink(0)
@@ -302,5 +309,117 @@ func (m *Model) runDaemonAction(start bool) {
 	m.background(func() {
 		st, err := run()
 		post(func() { finish(st, err) })
+	})
+}
+
+// SetAccountsStore attaches the persistent multi-account pool store.
+func (m *Model) SetAccountsStore(st *config.AccountsStore) {
+	m.accountsStore = st
+}
+
+func (m *Model) accounts() *config.AccountsStore {
+	if m.accountsStore == nil {
+		m.accountsStore = config.NewMemoryAccountsStore()
+	}
+	return m.accountsStore
+}
+
+func (m *Model) statusBarAccounts(c *ui.Context, tk *theme.Tokens) {
+	label := locales.AccountsStatusLabel()
+	if s, ok := m.Selected(); ok {
+		if act, ok := m.accounts().ActiveFor(s.Provider); ok {
+			label = act.Name
+		}
+	}
+	trigger := ui.ButtonBase(c.Key(statusBarKey("accounts"))).Label(locales.AccountsStatusLabel()).
+		Row().Height(22).Padding(0, 7).Gap(4).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+	if trigger.Hovered() || m.accountsMenuOpen {
+		trigger.Background(tk.FillQuaternary)
+	}
+	trigger.Children(func() {
+		ui.Icon(c, lucide.User()).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+		ui.Text(c, label).FontSize(11).TextColor(tk.TextSecondary).SingleLine().MaxWidth(96)
+	})
+	overlay.Tooltip(c, trigger, locales.AccountsTitle(), overlay.TooltipProps{})
+	overlay.Popover(c.Key(statusBarKey("accounts-pop")), trigger, &m.accountsMenuOpen, overlay.PopoverProps{Placement: overlay.Top}, func() {
+		list := m.accounts().List()
+		providers := m.core.Providers()
+		if m.accountDraftProv == "" {
+			if len(providers) > 0 {
+				m.accountDraftProv = providers[0]
+			} else {
+				m.accountDraftProv = agent.Claude
+			}
+		}
+		ui.Column(c).Width(280).Gap(8).Children(func() {
+			ui.Text(c, locales.AccountsTitle()).FontSize(12).FontWeight(600).TextColor(tk.Text)
+			if len(list) == 0 {
+				ui.Text(c, locales.AccountsEmpty()).FontSize(11).TextColor(tk.TextDescription)
+			} else {
+				for _, a := range list {
+					acct := a
+					ui.Row(c.Key(statusBarKey("acct:"+acct.ID))).Gap(6).Padding(4, 6).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, acct.Name).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
+							ui.Text(c, providerName(acct.Provider)).FontSize(10).TextColor(tk.TextDescription).SingleLine()
+						})
+						if acct.Active {
+							display.Tag(c, locales.AccountsActive(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+						} else if action.Button(c.Key(statusBarKey("sw:"+acct.ID)), locales.AccountsSwitch(), action.ButtonProps{
+							Size: theme.Small, Variant: action.Text,
+						}).Label(locales.AccountsSwitch()+" "+acct.Name).Shrink(0).Clicked() {
+							if _, err := m.accounts().SetActive(acct.Provider, acct.ID); err == nil {
+								m.toast(feedback.ToastProps{Title: locales.AccountsSwitchedToast(providerName(acct.Provider), acct.Name), Type: feedback.ToastSuccess})
+								m.core.RefreshQuotas()
+							}
+						}
+					})
+				}
+			}
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+						field.Input(c.Key(statusBarKey("acct-name")), &m.accountDraftName, field.InputProps{
+							Size:        theme.Small,
+							Placeholder: locales.AccountsNamePlaceholder(),
+						}).Label(locales.AccountsNamePlaceholder())
+					})
+					pBtn := ui.ButtonBase(c.Key(statusBarKey("acct-prov"))).Label(providerName(m.accountDraftProv)).
+						Row().Height(26).Padding(0, 6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
+						Background(tk.FillQuaternary).Cursor(ui.CursorPointer).Shrink(0)
+					pBtn.Children(func() {
+						ui.Text(c, providerName(m.accountDraftProv)).FontSize(11).TextColor(tk.Text).SingleLine()
+					})
+					if pBtn.Clicked() && len(providers) > 1 {
+						idx := 0
+						for i, p := range providers {
+							if p == m.accountDraftProv {
+								idx = i
+								break
+							}
+						}
+						m.accountDraftProv = providers[(idx+1)%len(providers)]
+					}
+				})
+				field.Input(c.Key(statusBarKey("acct-dir")), &m.accountDraftDir, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: locales.AccountsDirPlaceholder(),
+				}).Label(locales.AccountsDirPlaceholder())
+				if action.Button(c.Key(statusBarKey("acct-add")), locales.AccountsAdd(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Primary,
+				}).Disabled(strings.TrimSpace(m.accountDraftName) == "").Clicked() {
+					_, _ = m.accounts().Save(config.Account{
+						Name:      strings.TrimSpace(m.accountDraftName),
+						Provider:  m.accountDraftProv,
+						ConfigDir: strings.TrimSpace(m.accountDraftDir),
+					})
+					m.accountDraftName = ""
+					m.accountDraftDir = ""
+				}
+			})
+		})
 	})
 }

@@ -124,6 +124,16 @@ func (m *Model) quotaExhaustedBanner(c *ui.Context, tk *theme.Tokens, s agent.Sn
 		}).Shrink(0).Clicked() {
 			m.schedulePrompt(s, schedule.KindQuotaResume, locales.QuotaExhaustedResumePrompt(), resetAt, "quota reset")
 		}
+		if alt, ok := m.accounts().NextAlternative(s.Provider); ok {
+			if action.Button(c.Key(scheduleKey("switch-acct:"+s.ID)), locales.AccountsSwitchFallback(alt.Name), action.ButtonProps{
+				Size: theme.Small,
+			}).Shrink(0).Clicked() {
+				if _, err := m.accounts().SetActive(s.Provider, alt.ID); err == nil {
+					m.toast(feedback.ToastProps{Title: locales.AccountsSwitchedToast(providerName(s.Provider), alt.Name), Type: feedback.ToastSuccess})
+					m.core.RefreshQuotas()
+				}
+			}
+		}
 		if action.Button(c.Key(scheduleKey("switch:"+s.ID)), locales.QuotaExhaustedSwitchEngine(), action.ButtonProps{
 			Size: theme.Small,
 		}).Shrink(0).Clicked() {

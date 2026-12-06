@@ -15169,3 +15169,287 @@ func DaemonAttachedBadge() string { return In(i18n.Locale()).DaemonAttachedBadge
 func (msgs Messages) DaemonAttachedBadge() string {
 	return Catalog.Format(msgs.locale, "daemonAttachedBadge", nil)
 }
+
+// TasksNavTitle says "Task Board"
+// in the language the app shows.
+func TasksNavTitle() string { return In(i18n.Locale()).TasksNavTitle() }
+
+// TasksNavTitle says "Task Board"
+// in the language of msgs.
+func (msgs Messages) TasksNavTitle() string {
+	return Catalog.Format(msgs.locale, "tasksNavTitle", nil)
+}
+
+// TasksBoardTitle says "Agent Task Board"
+// in the language the app shows.
+func TasksBoardTitle() string { return In(i18n.Locale()).TasksBoardTitle() }
+
+// TasksBoardTitle says "Agent Task Board"
+// in the language of msgs.
+func (msgs Messages) TasksBoardTitle() string {
+	return Catalog.Format(msgs.locale, "tasksBoardTitle", nil)
+}
+
+// TasksColTodo says "Todo"
+// in the language the app shows.
+func TasksColTodo() string { return In(i18n.Locale()).TasksColTodo() }
+
+// TasksColTodo says "Todo"
+// in the language of msgs.
+func (msgs Messages) TasksColTodo() string {
+	return Catalog.Format(msgs.locale, "tasksColTodo", nil)
+}
+
+// TasksColInProgress says "In Progress"
+// in the language the app shows.
+func TasksColInProgress() string { return In(i18n.Locale()).TasksColInProgress() }
+
+// TasksColInProgress says "In Progress"
+// in the language of msgs.
+func (msgs Messages) TasksColInProgress() string {
+	return Catalog.Format(msgs.locale, "tasksColInProgress", nil)
+}
+
+// TasksColReview says "Review"
+// in the language the app shows.
+func TasksColReview() string { return In(i18n.Locale()).TasksColReview() }
+
+// TasksColReview says "Review"
+// in the language of msgs.
+func (msgs Messages) TasksColReview() string {
+	return Catalog.Format(msgs.locale, "tasksColReview", nil)
+}
+
+// TasksColDone says "Done"
+// in the language the app shows.
+func TasksColDone() string { return In(i18n.Locale()).TasksColDone() }
+
+// TasksColDone says "Done"
+// in the language of msgs.
+func (msgs Messages) TasksColDone() string {
+	return Catalog.Format(msgs.locale, "tasksColDone", nil)
+}
+
+// TasksAddPlaceholder says "Add a task (e.g. Implement OAuth refresh flow)…"
+// in the language the app shows.
+func TasksAddPlaceholder() string { return In(i18n.Locale()).TasksAddPlaceholder() }
+
+// TasksAddPlaceholder says "Add a task (e.g. Implement OAuth refresh flow)…"
+// in the language of msgs.
+func (msgs Messages) TasksAddPlaceholder() string {
+	return Catalog.Format(msgs.locale, "tasksAddPlaceholder", nil)
+}
+
+// TasksAddButton says "Add Task"
+// in the language the app shows.
+func TasksAddButton() string { return In(i18n.Locale()).TasksAddButton() }
+
+// TasksAddButton says "Add Task"
+// in the language of msgs.
+func (msgs Messages) TasksAddButton() string {
+	return Catalog.Format(msgs.locale, "tasksAddButton", nil)
+}
+
+// TasksStart says "Start"
+// in the language the app shows.
+func TasksStart() string { return In(i18n.Locale()).TasksStart() }
+
+// TasksStart says "Start"
+// in the language of msgs.
+func (msgs Messages) TasksStart() string {
+	return Catalog.Format(msgs.locale, "tasksStart", nil)
+}
+
+// TasksMarkReview says "To Review"
+// in the language the app shows.
+func TasksMarkReview() string { return In(i18n.Locale()).TasksMarkReview() }
+
+// TasksMarkReview says "To Review"
+// in the language of msgs.
+func (msgs Messages) TasksMarkReview() string {
+	return Catalog.Format(msgs.locale, "tasksMarkReview", nil)
+}
+
+// TasksMarkDone says "Complete"
+// in the language the app shows.
+func TasksMarkDone() string { return In(i18n.Locale()).TasksMarkDone() }
+
+// TasksMarkDone says "Complete"
+// in the language of msgs.
+func (msgs Messages) TasksMarkDone() string {
+	return Catalog.Format(msgs.locale, "tasksMarkDone", nil)
+}
+
+// TasksOpenSession says "Session"
+// in the language the app shows.
+func TasksOpenSession() string { return In(i18n.Locale()).TasksOpenSession() }
+
+// TasksOpenSession says "Session"
+// in the language of msgs.
+func (msgs Messages) TasksOpenSession() string {
+	return Catalog.Format(msgs.locale, "tasksOpenSession", nil)
+}
+
+// TasksBlockedBy says "Blocked by {count}"
+// in the language the app shows.
+func TasksBlockedBy(count string) string { return In(i18n.Locale()).TasksBlockedBy(count) }
+
+// TasksBlockedBy says "Blocked by {count}"
+// in the language of msgs.
+func (msgs Messages) TasksBlockedBy(count string) string {
+	return Catalog.Format(msgs.locale, "tasksBlockedBy", map[string]any{"count": count})
+}
+
+// TasksAutoStart says "Auto-start when unblocked"
+// in the language the app shows.
+func TasksAutoStart() string { return In(i18n.Locale()).TasksAutoStart() }
+
+// TasksAutoStart says "Auto-start when unblocked"
+// in the language of msgs.
+func (msgs Messages) TasksAutoStart() string {
+	return Catalog.Format(msgs.locale, "tasksAutoStart", nil)
+}
+
+// TasksDependsOn says "Depends on: {title}"
+// in the language the app shows.
+func TasksDependsOn(title string) string { return In(i18n.Locale()).TasksDependsOn(title) }
+
+// TasksDependsOn says "Depends on: {title}"
+// in the language of msgs.
+func (msgs Messages) TasksDependsOn(title string) string {
+	return Catalog.Format(msgs.locale, "tasksDependsOn", map[string]any{"title": title})
+}
+
+// TasksNoDependency says "No dependency"
+// in the language the app shows.
+func TasksNoDependency() string { return In(i18n.Locale()).TasksNoDependency() }
+
+// TasksNoDependency says "No dependency"
+// in the language of msgs.
+func (msgs Messages) TasksNoDependency() string {
+	return Catalog.Format(msgs.locale, "tasksNoDependency", nil)
+}
+
+// TasksUnblockedToast says "Auto-started {count} unblocked dependent task(s)"
+// in the language the app shows.
+func TasksUnblockedToast(count string) string { return In(i18n.Locale()).TasksUnblockedToast(count) }
+
+// TasksUnblockedToast says "Auto-started {count} unblocked dependent task(s)"
+// in the language of msgs.
+func (msgs Messages) TasksUnblockedToast(count string) string {
+	return Catalog.Format(msgs.locale, "tasksUnblockedToast", map[string]any{"count": count})
+}
+
+// TasksStartedToast says "Started task “{title}”"
+// in the language the app shows.
+func TasksStartedToast(title string) string { return In(i18n.Locale()).TasksStartedToast(title) }
+
+// TasksStartedToast says "Started task “{title}”"
+// in the language of msgs.
+func (msgs Messages) TasksStartedToast(title string) string {
+	return Catalog.Format(msgs.locale, "tasksStartedToast", map[string]any{"title": title})
+}
+
+// AccountsStatusLabel says "Accounts"
+// in the language the app shows.
+func AccountsStatusLabel() string { return In(i18n.Locale()).AccountsStatusLabel() }
+
+// AccountsStatusLabel says "Accounts"
+// in the language of msgs.
+func (msgs Messages) AccountsStatusLabel() string {
+	return Catalog.Format(msgs.locale, "accountsStatusLabel", nil)
+}
+
+// AccountsTitle says "Multi-Account Pool"
+// in the language the app shows.
+func AccountsTitle() string { return In(i18n.Locale()).AccountsTitle() }
+
+// AccountsTitle says "Multi-Account Pool"
+// in the language of msgs.
+func (msgs Messages) AccountsTitle() string {
+	return Catalog.Format(msgs.locale, "accountsTitle", nil)
+}
+
+// AccountsAdd says "Add account"
+// in the language the app shows.
+func AccountsAdd() string { return In(i18n.Locale()).AccountsAdd() }
+
+// AccountsAdd says "Add account"
+// in the language of msgs.
+func (msgs Messages) AccountsAdd() string {
+	return Catalog.Format(msgs.locale, "accountsAdd", nil)
+}
+
+// AccountsNamePlaceholder says "Account name (e.g. Company, Personal)"
+// in the language the app shows.
+func AccountsNamePlaceholder() string { return In(i18n.Locale()).AccountsNamePlaceholder() }
+
+// AccountsNamePlaceholder says "Account name (e.g. Company, Personal)"
+// in the language of msgs.
+func (msgs Messages) AccountsNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "accountsNamePlaceholder", nil)
+}
+
+// AccountsDirPlaceholder says "Config dir (optional, e.g. ~/.claude-work)"
+// in the language the app shows.
+func AccountsDirPlaceholder() string { return In(i18n.Locale()).AccountsDirPlaceholder() }
+
+// AccountsDirPlaceholder says "Config dir (optional, e.g. ~/.claude-work)"
+// in the language of msgs.
+func (msgs Messages) AccountsDirPlaceholder() string {
+	return Catalog.Format(msgs.locale, "accountsDirPlaceholder", nil)
+}
+
+// AccountsActive says "Active"
+// in the language the app shows.
+func AccountsActive() string { return In(i18n.Locale()).AccountsActive() }
+
+// AccountsActive says "Active"
+// in the language of msgs.
+func (msgs Messages) AccountsActive() string {
+	return Catalog.Format(msgs.locale, "accountsActive", nil)
+}
+
+// AccountsSwitch says "Switch"
+// in the language the app shows.
+func AccountsSwitch() string { return In(i18n.Locale()).AccountsSwitch() }
+
+// AccountsSwitch says "Switch"
+// in the language of msgs.
+func (msgs Messages) AccountsSwitch() string {
+	return Catalog.Format(msgs.locale, "accountsSwitch", nil)
+}
+
+// AccountsSwitchedToast says "Switched {provider} to account “{name}”"
+// in the language the app shows.
+func AccountsSwitchedToast(provider string, name string) string {
+	return In(i18n.Locale()).AccountsSwitchedToast(provider, name)
+}
+
+// AccountsSwitchedToast says "Switched {provider} to account “{name}”"
+// in the language of msgs.
+func (msgs Messages) AccountsSwitchedToast(provider string, name string) string {
+	return Catalog.Format(msgs.locale, "accountsSwitchedToast", map[string]any{"provider": provider, "name": name})
+}
+
+// AccountsSwitchFallback says "Switch to {name}"
+// in the language the app shows.
+func AccountsSwitchFallback(name string) string {
+	return In(i18n.Locale()).AccountsSwitchFallback(name)
+}
+
+// AccountsSwitchFallback says "Switch to {name}"
+// in the language of msgs.
+func (msgs Messages) AccountsSwitchFallback(name string) string {
+	return Catalog.Format(msgs.locale, "accountsSwitchFallback", map[string]any{"name": name})
+}
+
+// AccountsEmpty says "Default system account active. Add a second account to enable 1-click quota switching."
+// in the language the app shows.
+func AccountsEmpty() string { return In(i18n.Locale()).AccountsEmpty() }
+
+// AccountsEmpty says "Default system account active. Add a second account to enable 1-click quota switching."
+// in the language of msgs.
+func (msgs Messages) AccountsEmpty() string {
+	return Catalog.Format(msgs.locale, "accountsEmpty", nil)
+}

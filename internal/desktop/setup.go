@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/proc"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/store"
+	"agent-desk/internal/tasks"
 	"agent-desk/internal/workflow"
 )
 
@@ -106,6 +107,24 @@ func openProfiles(dir string, logger *slog.Logger) *config.ProfilesStore {
 	s, err := config.OpenProfiles(filepath.Join(dir, "profiles.json"))
 	if err != nil {
 		logger.Warn("agent profiles & squads unreadable", "error", err)
+	}
+	return s
+}
+
+func openTasks(dir string, logger *slog.Logger) *tasks.Store {
+	s, err := tasks.Open(filepath.Join(dir, "tasks.json"))
+	if err != nil {
+		logger.Warn("kanban tasks unreadable", "error", err)
+		return tasks.NewMemoryStore()
+	}
+	return s
+}
+
+func openAccounts(dir string, logger *slog.Logger) *config.AccountsStore {
+	s, err := config.OpenAccounts(filepath.Join(dir, "accounts.json"))
+	if err != nil {
+		logger.Warn("multi-account pool unreadable", "error", err)
+		return config.NewMemoryAccountsStore()
 	}
 	return s
 }

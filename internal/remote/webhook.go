@@ -32,6 +32,7 @@ func (b *Bridge) onBackendChange() {
 		return
 	}
 	sessions := b.backend.Sessions()
+	b.checkChannelReplies(sessions)
 	var alerts []string
 
 	b.mu.Lock()

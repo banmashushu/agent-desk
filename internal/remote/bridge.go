@@ -76,8 +76,10 @@ type Bridge struct {
 	srv      *http.Server
 	addr     string
 	unsub    func()
-	seenAsk  map[string]bool
-	lastStat map[string]agent.Status
+	seenAsk     map[string]bool
+	lastStat    map[string]agent.Status
+	channelJobs map[string]channelReplyJob
+	channelLog  []ChannelMessage
 }
 
 // NewBridge creates a stopped Bridge ready to Apply configuration.
@@ -138,6 +140,7 @@ func (b *Bridge) Apply(cfg config.RemoteSettings) error {
 	mux.HandleFunc("/api/mode", b.requireAuth(b.handleMode))
 	mux.HandleFunc("/api/send", b.requireAuth(b.handleSend))
 	mux.HandleFunc("/api/interrupt", b.requireAuth(b.handleInterrupt))
+	b.registerChannelRoutes(mux)
 
 	srv := &http.Server{
 		Handler:           mux,
