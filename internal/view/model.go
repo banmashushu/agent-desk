@@ -164,6 +164,13 @@ type Model struct {
 	accountDraftName string
 	accountDraftDir  string
 	accountDraftProv agent.Provider
+	// replyTranslations & replyAnnotations power 1-click reply translation and plan/reply batch annotations.
+	replyTranslations  map[string]*replyTranslation
+	translateText      func(text, targetLang string) (string, error)
+	replyAnnotateOpen  map[string]bool
+	replyAnnotateDraft map[string]string
+	replyAnnotations   map[string][]replyAnnotation
+	annotationSeq      int
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.

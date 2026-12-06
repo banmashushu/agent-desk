@@ -74,6 +74,10 @@ func (m *Model) commitBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 				Variant:     field.InputFilled,
 			}).Label(locales.ChangesCommitPlaceholder())
 		})
+		if action.ActionIcon(c, lucide.FileText(), small(locales.CommitGenerateMessage())).
+			Label(locales.CommitGenerateMessage()).Clicked() {
+			m.generateCommitMessageFor(s)
+		}
 		canCommit := strings.TrimSpace(m.commitMsg) != "" && !m.committing
 		if action.ActionIcon(c, lucide.GitCommitHorizontal(), small(locales.ChangesCommit())).
 			Label(locales.ChangesCommit()).Disabled(!canCommit).Clicked() {

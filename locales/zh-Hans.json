@@ -1520,5 +1520,15 @@
   "accountsSwitch": "切换",
   "accountsSwitchedToast": "已将 {provider} 切换为账号“{name}”",
   "accountsSwitchFallback": "切到 {name}",
-  "accountsEmpty": "当前使用默认系统账号。添加第二个账号即可在额度告急时一键切号续跑。"
+  "accountsEmpty": "当前使用默认系统账号。添加第二个账号即可在额度告急时一键切号续跑。",
+  "commitGenerateMessage": "自动生成提交信息",
+  "commitGeneratedToast": "已根据当前改动自动草拟提交信息",
+  "replyTranslate": "翻译",
+  "replyTranslating": "正在翻译…",
+  "replyTranslationTitle": "译文（{lang}）",
+  "replyAnnotate": "批注回复",
+  "replyAnnotatePlaceholder": "针对这段方案或回复写下修改意见或批注…",
+  "replyAnnotateAdd": "添加批注",
+  "replyAnnotationsCount": "已添加 {count} 条方案/回复批注",
+  "replyAnnotationsSend": "汇总发送批注"
 }

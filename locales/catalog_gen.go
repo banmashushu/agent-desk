@@ -15453,3 +15453,105 @@ func AccountsEmpty() string { return In(i18n.Locale()).AccountsEmpty() }
 func (msgs Messages) AccountsEmpty() string {
 	return Catalog.Format(msgs.locale, "accountsEmpty", nil)
 }
+
+// CommitGenerateMessage says "Auto-draft commit message"
+// in the language the app shows.
+func CommitGenerateMessage() string { return In(i18n.Locale()).CommitGenerateMessage() }
+
+// CommitGenerateMessage says "Auto-draft commit message"
+// in the language of msgs.
+func (msgs Messages) CommitGenerateMessage() string {
+	return Catalog.Format(msgs.locale, "commitGenerateMessage", nil)
+}
+
+// CommitGeneratedToast says "Drafted commit message from changes"
+// in the language the app shows.
+func CommitGeneratedToast() string { return In(i18n.Locale()).CommitGeneratedToast() }
+
+// CommitGeneratedToast says "Drafted commit message from changes"
+// in the language of msgs.
+func (msgs Messages) CommitGeneratedToast() string {
+	return Catalog.Format(msgs.locale, "commitGeneratedToast", nil)
+}
+
+// ReplyTranslate says "Translate"
+// in the language the app shows.
+func ReplyTranslate() string { return In(i18n.Locale()).ReplyTranslate() }
+
+// ReplyTranslate says "Translate"
+// in the language of msgs.
+func (msgs Messages) ReplyTranslate() string {
+	return Catalog.Format(msgs.locale, "replyTranslate", nil)
+}
+
+// ReplyTranslating says "Translating…"
+// in the language the app shows.
+func ReplyTranslating() string { return In(i18n.Locale()).ReplyTranslating() }
+
+// ReplyTranslating says "Translating…"
+// in the language of msgs.
+func (msgs Messages) ReplyTranslating() string {
+	return Catalog.Format(msgs.locale, "replyTranslating", nil)
+}
+
+// ReplyTranslationTitle says "Translation ({lang})"
+// in the language the app shows.
+func ReplyTranslationTitle(lang string) string { return In(i18n.Locale()).ReplyTranslationTitle(lang) }
+
+// ReplyTranslationTitle says "Translation ({lang})"
+// in the language of msgs.
+func (msgs Messages) ReplyTranslationTitle(lang string) string {
+	return Catalog.Format(msgs.locale, "replyTranslationTitle", map[string]any{"lang": lang})
+}
+
+// ReplyAnnotate says "Annotate reply"
+// in the language the app shows.
+func ReplyAnnotate() string { return In(i18n.Locale()).ReplyAnnotate() }
+
+// ReplyAnnotate says "Annotate reply"
+// in the language of msgs.
+func (msgs Messages) ReplyAnnotate() string {
+	return Catalog.Format(msgs.locale, "replyAnnotate", nil)
+}
+
+// ReplyAnnotatePlaceholder says "Add a note or requested change for this section…"
+// in the language the app shows.
+func ReplyAnnotatePlaceholder() string { return In(i18n.Locale()).ReplyAnnotatePlaceholder() }
+
+// ReplyAnnotatePlaceholder says "Add a note or requested change for this section…"
+// in the language of msgs.
+func (msgs Messages) ReplyAnnotatePlaceholder() string {
+	return Catalog.Format(msgs.locale, "replyAnnotatePlaceholder", nil)
+}
+
+// ReplyAnnotateAdd says "Add note"
+// in the language the app shows.
+func ReplyAnnotateAdd() string { return In(i18n.Locale()).ReplyAnnotateAdd() }
+
+// ReplyAnnotateAdd says "Add note"
+// in the language of msgs.
+func (msgs Messages) ReplyAnnotateAdd() string {
+	return Catalog.Format(msgs.locale, "replyAnnotateAdd", nil)
+}
+
+// ReplyAnnotationsCount says "{count} plan/reply annotations"
+// in the language the app shows.
+func ReplyAnnotationsCount(count string) string {
+	return In(i18n.Locale()).ReplyAnnotationsCount(count)
+}
+
+// ReplyAnnotationsCount says "{count} plan/reply annotations"
+// in the language of msgs.
+func (msgs Messages) ReplyAnnotationsCount(count string) string {
+	return Catalog.Format(msgs.locale, "replyAnnotationsCount", map[string]any{"count": count})
+}
+
+// ReplyAnnotationsSend says "Send annotations"
+// in the language the app shows.
+func ReplyAnnotationsSend() string { return In(i18n.Locale()).ReplyAnnotationsSend() }
+
+// ReplyAnnotationsSend says "Send annotations"
+// in the language of msgs.
+func (msgs Messages) ReplyAnnotationsSend() string {
+	return Catalog.Format(msgs.locale, "replyAnnotationsSend", nil)
+}

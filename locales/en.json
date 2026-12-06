@@ -1561,5 +1561,15 @@
   "accountsSwitch": "Switch",
   "accountsSwitchedToast": "Switched {provider} to account “{name}”",
   "accountsSwitchFallback": "Switch to {name}",
-  "accountsEmpty": "Default system account active. Add a second account to enable 1-click quota switching."
+  "accountsEmpty": "Default system account active. Add a second account to enable 1-click quota switching.",
+  "commitGenerateMessage": "Auto-draft commit message",
+  "commitGeneratedToast": "Drafted commit message from changes",
+  "replyTranslate": "Translate",
+  "replyTranslating": "Translating…",
+  "replyTranslationTitle": "Translation ({lang})",
+  "replyAnnotate": "Annotate reply",
+  "replyAnnotatePlaceholder": "Add a note or requested change for this section…",
+  "replyAnnotateAdd": "Add note",
+  "replyAnnotationsCount": "{count} plan/reply annotations",
+  "replyAnnotationsSend": "Send annotations"
 }

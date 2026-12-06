@@ -198,16 +198,16 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 				m.toggleNavCollapsed()
 			}
 			ui.Spacer(c)
-			if collapsed {
+		})
+		if collapsed {
+			ui.Row(c).Wrap().Gap(2).Padding(2, 4, 2, 6).AlignItems(ui.Center).Children(func() {
 				for idx, e := range entries {
 					btn := action.ActionIcon(c.Key(activeStripKey("nav-mini:"+strconv.Itoa(idx))), e.icon, small(e.label)).Label(e.label)
 					if btn.Clicked() {
 						e.click()
 					}
 				}
-			}
-		})
-		if collapsed {
+			})
 			return
 		}
 		for _, e := range entries {

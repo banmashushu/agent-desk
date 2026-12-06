@@ -56,6 +56,7 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)
 		m.reviewCommentsStrip(c, tk, s)
+		m.replyAnnotationsStrip(c, tk, s)
 		m.scheduledResumeStrip(c, tk, s)
 		m.slashHints(c, tk, s)
 		// Keyed, so the composer keeps the focus while the cards and

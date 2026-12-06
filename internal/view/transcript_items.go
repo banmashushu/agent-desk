@@ -60,6 +60,17 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 						Label(locales.ReplyQuote() + " " + it.ID).Clicked() {
 						m.quoteIntoComposer(s.ID, it.Text)
 					}
+					if action.ActionIcon(c.Key(itemKey("translate:"+key)), lucide.Languages(), small(locales.ReplyTranslate())).
+						Label(locales.ReplyTranslate() + " " + it.ID).Clicked() {
+						m.toggleReplyTranslation(s, key, it.Text)
+					}
+					if action.ActionIcon(c.Key(itemKey("annotate:"+key)), lucide.MessageSquarePlus(), small(locales.ReplyAnnotate())).
+						Label(locales.ReplyAnnotate() + " " + it.ID).Clicked() {
+						if m.replyAnnotateOpen == nil {
+							m.replyAnnotateOpen = map[string]bool{}
+						}
+						m.replyAnnotateOpen[key] = !m.replyAnnotateOpen[key]
+					}
 				}
 				if htmlSnippet != "" {
 					btn := ui.ButtonBase(c.Key(itemKey("html-preview:"+key))).Label(locales.WebPreviewHTML()).
@@ -86,6 +97,8 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 						Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 				}
 			})
+			m.replyTranslationCard(c, tk, key)
+			m.replyAnnotationEditor(c, tk, s, it, key)
 		}
 	})
 }
