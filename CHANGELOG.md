@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.3 (2026-12-07)
+
+### Highlights
+- **Dual-Row Card Composer, Floating Completions & Plan/Auto Safety Cues**:
+  - Upgraded the active session composer (`internal/view/composer.go`) into a spacious dual-row card (full-width auto-growing input above a steady bottom toolbar) eliminating narrow-width wrapping and control jumps.
+  - Added 1-click **Plan Mode** toggle pill + `Shift+Tab` keyboard shortcut with primary border tint, amber warning accent for `Auto` permission mode, pinnable custom **Quick Prompt Snippets** (`config.Snippet.Pinned`), interactive clickable **Context Meter** popover (live `%`, token/USD cost breakdown, and 1-click `/compact`), floating non-shifting `@`/`/`/`$` completion popups (`slash_hints.go`), and indexed queue items with attachment badges (`queue.go`).
+- **Transcript Readability, Inline Diff & Bash Tool Cards, Markdown Thinking & Translations**:
+  - Unified the transcript into a centered `820px` reading column with sharper light-mode user bubble contrast, quieter unhovered action bars, a floating **Jump to bottom** button, and Split View parity (`chat.go`, `split.go`).
+  - Added specialized inline colored **Diff tool cards** (`+N / -M` header counts + green/red hunks) and recessed **Bash terminal cards** (`$ command`, status badge, ANSI escape stripping), upgraded expanded thinking blocks and reply translations to full Markdown rendering with thinking duration tracking, and enabled `⌘F` auto-expansion + highlight on collapsed matches (`transcript_items.go`, `reply_tools.go`, `find.go`).
+- **Compact Sidebar & Single-Row Right Inspector Icon Rail**:
+  - Converted the sidebar's 9-item Workspace nav into a compact 2-column pill grid (freeing ~150px for sessions), preserved active/badge states when collapsed, added customizable project color dots and relative last-activity timestamps (`sidebar.go`, `sidebar_groups.go`).
+  - Consolidated the right inspector's 6–7 wrapping tabs into a single-row 26px icon rail with tooltips & numeric badges, removed double borders on Files/Preview, removed the duplicate External Browser button in Web Preview, and added tooltips to status bar icons (`file_tree.go`, `web_preview.go`, `status_bar.go`).
+- **Dual-Pane Settings, Full Multi-Account CRUD & Theme Appearance Modes**:
+  - Refactored Settings (`internal/view/settings_page.go`) into a 2-pane layout with a fixed left category rail and live settings search filter.
+  - Added full **Multi-Account Pool** CRUD (`internal/view/settings_accounts.go`: add, edit, switch, delete, folder picker, extra env) inside **Settings → AI Agents & Accounts**, plus manual **Appearance Mode (System / Light / Dark)** and **Interface Density (Compact / Default / Comfortable)** controls (`settings_appearance.go`, `appearance.go`, `root.go`).
+
+### Commits
+- feat(ui): dual-row composer, inline diff/bash tool cards, single-row right panel rail, compact sidebar, and dual-pane settings (b2c3128)
+
+
 ## v0.7.2 (2026-12-07)
 
 ### Highlights
@@ -16,7 +36,6 @@
 
 ### Commits
 - feat: cross-folder handoff, copy Markdown/Session ID, IM channel settings UI, and Windows ID collision fix (87e1f61)
-
 
 ## v0.7.1 (2026-12-07)
 
