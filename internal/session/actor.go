@@ -570,7 +570,7 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	}
 	running := a.sess != nil && a.meta.Status.Busy()
 	if a.meta.Title == "" {
-		a.meta.Title = titleFrom(firstText(items, out.title()))
+		a.meta.Title = InitialTitle(firstText(items, out.title()))
 	}
 	carrier := carrierNote(items, out)
 	// onDisk: every item is one the transcript already holds (read from

@@ -185,6 +185,7 @@ type engine struct {
 	desk      *app.Desk
 	workflows *workflow.Engine
 	workspace *workspaceControlPlane
+	titler    *autoTitler
 	remote    *remote.Bridge
 	settings  *config.Store
 	// tools are the programs found at start, which the settings page shows.
@@ -278,9 +279,9 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		MCP:         e.agents.issue,
 		OnTurnEnded: e.agents.turnEnded,
 		// The finished turn's own snapshot, before a queued follow-up starts
-		// the next turn: its pitfalls are captured from it, and the Chrome
-		// control and preview it held are let go.
-		OnTurnFinished: e.boundary().finished,
+		// the next turn: its pitfalls are captured from it, Turn 1 gets a
+		// concise AI title, and the Chrome control/preview it held are let go.
+		OnTurnFinished: func(snap agent.Snapshot) { e.boundary().finished(snap) },
 		OnSend: func(id string) {
 			e.computer.ClearEmergencyStop()
 			e.chrome.ClearEmergencyStop()
@@ -292,6 +293,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		PromptContext:   e.workspace.buildSessionContext,
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
+	e.titler = newAutoTitler(e.ctx, e.sessions, func() config.Tools { return e.tools }, e.env, logger)
 	childModel := func(p agent.Provider) string { return settings.Get().ChildModel(p) }
 	orchRoute := func(preferred agent.Provider, allowFallback bool) (router.Decision, error) {
 		return e.routeProvider(preferred, allowFallback, false, nil)
@@ -630,11 +632,15 @@ func (e *engine) shutdown() {
 // OnTurnEnded, as ever).
 type turnBoundary struct {
 	capture func(agent.Snapshot)
+	retitle func(agent.Snapshot)
 	chrome  interface{ ReleaseSession(sessionID string) }
 }
 
 func (e *engine) boundary() turnBoundary {
 	b := turnBoundary{capture: e.workspace.captureTurnPitfalls}
+	if e.titler != nil {
+		b.retitle = e.titler.maybeRetitle
+	}
 	if e.chrome != nil {
 		b.chrome = e.chrome
 	}
@@ -642,10 +648,14 @@ func (e *engine) boundary() turnBoundary {
 }
 
 // finished runs on the session's goroutine: capture writes a draft or
-// two, and ReleaseSession hands its detaching to goroutines of its own.
+// two, retitle summarizes Turn 1 in a background goroutine, and ReleaseSession
+// hands its detaching to goroutines of its own.
 func (b turnBoundary) finished(snap agent.Snapshot) {
 	if b.capture != nil {
 		b.capture(snap)
+	}
+	if b.retitle != nil {
+		b.retitle(snap)
 	}
 	if b.chrome != nil {
 		b.chrome.ReleaseSession(snap.ID)

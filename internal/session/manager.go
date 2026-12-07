@@ -822,7 +822,7 @@ func (m *Manager) acquireSubprocessSlot(ctx context.Context, requestingID string
 // newID returns a random ID that is safe as a file name.
 func newID() string { return strings.ToLower(rand.Text()) }
 
-// titleFrom names a session after the first line of its first message.
+// titleFrom names a session after the user's explicit title (first line, up to 60 runes).
 func titleFrom(text string) string {
 	const max = 60
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
