@@ -365,3 +365,89 @@ func TestAFailedTestIsCheckedByWhatTheRunReports(t *testing.T) {
 		t.Fatalf("drafts = %+v", got)
 	}
 }
+
+func TestFailFixFiltersFileEditsAndReadOnlyShellNoise(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "agent-desk")
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/config/workflows.go", Text: "Updated"}
+
+	cases := map[string][]agent.Item{
+		"File edit tool mismatch": {
+			{Kind: agent.ItemTool, Title: "File GolandProjects/agent-desk/internal/config/workflows.go", Failed: true,
+				Text: "no edits were applied; fix these and send all the edits again:"},
+			edit,
+			{Kind: agent.ItemTool, Title: "File GolandProjects/agent-desk/internal/config/workflows.go", Failed: false, Text: "ok"},
+		},
+		"git diff chained with rg": {
+			{Kind: agent.ItemTool, Title: "git diff --name-status 6edd519 9cddbbf -- internal/gitx; rg -n 'revRE' internal/gitx/git.go", Failed: true,
+				Text: "rg: internal/gitx/git.go: No such file or directory (os error 2)"},
+			edit,
+			{Kind: agent.ItemTool, Title: "git diff --name-status 6edd519 9cddbbf -- internal/gitx", Failed: false, Text: "M internal/gitx/gitx.go"},
+		},
+		"sed text extraction": {
+			{Kind: agent.ItemTool, Title: "sed -n 71,86p internal/app/merge.go > /tmp/ad-integ/a1", Failed: true,
+				Text: "return 0, &ConflictPatch{ChildID: childID, Path: path, Files: gitx.PatchFiles(clash.Patch)}, err"},
+			edit,
+			{Kind: agent.ItemTool, Title: "sed -n 71,86p internal/app/merge.go > /tmp/ad-integ/a1", Failed: false, Text: ""},
+		},
+		"git status/log/show read-only": {
+			{Kind: agent.ItemTool, Title: "git show HEAD:missing.go", Failed: true, Text: "fatal: path 'missing.go' does not exist in 'HEAD'"},
+			edit,
+			{Kind: agent.ItemTool, Title: "git show HEAD:missing.go", Failed: false, Text: "package main"},
+		},
+		"awk/jq/grep/cat utilities": {
+			{Kind: agent.ItemTool, Title: "jq '.version' mygo.json", Failed: true, Text: "jq: error: syntax error"},
+			edit,
+			{Kind: agent.ItemTool, Title: "jq '.version' mygo.json", Failed: false, Text: "\"0.7.5\""},
+		},
+	}
+
+	for name, tools := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, tools...)); len(got) != 0 {
+				t.Fatalf("expected 0 drafts for %s, got %+v", name, got)
+			}
+		})
+	}
+}
+
+func TestFailFixCombinesTestFailureReasonAndSmartTruncates(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "agent-desk")
+	snap := agent.Snapshot{
+		ID:    "sess-smart",
+		Title: "Fix build flags",
+		Repo:  proj,
+		Items: []agent.Item{
+			{Kind: agent.ItemUser, Text: "Fix the failing parser test"},
+			goTestFailed,
+			{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go", Text: "Updated internal/parser/parse.go"},
+			{Kind: agent.ItemTool, Title: "CGO_ENABLED=0 go test ./internal/parser/...", Text: "ok  repo/internal/parser 0.02s"},
+			{Kind: agent.ItemAgent, Text: "**Fixed** the parser empty-input panic. Now `Parse(\"\")` returns nil cleanly without EOF errors."},
+		},
+	}
+
+	got := detectSessionPitfalls(snap)
+	if len(got) != 1 {
+		t.Fatalf("got %d drafts, want 1: %+v", len(got), got)
+	}
+	content := got[0].Content
+	// Both test name AND immediate assertion line are preserved.
+	if !strings.Contains(content, "TestEmpty") || !strings.Contains(content, "unexpected EOF") {
+		t.Fatalf("expected combined failure detail line in:\n%s", content)
+	}
+	// Passing invocation differs from failing invocation, so Succeeded with is kept alongside Fix.
+	if !strings.Contains(content, "Succeeded with: `CGO_ENABLED=0 go test ./internal/parser/...`") {
+		t.Fatalf("expected Succeeded with command in:\n%s", content)
+	}
+	// Bold markdown markers stripped cleanly from Fix summary.
+	if strings.Contains(content, "**") {
+		t.Fatalf("expected markdown bold markers stripped from Fix summary:\n%s", content)
+	}
+
+	// Smart truncation prefers sentence boundaries and never leaves unclosed backticks.
+	if s := smartTruncate("已完成清理，彻底移除了旧版模板。后续无需再维护旧文件并可以安全删除。", 24); s != "已完成清理，彻底移除了旧版模板。" {
+		t.Fatalf("smartTruncate sentence boundary = %q", s)
+	}
+	if s := smartTruncate("Run command with `very_long_identifier_name_here` now", 26); strings.Count(s, "`")%2 != 0 {
+		t.Fatalf("smartTruncate left unclosed backtick: %q", s)
+	}
+}

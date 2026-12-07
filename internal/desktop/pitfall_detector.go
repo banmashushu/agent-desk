@@ -17,8 +17,10 @@ import (
 
 const (
 	maxCorrectionRunes = 280
-	maxDraftTitleRunes = 72
-	maxErrorLineRunes  = 180
+	maxDraftTitleRunes = 80
+	maxCommandRunes    = 220
+	maxErrorLineRunes  = 260
+	maxResolutionRunes = 280
 )
 
 // detectSessionPitfalls inspects the latest finished turn of a session using
@@ -81,11 +83,11 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		if it.Kind != agent.ItemTool || !it.Failed {
 			continue
 		}
-		if isNoisyExplorationTool(it.Title, it.Text) {
+		if isEditItem(it) || isNoisyExplorationTool(it.Title, it.Text) {
 			continue
 		}
 		stem := commandStem(it.Title)
-		if stem == "" {
+		if stem == "" || !isActionableFailStem(stem) {
 			continue
 		}
 		failIdx = i
@@ -164,7 +166,9 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 
 	title := buildFailFixTitle(failStem, touchedFiles, errLine)
 	var body strings.Builder
-	fmt.Fprintf(&body, "Failed: `%s`", truncateRunes(strings.TrimSpace(failItem.Title), 100))
+	failCmd := smartTruncate(stripToolPrefix(failItem.Title), maxCommandRunes)
+	passCmd := smartTruncate(stripToolPrefix(passItem.Title), maxCommandRunes)
+	fmt.Fprintf(&body, "Failed: `%s`", failCmd)
 	if errLine != "" {
 		fmt.Fprintf(&body, "\nError: %s", errLine)
 	}
@@ -172,10 +176,11 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 		limit := min(len(touchedFiles), 4)
 		fmt.Fprintf(&body, "\nTouched: %s", strings.Join(touchedFiles[:limit], ", "))
 	}
+	if passCmd != "" && passCmd != failCmd {
+		fmt.Fprintf(&body, "\nSucceeded with: `%s`", passCmd)
+	}
 	if resolution != "" {
 		fmt.Fprintf(&body, "\nFix: %s", resolution)
-	} else if strings.TrimSpace(passItem.Title) != strings.TrimSpace(failItem.Title) {
-		fmt.Fprintf(&body, "\nSucceeded with: `%s`", truncateRunes(strings.TrimSpace(passItem.Title), 100))
 	}
 
 	globs := inferPathGlobs(touchedFiles)
@@ -272,20 +277,110 @@ func detectUserCorrection(project, sessionLabel string, turn []agent.Item) (conf
 	}, true
 }
 
+var noisyCommandBins = map[string]bool{
+	"ls": true, "ll": true, "la": true, "cat": true, "head": true, "tail": true,
+	"rg": true, "grep": true, "egrep": true, "fgrep": true, "ag": true, "ack": true,
+	"find": true, "fd": true, "tree": true, "which": true, "whereis": true, "type": true,
+	"sed": true, "awk": true, "gawk": true, "cut": true, "tr": true, "sort": true,
+	"uniq": true, "wc": true, "printf": true, "echo": true, "stat": true, "file": true,
+	"pwd": true, "env": true, "printenv": true, "realpath": true, "dirname": true,
+	"basename": true, "readlink": true, "xargs": true, "tee": true, "jq": true, "yq": true,
+	"diff": true, "cmp": true, "comm": true, "nl": true, "strings": true, "xxd": true,
+	"hexdump": true, "shasum": true, "sha256sum": true, "md5": true, "md5sum": true,
+	"base64": true, "date": true, "uname": true, "whoami": true, "id": true, "ps": true,
+	"lsof": true, "du": true, "df": true, "mkdir": true, "rm": true, "mv": true, "cp": true,
+	"touch": true, "chmod": true, "chown": true, "ln": true, "cd": true, "true": true,
+	"false": true, "test": true, "[": true, "sleep": true,
+	// File/editor tool names that represent tool-invocation retries rather than project pitfalls.
+	"read_file": true, "read": true, "view_file": true, "list_dir": true, "list_files": true,
+	"edit_file": true, "write_file": true, "apply_patch": true, "patch_file": true,
+	"replace_file_content": true, "multi_replace_file_content": true, "glob": true,
+}
+
+var noisyGitSubcommands = map[string]bool{
+	"diff": true, "status": true, "log": true, "show": true, "rev-parse": true,
+	"branch": true, "tag": true, "ls-files": true, "ls-tree": true, "blame": true,
+	"grep": true, "describe": true, "remote": true, "config": true, "rev-list": true,
+	"merge-base": true, "cat-file": true, "symbolic-ref": true, "shortlog": true,
+	"reflog": true, "check-ignore": true, "for-each-ref": true, "show-ref": true,
+	"name-rev": true, "whatchanged": true, "ls-remote": true, "version": true, "help": true,
+}
+
+var noisyToolOutputCues = []string{
+	"command not found",
+	"no edits were applied",
+	"old_string not found",
+	"target string not found",
+	"failed to match target",
+}
+
 func isNoisyExplorationTool(title, output string) bool {
-	lowTitle := strings.ToLower(strings.TrimSpace(title))
+	stripped := stripToolPrefix(title)
+	lowTitle := strings.ToLower(strings.TrimSpace(stripped))
 	lowOut := strings.ToLower(output)
 	if lowTitle == "" {
 		return true
 	}
-	// Missing helper binary (e.g. rg not found) or pure read/search probes.
-	if strings.Contains(lowOut, "command not found") {
-		return true
+	for _, cue := range noisyToolOutputCues {
+		if strings.Contains(lowOut, cue) {
+			return true
+		}
 	}
-	for _, prefix := range []string{"ls ", "cat ", "head ", "tail ", "rg ", "grep ", "find ", "which ", "read_file", "read ", "list_dir"} {
+	// File / editor tool titles (e.g. "File internal/config/workflows.go", "Edit ...", "Read ...").
+	for _, prefix := range []string{"file ", "edit ", "write ", "read ", "view ", "read_file", "edit_file", "write_file", "list_dir", "apply_patch", "patch "} {
 		if strings.HasPrefix(lowTitle, prefix) {
 			return true
 		}
+	}
+	stem := commandStem(title)
+	if stem == "" {
+		return true
+	}
+	fields := strings.Fields(stem)
+	if noisyCommandBins[fields[0]] {
+		return true
+	}
+	if fields[0] == "git" && len(fields) >= 2 && noisyGitSubcommands[fields[1]] {
+		return true
+	}
+	if fields[0] == "go" && len(fields) >= 2 && (fields[1] == "version" || fields[1] == "env" || fields[1] == "list" || fields[1] == "doc") {
+		return true
+	}
+	return false
+}
+
+// isActionableFailStem reports whether stem is a build, test, lint, runtime, or
+// mutating workflow command worth turning into a pitfall draft (excluding pure
+// inspection/file-manipulation utilities).
+func isActionableFailStem(stem string) bool {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(stem)))
+	if len(fields) == 0 {
+		return false
+	}
+	bin := fields[0]
+	if noisyCommandBins[bin] {
+		return false
+	}
+	if bin == "git" {
+		if len(fields) < 2 || noisyGitSubcommands[fields[1]] {
+			return false
+		}
+		return true
+	}
+	if isBuildOrTestStem(stem) {
+		return true
+	}
+	switch bin {
+	case "go", "npm", "pnpm", "yarn", "bun", "npx", "node", "deno",
+		"cargo", "rustc", "rustup",
+		"pytest", "python", "python3", "pip", "pip3", "uv", "poetry", "mypy", "ruff", "flake8",
+		"swift", "swiftc", "xcodebuild",
+		"make", "cmake", "ninja", "bazel", "blaze", "just",
+		"gradle", "gradlew", "mvn", "mvnw", "javac", "java",
+		"docker", "kubectl", "helm", "terraform", "tofu",
+		"tsc", "eslint", "biome", "prettier", "vitest", "jest", "mocha", "playwright",
+		"mygo", "golangci-lint", "staticcheck", "buf", "protoc", "sqlc":
+		return true
 	}
 	return false
 }
@@ -405,13 +500,22 @@ func extractKeyErrorLine(output string) string {
 		"syntaxerror", "typeerror", "assertionerror", "failed:", "err:", "build failed", "exit status",
 	}
 	for _, marker := range priorityMarkers {
-		for _, line := range lines {
+		for idx, line := range lines {
 			trimmed := strings.TrimSpace(line)
 			if trimmed == "" || len(trimmed) < 6 {
 				continue
 			}
 			if strings.Contains(strings.ToLower(trimmed), marker) {
-				return truncateRunes(trimmed, maxErrorLineRunes)
+				// For Go `--- FAIL: TestName`, attach the immediately following
+				// failure detail line (file:line: reason) when present so the
+				// draft explains both which test failed and why.
+				if marker == "--- fail:" && idx+1 < len(lines) {
+					next := strings.TrimSpace(lines[idx+1])
+					if next != "" && !strings.HasPrefix(next, "FAIL") && !strings.HasPrefix(next, "===") && !strings.HasPrefix(next, "--- ") {
+						return smartTruncate(trimmed+" — "+next, maxErrorLineRunes)
+					}
+				}
+				return smartTruncate(trimmed, maxErrorLineRunes)
 			}
 		}
 	}
@@ -419,7 +523,7 @@ func extractKeyErrorLine(output string) string {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if len(trimmed) >= 8 && !strings.HasPrefix(trimmed, "===") {
-			return truncateRunes(trimmed, maxErrorLineRunes)
+			return smartTruncate(trimmed, maxErrorLineRunes)
 		}
 	}
 	return ""
@@ -434,15 +538,22 @@ func extractResolutionSummary(tail []agent.Item) string {
 		if text == "" {
 			continue
 		}
-		// Take first non-heading sentence/line.
+		// Take first non-heading sentence/line, stripping markdown emphasis noise.
 		for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-			line = strings.TrimSpace(strings.TrimLeft(line, "#*- "))
+			line = strings.TrimSpace(strings.TrimLeft(line, "#*-•> "))
+			line = cleanMarkdownInline(line)
 			if len([]rune(line)) >= 10 {
-				return truncateRunes(line, 180)
+				return smartTruncate(line, maxResolutionRunes)
 			}
 		}
 	}
 	return ""
+}
+
+func cleanMarkdownInline(s string) string {
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	return strings.TrimSpace(s)
 }
 
 func buildFailFixTitle(stem string, touched []string, errLine string) string {
@@ -456,12 +567,12 @@ func buildFailFixTitle(stem string, touched []string, errLine string) string {
 		}
 	}
 	if scope != "" {
-		return truncateRunes("Fix "+stem+" failure"+scope, maxDraftTitleRunes)
+		return smartTruncate("Fix "+stem+" failure"+scope, maxDraftTitleRunes)
 	}
 	if errLine != "" {
-		return truncateRunes(stem+": "+errLine, maxDraftTitleRunes)
+		return smartTruncate(stem+": "+strings.TrimRight(errLine, ":："), maxDraftTitleRunes)
 	}
-	return truncateRunes("Fix "+stem+" failure", maxDraftTitleRunes)
+	return smartTruncate("Fix "+stem+" failure", maxDraftTitleRunes)
 }
 
 func extractCorrectionTitle(text string) string {
@@ -473,7 +584,7 @@ func extractCorrectionTitle(text string) string {
 			break
 		}
 	}
-	return truncateRunes(line, maxDraftTitleRunes)
+	return smartTruncate(line, maxDraftTitleRunes)
 }
 
 func extractPathsFromText(text string) []string {
@@ -572,11 +683,57 @@ func stableDetectorFingerprint(kind, a, b string) string {
 }
 
 func truncateRunes(s string, maxLen int) string {
-	r := []rune(strings.TrimSpace(s))
+	return smartTruncate(s, maxLen)
+}
+
+// smartTruncate shortens s to at most maxLen runes while avoiding ugly mid-word
+// cuts, unclosed inline backticks, or dangling trailing punctuation.
+func smartTruncate(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
 	if len(r) <= maxLen {
-		return string(r)
+		return s
 	}
-	return string(r[:maxLen]) + "…"
+	if maxLen <= 1 {
+		return string(r[:maxLen])
+	}
+
+	// Prefer a natural sentence end within the latter part of the budget.
+	minSentence := maxLen * 60 / 100
+	for i := maxLen; i >= minSentence; i-- {
+		switch r[i-1] {
+		case '。', '！', '？', '；':
+			return strings.TrimSpace(string(r[:i]))
+		case '.', '!', '?', ';':
+			if i == len(r) || r[i] == ' ' {
+				return strings.TrimSpace(string(r[:i]))
+			}
+		}
+	}
+
+	// Otherwise prefer breaking at whitespace or a gentle delimiter so words
+	// and flags are not chopped in half.
+	cut := maxLen
+	minBreak := maxLen * 65 / 100
+	for i := maxLen; i >= minBreak; i-- {
+		ch := r[i-1]
+		if ch == ' ' || ch == '\t' || ch == ',' || ch == '，' || ch == '、' {
+			cut = i - 1
+			break
+		}
+	}
+
+	out := strings.TrimRight(string(r[:cut]), " \t,:;：，、-([`")
+	// Avoid leaving an unclosed inline code backtick.
+	if strings.Count(out, "`")%2 == 1 {
+		if idx := strings.LastIndex(out, "`"); idx >= 0 {
+			out = strings.TrimRight(out[:idx], " \t,:;：，、-([")
+		}
+	}
+	if out == "" {
+		out = strings.TrimSpace(string(r[:maxLen]))
+	}
+	return out + "…"
 }
 
 // isEditItem reports whether a tool item changed files: a tool named for
