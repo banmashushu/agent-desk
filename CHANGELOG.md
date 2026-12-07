@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.7.1 (2026-12-07)
+
+### Highlights
+- **Refined Thinking Guide Rail, Activity Timeline & Live Working Bar**:
+  - Redesigned thinking blocks into an Antumi-style borderless layout with a 2px vertical guide rail, bounded scroll viewport, and cleaned headings; upgraded grouped thinking + tool bursts into a connected circular-node vertical activity timeline.
+  - Added a live working status strip (`internal/view/working_bar.go`) showing active phase, elapsed duration, and live output tokens, plus per-reply token/speed performance footers.
+- **Custom Agent Profiles, Delivery Squads & `@Profile` Delegation**:
+  - Added persistent Agent Profiles & Delivery Squads (`internal/config/profiles.go`, `internal/view/squads_page.go`) with built-in personas (Code Reviewer, Test Verifier, Root-Cause Analyst) and `@Profile` composer autocomplete, per-squad prompts, project/account environment inheritance, and corrupt-file overwrite protection.
+- **Side Helper Chat, Local Ports Inspector & Real Daemon Attach Mode**:
+  - Added a context-isolated read-only **Helper** tab (`internal/view/panel_helper_tab.go`) with 1-click **Quote to main** and clean Reset (interrupt + archive).
+  - Added a cross-platform **Ports** tab (`internal/ports`, `internal/view/panel_ports_tab.go`) with Web Preview / external browser open, localized Windows `netstat` support, hidden console execution, protected self/daemon PID guards, graceful `SIGTERM`, and 2-click inline stop confirmation.
+  - Added `daemon.CoreProxy` (`internal/daemon/proxy.go`) with monotonic event sequence protection and wired `--attach-daemon` / `AGENT_DESK_ATTACH_DAEMON=1` directly into the desktop shell.
+- **Kanban Task Board, Multi-Account Pool & Hardened Bidirectional IM Channels**:
+  - Added a 4-column **Task Board** (`internal/tasks`, `internal/view/task_board.go`) with prerequisite dependency tracking, idempotent completion, double-click & deletion guards, and automatic downstream task startup.
+  - Added a persistent **Multi-Account Pool** (`internal/config/accounts.go`) with automatic active-account promotion on deletion and automatic credential injection across new sessions, `@Profile` delegations, Squads, and Task Board launches.
+  - Added bidirectional Feishu / DingTalk / Slack IM channels (`internal/remote/channels.go`) hardened with dedicated `ChannelSecret`, platform HMAC/SHA256 signatures, ±5m replay window, `AllowedSenders` allowlist, bot-loop & event-ID deduplication, DingTalk webhook SSRF validation, strict read-only `PermissionPlan` enforcement, and UTF-8-safe rune truncation.
+- **Conventional Commit Drafter, Streaming Reply Translation & Inline Annotations**:
+  - Added 1-click Conventional Commit message auto-drafting (`internal/view/commit_gen.go`), streaming 1-click reply translation with code-block-aware language detection and ephemeral session auto-archiving, and inline reply/plan batch annotations with editable quoted excerpts (`internal/view/reply_tools.go`).
+- **Session Delivery Reliability & Permission Ceiling Enforcement**:
+  - Fixed `internal/session/queue.go` (`deliverNotes`) to queue child-agent result deliveries while single-turn agents (Antigravity / Claude) are mid-turn instead of failing with `NoteSendFailed`.
+  - Enforced strict permission ceilings (`strictPermissionWithin`) across Group Discussions, `@Profile` delegations, Squads, Helper, and Translation so unsupported modes are refused rather than silently widened.
+
+### Commits
+- fix: harden IM channel security, strict permission ceilings, daemon proxy, and Wave 1-4 bugs (75d69d8)
+- fix(session): queue child deliveries while single-turn agents are busy instead of failing mid-turn (4ff3835)
+- feat(chat): Wave 4 auto-draft Conventional Commit messages, 1-click reply translation, and inline plan/reply batch annotations (0817568)
+- feat(tasks): Wave 3 Kanban Task Board with dependency auto-start, bidirectional Feishu/DingTalk/Slack IM channels, and multi-account pool switcher (818640d)
+- feat(panel): Wave 2 right-panel Helper side-chat, local Ports scanner with Web Preview/stop, and Daemon CoreProxy attach mode (fd5945f)
+- feat(agents): Wave 1 live working status bar, turn performance metrics, Agent Profiles & Squads with @Profile delegation (3ae3fd4)
+- feat(ui): Antumi-style borderless thinking guide rail and connected vertical activity timeline (f40a860)
+
+
 ## v0.7.0 (2026-12-05)
 
 ### Highlights
@@ -19,7 +51,6 @@
   - Integrated a live **Daemon / Local Host** status pill & start/stop popover directly into the bottom status bar.
 - **Accurate Claude Context Window Reporting**:
   - Fixed Claude context occupancy to report last-request context size instead of cumulative turn input tokens (`9e41140`).
-
 
 ## v0.6.7 (2026-12-04)
 
