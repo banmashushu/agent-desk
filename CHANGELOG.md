@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.2 (2026-12-07)
+
+### Highlights
+- **Cross-Folder & Same-Engine Conversation Handoff**:
+  - Upgraded the Handoff modal (`internal/view/handoff.go`) to list all available engines (including the current engine with a `Current` badge) and let you choose any target directory via editable path input, native folder picker, or 1-click known project chips, with optional isolated Git Worktree launch.
+  - Cross-folder handoffs automatically apply the target project's environment variables, `SetupScript`, and active multi-account credentials while carrying over conversation context, steps, and source workspace diffs.
+- **1-Click Copy as Markdown, Session ID, Provider Thread ID & Folder Path**:
+  - Added **Copy as Markdown**, **Copy Session ID**, **Copy Provider Thread ID** (when distinct), and **Copy Folder Path** across the session header `…` menu, sidebar right-click menu, and `⌘K` Command Palette (`internal/view/export.go`, `chat.go`, `sidebar.go`, `palette.go`), and included `Session ID` / `Provider Session ID` metadata in exported Markdown.
+- **Bidirectional IM Bot Channels Settings UI & Docs**:
+  - Added a dedicated **Bidirectional IM Bot Channels (Feishu / DingTalk / Slack)** card inside **Settings → Remote Approval & Mobile Bridge** (`internal/view/settings_remote.go`) with live Locked/Ready status badge, `Channel Secret` input + random generator, `Allowed Senders` allowlist input, and 1-click copyable callback URLs for Feishu, DingTalk, and Slack.
+  - Added full configuration & security reference documentation in `docs/remote-channels.md` and `README.md`.
+- **Windows Monotonic ID Fix**:
+  - Added atomic monotonic sequence suffixes alongside `UnixNano()` in `tasks.Store`, `config.AccountsStore`, `config.ProfilesStore`, and `schedule.Store` to eliminate ID collisions under Windows' coarse timer resolution.
+
+### Commits
+- feat: cross-folder handoff, copy Markdown/Session ID, IM channel settings UI, and Windows ID collision fix (87e1f61)
+
+
 ## v0.7.1 (2026-12-07)
 
 ### Highlights
@@ -30,7 +48,6 @@
 - feat(panel): Wave 2 right-panel Helper side-chat, local Ports scanner with Web Preview/stop, and Daemon CoreProxy attach mode (fd5945f)
 - feat(agents): Wave 1 live working status bar, turn performance metrics, Agent Profiles & Squads with @Profile delegation (3ae3fd4)
 - feat(ui): Antumi-style borderless thinking guide rail and connected vertical activity timeline (f40a860)
-
 
 ## v0.7.0 (2026-12-05)
 
