@@ -3,11 +3,15 @@ package view
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +22,12 @@ import (
 )
 
 const (
-	cliProbeTimeout   = 5 * time.Second
-	cliUpgradeTimeout = 3 * time.Minute
+	cliProbeTimeout       = 5 * time.Second
+	cliLatestProbeTimeout = 4 * time.Second
+	cliUpgradeTimeout     = 3 * time.Minute
 )
+
+var semverTokenRE = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?\b`)
 
 type toolUpgradeStatus struct {
 	ok  string
@@ -54,13 +61,46 @@ func (m *Model) cliBins() []struct {
 	}
 }
 
-func (m *Model) hasUpgradeableCLI() bool {
+func (m *Model) hasInstalledCLI() bool {
 	for _, c := range m.cliBins() {
 		if c.bin != "" {
 			return true
 		}
 	}
 	return false
+}
+
+// cliUpdateAvailable reports whether tool key has a verified remote version
+// strictly newer than its installed local version.
+func (m *Model) cliUpdateAvailable(key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	installed := m.settings.toolVersions[key]
+	latest := m.settings.toolLatest[key]
+	if !hasNewerCLIVersion(installed, latest) {
+		return "", false
+	}
+	if clean := extractSemver(latest); clean != "" {
+		return clean, true
+	}
+	return strings.TrimSpace(latest), true
+}
+
+func (m *Model) upgradeableCLICount() int {
+	n := 0
+	for _, c := range m.cliBins() {
+		if c.bin != "" {
+			if _, ok := m.cliUpdateAvailable(c.key); ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (m *Model) hasUpgradeableCLI() bool {
+	return m.upgradeableCLICount() > 0
 }
 
 func (m *Model) anyCLIUpgrading() bool {
@@ -72,60 +112,110 @@ func (m *Model) anyCLIUpgrading() bool {
 	return false
 }
 
-// probeToolVersions asynchronously reads `--version` for each configured agent
-// CLI when the settings page opens.
+// probeToolVersions asynchronously reads `--version` and checks remote latest
+// versions for each configured agent CLI when the settings page opens.
 func (m *Model) probeToolVersions() {
-	if m.post == nil && m.probeCLI == nil {
+	m.probeToolVersionsWithNotify(false)
+}
+
+// checkCLIUpdates re-checks installed and remote versions for all installed
+// CLIs and reports the result via a toast.
+func (m *Model) checkCLIUpdates() {
+	m.probeToolVersionsWithNotify(true)
+}
+
+func (m *Model) probeToolVersionsWithNotify(notify bool) {
+	if m.post == nil && m.probeCLI == nil && m.probeCLILatest == nil {
 		return
 	}
 	clis := m.cliBins()
 	if m.settings.toolVersions == nil {
 		m.settings.toolVersions = map[string]string{}
 	}
+	if m.settings.toolLatest == nil {
+		m.settings.toolLatest = map[string]string{}
+	}
 	probe := m.probeCLI
 	if probe == nil {
 		probe = defaultProbeCLIVersion
 	}
+	probeLatest := m.probeCLILatest
+	if probeLatest == nil && m.post != nil {
+		probeLatest = defaultProbeCLILatest
+	}
+	apply := func(versions, latest map[string]string) {
+		m.settings.toolChecking = false
+		if m.settings.toolVersions == nil {
+			m.settings.toolVersions = map[string]string{}
+		}
+		if m.settings.toolLatest == nil {
+			m.settings.toolLatest = map[string]string{}
+		}
+		for k, v := range versions {
+			m.settings.toolVersions[k] = v
+		}
+		for k, v := range latest {
+			m.settings.toolLatest[k] = v
+		}
+		if notify {
+			if n := m.upgradeableCLICount(); n > 0 {
+				m.toast(feedback.ToastProps{Title: locales.ToolCheckedFound(strconv.Itoa(n)), Type: feedback.ToastInfo})
+			} else {
+				m.toast(feedback.ToastProps{Title: locales.ToolCheckedNone(), Type: feedback.ToastSuccess})
+			}
+		}
+	}
 	if m.post == nil {
+		versions := map[string]string{}
+		latest := map[string]string{}
 		for _, c := range clis {
-			if c.bin != "" {
-				if v := probe(context.Background(), c.bin); v != "" {
-					m.settings.toolVersions[c.key] = v
+			if c.bin == "" {
+				continue
+			}
+			if v := probe(context.Background(), c.bin); v != "" {
+				versions[c.key] = v
+			}
+			if probeLatest != nil {
+				if lv := probeLatest(context.Background(), c.key, c.bin); lv != "" {
+					latest[c.key] = lv
 				}
 			}
 		}
+		apply(versions, latest)
 		return
 	}
+	m.settings.toolChecking = true
 	post := m.post
 	m.background(func() {
-		results := map[string]string{}
+		versions := map[string]string{}
+		latest := map[string]string{}
 		for _, c := range clis {
 			if c.bin == "" {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), cliProbeTimeout)
 			if v := probe(ctx, c.bin); v != "" {
-				results[c.key] = v
+				versions[c.key] = v
 			}
 			cancel()
-		}
-		if len(results) == 0 {
-			return
-		}
-		post(func() {
-			if m.settings.toolVersions == nil {
-				m.settings.toolVersions = map[string]string{}
+			if probeLatest != nil {
+				lctx, lcancel := context.WithTimeout(context.Background(), cliLatestProbeTimeout)
+				if lv := probeLatest(lctx, c.key, c.bin); lv != "" {
+					latest[c.key] = lv
+				}
+				lcancel()
 			}
-			for k, v := range results {
-				m.settings.toolVersions[k] = v
-			}
-		})
+		}
+		post(func() { apply(versions, latest) })
 	})
 }
 
 func (m *Model) upgradeAllCLIs() {
 	for _, c := range m.cliBins() {
-		if c.bin != "" && !m.settings.toolUpgrading[c.key] {
+		if c.bin == "" || m.settings.toolUpgrading[c.key] {
+			continue
+		}
+		if _, ok := m.cliUpdateAvailable(c.key); ok {
 			m.startCLIUpgrade(c.key, c.name, c.bin)
 		}
 	}
@@ -222,6 +312,93 @@ func defaultProbeCLIVersion(ctx context.Context, bin string) string {
 		}
 	}
 	return ""
+}
+
+// defaultProbeCLILatest queries public npm registries for the latest published
+// version of supported agent CLIs. Returns "" when no registry applies or on
+// network failure so no false upgrade button is shown.
+func defaultProbeCLILatest(ctx context.Context, key, _ string) string {
+	var url string
+	switch key {
+	case "claude":
+		url = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
+	case "codex":
+		url = "https://registry.npmjs.org/@openai/codex/latest"
+	default:
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: cliLatestProbeTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var payload struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Version)
+}
+
+func extractSemver(raw string) string {
+	m := semverTokenRE.FindString(raw)
+	return strings.TrimSpace(m)
+}
+
+func parseSemverParts(raw string) (maj, min, pat int, pre string, ok bool) {
+	m := semverTokenRE.FindStringSubmatch(raw)
+	if len(m) < 4 {
+		return 0, 0, 0, "", false
+	}
+	var err1, err2, err3 error
+	maj, err1 = strconv.Atoi(m[1])
+	min, err2 = strconv.Atoi(m[2])
+	pat, err3 = strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, 0, "", false
+	}
+	if len(m) > 4 {
+		pre = m[4]
+	}
+	return maj, min, pat, pre, true
+}
+
+// hasNewerCLIVersion reports whether latest is strictly newer than installed.
+// When either version cannot be parsed as semver, it returns false so unknown
+// versions never show a blind Upgrade button.
+func hasNewerCLIVersion(installed, latest string) bool {
+	iMaj, iMin, iPat, iPre, okI := parseSemverParts(installed)
+	lMaj, lMin, lPat, lPre, okL := parseSemverParts(latest)
+	if !okI || !okL {
+		return false
+	}
+	if lMaj != iMaj {
+		return lMaj > iMaj
+	}
+	if lMin != iMin {
+		return lMin > iMin
+	}
+	if lPat != iPat {
+		return lPat > iPat
+	}
+	// Release beats pre-release of the same X.Y.Z.
+	if iPre != "" && lPre == "" {
+		return true
+	}
+	if iPre == "" && lPre != "" {
+		return false
+	}
+	return lPre > iPre
 }
 
 // defaultUpgradeCLI upgrades Claude Code, Codex CLI, or Antigravity CLI using

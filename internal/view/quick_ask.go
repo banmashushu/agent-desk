@@ -298,7 +298,7 @@ func (m *Model) quickAskRequest() (app.NewSessionRequest, string, bool) {
 	if cwd == "" {
 		cwd = m.home
 	}
-	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Permission: m.defaultPermissionIn(p, cwd)}
+	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Model: m.defaultModelIn(p, cwd), Permission: m.defaultPermissionIn(p, cwd)}
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		req.Env = env.EnvList()
 	}

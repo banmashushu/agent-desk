@@ -1648,5 +1648,18 @@
   "webPreviewConsoleSend": "发送错误给 Agent",
   "webPreviewConsoleClear": "清空",
   "webPreviewConsoleEmpty": "暂未捕获到控制台或网络错误。",
-  "webPreviewConsoleAddedToast": "已将控制台错误填入输入框"
+  "webPreviewConsoleAddedToast": "已将控制台错误填入输入框",
+  "settingsDefaultModel": "默认模型",
+  "settingsCodexDefaultModel": "Codex 默认模型",
+  "settingsClaudeDefaultModel": "Claude 默认模型",
+  "settingsAntigravityDefaultModel": "Antigravity 默认模型",
+  "settingsAgentDefaultModel": "{name} 默认模型",
+  "settingsAgentsSummaryModel": "默认模型：{model}",
+  "toolCheckUpdates": "检查 CLI 更新",
+  "toolCheckingUpdates": "检查更新中…",
+  "toolUpgradeTo": "升级到 {version}",
+  "toolUpToDateBadge": "已是最新",
+  "toolUpgradeAllCount": "一键升级 ({count})",
+  "toolCheckedNone": "当前检测到的 CLI 均已是最新版本",
+  "toolCheckedFound": "检测到 {count} 个 CLI 有新版本可用"
 }

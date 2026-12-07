@@ -793,10 +793,12 @@ func (m *Model) startBoardTask(t tasks.Task) {
 		cwd = m.home
 	}
 	extraEnv, setupScript := m.projectAndAccountEnv(cwd, prov)
+	model := m.defaultModelIn(prov, cwd)
 	run := func() (string, error) {
 		id, err := m.core.NewSession(app.NewSessionRequest{
 			Provider:    prov,
 			Cwd:         cwd,
+			Model:       model,
 			Permission:  m.defaultPermissionIn(prov, cwd),
 			Worktree:    t.Worktree,
 			Env:         extraEnv,

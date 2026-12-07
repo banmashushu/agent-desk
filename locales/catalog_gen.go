@@ -16773,3 +16773,139 @@ func WebPreviewConsoleAddedToast() string { return In(i18n.Locale()).WebPreviewC
 func (msgs Messages) WebPreviewConsoleAddedToast() string {
 	return Catalog.Format(msgs.locale, "webPreviewConsoleAddedToast", nil)
 }
+
+// SettingsDefaultModel says "Default model"
+// in the language the app shows.
+func SettingsDefaultModel() string { return In(i18n.Locale()).SettingsDefaultModel() }
+
+// SettingsDefaultModel says "Default model"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultModel() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultModel", nil)
+}
+
+// SettingsCodexDefaultModel says "Codex default model"
+// in the language the app shows.
+func SettingsCodexDefaultModel() string { return In(i18n.Locale()).SettingsCodexDefaultModel() }
+
+// SettingsCodexDefaultModel says "Codex default model"
+// in the language of msgs.
+func (msgs Messages) SettingsCodexDefaultModel() string {
+	return Catalog.Format(msgs.locale, "settingsCodexDefaultModel", nil)
+}
+
+// SettingsClaudeDefaultModel says "Claude default model"
+// in the language the app shows.
+func SettingsClaudeDefaultModel() string { return In(i18n.Locale()).SettingsClaudeDefaultModel() }
+
+// SettingsClaudeDefaultModel says "Claude default model"
+// in the language of msgs.
+func (msgs Messages) SettingsClaudeDefaultModel() string {
+	return Catalog.Format(msgs.locale, "settingsClaudeDefaultModel", nil)
+}
+
+// SettingsAntigravityDefaultModel says "Antigravity default model"
+// in the language the app shows.
+func SettingsAntigravityDefaultModel() string {
+	return In(i18n.Locale()).SettingsAntigravityDefaultModel()
+}
+
+// SettingsAntigravityDefaultModel says "Antigravity default model"
+// in the language of msgs.
+func (msgs Messages) SettingsAntigravityDefaultModel() string {
+	return Catalog.Format(msgs.locale, "settingsAntigravityDefaultModel", nil)
+}
+
+// SettingsAgentDefaultModel says "{name} default model"
+// in the language the app shows.
+func SettingsAgentDefaultModel(name string) string {
+	return In(i18n.Locale()).SettingsAgentDefaultModel(name)
+}
+
+// SettingsAgentDefaultModel says "{name} default model"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentDefaultModel(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentDefaultModel", map[string]any{"name": name})
+}
+
+// SettingsAgentsSummaryModel says "Model: {model}"
+// in the language the app shows.
+func SettingsAgentsSummaryModel(model string) string {
+	return In(i18n.Locale()).SettingsAgentsSummaryModel(model)
+}
+
+// SettingsAgentsSummaryModel says "Model: {model}"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsSummaryModel(model string) string {
+	return Catalog.Format(msgs.locale, "settingsAgentsSummaryModel", map[string]any{"model": model})
+}
+
+// ToolCheckUpdates says "Check CLI updates"
+// in the language the app shows.
+func ToolCheckUpdates() string { return In(i18n.Locale()).ToolCheckUpdates() }
+
+// ToolCheckUpdates says "Check CLI updates"
+// in the language of msgs.
+func (msgs Messages) ToolCheckUpdates() string {
+	return Catalog.Format(msgs.locale, "toolCheckUpdates", nil)
+}
+
+// ToolCheckingUpdates says "Checking updates…"
+// in the language the app shows.
+func ToolCheckingUpdates() string { return In(i18n.Locale()).ToolCheckingUpdates() }
+
+// ToolCheckingUpdates says "Checking updates…"
+// in the language of msgs.
+func (msgs Messages) ToolCheckingUpdates() string {
+	return Catalog.Format(msgs.locale, "toolCheckingUpdates", nil)
+}
+
+// ToolUpgradeTo says "Upgrade to {version}"
+// in the language the app shows.
+func ToolUpgradeTo(version string) string { return In(i18n.Locale()).ToolUpgradeTo(version) }
+
+// ToolUpgradeTo says "Upgrade to {version}"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeTo(version string) string {
+	return Catalog.Format(msgs.locale, "toolUpgradeTo", map[string]any{"version": version})
+}
+
+// ToolUpToDateBadge says "Up to date"
+// in the language the app shows.
+func ToolUpToDateBadge() string { return In(i18n.Locale()).ToolUpToDateBadge() }
+
+// ToolUpToDateBadge says "Up to date"
+// in the language of msgs.
+func (msgs Messages) ToolUpToDateBadge() string {
+	return Catalog.Format(msgs.locale, "toolUpToDateBadge", nil)
+}
+
+// ToolUpgradeAllCount says "Upgrade all ({count})"
+// in the language the app shows.
+func ToolUpgradeAllCount(count string) string { return In(i18n.Locale()).ToolUpgradeAllCount(count) }
+
+// ToolUpgradeAllCount says "Upgrade all ({count})"
+// in the language of msgs.
+func (msgs Messages) ToolUpgradeAllCount(count string) string {
+	return Catalog.Format(msgs.locale, "toolUpgradeAllCount", map[string]any{"count": count})
+}
+
+// ToolCheckedNone says "All detected CLIs are up to date"
+// in the language the app shows.
+func ToolCheckedNone() string { return In(i18n.Locale()).ToolCheckedNone() }
+
+// ToolCheckedNone says "All detected CLIs are up to date"
+// in the language of msgs.
+func (msgs Messages) ToolCheckedNone() string {
+	return Catalog.Format(msgs.locale, "toolCheckedNone", nil)
+}
+
+// ToolCheckedFound says "Found updates for {count} CLI(s)"
+// in the language the app shows.
+func ToolCheckedFound(count string) string { return In(i18n.Locale()).ToolCheckedFound(count) }
+
+// ToolCheckedFound says "Found updates for {count} CLI(s)"
+// in the language of msgs.
+func (msgs Messages) ToolCheckedFound(count string) string {
+	return Catalog.Format(msgs.locale, "toolCheckedFound", map[string]any{"count": count})
+}

@@ -217,6 +217,24 @@ func (m *Model) openNewSessionAt(dir string) {
 // settings'. Whatever an earlier folder filled in goes; the user's own
 // choices stay. The permission is not stored: unless the user chose one,
 // newSessionPermission works it out for the folder and agent each time.
+func (m *Model) defaultModelFor(p agent.Provider) string {
+	if h := m.settings.hooks; h != nil && h.Store != nil {
+		return h.Store.Get().DefaultModel(p)
+	}
+	return ""
+}
+
+// defaultModelIn returns the project environment's model override for p in cwd
+// when configured, falling back to the global per-engine DefaultModel setting.
+func (m *Model) defaultModelIn(p agent.Provider, cwd string) string {
+	if cwd != "" {
+		if env, ok := m.environmentFor(filepath.Clean(cwd)); ok && env.Model != "" && (env.Provider == "" || env.Provider == p) {
+			return env.Model
+		}
+	}
+	return m.defaultModelFor(p)
+}
+
 func (m *Model) applyDraftDefaults(cwd string) {
 	ns := &m.newSession
 	env, hasEnv := m.environmentFor(cwd)
@@ -241,7 +259,7 @@ func (m *Model) applyDraftDefaults(cwd string) {
 		}
 	}
 	if !ns.chosen.model {
-		ns.model = ""
+		ns.model = m.defaultModelFor(m.draftProvider())
 		if hasEnv && env.Model != "" {
 			ns.model = env.Model
 		}
@@ -331,8 +349,14 @@ func (m *Model) setDraftProvider(idx int) {
 	m.newSession.provider = idx
 	m.newSession.chosen.provider = true
 	m.newSession.problem = ""
-	m.fitModelChoice()
 	p := providers[idx]
+	if !m.newSession.chosen.model {
+		m.newSession.model = m.defaultModelFor(p)
+		if env, ok := m.environmentFor(strings.TrimSpace(m.newSession.cwd)); ok && env.Model != "" && (env.Provider == "" || env.Provider == p) {
+			m.newSession.model = env.Model
+		}
+	}
+	m.fitModelChoice()
 	if p != agent.Codex {
 		m.newSession.serviceTier = ""
 	}

@@ -211,12 +211,18 @@ func TestSettingsCLIVersionProbeAndUpgrade(t *testing.T) {
 		Git:         "/usr/bin/git",
 	}
 	versions := map[string]string{
-		"/usr/local/bin/claude":    "2.1.332 (Claude Code)",
-		"/opt/homebrew/bin/codex":  "codex-cli 0.172.0",
-		"/usr/local/bin/agy":       "1.5.20",
+		"/usr/local/bin/claude":   "2.1.332 (Claude Code)",
+		"/opt/homebrew/bin/codex": "codex-cli 0.172.0",
+		"/usr/local/bin/agy":      "1.5.20",
+	}
+	latest := map[string]string{
+		"claude":      "2.1.340",
+		"codex":       "0.172.0",
+		"antigravity": "",
 	}
 	var upgraded []string
 	r.m.probeCLI = func(_ context.Context, bin string) string { return versions[bin] }
+	r.m.probeCLILatest = func(_ context.Context, key, _ string) string { return latest[key] }
 	r.m.upgradeCLI = func(_ context.Context, key, bin string) (string, error) {
 		upgraded = append(upgraded, key)
 		if key == "claude" {
@@ -231,6 +237,18 @@ func TestSettingsCLIVersionProbeAndUpgrade(t *testing.T) {
 	if !tt.HasText("2.1.332 (Claude Code)") || !tt.HasText("codex-cli 0.172.0") || !tt.HasText("1.5.20") {
 		t.Fatalf("missing probed CLI versions in Settings: %q", tt.Texts())
 	}
+	// Codex is already up to date (0.172.0 == 0.172.0) and Antigravity has no
+	// detected newer version, so neither should expose an Upgrade button.
+	if err := tt.Click(locales.ToolUpgrade() + " Codex"); err == nil {
+		t.Fatalf("expected no Upgrade button for up-to-date Codex")
+	}
+	if err := tt.Click(locales.ToolUpgrade() + " Antigravity"); err == nil {
+		t.Fatalf("expected no Upgrade button when no newer version is detected")
+	}
+	if !tt.HasText(locales.ToolUpToDateBadge()) {
+		t.Fatalf("expected %q badge for up-to-date CLI in %q", locales.ToolUpToDateBadge(), tt.Texts())
+	}
+	// Claude has a verified update (2.1.332 -> 2.1.340), so its Upgrade button appears.
 	if err := tt.Click(locales.ToolUpgrade() + " Claude"); err != nil {
 		t.Fatalf("click Upgrade Claude: %v", err)
 	}
@@ -240,5 +258,9 @@ func TestSettingsCLIVersionProbeAndUpgrade(t *testing.T) {
 	}
 	if !tt.HasText("2.1.340 (Claude Code)") {
 		t.Fatalf("upgraded Claude version missing: %q", tt.Texts())
+	}
+	// Once upgraded to 2.1.340, Claude's Upgrade button disappears.
+	if err := tt.Click(locales.ToolUpgrade() + " Claude"); err == nil {
+		t.Fatalf("expected Upgrade Claude button to hide once already at latest version")
 	}
 }

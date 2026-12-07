@@ -38,6 +38,8 @@ type Settings struct {
 	ClaudePermission      agent.Permission                    `json:"claudePermission"`
 	AntigravityPermission agent.Permission                    `json:"antigravityPermission"`
 	ProviderPermissions   map[agent.Provider]agent.Permission `json:"providerPermissions,omitempty"`
+	// DefaultModels are the default models new user sessions start with, by agent.
+	DefaultModels ChildModels `json:"defaultModels"`
 	// ChildModels are the models the agents a session starts run.
 	ChildModels ChildModels `json:"childModels"`
 	// Notify chooses the system notifications shown while agent-desk is
@@ -149,6 +151,7 @@ func (s Settings) Clone() Settings {
 	} else {
 		s.ProviderPermissions = nil
 	}
+	s.DefaultModels = s.DefaultModels.Clone()
 	s.ChildModels = s.ChildModels.Clone()
 	if len(s.SidebarFoldedProjects) > 0 {
 		s.SidebarFoldedProjects = slices.Clone(s.SidebarFoldedProjects)
@@ -167,6 +170,7 @@ func (s Settings) Clone() Settings {
 // Equal reports whether s and other represent the same settings.
 func (s Settings) Equal(other Settings) bool {
 	if !maps.Equal(s.ProviderPermissions, other.ProviderPermissions) ||
+		!maps.Equal(s.DefaultModels.Extra, other.DefaultModels.Extra) ||
 		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) ||
 		!slices.Equal(s.SidebarFoldedProjects, other.SidebarFoldedProjects) ||
 		!slices.Equal(s.SidebarPinnedProjects, other.SidebarPinnedProjects) ||
@@ -174,6 +178,7 @@ func (s Settings) Equal(other Settings) bool {
 		return false
 	}
 	s.ProviderPermissions, other.ProviderPermissions = nil, nil
+	s.DefaultModels.Extra, other.DefaultModels.Extra = nil, nil
 	s.ChildModels.Extra, other.ChildModels.Extra = nil, nil
 	s.SidebarFoldedProjects, other.SidebarFoldedProjects = nil, nil
 	s.SidebarPinnedProjects, other.SidebarPinnedProjects = nil, nil

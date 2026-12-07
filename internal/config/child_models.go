@@ -26,6 +26,11 @@ func (m ChildModels) Clone() ChildModels {
 	return m
 }
 
+// DefaultModel is the default model new sessions of agent p start with: "" for the agent's own default.
+func (s Settings) DefaultModel(p agent.Provider) string {
+	return strings.TrimSpace(s.DefaultModels.Get(p))
+}
+
 // ChildModel is the model the children of agent p run: "" for its default.
 func (s Settings) ChildModel(p agent.Provider) string {
 	return strings.TrimSpace(s.ChildModels.Get(p))

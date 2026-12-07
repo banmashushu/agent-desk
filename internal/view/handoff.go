@@ -372,6 +372,7 @@ func (m *Model) executeHandoff(src agent.Snapshot) {
 	req := app.NewSessionRequest{
 		Provider:    target,
 		Cwd:         targetCwd,
+		Model:       m.defaultModelIn(target, targetCwd),
 		Permission:  perm,
 		PlanMode:    planMode || perm == agent.PermissionPlan,
 		Worktree:    m.handoff.worktree,

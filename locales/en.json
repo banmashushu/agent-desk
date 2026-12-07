@@ -1689,5 +1689,18 @@
   "webPreviewConsoleSend": "Send Errors to Agent",
   "webPreviewConsoleClear": "Clear",
   "webPreviewConsoleEmpty": "No console or network errors captured.",
-  "webPreviewConsoleAddedToast": "Console errors added to composer"
+  "webPreviewConsoleAddedToast": "Console errors added to composer",
+  "settingsDefaultModel": "Default model",
+  "settingsCodexDefaultModel": "Codex default model",
+  "settingsClaudeDefaultModel": "Claude default model",
+  "settingsAntigravityDefaultModel": "Antigravity default model",
+  "settingsAgentDefaultModel": "{name} default model",
+  "settingsAgentsSummaryModel": "Model: {model}",
+  "toolCheckUpdates": "Check CLI updates",
+  "toolCheckingUpdates": "Checking updates…",
+  "toolUpgradeTo": "Upgrade to {version}",
+  "toolUpToDateBadge": "Up to date",
+  "toolUpgradeAllCount": "Upgrade all ({count})",
+  "toolCheckedNone": "All detected CLIs are up to date",
+  "toolCheckedFound": "Found updates for {count} CLI(s)"
 }

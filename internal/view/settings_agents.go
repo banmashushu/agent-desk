@@ -375,13 +375,24 @@ func (m *Model) agentsSettings(c *ui.Context, tk *theme.Tokens) {
 					}
 				}
 			}
-			if m.hasUpgradeableCLI() {
+			if m.hasInstalledCLI() {
+				chkLbl := locales.ToolCheckUpdates()
+				if m.settings.toolChecking {
+					chkLbl = locales.ToolCheckingUpdates()
+				}
+				if action.Button(c.Key(itemKey("check-cli-updates")), chkLbl, action.ButtonProps{Size: theme.Small}).
+					Disabled(m.settings.toolChecking || m.anyCLIUpgrading()).Clicked() {
+					m.checkCLIUpdates()
+				}
+			}
+			if n := m.upgradeableCLICount(); n > 0 {
 				anyBusy := m.anyCLIUpgrading()
-				lbl := locales.ToolUpgradeAll()
+				lbl := locales.ToolUpgradeAllCount(strconv.Itoa(n))
 				if anyBusy {
 					lbl = locales.ToolUpgrading()
 				}
-				if action.Button(c, lbl, action.ButtonProps{Size: theme.Small}).Disabled(anyBusy).Clicked() {
+				if action.Button(c, lbl, action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
+					Label(locales.ToolUpgradeAll()).Disabled(anyBusy).Clicked() {
 					m.upgradeAllCLIs()
 				}
 			}
@@ -465,6 +476,14 @@ func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.S
 					display.Tag(c, protocolTagLabel(a.Protocol), display.TagProps{Size: theme.Small}).Shrink(0)
 					if ver != "" {
 						ui.Text(c, ver).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+						if item.toolKey != "" && m.settings.toolLatest[item.toolKey] != "" {
+							if _, avail := m.cliUpdateAvailable(item.toolKey); !avail {
+								display.Tag(c, locales.ToolUpToDateBadge(), display.TagProps{
+									Size:  theme.Small,
+									Color: display.TagSuccess,
+								}).Shrink(0)
+							}
+						}
 					}
 					if !a.Enabled {
 						display.Tag(c, locales.SettingsAgentsStatusDisabled(), display.TagProps{
@@ -474,16 +493,19 @@ func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.S
 					}
 				})
 
-				// Compact summary line: effective permission · child model · binary path.
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				// Compact single-line summary: effective permission · default model · child model · binary path.
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if a.Enabled {
 						permName := permissionName(agent.FitPermission(a.ID, next.Permission(a.ID)))
-						ui.Text(c, locales.SettingsAgentsSummaryPerm(permName)).FontSize(11).TextColor(tk.TextDescription).SingleLine()
-						childLbl := locales.ModelDefault()
-						if cm := next.ChildModels.Get(a.ID); cm != "" {
-							childLbl = cm
+						ui.Text(c, locales.SettingsAgentsSummaryPerm(permName)).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+						defLbl := locales.ModelDefault()
+						if dm := next.DefaultModels.Get(a.ID); dm != "" {
+							defLbl = dm
 						}
-						ui.Text(c, locales.SettingsAgentsSummaryChild(childLbl)).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+						ui.Text(c, locales.SettingsAgentsSummaryModel(defLbl)).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+						if cm := next.ChildModels.Get(a.ID); cm != "" {
+							ui.Text(c, locales.SettingsAgentsSummaryChild(cm)).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+						}
 					}
 					if a.Binary != "" {
 						short := compactBinaryPath(a.Binary)
@@ -494,7 +516,7 @@ func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.S
 						if len(a.Args) > 0 {
 							full += " " + strings.Join(a.Args, " ")
 						}
-						pathTxt := ui.Text(c, short).Font("monospace").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
+						pathTxt := ui.Text(c, short).Grow(1).MinWidth(0).Font("monospace").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
 						overlay.Tooltip(c, pathTxt, full, overlay.TooltipProps{})
 					}
 				})
@@ -530,14 +552,21 @@ func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.S
 			}
 
 			if item.toolKey != "" && a.Binary != "" {
-				lbl := locales.ToolUpgrade()
-				if upgrading {
-					lbl = locales.ToolUpgrading()
-				}
-				if action.Button(c.Key(itemKey("upgrade:"+item.toolKey)), lbl, action.ButtonProps{
-					Size: theme.Small,
-				}).Label(locales.ToolUpgrade() + " " + a.Name).Disabled(upgrading).Clicked() {
-					m.startCLIUpgrade(item.toolKey, a.Name, a.Binary)
+				latestVer, avail := m.cliUpdateAvailable(item.toolKey)
+				if avail || upgrading {
+					lbl := locales.ToolUpgradeTo(latestVer)
+					if latestVer == "" {
+						lbl = locales.ToolUpgrade()
+					}
+					if upgrading {
+						lbl = locales.ToolUpgrading()
+					}
+					if action.Button(c.Key(itemKey("upgrade:"+item.toolKey)), lbl, action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Label(locales.ToolUpgrade() + " " + a.Name).Disabled(upgrading).Clicked() {
+						m.startCLIUpgrade(item.toolKey, a.Name, a.Binary)
+					}
 				}
 			}
 
@@ -588,7 +617,12 @@ func (m *Model) agentProfileDrawer(c *ui.Context, tk *theme.Tokens, next *config
 			next.SetPermission(a.ID, perm)
 		}
 
-		// 2. Child Agent Default Model.
+		// 2. Default Model for new sessions of this agent.
+		if a.Enabled {
+			m.defaultModelRow(c, tk, &next.DefaultModels, a.ID, agentDefaultModelLabel(a.ID))
+		}
+
+		// 3. Child Agent Default Model.
 		if a.Enabled && a.Caps.SupportsChildAgent {
 			m.childModelRow(c, tk, &next.ChildModels, a.ID, agentChildModelLabel(a.ID))
 		}
