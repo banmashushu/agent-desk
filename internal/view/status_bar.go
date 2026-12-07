@@ -196,6 +196,7 @@ func statusBarIconButton(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label st
 	btn.Children(func() {
 		ui.Icon(c, icon).FontSize(12).TextColor(col).Shrink(0)
 	})
+	overlay.Tooltip(c, btn, label, overlay.TooltipProps{})
 	return btn.Clicked()
 }
 

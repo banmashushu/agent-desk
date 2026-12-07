@@ -11,6 +11,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -246,7 +247,11 @@ func (m *Model) replyTranslationCard(c *ui.Context, tk *theme.Tokens, key string
 				ui.Text(c, locales.ReplyTranslating()).FontSize(12).TextColor(tk.TextDescription)
 			})
 		default:
-			ui.Text(c, tr.text).FontSize(tk.FontSizeSM).LineHeight(1.55).TextColor(tk.Text).Selectable()
+			markdown.Markdown(c, tr.text, markdown.MarkdownProps{
+				Variant:    markdown.Chat,
+				FontSize:   tk.FontSizeSM,
+				LineHeight: 1.55,
+			})
 		}
 	})
 }

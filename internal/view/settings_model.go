@@ -193,6 +193,18 @@ type settingsState struct {
 	// routing draft budget text inputs (parsed into config.RoutingSettings).
 	routingTreeCapText  string
 	routingDailyCapText string
+
+	// dual-pane settings navigation & search state.
+	activeTab   string
+	searchQuery string
+
+	// multi-account CRUD editor state inside Settings -> AI Agents & Accounts.
+	acctEditID   string
+	acctEditName string
+	acctEditProv agent.Provider
+	acctEditDir  string
+	acctEditEnv  string
+	acctPicking  bool
 }
 
 // UseSettings gives the window a settings page.
@@ -222,6 +234,7 @@ func (m *Model) OpenSettings() {
 	m.settings.remoteChannelSecret = cur.Remote.ChannelSecret
 	m.settings.remoteAllowedSenders = strings.Join(cur.Remote.AllowedSenders, ", ")
 	m.settings.remoteStatusMsg = ""
+	m.settings.searchQuery = ""
 	m.settings.chromeStatus = ""
 	m.settings.routingTreeCapText = formatBudgetInput(cur.Routing.TreeMaxCostUSD)
 	m.settings.routingDailyCapText = formatBudgetInput(cur.Routing.DailyBudgetUSD)

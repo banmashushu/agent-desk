@@ -381,16 +381,43 @@ func (m *Model) transcriptView(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 			i--
 		}
 		e := entries[i]
-		if len(e.tools) > 0 {
-			m.toolGroupCard(c, tk, s, e)
-			return
-		}
-		m.item(c, tk, s, e.item, rowKey(s.ID, e.item.ID), e.streaming)
-	}).Grow(1).Basis(0).Padding(20, 28).Gap(20).Justify(ui.End).Children(func() {
+		matched := m.findOpen && m.findActiveKey != "" && e.key == m.findActiveKey
+		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+			col := ui.Column(c).Grow(1).MinWidth(0).MaxWidth(820)
+			if matched {
+				col.Padding(4, 8).Radius(tk.BorderRadius).Border(1, tk.PrimaryBorder).Background(tk.PrimaryBg)
+			}
+			col.Children(func() {
+				if len(e.tools) > 0 {
+					m.toolGroupCard(c, tk, s, e)
+					return
+				}
+				m.item(c, tk, s, e.item, rowKey(s.ID, e.item.ID), e.streaming)
+			})
+		})
+	}).Grow(1).Basis(0).Padding(20, 28).Gap(18).Justify(ui.End).Children(func() {
 		if totalRows == 0 {
 			ui.Text(c, locales.ChatEmptySession()).Margin(ui.Auto).TextColor(tk.TextDescription)
 		}
 	})
+	// Floating scroll-to-latest pill whenever the reader scrolls up in a long thread.
+	if totalRows > 3 && !list.AtEnd() {
+		ui.Box(c).FillWidth().Height(0).Children(func() {
+			btn := ui.ButtonBase(c.Key(itemKey("jump-bottom:"+s.ID))).Label("Jump to bottom").
+				Absolute().Right(24).Bottom(10).Row().Gap(4).Height(28).Padding(0, 10).Radius(14).
+				AlignItems(ui.Center).Background(tk.BgElevated).Border(1, tk.Border).
+				Shadow(0, 4, 12, 0, ui.RGBA(15, 23, 42, 0.12)).Cursor(ui.CursorPointer)
+			if btn.Hovered() {
+				btn.Background(tk.FillQuaternary)
+			}
+			btn.Children(func() {
+				ui.Icon(c, lucide.ArrowDown()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+			})
+			if btn.Clicked() {
+				list.ScrollTo(totalRows-1, ui.End)
+			}
+		})
+	}
 }
 
 // transcriptWindow is how many of the newest entries the transcript
@@ -482,7 +509,7 @@ func (m *Model) transcriptLoadEarlierRow(c *ui.Context, tk *theme.Tokens, sessio
 func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
-		msgCol := ui.Column(c).AlignItems(ui.End).Gap(4)
+		msgCol := ui.Column(c).FillWidth().AlignItems(ui.End).Gap(4)
 		msgCol.Children(func() {
 			if it.Text != "" {
 				preview, totalLines, long := userMessagePreview(it.Text)
@@ -491,8 +518,14 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 				if long && !expanded {
 					shown = preview
 				}
-				ui.Column(c).Padding(10, 14).Gap(4).Radius(16).Background(tk.BgContainerSecondary).
-					Border(1, tk.BorderSecondary).MaxWidth(580).Children(func() {
+				bubbleBg := tk.FillQuaternary
+				bubbleEdge := tk.Border
+				if tk.Dark {
+					bubbleBg = tk.BgContainerSecondary
+					bubbleEdge = tk.BorderSecondary
+				}
+				ui.Column(c).Padding(10, 14).Gap(4).Radius(16).Background(bubbleBg).
+					Border(1, bubbleEdge).MaxWidth(600).Children(func() {
 					ui.Text(c, shown).Selectable().FontSize(m.chatSize()).LineHeight(chatLineHeight).TextColor(tk.Text)
 					if long {
 						lbl := locales.UserMsgExpand(strconv.Itoa(totalLines))
@@ -512,7 +545,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 				m.sentFiles(c, tk, it)
 			}
 			if it.Text != "" || it.Checkpoint != "" {
-				actOpacity := float32(0.32)
+				actOpacity := float32(0.18)
 				if msgCol.Hovered() {
 					actOpacity = 1
 				}

@@ -170,6 +170,10 @@ type Model struct {
 	replyAnnotateOpen  map[string]bool
 	replyAnnotateDraft   map[string]string
 	replyAnnotateExcerpt map[string]string
+	contextMenuOpen      map[string]bool
+	thinkingStart        map[string]time.Time
+	thinkingDur          map[string]time.Duration
+	findActiveKey        string
 	replyAnnotations   map[string][]replyAnnotation
 	annotationSeq      int
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.

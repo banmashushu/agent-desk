@@ -25,9 +25,10 @@ const (
 // Snippet is a reusable prompt snippet that inserts into the composer without
 // auto-sending, so the user can edit or attach files before sending.
 type Snippet struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Text string `json:"text"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Text   string `json:"text"`
+	Pinned bool   `json:"pinned,omitempty"`
 }
 
 var (
@@ -122,6 +123,25 @@ func (s *Snippets) Delete(id string) error {
 		return fmt.Errorf("config: no snippet %q", id)
 	}
 	return s.saveLocked(slices.Delete(slices.Clone(s.list), i, i+1))
+}
+
+// TogglePin flips whether snippet id is pinned to the composer quick-prompt bar.
+func (s *Snippets) TogglePin(id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.broken {
+		return false, ErrSnippetsUnreadable
+	}
+	i := slices.IndexFunc(s.list, func(sn Snippet) bool { return sn.ID == id })
+	if i < 0 {
+		return false, fmt.Errorf("config: no snippet %q", id)
+	}
+	next := slices.Clone(s.list)
+	next[i].Pinned = !next[i].Pinned
+	if err := s.saveLocked(next); err != nil {
+		return false, err
+	}
+	return next[i].Pinned, nil
 }
 
 func (s *Snippets) saveLocked(next []Snippet) error {

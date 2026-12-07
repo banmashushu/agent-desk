@@ -60,6 +60,23 @@ func (m *Model) allSnippets() []quickSnippet {
 	return out
 }
 
+func (m *Model) pinnedQuickSnippets() []quickSnippet {
+	store := m.snippetStore()
+	if store == nil {
+		return nil
+	}
+	var out []quickSnippet
+	for _, sn := range store.List() {
+		if sn.Pinned {
+			out = append(out, quickSnippet{key: "u:" + sn.ID, name: sn.Name, text: sn.Text})
+			if len(out) >= 3 {
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (m *Model) snippetMenu(c *ui.Context, tk *theme.Tokens, sessionID string, handle *ui.Handle) {
 	list := m.allSnippets()
 	items := make([]overlay.MenuItem, 0, len(list)+1)
@@ -154,6 +171,17 @@ func (m *Model) snippetsModal(c *ui.Context, tk *theme.Tokens) {
 								ui.Text(c, sn.Name).FontWeight(500).TextColor(tk.Text).SingleLine()
 								ui.Text(c, firstLine(sn.Text)).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 							})
+							pinIcon := lucide.Pin()
+							pinLabel := locales.PinSession()
+							if sn.Pinned {
+								pinIcon = lucide.PinOff()
+								pinLabel = locales.UnpinSession()
+							}
+							if action.ActionIcon(c.Key(snippetKey("pin:"+id)), pinIcon, small(pinLabel)).Label(pinLabel+" "+sn.Name).Clicked() {
+								if _, err := store.TogglePin(id); err != nil {
+									slog.Warn("toggling snippet pin failed", "error", err)
+								}
+							}
 							if action.ActionIcon(c, lucide.Trash2(), small(locales.SnippetsDelete())).Label(locales.SnippetsDelete()+" "+sn.Name).Clicked() {
 								if err := store.Delete(id); err != nil {
 									slog.Warn("deleting snippet failed", "error", err)

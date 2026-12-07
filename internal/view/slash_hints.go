@@ -334,41 +334,51 @@ func (m *Model) slashHints(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		if ac.trigger == '/' {
 			return
 		}
-		ui.Box(c).Margin(0, 16, 6, 16).Padding(8, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
-			ui.Text(c, locales.CompleteSkillsEmpty()).FontSize(12).TextColor(tk.TextDescription)
+		ui.Box(c).FillWidth().Height(0).Children(func() {
+			ui.Box(c).Absolute().Left(16).Right(16).Bottom(6).Padding(8, 12).Radius(tk.BorderRadius).
+				Border(1, tk.BorderSecondary).Background(tk.BgElevated).
+				Shadow(0, 6, 20, 0, ui.RGBA(15, 23, 42, 0.14)).Children(func() {
+				ui.Text(c, locales.CompleteSkillsEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			})
 		})
 		return
 	}
-	ui.Column(c).Margin(0, 16, 6, 16).Padding(4).Gap(3).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
-		if ac.trigger == '@' {
-			m.completeTabHeader(c, tk, ac)
-		}
-		if len(ac.items) == 0 {
-			empty := locales.CompleteFilesEmpty()
-			if m.completeTab == completeTabSessions {
-				empty = locales.CompleteSessionsEmpty()
+	// Float above the composer via a zero-height anchor so typing @ / $ never
+	// shifts the transcript layout upward.
+	ui.Box(c).FillWidth().Height(0).Children(func() {
+		ui.Column(c).Absolute().Left(16).Right(16).Bottom(6).Padding(4).Gap(3).Radius(tk.BorderRadius).
+			Border(1, tk.BorderSecondary).Background(tk.BgElevated).
+			Shadow(0, 6, 20, 0, ui.RGBA(15, 23, 42, 0.14)).Children(func() {
+			if ac.trigger == '@' {
+				m.completeTabHeader(c, tk, ac)
 			}
-			ui.Box(c).Padding(8, 10).Children(func() {
-				ui.Text(c, empty).FontSize(12).TextColor(tk.TextDescription)
-			})
-		} else {
-			ui.Scroll(c).MaxHeight(maxPopupHeight).Gap(1).Children(func() {
-				for i, item := range ac.items {
-					row := m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
-					if i == m.completeIdx && m.completeShown != i {
-						// Only as the highlight moves, so the list scrolls freely.
-						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
-						m.completeShown = i
-					}
+			if len(ac.items) == 0 {
+				empty := locales.CompleteFilesEmpty()
+				if m.completeTab == completeTabSessions {
+					empty = locales.CompleteSessionsEmpty()
 				}
-			})
-		}
-		if ac.trigger == '@' {
-			ui.Box(c).Height(1).Background(tk.BorderSecondary)
-			ui.Row(c).Padding(2, 8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.CompleteFooterHint()).FontSize(10).TextColor(tk.TextTertiary).SingleLine()
-			})
-		}
+				ui.Box(c).Padding(8, 10).Children(func() {
+					ui.Text(c, empty).FontSize(12).TextColor(tk.TextDescription)
+				})
+			} else {
+				ui.Scroll(c).MaxHeight(maxPopupHeight).Gap(1).Children(func() {
+					for i, item := range ac.items {
+						row := m.completionRow(c.Key(itemKey(item.key)), tk, s.ID, ac.start, item, i == m.completeIdx)
+						if i == m.completeIdx && m.completeShown != i {
+							// Only as the highlight moves, so the list scrolls freely.
+							row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+							m.completeShown = i
+						}
+					}
+				})
+			}
+			if ac.trigger == '@' {
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+				ui.Row(c).Padding(2, 8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.CompleteFooterHint()).FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+				})
+			}
+		})
 	})
 }
 

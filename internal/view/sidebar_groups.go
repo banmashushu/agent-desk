@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -484,6 +485,59 @@ func (it sidebarItem) key() any {
 	return sessionKey(it.row.ID)
 }
 
+func projectTagColor(name, project string) ui.Color {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "blue":
+		return ui.RGB(59, 130, 246)
+	case "green":
+		return ui.RGB(34, 197, 94)
+	case "amber":
+		return ui.RGB(245, 158, 11)
+	case "purple":
+		return ui.RGB(168, 85, 247)
+	case "rose":
+		return ui.RGB(244, 63, 94)
+	case "teal":
+		return ui.RGB(20, 184, 166)
+	case "cyan":
+		return ui.RGB(6, 182, 212)
+	}
+	palette := []ui.Color{
+		ui.RGB(59, 130, 246),
+		ui.RGB(16, 185, 129),
+		ui.RGB(245, 158, 11),
+		ui.RGB(139, 92, 246),
+		ui.RGB(236, 72, 153),
+		ui.RGB(20, 184, 166),
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(project); i++ {
+		h ^= uint32(project[i])
+		h *= 16777619
+	}
+	return palette[int(h)%len(palette)]
+}
+
+func formatRelativeAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return strconv.Itoa(int(d/time.Minute)) + "m"
+	case d < 24*time.Hour:
+		return strconv.Itoa(int(d/time.Hour)) + "h"
+	default:
+		days := int(d / (24 * time.Hour))
+		if days > 99 {
+			return "99d+"
+		}
+		return strconv.Itoa(days) + "d"
+	}
+}
+
 // projectHeading names a project above its sessions, collapses/expands the
 // group on click (persisted to settings.json), displays collapsed activity
 // badges, offers quick rules/env/+ buttons, and a right-click context menu.
@@ -491,10 +545,15 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 	name := m.projectDisplayName(project)
 	folded := m.foldedProjects[project] && m.sidebarProject == ""
 	pinned := m.pinnedProjects[project]
+	colorName := ""
+	if env, ok := m.environmentFor(project); ok {
+		colorName = env.Color
+	}
+	dotColor := projectTagColor(colorName, project)
 
 	row := ui.Row(c).Padding(8, 4, 2, 4).Gap(2).AlignItems(ui.Center).Radius(tk.BorderRadiusSM)
 	row.Children(func() {
-		toggle := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Gap(4).Padding(2, 4).
+		toggle := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Gap(5).Padding(2, 4).
 			AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 		toggle.Children(func() {
 			chevron := lucide.ChevronDown()
@@ -502,6 +561,7 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 				chevron = lucide.ChevronRight()
 			}
 			ui.Icon(c, chevron).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
 			if pinned {
 				ui.Icon(c, lucide.Pin()).FontSize(11).TextColor(tk.Primary).Shrink(0)
 			}
@@ -523,9 +583,9 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 			m.setProjectFolded(project, !folded)
 		}
 
-		// Keep action icons calm when idle and bright on hover so project rows
-		// stay visually quiet while remaining directly clickable.
-		actionsOpacity := float32(0.45)
+		// Keep action icons whisper-quiet when idle and bright on hover so
+		// narrow sidebars prioritize project names over icon clutter.
+		actionsOpacity := float32(0.18)
 		if row.Hovered() {
 			actionsOpacity = 1
 		}

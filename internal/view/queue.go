@@ -29,13 +29,13 @@ func (m *Model) queuedStrip(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			ui.Icon(c, lucide.Clock()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 			ui.Text(c, locales.QueueTitle(strconv.Itoa(len(s.Queued)))).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
 		})
-		for _, q := range s.Queued {
-			m.queuedRow(c.Key(queueKey(q.ID)), tk, s.ID, q)
+		for idx, q := range s.Queued {
+			m.queuedRow(c.Key(queueKey(q.ID)), tk, s.ID, idx+1, q)
 		}
 	})
 }
 
-func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, q agent.QueuedMessage) {
+func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, index int, q agent.QueuedMessage) {
 	summary := firstLine(q.Text)
 	if summary == "" && len(q.Files) > 0 {
 		names := make([]string, len(q.Files))
@@ -45,7 +45,15 @@ func (m *Model) queuedRow(c *ui.Context, tk *theme.Tokens, sessionID string, q a
 		summary = strings.Join(names, ", ")
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "#"+strconv.Itoa(index)).Font("monospace").FontSize(10).FontWeight(600).
+			Padding(1, 5).Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).TextColor(tk.TextDescription).Shrink(0)
 		ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
+		if len(q.Files) > 0 && strings.TrimSpace(q.Text) != "" {
+			ui.Row(c).Gap(2).Padding(1, 5).Radius(tk.BorderRadiusSM).Background(tk.FillTertiary).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, lucide.Paperclip()).FontSize(10).TextColor(tk.TextDescription).Shrink(0)
+				ui.Text(c, strconv.Itoa(len(q.Files))).Font("monospace").FontSize(10).TextColor(tk.TextDescription).SingleLine()
+			})
+		}
 		if action.ActionIcon(c.Key(menuKey{"queue-send", q.ID}), lucide.ArrowUp(), small(locales.QueueSendNow())).Label(locales.QueueSendNow()).Clicked() {
 			if err := m.core.SendQueuedNow(sessionID, q.ID); err != nil {
 				slog.Warn("sending a queued message immediately failed", "error", err)

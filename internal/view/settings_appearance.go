@@ -17,12 +17,20 @@ func (m *Model) appearanceSettings(c *ui.Context, tk *theme.Tokens) {
 	cur := m.settings.hooks.Store.Get()
 	next := cur.Appearance
 	preset := next.EffectiveTheme()
+	colorMode := next.EffectiveColorMode()
+	density := next.EffectiveDensity()
 	font := next.Font
 	uiSize := strconv.Itoa(int(next.UISize()))
 	chat := strconv.Itoa(int(next.ChatSize()))
 	settingsSection(c, tk, locales.SettingsAppearance(), func() {
+		settingRow(c, tk, locales.SettingsColorMode(), locales.SettingsColorModeDesc(), func() {
+			selectBox(c, &colorMode, colorModeOptions(), locales.SettingsColorMode())
+		})
 		settingRow(c, tk, locales.SettingsTheme(), locales.SettingsThemeDesc(), func() {
 			selectBox(c, &preset, themePresetOptions(), locales.SettingsTheme())
+		})
+		settingRow(c, tk, locales.SettingsDensity(), locales.SettingsDensityDesc(), func() {
+			selectBox(c, &density, densityOptions(), locales.SettingsDensity())
 		})
 		settingRow(c, tk, locales.SettingsFont(), locales.SettingsFontDesc(), func() {
 			selectBox(c, &font, fontOptions(font), locales.SettingsFont())
@@ -35,12 +43,30 @@ func (m *Model) appearanceSettings(c *ui.Context, tk *theme.Tokens) {
 		})
 	})
 	next.Theme = preset
+	next.ColorMode = colorMode
+	next.Density = density
 	next.Font = font
 	next.FontSize = sizeOf(uiSize, config.DefaultFontSize)
 	next.ChatFontSize = sizeOf(chat, config.DefaultChatFontSize)
 	if next != cur.Appearance {
 		cur.Appearance = next
 		m.saveChoices(cur)
+	}
+}
+
+func colorModeOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: config.ColorModeSystem, Label: locales.SettingsColorModeSystem()},
+		{Value: config.ColorModeLight, Label: locales.SettingsColorModeLight()},
+		{Value: config.ColorModeDark, Label: locales.SettingsColorModeDark()},
+	}
+}
+
+func densityOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: config.DensityDefault, Label: locales.SettingsDensityDefault()},
+		{Value: config.DensityCompact, Label: locales.SettingsDensityCompact()},
+		{Value: config.DensityComfortable, Label: locales.SettingsDensityComfortable()},
 	}
 }
 

@@ -545,8 +545,7 @@ func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
 		}
 	}
 
-	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(10).Gap(8).
-		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(8).Gap(8).Children(func() {
 		// Row 1: Navigation + URL input + Open in External Browser.
 		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			if action.ActionIcon(c, lucide.ChevronLeft(), small(locales.WebPreviewBack())).Label(locales.WebPreviewBack()).Clicked() {
@@ -631,12 +630,6 @@ func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
 			}
 
 			ui.Spacer(c)
-
-			if action.Button(c, locales.WebPreviewOpenExternal(), action.ButtonProps{
-				Size: theme.Small,
-			}).Shrink(0).Clicked() {
-				m.openExternalPreview()
-			}
 		})
 
 		// Native WKWebView container (or test placeholder).

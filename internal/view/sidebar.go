@@ -203,7 +203,24 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 		if collapsed {
 			ui.Row(c).Wrap().Gap(2).Padding(2, 4, 2, 6).AlignItems(ui.Center).Children(func() {
 				for idx, e := range entries {
-					btn := action.ActionIcon(c.Key(activeStripKey("nav-mini:"+strconv.Itoa(idx))), e.icon, small(e.label)).Label(e.label)
+					btn := ui.ButtonBase(c.Key(activeStripKey("nav-mini:"+strconv.Itoa(idx)))).Label(e.label).
+						Row().Size(26, 26).Center().Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+					if e.active {
+						btn.Background(tk.PrimaryBg)
+					} else if btn.Hovered() {
+						btn.Background(tk.FillQuaternary)
+					}
+					btn.Children(func() {
+						col := tk.TextDescription
+						if e.active {
+							col = tk.Primary
+						}
+						ui.Icon(c, e.icon).FontSize(13).TextColor(col).Shrink(0)
+						if e.badge > 0 {
+							ui.Box(c).Absolute().Top(3).Right(3).Size(6, 6).Radius(3).Background(tk.Primary)
+						}
+					})
+					overlay.Tooltip(c, btn, e.label, overlay.TooltipProps{})
 					if btn.Clicked() {
 						e.click()
 					}
@@ -211,12 +228,57 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 			})
 			return
 		}
-		for _, e := range entries {
-			if sidebarNavItemBadge(c, tk, e.icon, e.label, e.active, e.badge) {
-				e.click()
+		// Compact 2-column grid of sleek 26px workspace pills frees ~150px for
+		// the session list while keeping every tool label and badge visible.
+		ui.Column(c).Gap(3).Padding(0, 2).Children(func() {
+			for i := 0; i < len(entries); i += 2 {
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					for j := i; j < min(i+2, len(entries)); j++ {
+						e := entries[j]
+						if sidebarCompactNavPill(c.Key(activeStripKey("nav-pill:"+strconv.Itoa(j))), tk, e.icon, e.label, e.active, e.badge) {
+							e.click()
+						}
+					}
+					if i+1 == len(entries) {
+						ui.Box(c).Grow(1).Basis(0)
+					}
+				})
 			}
+		})
+	})
+}
+
+func sidebarCompactNavPill(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool, badge int) bool {
+	btn := ui.ButtonBase(c).Label(label).Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 7).Gap(6).
+		AlignItems(ui.Center).Justify(ui.Start).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+	if active {
+		btn.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+	} else {
+		btn.Background(tk.FillQuaternary)
+		if btn.Hovered() {
+			btn.Background(tk.FillTertiary)
+		}
+	}
+	btn.Children(func() {
+		iconCol := tk.TextDescription
+		txtCol := tk.TextSecondary
+		if active {
+			iconCol = tk.Primary
+			txtCol = tk.PrimaryText
+		}
+		ui.Icon(c, icon).FontSize(12).TextColor(iconCol).Shrink(0)
+		t := ui.Text(c, label).Grow(1).MinWidth(0).FontSize(11.5).TextColor(txtCol).SingleLine()
+		if active {
+			t.FontWeight(600)
+		}
+		if badge > 0 {
+			ui.Row(c).Padding(0, 4).Height(15).Radius(8).Background(tk.Primary).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, strconv.Itoa(badge)).FontSize(9.5).FontWeight(600).TextColor(tk.BgContainer).SingleLine()
+			})
 		}
 	})
+	overlay.Tooltip(c, btn, label, overlay.TooltipProps{})
+	return btn.Clicked()
 }
 
 func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
@@ -386,8 +448,15 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 				if m.unread(s) {
 					label.FontWeight(600).TextColor(tk.Text)
 				}
-				ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
-					FontSize(subSize).TextColor(tk.TextDescription).SingleLine()
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
+						Grow(1).MinWidth(0).FontSize(subSize).TextColor(tk.TextDescription).SingleLine()
+					if !s.UpdatedAt.IsZero() {
+						if age := formatRelativeAge(m.now().Sub(s.UpdatedAt)); age != "" {
+							ui.Text(c, age).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+						}
+					}
+				})
 			})
 			waitingTag(c, s)
 			if inSplit {

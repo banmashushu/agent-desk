@@ -29,7 +29,7 @@ func WindowOptions(m *Model) mygo.WindowOptions {
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 12, Y: 12},
 		Vibrancy:             mygo.VibrancySidebar,
-		BackgroundColor:      "light-dark(#f8f8f8, #000000)",
+		BackgroundColor:      "light-dark(#f3f5f8, #101216)",
 		Content:              ui.View(m.Root),
 	}
 }

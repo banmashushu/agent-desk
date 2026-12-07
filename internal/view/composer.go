@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
@@ -55,13 +56,14 @@ func (m *Model) queueDraftReplace(id, next string) {
 
 func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle, primary bool) {
 	id := s.ID
+	planOn := isPlanModeActive(s)
 	edge := tk.Border
-	if tk.Dark {
-		edge = tk.Border
+	if planOn {
+		edge = tk.PrimaryBorder
 	}
 	text := m.draft(id)
 	bound := m.boundDraft(id)
-	ui.Column(c.Key(sessionKey(id))).Radius(18).Border(1, edge).Background(tk.BgElevated).
+	ui.Column(c.Key(sessionKey(id))).Radius(16).Border(1, edge).Background(tk.BgElevated).
 		Padding(8, 12, 8, 12).Gap(6).
 		Shadow(0, 2, 6, 0, ui.RGBA(15, 23, 42, 0.045)).Shadow(0, 10, 28, 0, ui.RGBA(15, 23, 42, 0.06)).
 		Children(func() {
@@ -145,22 +147,31 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				return
 			}
 
-			// Sleek Codex-style single-pill row:
-			// [ + ]  [ auto-growing input ]  [ ○ ] [ ⚡ ] [ Model Effort ] [ ↑ / ■ ]
-			// Using ui.TextAreaBase directly avoids field.TextArea's hidden PaddingY(8)
-			// wrapper so every single-line control shares the exact same 28px center line.
-			align := ui.Center
-			if strings.Contains(*text, "\n") || strings.Contains(*bound, "\n") {
-				align = ui.End
-			}
-			ui.Row(c.Key(composerKey("row"))).Gap(6).Wrap().AlignItems(align).Children(func() {
-				ui.Row(c.Key(composerKey("lead"))).Grow(1).Shrink(1).Basis(160).MinWidth(120).Gap(6).AlignItems(align).Children(func() {
-					m.composerPlusMenu(c, tk, s, handle)
+			// Clean dual-row card composer: full-width auto-growing input above a
+			// steady, non-jumping bottom toolbar (left: tools, Plan pill, pinned
+			// quick prompts; right: interactive context meter, model/permission,
+			// voice, schedule, stop/send).
+			ui.Column(c.Key(composerKey("text"))).FillWidth().MinHeight(34).
+				Justify(ui.Center).Padding(4, 6, 2, 6).
+				ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(renderTextArea)
 
-					// Keyed, so the text keeps the focus as files come and go.
-					ui.Column(c.Key(composerKey("text"))).Grow(1).Shrink(1).Basis(0).MinWidth(80).MinHeight(28).
-						Justify(ui.Center).Padding(0, 4).
-						ObserveInput(func(ev ui.InputEvent) { m.observeHistory(id, ev) }).Children(renderTextArea)
+			ui.Row(c.Key(composerKey("bar"))).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+					m.composerPlusMenu(c, tk, s, handle)
+					if agent.Supports(s.Provider, agent.PermissionPlan) {
+						m.composerPlanPill(c, tk, s)
+					}
+					for _, sn := range m.pinnedQuickSnippets() {
+						if compactChip(c.Key(menuKey{"pin-sn:" + sn.key, id}), tk, sn.name, false, false) {
+							draft := m.draft(id)
+							next := sn.text
+							if strings.TrimSpace(*draft) != "" {
+								next = strings.TrimRight(*draft, " \n") + "\n\n" + sn.text
+							}
+							m.queueDraftReplace(id, next)
+							handle.Focus(c)
+						}
+					}
 				})
 
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Height(28).Margin(0, 0, 0, ui.Auto).Children(func() {
@@ -182,6 +193,74 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				})
 			})
 		})
+}
+
+func (m *Model) composerPlanPill(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	on := isPlanModeActive(s)
+	btn := ui.ButtonBase(c.Key(menuKey{"plan-pill", s.ID})).Label(locales.PlanModeLabel() + " (Shift+Tab)").
+		Row().Gap(4).Padding(0, 8).Height(24).Radius(12).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+	if on {
+		btn.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+	} else if btn.Hovered() {
+		btn.Background(tk.FillQuaternary)
+	}
+	btn.Children(func() {
+		iconCol := tk.TextTertiary
+		txtCol := tk.TextSecondary
+		if on {
+			iconCol = tk.Primary
+			txtCol = tk.PrimaryText
+		}
+		ui.Icon(c, lucide.ClipboardList()).FontSize(12).TextColor(iconCol).Shrink(0)
+		t := ui.Text(c, locales.PlanModeLabel()).FontSize(11).TextColor(txtCol).SingleLine()
+		if on {
+			t.FontWeight(600)
+		}
+	})
+	overlay.Tooltip(c, btn, locales.PlanModeDesc()+" (Shift+Tab)", overlay.TooltipProps{})
+	if btn.Clicked() {
+		m.togglePlanMode(c, s)
+	}
+}
+
+func (m *Model) togglePlanMode(c *ui.Context, s agent.Snapshot) {
+	planOn := isPlanModeActive(s)
+	if !planOn && m.refuseUnsupported(s.Provider, agent.PermissionPlan) {
+		return
+	}
+	if isDraftSession(s.ID) {
+		m.newSession.planMode = !planOn
+		msg := locales.PlanModeOn()
+		if planOn {
+			msg = locales.PlanModeOff()
+		}
+		if c != nil {
+			feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+		} else {
+			m.toast(feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+		}
+		return
+	}
+	if err := m.core.SetPlanMode(s.ID, !planOn); err != nil {
+		slog.Warn("toggling plan mode failed", "error", err)
+		tp := feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError}
+		if c != nil {
+			feedback.ShowToast(c, tp)
+		} else {
+			m.toast(tp)
+		}
+		return
+	}
+	msg := locales.PlanModeOn()
+	if planOn {
+		msg = locales.PlanModeOff()
+	}
+	if c != nil {
+		feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+	} else {
+		m.toast(feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
+	}
+	m.Refresh()
 }
 
 func (m *Model) composerPlusMenu(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle) {
@@ -426,10 +505,16 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 		if effortLabel != "" {
 			ui.Text(c, effortLabel).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		}
-		permLabel := permissionName(effectiveApprovalPermission(s))
+		perm := effectiveApprovalPermission(s)
+		permLabel := permissionName(perm)
 		if permLabel != "" {
 			ui.Text(c, "·").FontSize(11).TextColor(tk.TextQuaternary).SingleLine()
-			ui.Text(c, permLabel).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+			if perm == agent.PermissionAuto {
+				ui.Icon(c, lucide.ShieldAlert()).FontSize(11).TextColor(tk.WarningText).Shrink(0)
+				ui.Text(c, permLabel).FontSize(11).FontWeight(600).TextColor(tk.WarningText).SingleLine()
+			} else {
+				ui.Text(c, permLabel).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+			}
 		}
 	})
 	overlay.Popover(c.Key(menuKey{"model", id}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
@@ -483,26 +568,7 @@ func (m *Model) composerSettingsMenu(c *ui.Context, tk *theme.Tokens, s agent.Sn
 				planDesc = locales.PermissionUnsupported()
 			}
 			if settingsChoiceRow(c.Key(menuKey{"plan-mode", id}), tk, locales.PlanModeLabel(), planDesc, planOn) {
-				if !planOn && m.refuseUnsupported(s.Provider, agent.PermissionPlan) {
-					// Not turned on: the agent cannot stay read-only.
-				} else if isDraftSession(s.ID) {
-					m.newSession.planMode = !planOn
-					msg := locales.PlanModeOn()
-					if planOn {
-						msg = locales.PlanModeOff()
-					}
-					feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
-				} else if err := m.core.SetPlanMode(s.ID, !planOn); err != nil {
-					slog.Warn("toggling plan mode failed", "error", err)
-					feedback.ShowToast(c, feedback.ToastProps{Title: locales.PermissionFailed(), Description: permissionProblem(err), Type: feedback.ToastError})
-				} else {
-					msg := locales.PlanModeOn()
-					if planOn {
-						msg = locales.PlanModeOff()
-					}
-					feedback.ShowToast(c, feedback.ToastProps{Title: msg, Type: feedback.ToastInfo})
-					m.Refresh()
-				}
+				m.togglePlanMode(c, s)
 			}
 
 			// 4. Approval permission mode (orthogonal to Plan Mode).
@@ -552,6 +618,16 @@ func settingsChoiceRow(c *ui.Context, tk *theme.Tokens, label, detail string, se
 // send. It runs outside the build, so it reads the text from k and leaves
 // toasts to the next frame.
 func (m *Model) onComposerKey(id string, k ui.TextKey) bool {
+	if k.Mods == ui.Shift && k.Key == ui.KeyTab {
+		if s, ok := m.session(id); ok {
+			m.togglePlanMode(nil, s)
+			return true
+		}
+		if isDraftSession(id) {
+			m.togglePlanMode(nil, m.draftSnapshot())
+			return true
+		}
+	}
 	if k.Mods != 0 {
 		return false
 	}
@@ -705,6 +781,10 @@ func (m *Model) stepHistory(s agent.Snapshot, cur string, k ui.TextKey) bool {
 }
 
 func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	if m.contextMenuOpen == nil {
+		m.contextMenuOpen = map[string]bool{}
+	}
+	open := m.contextMenuOpen[s.ID]
 	pct, ok := s.Usage.ContextPercent()
 	tip := locales.ContextEmpty()
 	color := tk.TextTertiary
@@ -719,10 +799,14 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 			color = tk.TextSecondary
 		}
 	}
-	ringBox := ui.Box(c).Label(tip).Size(24, 24).Radius(12).Center().Shrink(0)
+	trigger := ui.ButtonBase(c.Key(menuKey{"ctx-btn", s.ID})).Label(tip).
+		Row().Gap(4).Padding(0, 6).Height(24).Radius(12).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+	if trigger.Hovered() || open {
+		trigger.Background(tk.FillQuaternary)
+	}
 	frac := float32(min(max(pct, 0), 100)) / 100
 	track := tk.BorderSecondary
-	ringBox.Children(func() {
+	trigger.Children(func() {
 		ui.Box(c).Size(15, 15).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
 			const stroke = float32(1.5)
 			cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-stroke
@@ -744,8 +828,32 @@ func (m *Model) contextMeter(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) 
 			}
 			pt.StrokePath(arc.Cap(ui.RoundCap), stroke, color)
 		})
+		if ok && pct > 0 {
+			ui.Text(c, strconv.Itoa(pct)+"%").Font("monospace").FontSize(11).TextColor(color).SingleLine()
+		}
 	})
-	overlay.Tooltip(c, ringBox, tip, overlay.TooltipProps{})
+	overlay.Tooltip(c, trigger, tip, overlay.TooltipProps{})
+	overlay.Popover(c.Key(menuKey{"ctx-pop", s.ID}), trigger, &open, overlay.PopoverProps{Placement: overlay.Top}, func() {
+		ui.Column(c).Width(240).Gap(8).Children(func() {
+			ui.Text(c, tip).FontSize(12).FontWeight(500).TextColor(tk.Text)
+			if uText := usageText(s.Usage); uText != "" {
+				costStr := ""
+				if cost := agent.EstimateCostUSD(s.Provider, s.Model, s.Usage); cost > 0 {
+					costStr = " · ~" + agent.FormatCostUSD(cost)
+				}
+				ui.Text(c, uText+costStr).Font("monospace").FontSize(11).TextColor(tk.TextDescription)
+			}
+			if !isDraftSession(s.ID) {
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+				if action.Button(c.Key(menuKey{"ctx-compact", s.ID}), locales.SlashCompact(), action.ButtonProps{Size: theme.Small}).
+					FillWidth().Disabled(s.Status.Busy()).Clicked() {
+					open = false
+					m.slashCompact(s, "")
+				}
+			}
+		})
+	})
+	m.contextMenuOpen[s.ID] = open
 }
 
 func (m *Model) sendButton(c *ui.Context, tk *theme.Tokens, id string) {

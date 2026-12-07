@@ -21,6 +21,7 @@ func (m *Model) OpenFind() {
 // as the user steps through them.
 func (m *Model) findBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if !m.findOpen {
+		m.findActiveKey = ""
 		return
 	}
 	entries := buildTranscriptEntries(s)
@@ -41,8 +42,58 @@ func (m *Model) findBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	}
 	moved := bar.Changed() || m.findQuery != m.foundQuery
 	m.foundQuery = m.findQuery
-	if moved && len(matches) > 0 {
-		m.transcript(s.ID).ScrollTo(matches[min(m.findMatch, len(matches)-1)], ui.Center)
+	if len(matches) == 0 {
+		m.findActiveKey = ""
+		return
+	}
+	targetIdx := matches[min(m.findMatch, len(matches)-1)]
+	targetEntry := entries[targetIdx]
+	m.findActiveKey = targetEntry.key
+	if moved {
+		m.expandMatchedEntry(s.ID, targetEntry, m.findQuery)
+		m.transcript(s.ID).ScrollTo(targetIdx, ui.Center)
+	}
+}
+
+func (m *Model) expandMatchedEntry(sessionID string, e transcriptEntry, query string) {
+	q := textfold.NewQuery(strings.TrimSpace(query))
+	if len(e.tools) > 0 {
+		if m.openToolGroups == nil {
+			m.openToolGroups = map[string]bool{}
+		}
+		m.openToolGroups[rowKey(sessionID, e.key)] = true
+		for _, it := range e.tools {
+			if !q.Contains(it.Text) && !q.Contains(it.Title) {
+				continue
+			}
+			rk := rowKey(sessionID, it.ID)
+			switch it.Kind {
+			case agent.ItemThinking:
+				if m.openThinking == nil {
+					m.openThinking = map[string]bool{}
+				}
+				m.openThinking[rk] = true
+			case agent.ItemTool:
+				if m.openTools == nil {
+					m.openTools = map[string]bool{}
+				}
+				m.openTools[rk] = true
+			}
+		}
+		return
+	}
+	rk := rowKey(sessionID, e.item.ID)
+	switch e.item.Kind {
+	case agent.ItemThinking:
+		if m.openThinking == nil {
+			m.openThinking = map[string]bool{}
+		}
+		m.openThinking[rk] = true
+	case agent.ItemTool:
+		if m.openTools == nil {
+			m.openTools = map[string]bool{}
+		}
+		m.openTools[rk] = true
 	}
 }
 

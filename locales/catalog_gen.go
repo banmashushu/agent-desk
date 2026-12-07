@@ -9348,6 +9348,236 @@ func (msgs Messages) SettingsThemeSlate() string {
 	return Catalog.Format(msgs.locale, "settingsThemeSlate", nil)
 }
 
+// SettingsColorMode says "Appearance mode"
+// in the language the app shows.
+func SettingsColorMode() string { return In(i18n.Locale()).SettingsColorMode() }
+
+// SettingsColorMode says "Appearance mode"
+// in the language of msgs.
+func (msgs Messages) SettingsColorMode() string {
+	return Catalog.Format(msgs.locale, "settingsColorMode", nil)
+}
+
+// SettingsColorModeDesc says "Follow macOS/system appearance or lock to Light / Dark mode."
+// in the language the app shows.
+func SettingsColorModeDesc() string { return In(i18n.Locale()).SettingsColorModeDesc() }
+
+// SettingsColorModeDesc says "Follow macOS/system appearance or lock to Light / Dark mode."
+// in the language of msgs.
+func (msgs Messages) SettingsColorModeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsColorModeDesc", nil)
+}
+
+// SettingsColorModeSystem says "System"
+// in the language the app shows.
+func SettingsColorModeSystem() string { return In(i18n.Locale()).SettingsColorModeSystem() }
+
+// SettingsColorModeSystem says "System"
+// in the language of msgs.
+func (msgs Messages) SettingsColorModeSystem() string {
+	return Catalog.Format(msgs.locale, "settingsColorModeSystem", nil)
+}
+
+// SettingsColorModeLight says "Light"
+// in the language the app shows.
+func SettingsColorModeLight() string { return In(i18n.Locale()).SettingsColorModeLight() }
+
+// SettingsColorModeLight says "Light"
+// in the language of msgs.
+func (msgs Messages) SettingsColorModeLight() string {
+	return Catalog.Format(msgs.locale, "settingsColorModeLight", nil)
+}
+
+// SettingsColorModeDark says "Dark"
+// in the language the app shows.
+func SettingsColorModeDark() string { return In(i18n.Locale()).SettingsColorModeDark() }
+
+// SettingsColorModeDark says "Dark"
+// in the language of msgs.
+func (msgs Messages) SettingsColorModeDark() string {
+	return Catalog.Format(msgs.locale, "settingsColorModeDark", nil)
+}
+
+// SettingsDensity says "Interface density"
+// in the language the app shows.
+func SettingsDensity() string { return In(i18n.Locale()).SettingsDensity() }
+
+// SettingsDensity says "Interface density"
+// in the language of msgs.
+func (msgs Messages) SettingsDensity() string {
+	return Catalog.Format(msgs.locale, "settingsDensity", nil)
+}
+
+// SettingsDensityDesc says "Adjust surface corner radii and spacing compactness."
+// in the language the app shows.
+func SettingsDensityDesc() string { return In(i18n.Locale()).SettingsDensityDesc() }
+
+// SettingsDensityDesc says "Adjust surface corner radii and spacing compactness."
+// in the language of msgs.
+func (msgs Messages) SettingsDensityDesc() string {
+	return Catalog.Format(msgs.locale, "settingsDensityDesc", nil)
+}
+
+// SettingsDensityDefault says "Default"
+// in the language the app shows.
+func SettingsDensityDefault() string { return In(i18n.Locale()).SettingsDensityDefault() }
+
+// SettingsDensityDefault says "Default"
+// in the language of msgs.
+func (msgs Messages) SettingsDensityDefault() string {
+	return Catalog.Format(msgs.locale, "settingsDensityDefault", nil)
+}
+
+// SettingsDensityCompact says "Compact"
+// in the language the app shows.
+func SettingsDensityCompact() string { return In(i18n.Locale()).SettingsDensityCompact() }
+
+// SettingsDensityCompact says "Compact"
+// in the language of msgs.
+func (msgs Messages) SettingsDensityCompact() string {
+	return Catalog.Format(msgs.locale, "settingsDensityCompact", nil)
+}
+
+// SettingsDensityComfortable says "Comfortable"
+// in the language the app shows.
+func SettingsDensityComfortable() string { return In(i18n.Locale()).SettingsDensityComfortable() }
+
+// SettingsDensityComfortable says "Comfortable"
+// in the language of msgs.
+func (msgs Messages) SettingsDensityComfortable() string {
+	return Catalog.Format(msgs.locale, "settingsDensityComfortable", nil)
+}
+
+// SettingsSearchPlaceholder says "Search settings…"
+// in the language the app shows.
+func SettingsSearchPlaceholder() string { return In(i18n.Locale()).SettingsSearchPlaceholder() }
+
+// SettingsSearchPlaceholder says "Search settings…"
+// in the language of msgs.
+func (msgs Messages) SettingsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "settingsSearchPlaceholder", nil)
+}
+
+// SettingsNavAll says "All settings"
+// in the language the app shows.
+func SettingsNavAll() string { return In(i18n.Locale()).SettingsNavAll() }
+
+// SettingsNavAll says "All settings"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAll() string {
+	return Catalog.Format(msgs.locale, "settingsNavAll", nil)
+}
+
+// SettingsNavGeneral says "General"
+// in the language the app shows.
+func SettingsNavGeneral() string { return In(i18n.Locale()).SettingsNavGeneral() }
+
+// SettingsNavGeneral says "General"
+// in the language of msgs.
+func (msgs Messages) SettingsNavGeneral() string {
+	return Catalog.Format(msgs.locale, "settingsNavGeneral", nil)
+}
+
+// SettingsNavAppearance says "Appearance"
+// in the language the app shows.
+func SettingsNavAppearance() string { return In(i18n.Locale()).SettingsNavAppearance() }
+
+// SettingsNavAppearance says "Appearance"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAppearance() string {
+	return Catalog.Format(msgs.locale, "settingsNavAppearance", nil)
+}
+
+// SettingsNavAgents says "AI Agents & Accounts"
+// in the language the app shows.
+func SettingsNavAgents() string { return In(i18n.Locale()).SettingsNavAgents() }
+
+// SettingsNavAgents says "AI Agents & Accounts"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAgents() string {
+	return Catalog.Format(msgs.locale, "settingsNavAgents", nil)
+}
+
+// SettingsNavSessions says "Sessions & Routing"
+// in the language the app shows.
+func SettingsNavSessions() string { return In(i18n.Locale()).SettingsNavSessions() }
+
+// SettingsNavSessions says "Sessions & Routing"
+// in the language of msgs.
+func (msgs Messages) SettingsNavSessions() string {
+	return Catalog.Format(msgs.locale, "settingsNavSessions", nil)
+}
+
+// SettingsNavAutomation says "Automation"
+// in the language the app shows.
+func SettingsNavAutomation() string { return In(i18n.Locale()).SettingsNavAutomation() }
+
+// SettingsNavAutomation says "Automation"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAutomation() string {
+	return Catalog.Format(msgs.locale, "settingsNavAutomation", nil)
+}
+
+// SettingsNavRemote says "Remote & IM"
+// in the language the app shows.
+func SettingsNavRemote() string { return In(i18n.Locale()).SettingsNavRemote() }
+
+// SettingsNavRemote says "Remote & IM"
+// in the language of msgs.
+func (msgs Messages) SettingsNavRemote() string {
+	return Catalog.Format(msgs.locale, "settingsNavRemote", nil)
+}
+
+// SettingsNavStorage says "Storage & Worktrees"
+// in the language the app shows.
+func SettingsNavStorage() string { return In(i18n.Locale()).SettingsNavStorage() }
+
+// SettingsNavStorage says "Storage & Worktrees"
+// in the language of msgs.
+func (msgs Messages) SettingsNavStorage() string {
+	return Catalog.Format(msgs.locale, "settingsNavStorage", nil)
+}
+
+// SettingsNavAbout says "About & Updates"
+// in the language the app shows.
+func SettingsNavAbout() string { return In(i18n.Locale()).SettingsNavAbout() }
+
+// SettingsNavAbout says "About & Updates"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAbout() string {
+	return Catalog.Format(msgs.locale, "settingsNavAbout", nil)
+}
+
+// AccountsExtraEnvPlaceholder says "Extra env vars (optional, one KEY=VALUE per line)"
+// in the language the app shows.
+func AccountsExtraEnvPlaceholder() string { return In(i18n.Locale()).AccountsExtraEnvPlaceholder() }
+
+// AccountsExtraEnvPlaceholder says "Extra env vars (optional, one KEY=VALUE per line)"
+// in the language of msgs.
+func (msgs Messages) AccountsExtraEnvPlaceholder() string {
+	return Catalog.Format(msgs.locale, "accountsExtraEnvPlaceholder", nil)
+}
+
+// AccountsSavedToast says "Saved account “{name}”"
+// in the language the app shows.
+func AccountsSavedToast(name string) string { return In(i18n.Locale()).AccountsSavedToast(name) }
+
+// AccountsSavedToast says "Saved account “{name}”"
+// in the language of msgs.
+func (msgs Messages) AccountsSavedToast(name string) string {
+	return Catalog.Format(msgs.locale, "accountsSavedToast", map[string]any{"name": name})
+}
+
+// AccountsDeletedToast says "Deleted account “{name}”"
+// in the language the app shows.
+func AccountsDeletedToast(name string) string { return In(i18n.Locale()).AccountsDeletedToast(name) }
+
+// AccountsDeletedToast says "Deleted account “{name}”"
+// in the language of msgs.
+func (msgs Messages) AccountsDeletedToast(name string) string {
+	return Catalog.Format(msgs.locale, "accountsDeletedToast", map[string]any{"name": name})
+}
+
 // SettingsFont says "Font"
 // in the language the app shows.
 func SettingsFont() string { return In(i18n.Locale()).SettingsFont() }

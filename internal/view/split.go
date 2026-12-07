@@ -113,7 +113,9 @@ func (m *Model) splitCard(c *ui.Context, tk *theme.Tokens) {
 		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip()
 	card.Children(func() {
 		m.splitHeader(c, tk, s)
+		ui.Box(c).Height(1).Background(tk.BorderSecondary)
 		m.transcriptView(c.Key(splitPaneKey("tx")), tk, s)
+		m.workingStatusBar(c, tk, s)
 		m.approvalCards(c, tk, s)
 		m.stepsCard(c, tk, s)
 		m.queuedStrip(c, tk, s)

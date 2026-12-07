@@ -19,6 +19,16 @@ const (
 	ThemeDefault = ""         // Alabaster (light) / Ink Graphite (dark)
 	ThemePaper   = "paper"    // Warm Paper (light) / Warm Espresso Ink (dark)
 	ThemeSlate   = "slate"    // Cool Mineral (light) / Deep Ocean Slate (dark)
+
+	// ColorMode overrides OS light/dark detection when set.
+	ColorModeSystem = ""
+	ColorModeLight  = "light"
+	ColorModeDark   = "dark"
+
+	// Density adjusts surface radii and chrome compactness.
+	DensityDefault     = ""
+	DensityCompact     = "compact"
+	DensityComfortable = "comfortable"
 )
 
 // ErrBadFont is returned for a font family no font could be named.
@@ -29,6 +39,10 @@ type Appearance struct {
 	// Theme selects the color palette preset ("" = Alabaster/Ink Graphite,
 	// "paper" = Warm Paper, "slate" = Ocean Slate).
 	Theme string `json:"theme,omitempty"`
+	// ColorMode selects system-auto (""), "light", or "dark".
+	ColorMode string `json:"colorMode,omitempty"`
+	// Density selects default (""), "compact", or "comfortable".
+	Density string `json:"density,omitempty"`
 	// Font is the family of the interface's text, "" for the system's.
 	Font string `json:"font,omitempty"`
 	// FontSize is the size of the interface's text, and ChatFontSize that
@@ -45,6 +59,26 @@ func (a Appearance) EffectiveTheme() string {
 		return a.Theme
 	default:
 		return ThemeDefault
+	}
+}
+
+// EffectiveColorMode normalizes unknown modes to ColorModeSystem.
+func (a Appearance) EffectiveColorMode() string {
+	switch a.ColorMode {
+	case ColorModeLight, ColorModeDark:
+		return a.ColorMode
+	default:
+		return ColorModeSystem
+	}
+}
+
+// EffectiveDensity normalizes unknown density values to DensityDefault.
+func (a Appearance) EffectiveDensity() string {
+	switch a.Density {
+	case DensityCompact, DensityComfortable:
+		return a.Density
+	default:
+		return DensityDefault
 	}
 }
 

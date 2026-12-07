@@ -13,13 +13,15 @@ import (
 const chatLineHeight = 1.62
 
 type themeKey struct {
-	preset string
-	font   string
-	size   float32
+	preset    string
+	colorMode string
+	density   string
+	font      string
+	size      float32
 }
 
-// themes are the themes made for each preset, font, and size: lobe keeps every
-// theme it makes, so each is constructed once.
+// themes are the themes made for each preset, mode, density, font, and size:
+// lobe keeps every theme it makes, so each is constructed once.
 var themes sync.Map // themeKey -> *theme.Config
 
 // themeFor builds Agent Desk's default Alabaster/Ink Graphite theme for font
@@ -31,16 +33,50 @@ func themeFor(font string, size float32) *theme.Config {
 // themeForPreset builds Agent Desk's calibrated light and dark tokens for
 // preset, font ("" for system default), and base UI font size.
 func themeForPreset(preset, font string, size float32) *theme.Config {
-	key := themeKey{preset, font, size}
+	return themeForAppearance(config.Appearance{Theme: preset, Font: font, FontSize: size})
+}
+
+func themeForAppearance(a config.Appearance) *theme.Config {
+	preset := a.EffectiveTheme()
+	mode := a.EffectiveColorMode()
+	density := a.EffectiveDensity()
+	size := a.UISize()
+	key := themeKey{preset, mode, density, a.Font, size}
 	if cfg, ok := themes.Load(key); ok {
 		return cfg.(*theme.Config)
 	}
-	light := styleTokens(*theme.Default().Tokens(false), preset, false)
-	dark := styleTokens(*theme.Default().Tokens(true), preset, true)
-	cfg := theme.NewConfig(resized(light, size), resized(dark, size))
-	cfg.Theme(false).Font, cfg.Theme(true).Font = font, font
+	light := applyDensity(resized(styleTokens(*theme.Default().Tokens(false), preset, false), size), density)
+	dark := applyDensity(resized(styleTokens(*theme.Default().Tokens(true), preset, true), size), density)
+	var cfg *theme.Config
+	switch mode {
+	case config.ColorModeLight:
+		cfg = theme.NewConfig(light, light)
+		cfg.Tokens(true).Dark = false
+	case config.ColorModeDark:
+		cfg = theme.NewConfig(dark, dark)
+		cfg.Tokens(false).Dark = true
+	default:
+		cfg = theme.NewConfig(light, dark)
+	}
+	cfg.Theme(false).Font, cfg.Theme(true).Font = a.Font, a.Font
 	got, _ := themes.LoadOrStore(key, cfg)
 	return got.(*theme.Config)
+}
+
+func applyDensity(t theme.Tokens, density string) theme.Tokens {
+	switch density {
+	case config.DensityCompact:
+		t.BorderRadiusXS = 3
+		t.BorderRadiusSM = 5
+		t.BorderRadius = 8
+		t.BorderRadiusLG = 11
+	case config.DensityComfortable:
+		t.BorderRadiusXS = 5
+		t.BorderRadiusSM = 8
+		t.BorderRadius = 12
+		t.BorderRadiusLG = 16
+	}
+	return t
 }
 
 // styleTokens refines the default Lobe tokens into crisp 3-tier architectural
@@ -227,8 +263,7 @@ func (m *Model) appearance() config.Appearance {
 
 // appearanceTheme is the theme of the interface, as set.
 func (m *Model) appearanceTheme() *theme.Config {
-	a := m.appearance()
-	return themeForPreset(a.EffectiveTheme(), a.Font, a.UISize())
+	return themeForAppearance(m.appearance())
 }
 
 // chatSize is the size of the conversation's text, as set.

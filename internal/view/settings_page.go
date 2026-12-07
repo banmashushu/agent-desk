@@ -18,9 +18,24 @@ import (
 	"agent-desk/locales"
 )
 
-const settingsWidth = 720
+const (
+	settingsWidth     = 720
+	settingsNavWidth  = 208
+	settingsTabAll    = ""
+	settingsTabGen    = "general"
+	settingsTabLook   = "appearance"
+	settingsTabAgents = "agents"
+	settingsTabSess   = "sessions"
+	settingsTabAuto   = "automation"
+	settingsTabRemote = "remote"
+	settingsTabStore  = "storage"
+	settingsTabAbout  = "about"
+)
 
-// settingsPage shows the settings in place of the session.
+type settingsNavKey string
+
+// settingsPage shows the settings in a clean 2-pane layout (fixed left category
+// navigation + search filter on the left, scrollable section cards on the right).
 func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 	m.settingsToasts(c)
 	// Escape closes what is on top: a dialog or the inbox closes itself.
@@ -31,26 +46,117 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 	if tk.Dark {
 		edge = tk.BorderSecondary
 	}
+	type navCat struct {
+		id       string
+		icon     *ui.SVG
+		label    string
+		keywords string
+	}
+	cats := []navCat{
+		{settingsTabAll, lucide.LayoutGrid(), locales.SettingsNavAll(), ""},
+		{settingsTabGen, lucide.SlidersHorizontal(), locales.SettingsNavGeneral(), "general language editor git 常规 语言 编辑器"},
+		{settingsTabLook, lucide.Palette(), locales.SettingsNavAppearance(), "appearance theme dark light color mode density font size 外观 主题 深色 浅色 字体 密度"},
+		{settingsTabAgents, lucide.Bot(), locales.SettingsNavAgents(), "agents accounts claude codex antigravity cli acp multi account 引擎 账号"},
+		{settingsTabSess, lucide.MessageSquare(), locales.SettingsNavSessions(), "sessions permissions routing budget notifications worktree 会话 权限 路由 通知"},
+		{settingsTabAuto, lucide.Globe(), locales.SettingsNavAutomation(), "automation chrome browser computer use mcp 浏览器 桌面控制"},
+		{settingsTabRemote, lucide.Radio(), locales.SettingsNavRemote(), "remote bridge qr webhook slack feishu dingtalk channel secret allowed senders 远程 飞书 钉钉 通道"},
+		{settingsTabStore, lucide.Archive(), locales.SettingsNavStorage(), "archived worktrees clean storage 归档 清理"},
+		{settingsTabAbout, lucide.Info(), locales.SettingsNavAbout(), "about version update changelog 关于 版本 更新"},
+	}
+
+	q := strings.ToLower(strings.TrimSpace(m.settings.searchQuery))
+	showCat := func(id, kw string) bool {
+		if q != "" {
+			return strings.Contains(strings.ToLower(kw), q)
+		}
+		return m.settings.activeTab == settingsTabAll || m.settings.activeTab == id
+	}
+
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, 0).
 		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip().
 		Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12, 16, 12, 12).Children(func() {
+			// Header bar.
+			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Padding(10, 16, 10, 12).Children(func() {
 				if action.ActionIcon(c, lucide.ArrowLeft(), small(locales.SettingsBack())).Clicked() {
 					m.CloseSettings()
 				}
 				ui.Text(c, locales.SettingsTitle()).FontSize(tk.FontSizeLG).FontWeight(600).TextColor(tk.Text)
+				ui.Spacer(c)
+				ui.Box(c).Width(240).Children(func() {
+					field.Input(c.Key(settingsNavKey("search")), &m.settings.searchQuery, field.InputProps{
+						Size:        theme.Small,
+						Placeholder: locales.SettingsSearchPlaceholder(),
+					}).Label(locales.SettingsSearchPlaceholder())
+				})
 			})
-			ui.Scroll(c).Grow(1).Basis(0).Padding(8, 24, 32, 24).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
-					m.generalSettings(c, tk)
-					m.appearanceSettings(c, tk)
-					m.agentsSettings(c, tk)
-					m.choiceSettings(c, tk)
-					m.archivedSettings(c, tk)
-					m.worktreeSettings(c, tk)
-					m.automationSettings(c, tk)
-					m.remoteSettings(c, tk)
-					m.aboutSettings(c, tk)
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+
+			// 2-pane body: fixed left category nav + scrollable settings content.
+			ui.Row(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+				// Left category sidebar.
+				ui.Scroll(c).Width(settingsNavWidth).Shrink(0).Padding(10, 8).Gap(3).
+					Background(tk.FillQuaternary).Children(func() {
+					for _, cat := range cats {
+						active := q == "" && m.settings.activeTab == cat.id
+						btn := ui.ButtonBase(c.Key(settingsNavKey("cat:"+cat.id))).Label(cat.label).
+							Row().FillWidth().Height(30).Padding(0, 10).Gap(8).
+							AlignItems(ui.Center).Justify(ui.Start).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+						if active {
+							btn.Background(tk.PrimaryBg)
+						} else if btn.Hovered() {
+							btn.Background(tk.FillTertiary)
+						}
+						btn.Children(func() {
+							iconCol := tk.TextDescription
+							txtCol := tk.TextSecondary
+							if active {
+								iconCol = tk.Primary
+								txtCol = tk.PrimaryText
+							}
+							ui.Icon(c, cat.icon).FontSize(13).TextColor(iconCol).Shrink(0)
+							lbl := ui.Text(c, cat.label).Grow(1).MinWidth(0).FontSize(12.5).TextColor(txtCol).SingleLine()
+							if active {
+								lbl.FontWeight(600)
+							}
+						})
+						if btn.Clicked() {
+							m.settings.activeTab = cat.id
+							m.settings.searchQuery = ""
+						}
+					}
+				})
+				ui.Box(c).Width(1).Background(tk.BorderSecondary)
+
+				// Right scrollable content pane.
+				ui.Scroll(c).Grow(1).Basis(0).Padding(16, 24, 32, 24).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(settingsWidth).MaxWidthPercent(100).Gap(16).Children(func() {
+						if showCat(settingsTabGen, cats[1].keywords+" "+locales.SettingsGeneral()) {
+							m.generalSettings(c, tk)
+						}
+						if showCat(settingsTabLook, cats[2].keywords+" "+locales.SettingsAppearance()) {
+							m.appearanceSettings(c, tk)
+						}
+						if showCat(settingsTabAgents, cats[3].keywords+" "+locales.SettingsAgentsTitle()+" "+locales.AccountsTitle()) {
+							m.agentsSettings(c, tk)
+							m.accountsSettings(c, tk)
+						}
+						if showCat(settingsTabSess, cats[4].keywords+" "+locales.SettingsNewSessions()) {
+							m.choiceSettings(c, tk)
+						}
+						if showCat(settingsTabStore, cats[7].keywords+" "+locales.SettingsNavStorage()) {
+							m.archivedSettings(c, tk)
+							m.worktreeSettings(c, tk)
+						}
+						if showCat(settingsTabAuto, cats[5].keywords+" "+locales.SettingsAutomationTitle()) {
+							m.automationSettings(c, tk)
+						}
+						if showCat(settingsTabRemote, cats[6].keywords+" "+locales.SettingsRemoteTitle()+" "+locales.SettingsRemoteChannelsTitle()) {
+							m.remoteSettings(c, tk)
+						}
+						if showCat(settingsTabAbout, cats[8].keywords+" "+locales.SettingsAbout()) {
+							m.aboutSettings(c, tk)
+						}
+					})
 				})
 			})
 		})

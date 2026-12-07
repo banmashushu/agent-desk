@@ -204,7 +204,7 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 
 	latestPreview := activityPreview(e.tools[len(e.tools)-1])
 
-	ui.Column(c).MaxWidth(760).Gap(4).Children(func() {
+	ui.Column(c).MaxWidth(820).Gap(4).Children(func() {
 		ui.Row(c).MinHeight(28).Padding(2, 4).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Children(func() {
 			toggle := ui.ButtonBase(c).Label(summary).Row().Grow(1).MinWidth(0).Gap(6).
 				Padding(3, 6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)

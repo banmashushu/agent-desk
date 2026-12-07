@@ -78,36 +78,38 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	if changeCount > 0 {
 		changesLabel += " (" + strconv.Itoa(changeCount) + ")"
 	}
+	taskCount := m.sessionTaskCount(s)
 	tasksLabel := locales.PanelTabTasks()
-	if tc := m.sessionTaskCount(s); tc > 0 {
-		tasksLabel += " (" + strconv.Itoa(tc) + ")"
+	if taskCount > 0 {
+		tasksLabel += " (" + strconv.Itoa(taskCount) + ")"
 	}
-	ui.Row(c).Padding(3).Gap(2).Wrap().Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
+	portCount := len(m.portsPanel.entries)
+	// Single-row compact icon rail with tooltips & numeric badges — never wraps
+	// into jagged multi-row stacks in narrow right inspector panes.
+	ui.Row(c).Padding(3).Gap(2).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
 		AlignItems(ui.Center).Children(func() {
-		tabs := []struct {
+		type tabSpec struct {
 			idx   int
 			icon  *ui.SVG
 			label string
-		}{
-			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel},
-			{panelTabBranch, lucide.GitBranch(), locales.PanelTabBranch()},
-			{panelTabTasks, lucide.ListChecks(), tasksLabel},
-			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles()},
-			{panelTabHelper, lucide.Sparkles(), locales.PanelTabHelper()},
-			{panelTabPorts, lucide.Radio(), locales.PanelTabPorts()},
+			count int
+		}
+		tabs := []tabSpec{
+			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel, changeCount},
+			{panelTabBranch, lucide.GitBranch(), locales.PanelTabBranch(), 0},
+			{panelTabTasks, lucide.ListChecks(), tasksLabel, taskCount},
+			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles(), 0},
+			{panelTabHelper, lucide.Sparkles(), locales.PanelTabHelper(), 0},
+			{panelTabPorts, lucide.Radio(), locales.PanelTabPorts(), portCount},
 		}
 		if m.webPreview.active {
-			tabs = append(tabs, struct {
-				idx   int
-				icon  *ui.SVG
-				label string
-			}{panelTabPreview, lucide.Globe(), locales.PanelTabPreview()})
+			tabs = append(tabs, tabSpec{panelTabPreview, lucide.Globe(), locales.PanelTabPreview(), 0})
 		}
 		for _, tb := range tabs {
 			active := m.fileTree.tab == tb.idx
 			btn := ui.ButtonBase(c.Key(fileTreeKey("tab:"+strconv.Itoa(tb.idx)))).Label(tb.label).
-				Row().Grow(1).MinWidth(56).Height(25).Padding(0, 5).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
-				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+				Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 4).Gap(3).
+				Justify(ui.Center).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 			if active {
 				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
 			} else if btn.Hovered() {
@@ -116,14 +118,18 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 			btn.Children(func() {
 				col := tk.TextSecondary
 				if active {
-					col = tk.Text
+					col = tk.Primary
 				}
-				ui.Icon(c, tb.icon).FontSize(11).TextColor(col).Shrink(0)
-				txt := ui.Text(c, tb.label).FontSize(11).TextColor(col).SingleLine()
-				if active {
-					txt.FontWeight(600)
+				ui.Icon(c, tb.icon).FontSize(13).TextColor(col).Shrink(0)
+				if tb.count > 0 {
+					cntCol := tk.TextTertiary
+					if active {
+						cntCol = tk.PrimaryText
+					}
+					ui.Text(c, strconv.Itoa(tb.count)).Font("monospace").FontSize(10).FontWeight(600).TextColor(cntCol).SingleLine().Shrink(0)
 				}
 			})
+			overlay.Tooltip(c, btn, tb.label, overlay.TooltipProps{})
 			if btn.Clicked() {
 				m.fileTree.tab = tb.idx
 				if tb.idx == panelTabPreview && m.panelWidth < previewMinPanelWidth {
@@ -142,8 +148,7 @@ func (m *Model) fileTreeSection(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 	cwd := filepath.Clean(s.Cwd)
 	gitFiles, dirtyDirs := m.gitTreeOverlay(s)
 
-	ui.Column(c).Padding(12).Gap(8).Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
-		Border(1, tk.BorderSecondary).Children(func() {
+	ui.Column(c).Padding(10).Gap(8).Children(func() {
 		// Header: project folder name + global code search + show-hidden toggle + refresh.
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.FolderOpen()).FontSize(13).TextColor(tk.Primary).Shrink(0)

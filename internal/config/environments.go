@@ -37,6 +37,7 @@ type ProjectScript struct {
 type Environment struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name,omitempty"`
+	Color       string            `json:"color,omitempty"`
 	Path        string            `json:"path"`
 	Provider    agent.Provider    `json:"provider,omitempty"`
 	Model       string            `json:"model,omitempty"`
