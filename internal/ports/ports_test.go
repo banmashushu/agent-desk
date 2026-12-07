@@ -1,6 +1,9 @@
 package ports
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestParseLsofOutput(t *testing.T) {
 	sample := `COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
@@ -24,10 +27,20 @@ func TestParseNetstatOutput(t *testing.T) {
 	sample := `
   Proto  Local Address          Foreign Address        State           PID
   TCP    0.0.0.0:8080           0.0.0.0:0              LISTENING       4321
+  TCP    [::]:5173              [::]:0                 侦听            5432
   TCP    127.0.0.1:3000         0.0.0.0:0              ESTABLISHED     9999
 `
 	got := ParseNetstatOutput(sample)
-	if len(got) != 1 || got[0].Port != 8080 || got[0].PID != 4321 {
+	if len(got) != 2 || got[0].Port != 5173 || got[0].PID != 5432 || got[1].Port != 8080 || got[1].PID != 4321 {
 		t.Fatalf("got = %+v", got)
+	}
+}
+
+func TestKillRefusesProtectedPIDs(t *testing.T) {
+	if err := Kill(os.Getpid()); err == nil {
+		t.Fatal("expected Kill(self) to be refused")
+	}
+	if err := KillProtected(987654, 987654); err == nil {
+		t.Fatal("expected KillProtected to refuse protected PID")
 	}
 }

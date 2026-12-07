@@ -71,7 +71,9 @@ func TestWave1ProfilesAtMentionAndSquadLaunch(t *testing.T) {
 	if !tt.HasText("Feature Delivery Squad") {
 		t.Fatalf("missing built-in Feature Delivery Squad")
 	}
-	m.squads.launchPrompt = "Add rate-limit headers"
+	m.squads.launchPrompts = map[string]string{
+		"squad:feature-delivery": "Add rate-limit headers",
+	}
 	m.squads.launchCwd = "/tmp"
 	tt.Frame()
 	if err := tt.Click(locales.SquadsLaunch()); err != nil {

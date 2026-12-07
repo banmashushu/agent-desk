@@ -48,6 +48,7 @@ type profilesFile struct {
 type ProfilesStore struct {
 	mu       sync.Mutex
 	path     string
+	corrupt  bool
 	profiles []AgentProfile
 	squads   []Squad
 }
@@ -126,6 +127,7 @@ func OpenProfiles(path string) (*ProfilesStore, error) {
 	}
 	var data profilesFile
 	if err := json.Unmarshal(raw, &data); err != nil {
+		st.corrupt = true
 		return st, err
 	}
 	if len(data.Profiles) > 0 {
@@ -241,6 +243,9 @@ func (s *ProfilesStore) DeleteSquad(id string) error {
 func (s *ProfilesStore) saveLocked() error {
 	if s.path == "" {
 		return nil
+	}
+	if s.corrupt {
+		return fmt.Errorf("refusing to overwrite corrupt profiles file %s; repair or remove it first", s.path)
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err

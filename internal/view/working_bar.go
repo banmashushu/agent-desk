@@ -75,8 +75,6 @@ func (m *Model) workingStatusBar(c *ui.Context, tk *theme.Tokens, s agent.Snapsh
 	var liveTokens int64
 	if s.Live != nil && s.Live.GenTokens > 0 {
 		liveTokens = s.Live.GenTokens
-	} else if s.Usage.Output > 0 {
-		liveTokens = int64(s.Usage.Output)
 	}
 
 	ui.Row(c.Key(itemKey("working:"+s.ID))).Shrink(0).Padding(4, 28, 6, 28).Gap(8).

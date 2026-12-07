@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,17 +32,26 @@ func (e Entry) URL() string {
 // sorted by port ascending.
 func List(ctx context.Context) ([]Entry, error) {
 	if runtime.GOOS == "windows" {
-		out, err := exec.CommandContext(ctx, "netstat", "-ano", "-p", "TCP").Output()
+		cmd := exec.CommandContext(ctx, "netstat", "-ano", "-p", "TCP")
+		hideWindow(cmd)
+		out, err := cmd.Output()
 		if err != nil {
 			return nil, err
 		}
 		return ParseNetstatOutput(string(out)), nil
 	}
-	out, err := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN").Output()
+	cmd := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN")
+	hideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
-		// lsof exits 1 when no sockets match; treat empty output as empty list.
-		if len(out) == 0 {
+		// lsof exits 1 with empty stdout/stderr when no listening sockets match.
+		// Surface missing binary (exec.ErrNotFound) or real command errors.
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 && len(out) == 0 && len(ee.Stderr) == 0 {
 			return nil, nil
+		}
+		if len(out) == 0 {
+			return nil, err
 		}
 	}
 	return ParseLsofOutput(string(out)), nil
@@ -86,13 +96,17 @@ func ParseLsofOutput(raw string) []Entry {
 	return out
 }
 
-// ParseNetstatOutput parses Windows `netstat -ano -p TCP` stdout lines.
+// ParseNetstatOutput parses Windows `netstat -ano -p TCP` stdout lines,
+// including non-English localized Windows states.
 func ParseNetstatOutput(raw string) []Entry {
 	seen := map[string]bool{}
 	var out []Entry
 	for _, line := range strings.Split(raw, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 5 || !strings.EqualFold(fields[0], "TCP") || !strings.EqualFold(fields[3], "LISTENING") {
+		if len(fields) < 5 || !strings.EqualFold(fields[0], "TCP") {
+			continue
+		}
+		if !isNetstatListening(fields[2], fields[3]) {
 			continue
 		}
 		port, addr, ok := splitHostPort(fields[1])
@@ -119,6 +133,32 @@ func ParseNetstatOutput(raw string) []Entry {
 	return out
 }
 
+func isNetstatListening(foreign, state string) bool {
+	up := strings.ToUpper(strings.TrimSpace(state))
+	switch up {
+	case "LISTENING", "LISTEN", "侦听", "監聽", "リッスン", "ABHÖREN", "ECOUTE", "ÉCOUTE", "ESCUCHANDO", "OUVINDO", "ПРОСЛУШИВАНИЕ":
+		return true
+	case "ESTABLISHED", "TIME_WAIT", "CLOSE_WAIT", "FIN_WAIT_1", "FIN_WAIT_2", "SYN_SENT", "SYN_RECV", "LAST_ACK", "CLOSING", "CLOSED", "BOUND":
+		return false
+	}
+	// Fallback for other localized Windows builds: listening TCP sockets have a
+	// wildcard zero foreign address (0.0.0.0:0 or [::]:0) and a non-English state.
+	return (foreign == "0.0.0.0:0" || foreign == "[::]:0") && !isASCIIUpperState(up)
+}
+
+func isASCIIUpperState(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || c == '_' || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
 func splitHostPort(s string) (port int, addr string, ok bool) {
 	idx := strings.LastIndexByte(s, ':')
 	if idx < 0 || idx == len(s)-1 {
@@ -131,14 +171,17 @@ func splitHostPort(s string) (port int, addr string, ok bool) {
 	return p, s[:idx], true
 }
 
-// Kill terminates process pid.
+// Kill gracefully terminates process pid (SIGTERM on Unix), refusing to stop
+// invalid, self, or parent processes.
 func Kill(pid int) error {
-	if pid <= 0 || pid == os.Getpid() {
-		return fmt.Errorf("refusing to terminate invalid pid %d", pid)
+	return KillProtected(pid)
+}
+
+// KillProtected gracefully terminates process pid while refusing any PID in
+// protectedPIDs as well as invalid, self, or parent PIDs.
+func KillProtected(pid int, protectedPIDs ...int) error {
+	if pid <= 1 || pid == os.Getpid() || pid == os.Getppid() || slices.Contains(protectedPIDs, pid) {
+		return fmt.Errorf("refusing to terminate protected pid %d", pid)
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	return proc.Kill()
+	return terminateProcess(pid)
 }

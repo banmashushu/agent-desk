@@ -166,11 +166,39 @@ func (s *AccountsStore) SetActive(p agent.Provider, accountID string) (Account, 
 	return chosen, s.saveLocked()
 }
 
-// Delete removes an account by ID.
+// Delete removes an account by ID. If the deleted account was active for its
+// provider, the first remaining account of that provider is promoted to active.
 func (s *AccountsStore) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var deletedProv agent.Provider
+	wasActive := false
+	for _, a := range s.accounts {
+		if a.ID == id {
+			deletedProv = a.Provider
+			wasActive = a.Active
+			break
+		}
+	}
 	s.accounts = slices.DeleteFunc(s.accounts, func(a Account) bool { return a.ID == id })
+	if wasActive && deletedProv != "" {
+		hasActive := false
+		firstIdx := -1
+		for i := range s.accounts {
+			if s.accounts[i].Provider == deletedProv {
+				if firstIdx < 0 {
+					firstIdx = i
+				}
+				if s.accounts[i].Active {
+					hasActive = true
+					break
+				}
+			}
+		}
+		if !hasActive && firstIdx >= 0 {
+			s.accounts[firstIdx].Active = true
+		}
+	}
 	return s.saveLocked()
 }
 

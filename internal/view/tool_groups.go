@@ -272,10 +272,17 @@ func (m *Model) toolGroupCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot,
 		}
 		// Antumi-style connected vertical activity timeline: circular node +
 		// hairline connector on the left, borderless thinking & tool steps on the right.
+		visible := make([]agent.Item, 0, len(e.tools))
+		for _, it := range e.tools {
+			if it.Kind == agent.ItemThinking && strings.TrimSpace(it.Text) == "" {
+				continue
+			}
+			visible = append(visible, it)
+		}
 		ui.Column(c).Padding(2, 0, 2, 6).Gap(0).Children(func() {
-			for idx, it := range e.tools {
-				isLive := e.liveLast && idx == len(e.tools)-1
-				connected := idx < len(e.tools)-1
+			for idx, it := range visible {
+				isLive := e.liveLast && idx == len(visible)-1
+				connected := idx < len(visible)-1
 				m.activityTimelineStep(c.Key(itemKey(it.ID)), tk, s.ID, it, isLive, connected)
 			}
 		})

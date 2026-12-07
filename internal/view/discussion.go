@@ -181,17 +181,18 @@ func (m *Model) discussionModerator() (discussionMember, bool) {
 	return discussionMember{}, false
 }
 
-func discussionPermissionFor(p agent.Provider) agent.Permission {
-	if agent.Supports(p, agent.PermissionPlan) {
-		return agent.PermissionPlan
+// strictPermissionWithin returns the freest permission supported by p that does
+// not exceed desired's freedom level. If p cannot enforce desired or a stricter
+// mode, it refuses with agent.ErrPermissionUnsupported rather than silently
+// widening freedom.
+func strictPermissionWithin(p agent.Provider, desired agent.Permission) (agent.Permission, error) {
+	if desired == "" {
+		desired = agent.PermissionAsk
 	}
-	if agent.Supports(p, agent.PermissionAsk) {
-		return agent.PermissionAsk
+	if perm, ok := agent.SupportedWithin(p, agent.Freedom(p, desired)); ok {
+		return perm, nil
 	}
-	if supported := agent.SupportedPermissions(p); len(supported) > 0 {
-		return supported[0]
-	}
-	return agent.PermissionPlan
+	return "", fmt.Errorf("%s: %w (%s)", providerName(p), agent.ErrPermissionUnsupported, desired)
 }
 
 // discussionPage renders the full-page Group Discussion workspace (setup or
@@ -611,6 +612,16 @@ func (m *Model) startDiscussion() {
 	m.discussion.problem = ""
 
 	members := append([]discussionMember(nil), m.discussion.members...)
+	perms := make([]agent.Permission, len(members))
+	for i, mem := range members {
+		perm, err := strictPermissionWithin(mem.provider, agent.PermissionPlan)
+		if err != nil {
+			m.discussion.starting = false
+			m.discussion.problem = err.Error()
+			return
+		}
+		perms[i] = perm
+	}
 	run := func() ([]discussionMember, error) {
 		created := make([]discussionMember, len(members))
 		for i, mem := range members {
@@ -618,7 +629,7 @@ func (m *Model) startDiscussion() {
 			id, err := m.core.NewSession(app.NewSessionRequest{
 				Provider:   mem.provider,
 				Cwd:        cwd,
-				Permission: discussionPermissionFor(mem.provider),
+				Permission: perms[i],
 			})
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", mem.displayName(), err)

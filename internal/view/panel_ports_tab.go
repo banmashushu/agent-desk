@@ -18,10 +18,11 @@ import (
 type portsKey string
 
 type portsPanelState struct {
-	loaded  bool
-	loading bool
-	entries []ports.Entry
-	err     string
+	loaded         bool
+	loading        bool
+	entries        []ports.Entry
+	err            string
+	confirmStopPID int
 }
 
 func (m *Model) refreshPorts() {
@@ -76,8 +77,14 @@ func (m *Model) panelPortsSection(c *ui.Context, tk *theme.Tokens) {
 			}
 		})
 
+		if m.portsPanel.err != "" {
+			ui.Text(c, m.portsPanel.err).FontSize(11).TextColor(tk.ErrorText)
+		}
+
 		if len(m.portsPanel.entries) == 0 {
-			ui.Text(c, locales.PortsEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			if m.portsPanel.err == "" {
+				ui.Text(c, locales.PortsEmpty()).FontSize(12).TextColor(tk.TextDescription)
+			}
 			return
 		}
 
@@ -101,18 +108,31 @@ func (m *Model) panelPortsSection(c *ui.Context, tk *theme.Tokens) {
 					Label(locales.WebPreviewOpenExternal() + " " + portStr).Clicked() {
 					m.HandleWebTargetClick(ent.URL(), true)
 				}
-				if action.ActionIcon(c.Key(portsKey("kill:"+portStr)), lucide.Square(), small(locales.PortsStop())).
+				if m.portsPanel.confirmStopPID == ent.PID {
+					if action.Button(c.Key(portsKey("kill-confirm:"+portStr)), locales.PortsStop(), action.ButtonProps{
+						Size: theme.Small, Variant: action.Primary,
+					}).Label(locales.PortsStop() + " " + portStr).Shrink(0).Clicked() {
+						m.portsPanel.confirmStopPID = 0
+						killFn := m.killPortPID
+						if killFn == nil {
+							daemonPID := m.daemonStatus.PID
+							killFn = func(pid int) error {
+								return ports.KillProtected(pid, daemonPID)
+							}
+						}
+						if err := killFn(ent.PID); err != nil {
+							m.toast(feedback.ToastProps{Title: locales.PortsStopFailed(), Description: err.Error(), Type: feedback.ToastError})
+						} else {
+							m.toast(feedback.ToastProps{Title: locales.PortsStoppedToast(portStr), Type: feedback.ToastSuccess})
+							m.refreshPorts()
+						}
+					}
+					if action.ActionIcon(c.Key(portsKey("kill-cancel:"+portStr)), lucide.X(), small(locales.NewSessionCancel())).Clicked() {
+						m.portsPanel.confirmStopPID = 0
+					}
+				} else if action.ActionIcon(c.Key(portsKey("kill:"+portStr)), lucide.Square(), small(locales.PortsStop())).
 					Label(locales.PortsStop() + " " + portStr).Clicked() {
-					killFn := m.killPortPID
-					if killFn == nil {
-						killFn = ports.Kill
-					}
-					if err := killFn(ent.PID); err != nil {
-						m.toast(feedback.ToastProps{Title: locales.PortsStopFailed(), Description: err.Error(), Type: feedback.ToastError})
-					} else {
-						m.toast(feedback.ToastProps{Title: locales.PortsStoppedToast(portStr), Type: feedback.ToastSuccess})
-						m.refreshPorts()
-					}
+					m.portsPanel.confirmStopPID = ent.PID
 				}
 			})
 		}

@@ -11,13 +11,15 @@ const DefaultRemotePort = 19333
 // RemoteSettings configures the opt-in local/LAN Remote Approval & Mobile
 // Control Bridge and optional Slack/Feishu/DingTalk/Discord webhook alerts.
 type RemoteSettings struct {
-	Enabled    bool   `json:"enabled"`
-	Port       int    `json:"port,omitempty"`
-	BindLAN    bool   `json:"bindLan,omitempty"`
-	Token      string `json:"token,omitempty"`
-	WebhookURL string `json:"webhookUrl,omitempty"`
-	NotifyAsk  bool   `json:"notifyAsk,omitempty"`
-	NotifyDone bool   `json:"notifyDone,omitempty"`
+	Enabled        bool     `json:"enabled"`
+	Port           int      `json:"port,omitempty"`
+	BindLAN        bool     `json:"bindLan,omitempty"`
+	Token          string   `json:"token,omitempty"`
+	WebhookURL     string   `json:"webhookUrl,omitempty"`
+	NotifyAsk      bool     `json:"notifyAsk,omitempty"`
+	NotifyDone     bool     `json:"notifyDone,omitempty"`
+	ChannelSecret  string   `json:"channelSecret,omitempty"`
+	AllowedSenders []string `json:"allowedSenders,omitempty"`
 }
 
 // DefaultRemoteSettings returns safe opt-in defaults (disabled, loopback-only).

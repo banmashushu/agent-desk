@@ -168,7 +168,8 @@ type Model struct {
 	replyTranslations  map[string]*replyTranslation
 	translateText      func(text, targetLang string) (string, error)
 	replyAnnotateOpen  map[string]bool
-	replyAnnotateDraft map[string]string
+	replyAnnotateDraft   map[string]string
+	replyAnnotateExcerpt map[string]string
 	replyAnnotations   map[string][]replyAnnotation
 	annotationSeq      int
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.

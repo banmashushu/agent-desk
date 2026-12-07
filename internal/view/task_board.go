@@ -1,7 +1,6 @@
 package view
 
 import (
-	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -30,6 +29,7 @@ type taskBoardState struct {
 	worktree  bool
 	dependsOn string
 	autoStart bool
+	starting  map[string]bool
 }
 
 // SetTasksStore attaches the persistent Kanban task store.
@@ -222,7 +222,7 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 			if t.Status == tasks.StatusTodo {
 				if action.Button(c.Key(taskBoardKey("start:"+t.ID)), locales.TasksStart(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Primary,
-				}).Label(locales.TasksStart()+" "+t.Title).Disabled(blocked > 0).Clicked() {
+				}).Label(locales.TasksStart()+" "+t.Title).Disabled(blocked > 0 || m.taskBoard.starting[t.ID]).Clicked() {
 					m.startBoardTask(t)
 				}
 			}
@@ -275,6 +275,14 @@ func (m *Model) addBoardTask() {
 }
 
 func (m *Model) startBoardTask(t tasks.Task) {
+	if m.taskBoard.starting[t.ID] {
+		return
+	}
+	if m.taskBoard.starting == nil {
+		m.taskBoard.starting = map[string]bool{}
+	}
+	m.taskBoard.starting[t.ID] = true
+
 	prov := t.Provider
 	if prov == "" {
 		if ps := m.core.Providers(); len(ps) > 0 {
@@ -287,17 +295,15 @@ func (m *Model) startBoardTask(t tasks.Task) {
 	if cwd == "" {
 		cwd = m.home
 	}
-	var extraEnv []string
-	if m.accountsStore != nil {
-		extraEnv = append(extraEnv, m.accountsStore.EnvFor(prov)...)
-	}
+	extraEnv, setupScript := m.projectAndAccountEnv(cwd, prov)
 	run := func() (string, error) {
 		id, err := m.core.NewSession(app.NewSessionRequest{
-			Provider:   prov,
-			Cwd:        cwd,
-			Permission: m.defaultPermission(prov),
-			Worktree:   t.Worktree,
-			Env:        extraEnv,
+			Provider:    prov,
+			Cwd:         cwd,
+			Permission:  m.defaultPermissionIn(prov, cwd),
+			Worktree:    t.Worktree,
+			Env:         extraEnv,
+			SetupScript: setupScript,
 		})
 		if err != nil {
 			return "", err
@@ -313,15 +319,20 @@ func (m *Model) startBoardTask(t tasks.Task) {
 		return id, nil
 	}
 	finish := func(id string, err error) {
+		delete(m.taskBoard.starting, t.ID)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
 		}
-		t.SessionID = id
-		t.Status = tasks.StatusInProgress
-		_, _ = m.taskStore().Save(t)
+		cur, stillExists := m.taskStore().ByID(t.ID)
+		if !stillExists {
+			return
+		}
+		cur.SessionID = id
+		cur.Status = tasks.StatusInProgress
+		_, _ = m.taskStore().Save(cur)
 		m.Refresh()
-		m.toast(feedback.ToastProps{Title: locales.TasksStartedToast(t.Title), Type: feedback.ToastSuccess})
+		m.toast(feedback.ToastProps{Title: locales.TasksStartedToast(cur.Title), Type: feedback.ToastSuccess})
 	}
 	if m.post == nil {
 		id, err := run()
@@ -349,5 +360,4 @@ func (m *Model) completeBoardTask(id string) {
 			Type:  feedback.ToastSuccess,
 		})
 	}
-	_ = fmt.Sprintf("")
 }

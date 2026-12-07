@@ -42,6 +42,12 @@ func TestTaskStoreDependenciesAndAutoUnlock(t *testing.T) {
 	if len(unblocked) != 1 || unblocked[0].ID != t2.ID {
 		t.Fatalf("unblocked = %+v, want [%s]", unblocked, t2.ID)
 	}
+	// Calling SetStatus(t1.ID, StatusDone) a second time must be a no-op and
+	// must not re-trigger downstream auto-start tasks.
+	again, err := st.SetStatus(t1.ID, StatusDone)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("duplicate SetStatus(done) = (%+v, %v), want (nil, nil)", again, err)
+	}
 	if got := st.BlockedCount(t2); got != 0 {
 		t.Fatalf("BlockedCount(t2) after t1 done = %d, want 0", got)
 	}

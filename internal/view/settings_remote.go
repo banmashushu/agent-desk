@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -101,7 +102,7 @@ func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 		switchRow(c, tk, &next.Remote.NotifyAsk, locales.SettingsRemoteNotifyAsk(), "")
 		switchRow(c, tk, &next.Remote.NotifyDone, locales.SettingsRemoteNotifyDone(), "")
 
-		if next.Remote != cur.Remote {
+		if !reflect.DeepEqual(next.Remote, cur.Remote) {
 			m.applyRemoteSettings(next)
 			cur = next
 		}

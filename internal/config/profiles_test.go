@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -46,5 +47,27 @@ func TestProfilesStoreDefaultsAndPersistence(t *testing.T) {
 	}
 	if len(st2.Squads()) != 2 {
 		t.Fatalf("reloaded squads = %d, want 2", len(st2.Squads()))
+	}
+}
+
+func TestProfilesStoreRefusesOverwriteWhenCorrupt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	corruptRaw := []byte(`{"profiles": [BROKEN JSON`)
+	if err := os.WriteFile(path, corruptRaw, 0o600); err != nil {
+		t.Fatalf("write corrupt file: %v", err)
+	}
+	st, err := OpenProfiles(path)
+	if err == nil {
+		t.Fatal("expected error opening corrupt profiles.json")
+	}
+	if _, err := st.SaveProfile(AgentProfile{Name: "Test", Provider: agent.Claude}); err == nil {
+		t.Fatal("expected SaveProfile to refuse overwriting corrupt file")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	if string(got) != string(corruptRaw) {
+		t.Fatalf("corrupt file was overwritten: got %q", string(got))
 	}
 }

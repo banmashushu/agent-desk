@@ -80,6 +80,7 @@ type Bridge struct {
 	lastStat    map[string]agent.Status
 	channelJobs map[string]channelReplyJob
 	channelLog  []ChannelMessage
+	seenEvents  map[string]time.Time
 }
 
 // NewBridge creates a stopped Bridge ready to Apply configuration.

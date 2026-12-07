@@ -162,6 +162,9 @@ func (s *Store) SetStatus(id string, status Status) ([]Task, error) {
 	found := false
 	for i := range s.tasks {
 		if s.tasks[i].ID == id {
+			if s.tasks[i].Status == status {
+				return nil, nil
+			}
 			s.tasks[i].Status = status
 			s.tasks[i].UpdatedAt = time.Now()
 			found = true

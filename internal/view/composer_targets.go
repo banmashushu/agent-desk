@@ -111,15 +111,14 @@ func (m *Model) sendComposed(id string) error {
 		prof, ok := m.profiles().ProfileByID(tg.profileID)
 		if !ok {
 			m.setTarget(id, composerTarget{})
-			return m.sendFrom(id)
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: "selected agent profile no longer exists", Type: feedback.ToastError})
+			return nil
 		}
 		draft := strings.TrimSpace(*m.draft(id))
 		if draft == "" {
 			return app.ErrEmptyMessage
 		}
-		m.setTarget(id, composerTarget{})
-		m.queueDraftReplace(id, "")
-		m.delegateToProfile(s, prof, draft)
+		m.delegateToProfile(s, prof, draft, tg)
 		return nil
 	}
 	if len(tg.agents) > 0 {
@@ -169,39 +168,54 @@ func (m *Model) sendLabel(id string) string {
 	return locales.ComposerSend()
 }
 
-func (m *Model) delegateToProfile(parent agent.Snapshot, prof config.AgentProfile, prompt string) {
+func (m *Model) delegateToProfile(parent agent.Snapshot, prof config.AgentProfile, prompt string, restoreTarget composerTarget) {
 	cwd := parent.Cwd
 	if cwd == "" {
 		cwd = m.home
 	}
-	perm := prof.Permission
-	if perm == "" {
-		perm = agent.PermissionAsk
-	}
-	if !agent.Supports(prof.Provider, perm) {
-		perm = m.defaultPermission(prof.Provider)
+	perm, err := strictPermissionWithin(prof.Provider, prof.Permission)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
 	}
 	full := prompt
 	if strings.TrimSpace(prof.Instructions) != "" {
 		full = prof.Instructions + "\n\n---\nTask:\n" + prompt
 	}
+	envList, setupScript := m.projectAndAccountEnv(cwd, prof.Provider)
+	prevDraft := *m.draft(parent.ID)
+	m.setTarget(parent.ID, composerTarget{})
+	m.queueDraftReplace(parent.ID, "")
 	run := func() (string, error) {
 		id, err := m.core.NewSession(app.NewSessionRequest{
-			Provider:   prof.Provider,
-			Cwd:        cwd,
-			Model:      prof.Model,
-			Permission: perm,
-			Worktree:   perm != agent.PermissionPlan,
+			Provider:    prof.Provider,
+			Cwd:         cwd,
+			Model:       prof.Model,
+			Permission:  perm,
+			Worktree:    perm != agent.PermissionPlan,
+			Env:         envList,
+			SetupScript: setupScript,
 		})
 		if err != nil {
 			return "", err
 		}
 		_ = m.core.Rename(id, prof.Name+" · "+firstLine(prompt))
-		_ = m.core.Send(id, full)
+		if err := m.core.Send(id, full); err != nil {
+			return id, err
+		}
 		return id, nil
 	}
 	finish := func(id string, err error) {
 		if err != nil {
+			if id == "" {
+				// Creation failed: restore the user's draft and target chip.
+				if strings.TrimSpace(*m.draft(parent.ID)) == "" {
+					m.queueDraftReplace(parent.ID, prevDraft)
+				}
+				m.setTarget(parent.ID, restoreTarget)
+			} else {
+				m.OpenSession(id)
+			}
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
 		}

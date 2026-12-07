@@ -47,7 +47,12 @@ func (m *Model) panelHelperSection(c *ui.Context, tk *theme.Tokens, mainSnap age
 			if hasHelper {
 				if action.ActionIcon(c.Key(helperKey("reset")), lucide.RotateCcw(), small(locales.HelperReset())).
 					Label(locales.HelperReset()).Clicked() {
+					if helperSnap.AtWork() {
+						_ = m.core.Interrupt(helperID)
+					}
+					_ = m.core.Archive(helperID)
 					delete(m.helper.sessions, cwd)
+					m.Refresh()
 				}
 			}
 		})
@@ -148,6 +153,15 @@ func (m *Model) sendHelperPrompt(mainSnap agent.Snapshot, cwd, prompt string) {
 			prov = agent.Claude
 		}
 	}
+	var perm agent.Permission
+	if !exists || existingID == "" {
+		var err error
+		perm, err = strictPermissionWithin(prov, agent.PermissionPlan)
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.PermissionFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+	}
 	m.helper.sending = true
 	run := func() (string, error) {
 		id := existingID
@@ -156,7 +170,7 @@ func (m *Model) sendHelperPrompt(mainSnap agent.Snapshot, cwd, prompt string) {
 			id, err = m.core.NewSession(app.NewSessionRequest{
 				Provider:   prov,
 				Cwd:        cwd,
-				Permission: discussionPermissionFor(prov),
+				Permission: perm,
 			})
 			if err != nil {
 				return "", err

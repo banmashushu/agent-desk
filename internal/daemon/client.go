@@ -160,8 +160,10 @@ func (c *Client) Subscribe(ctx context.Context, lastSeq uint64, onEvent func(Eve
 		return err
 	}
 	defer conn.Close()
+	subCtx, subCancel := context.WithCancel(ctx)
+	defer subCancel()
 	go func() {
-		<-ctx.Done()
+		<-subCtx.Done()
 		_ = conn.Close()
 	}()
 	rawParams, _ := json.Marshal(subscribeParams{LastSeq: lastSeq})

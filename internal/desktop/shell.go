@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
@@ -46,8 +47,11 @@ type shell struct {
 	chromeUIGate  chromeSeqGate
 }
 
-func newShell(eng *engine, settings *config.Store, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
-	s := &shell{eng: eng, model: view.NewModel(eng.desk)}
+func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.Environments, snippets *config.Snippets, workflows *config.Workflows, automations *config.Automations, memories *config.MemoryStore, previewAuth *config.PreviewAuthStore, suggestions *config.Suggestions) *shell {
+	if core == nil {
+		core = eng.desk
+	}
+	s := &shell{eng: eng, model: view.NewModel(core)}
 	s.guard = &quitGuard{
 		busy:     func() int { return busySessions(eng.desk.Sessions()) },
 		ask:      askToQuit,

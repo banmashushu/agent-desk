@@ -27,7 +27,7 @@ type squadsPageState struct {
 	open           bool
 	tab            int // 0 = Profiles, 1 = Squads
 	selectedSquad  string
-	launchPrompt   string
+	launchPrompts  map[string]string
 	launchCwd      string
 	launching      bool
 	editingProfile bool
@@ -59,9 +59,7 @@ func (m *Model) OpenSquads() {
 		cwd = m.home
 	}
 	m.squads.open = true
-	if m.squads.launchCwd == "" {
-		m.squads.launchCwd = cwd
-	}
+	m.squads.launchCwd = cwd
 	if m.squads.selectedSquad == "" {
 		if list := m.profiles().Squads(); len(list) > 0 {
 			m.squads.selectedSquad = list[0].ID
@@ -274,6 +272,8 @@ func (m *Model) profileEditorCard(c *ui.Context, tk *theme.Tokens) {
 				if saved, err := m.profiles().SaveProfile(*d); err == nil {
 					m.squads.editingProfile = false
 					m.toast(feedback.ToastProps{Title: locales.SquadsProfileSaved(saved.Name), Type: feedback.ToastSuccess})
+				} else {
+					m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 				}
 			}
 		})
@@ -374,15 +374,20 @@ func (m *Model) squadsTeamsTab(c *ui.Context, tk *theme.Tokens) {
 						ui.Text(c, team.Directive).FontSize(12).TextColor(tk.TextDescription)
 					}
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if m.squads.launchPrompts == nil {
+							m.squads.launchPrompts = map[string]string{}
+						}
+						promptVal := m.squads.launchPrompts[team.ID]
 						ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-							field.Input(c.Key(squadKey("launch-in:"+team.ID)), &m.squads.launchPrompt, field.InputProps{
+							field.Input(c.Key(squadKey("launch-in:"+team.ID)), &promptVal, field.InputProps{
 								Size:        theme.Small,
 								Placeholder: locales.SquadsLaunchPlaceholder(),
 							}).Label(locales.SquadsLaunchPlaceholder())
 						})
+						m.squads.launchPrompts[team.ID] = promptVal
 						if action.Button(c.Key(squadKey("launch-btn:"+team.ID)), locales.SquadsLaunch(), action.ButtonProps{
 							Size: theme.Small, Variant: action.Primary,
-						}).Disabled(m.squads.launching || strings.TrimSpace(m.squads.launchPrompt) == "").Shrink(0).Clicked() {
+						}).Disabled(m.squads.launching || strings.TrimSpace(promptVal) == "").Shrink(0).Clicked() {
 							m.launchSquad(team)
 						}
 					})
@@ -451,6 +456,8 @@ func (m *Model) squadEditorCard(c *ui.Context, tk *theme.Tokens) {
 				if saved, err := m.profiles().SaveSquad(*d); err == nil {
 					m.squads.editingSquad = false
 					m.toast(feedback.ToastProps{Title: locales.SquadsSquadSaved(saved.Name), Type: feedback.ToastSuccess})
+				} else {
+					m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 				}
 			}
 		})
@@ -458,7 +465,7 @@ func (m *Model) squadEditorCard(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (m *Model) launchSquad(team config.Squad) {
-	task := strings.TrimSpace(m.squads.launchPrompt)
+	task := strings.TrimSpace(m.squads.launchPrompts[team.ID])
 	if task == "" || m.squads.launching {
 		return
 	}
@@ -468,12 +475,12 @@ func (m *Model) launchSquad(team config.Squad) {
 	}
 	lead, ok := m.profiles().ProfileByID(team.LeadProfileID)
 	if !ok {
-		providers := m.core.Providers()
-		prov := agent.Claude
-		if len(providers) > 0 {
-			prov = providers[0]
-		}
-		lead = config.AgentProfile{Name: team.Name, Provider: prov, Permission: agent.PermissionAsk}
+		m.toast(feedback.ToastProps{
+			Title:       locales.ComposerSendFailed(),
+			Description: fmt.Sprintf("squad lead profile %q is missing; edit the squad to pick a valid lead", team.LeadProfileID),
+			Type:        feedback.ToastError,
+		})
+		return
 	}
 	var roster strings.Builder
 	for _, mid := range team.MemberProfileIDs {
@@ -486,21 +493,21 @@ func (m *Model) launchSquad(team config.Squad) {
 		team.Name, team.Directive, roster.String(), lead.Instructions, task,
 	)
 
+	envList, setupScript := m.projectAndAccountEnv(cwd, lead.Provider)
 	m.squads.launching = true
 	run := func() (string, error) {
-		perm := lead.Permission
-		if perm == "" {
-			perm = agent.PermissionAsk
-		}
-		if !agent.Supports(lead.Provider, perm) {
-			perm = m.defaultPermission(lead.Provider)
+		perm, err := strictPermissionWithin(lead.Provider, lead.Permission)
+		if err != nil {
+			return "", err
 		}
 		id, err := m.core.NewSession(app.NewSessionRequest{
-			Provider:   lead.Provider,
-			Cwd:        cwd,
-			Model:      lead.Model,
-			Permission: perm,
-			Worktree:   team.Worktree,
+			Provider:    lead.Provider,
+			Cwd:         cwd,
+			Model:       lead.Model,
+			Permission:  perm,
+			Worktree:    team.Worktree,
+			Env:         envList,
+			SetupScript: setupScript,
 		})
 		if err != nil {
 			return "", err
@@ -508,16 +515,21 @@ func (m *Model) launchSquad(team config.Squad) {
 		_ = m.core.Rename(id, fmt.Sprintf("Squad · %s", team.Name))
 		if err := m.core.Send(id, fullPrompt); err != nil {
 			slog.Warn("squad initial send failed", "squad", team.Name, "error", err)
+			return id, err
 		}
 		return id, nil
 	}
 	finish := func(id string, err error) {
 		m.squads.launching = false
 		if err != nil {
+			if id != "" {
+				m.squads.open = false
+				m.OpenSession(id)
+			}
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
 		}
-		m.squads.launchPrompt = ""
+		delete(m.squads.launchPrompts, team.ID)
 		m.squads.open = false
 		m.OpenSession(id)
 		m.toast(feedback.ToastProps{Title: locales.SquadsLaunchedToast(team.Name), Type: feedback.ToastSuccess})

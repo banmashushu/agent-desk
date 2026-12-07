@@ -35,4 +35,12 @@ func TestAccountsStoreSwitchAndEnvOverrides(t *testing.T) {
 	if !slices.Contains(env, "CLAUDE_CONFIG_DIR=/tmp/claude-home") {
 		t.Fatalf("EnvFor = %v, want CLAUDE_CONFIG_DIR=/tmp/claude-home", env)
 	}
+	// Deleting the active account must promote the remaining account to active.
+	if err := st.Delete(a2.ID); err != nil {
+		t.Fatalf("Delete a2: %v", err)
+	}
+	remaining := st.ForProvider(agent.Claude)
+	if len(remaining) != 1 || remaining[0].ID != a1.ID || !remaining[0].Active {
+		t.Fatalf("after deleting active account, remaining = %+v, want a1 active", remaining)
+	}
 }

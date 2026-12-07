@@ -566,11 +566,23 @@ func (m *Model) sessionRequest() (app.NewSessionRequest, bool) {
 		Worktree:    m.newSession.worktree,
 		Permission:  m.newSessionPermission(p),
 	}
-	if env, ok := m.environmentFor(clean); ok {
-		req.Env = env.EnvList()
-		req.SetupScript = env.SetupScript
-	}
+	req.Env, req.SetupScript = m.projectAndAccountEnv(clean, p)
 	return req, true
+}
+
+// projectAndAccountEnv combines the saved project environment variables & setup
+// script for cwd with any active multi-account credential overrides for p.
+func (m *Model) projectAndAccountEnv(cwd string, p agent.Provider) ([]string, string) {
+	var envList []string
+	var setupScript string
+	if env, ok := m.environmentFor(cwd); ok {
+		envList = append(envList, env.EnvList()...)
+		setupScript = env.SetupScript
+	}
+	if m.accountsStore != nil {
+		envList = append(envList, m.accountsStore.EnvFor(p)...)
+	}
+	return envList, setupScript
 }
 
 // sessionCreated selects the new session and closes the draft, or records in

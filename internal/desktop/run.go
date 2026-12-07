@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
 	"agent-desk/internal/logx"
@@ -74,8 +75,22 @@ func Run() {
 		logger.Warn("opening scheduled-resumes.json failed; using in-memory store", "error", err)
 		schedules = schedule.NewMemoryStore()
 	}
+	daemonDir := filepath.Join(dir, "daemon")
+	var uiCore app.Core = eng.desk
+	daemonAttached := false
+	if shouldAttachDaemon() {
+		if proxy, err := daemon.NewCoreProxy(eng.desk, daemonDir); err == nil {
+			defer proxy.Close()
+			uiCore = proxy
+			daemonAttached = true
+			logger.Info("desktop UI attached to independent Agent Host Daemon", "dir", daemonDir)
+		} else {
+			logger.Warn("attach-daemon requested but daemon unavailable; continuing in local mode", "error", err)
+		}
+	}
 	sh := newShell(
 		eng,
+		uiCore,
 		settings,
 		envs,
 		openSnippets(dir, logger),
@@ -86,16 +101,9 @@ func Run() {
 		openSuggestions(dir, logger),
 	)
 	sh.attachSchedules(schedules)
-	daemonDir := filepath.Join(dir, "daemon")
 	sh.attachDaemon(daemonDir)
-	if shouldAttachDaemon() {
-		if proxy, err := daemon.NewCoreProxy(eng.desk, daemonDir); err == nil {
-			defer proxy.Close()
-			sh.model.SetDaemonAttached(true)
-			logger.Info("desktop UI attached to independent Agent Host Daemon", "dir", daemonDir)
-		} else {
-			logger.Warn("attach-daemon requested but daemon unavailable; continuing in local mode", "error", err)
-		}
+	if daemonAttached {
+		sh.model.SetDaemonAttached(true)
 	}
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.model.SetTasksStore(openTasks(dir, logger))

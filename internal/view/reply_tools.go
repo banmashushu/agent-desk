@@ -21,12 +21,15 @@ import (
 type replyToolKey string
 
 type replyTranslation struct {
-	open      bool
-	loading   bool
-	lang      string
-	text      string
-	sessionID string
-	err       string
+	open       bool
+	loading    bool
+	lang       string
+	text       string
+	sessionID  string
+	err        string
+	sourceText string
+	provider   agent.Provider
+	cwd        string
 }
 
 type replyAnnotation struct {
@@ -36,9 +39,27 @@ type replyAnnotation struct {
 	note    string
 }
 
+func stripFencedCodeBlocks(text string) string {
+	var b strings.Builder
+	inFence := false
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if !inFence {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
 func targetTranslationLang(text string) string {
+	prose := stripFencedCodeBlocks(text)
 	cjk, latin := 0, 0
-	for _, r := range text {
+	for _, r := range prose {
 		if unicode.Is(unicode.Han, r) {
 			cjk++
 		} else if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
@@ -61,7 +82,14 @@ func (m *Model) toggleReplyTranslation(s agent.Snapshot, key, text string) {
 		return
 	}
 	lang := targetTranslationLang(text)
-	tr = &replyTranslation{open: true, loading: true, lang: lang}
+	tr = &replyTranslation{
+		open:       true,
+		loading:    true,
+		lang:       lang,
+		sourceText: text,
+		provider:   s.Provider,
+		cwd:        s.Cwd,
+	}
 	m.replyTranslations[key] = tr
 
 	if m.translateText != nil {
@@ -101,11 +129,17 @@ func (m *Model) toggleReplyTranslation(s agent.Snapshot, key, text string) {
 		"Translate the following technical text faithfully into %s. Preserve Markdown formatting, code blocks, file paths, and identifiers verbatim. Output ONLY the translation:\n\n%s",
 		lang, text,
 	)
+	perm, permErr := strictPermissionWithin(prov, agent.PermissionPlan)
+	if permErr != nil {
+		tr.loading = false
+		tr.err = permErr.Error()
+		return
+	}
 	run := func() (string, error) {
 		id, err := m.core.NewSession(app.NewSessionRequest{
 			Provider:   prov,
 			Cwd:        cwd,
-			Permission: discussionPermissionFor(prov),
+			Permission: perm,
 		})
 		if err != nil {
 			return "", err
@@ -142,19 +176,42 @@ func (m *Model) replyTranslationCard(c *ui.Context, tk *theme.Tokens, key string
 	if tr == nil || !tr.open {
 		return
 	}
-	// Resolve live translation text from the background translation session when applicable.
-	if tr.sessionID != "" && tr.text == "" {
-		if snap, ok := m.session(tr.sessionID); ok {
-			for i := len(snap.Items) - 1; i >= 0; i-- {
-				if snap.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(snap.Items[i].Text) != "" {
-					tr.text = strings.TrimSpace(snap.Items[i].Text)
-					tr.loading = false
-					break
+	// Resolve live translation text from the background translation session while
+	// streaming, and auto-archive the ephemeral session once the turn finishes.
+	if tr.sessionID != "" && tr.loading {
+		snap, ok := m.session(tr.sessionID)
+		if !ok {
+			tr.loading = false
+			if tr.text == "" {
+				tr.err = "translation session unavailable"
+			}
+			tr.sessionID = ""
+		} else {
+			if snap.Live != nil && snap.Live.Kind == agent.ItemAgent && strings.TrimSpace(snap.Live.Text) != "" {
+				tr.text = strings.TrimSpace(snap.Live.Text)
+			} else {
+				for i := len(snap.Items) - 1; i >= 0; i-- {
+					if snap.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(snap.Items[i].Text) != "" {
+						tr.text = strings.TrimSpace(snap.Items[i].Text)
+						break
+					}
 				}
 			}
-			if !snap.AtWork() && tr.text == "" && snap.Status == agent.StatusFailed {
+			finished := !snap.AtWork() && (snap.Status == agent.StatusDone || snap.Status == agent.StatusFailed || snap.Status == agent.StatusInterrupted)
+			if finished {
 				tr.loading = false
-				tr.err = "translation failed"
+				if tr.text == "" {
+					switch snap.Status {
+					case agent.StatusInterrupted:
+						tr.err = "translation interrupted"
+					default:
+						tr.err = "translation failed"
+					}
+				}
+				sid := tr.sessionID
+				tr.sessionID = ""
+				_ = m.core.Archive(sid)
+				m.Refresh()
 			}
 		}
 	}
@@ -164,6 +221,18 @@ func (m *Model) replyTranslationCard(c *ui.Context, tk *theme.Tokens, key string
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Languages()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, locales.ReplyTranslationTitle(tr.lang)).Grow(1).FontSize(11).FontWeight(600).TextColor(tk.TextSecondary)
+			if tr.loading && tr.text != "" {
+				spinningStepIcon(c, lucide.LoaderCircle(), 11, tk.Primary)
+			}
+			if tr.err != "" && tr.sourceText != "" {
+				if action.ActionIcon(c.Key(replyToolKey("tr-retry:"+key)), lucide.RotateCcw(), small("Retry")).
+					Label("Retry " + key).Clicked() {
+					src := tr.sourceText
+					snap := agent.Snapshot{Provider: tr.provider, Cwd: tr.cwd}
+					delete(m.replyTranslations, key)
+					m.toggleReplyTranslation(snap, key, src)
+				}
+			}
 			if action.ActionIcon(c.Key(replyToolKey("tr-close:"+key)), lucide.X(), small(locales.ScheduleCancel())).Clicked() {
 				tr.open = false
 			}
@@ -189,9 +258,24 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 	if m.replyAnnotateDraft == nil {
 		m.replyAnnotateDraft = map[string]string{}
 	}
+	if m.replyAnnotateExcerpt == nil {
+		m.replyAnnotateExcerpt = map[string]string{}
+	}
+	excerpt, hasExcerpt := m.replyAnnotateExcerpt[key]
+	if !hasExcerpt {
+		excerpt = firstLine(it.Text)
+		m.replyAnnotateExcerpt[key] = excerpt
+	}
 	draft := m.replyAnnotateDraft[key]
 	ui.Row(c.Key(replyToolKey("ann-ed:"+key))).FillWidth().Padding(6, 8).Gap(6).AlignItems(ui.Center).
 		Radius(tk.BorderRadius).Background(tk.FillQuaternary).Border(1, tk.PrimaryBorder).Children(func() {
+		ui.Box(c).Width(150).Shrink(0).Children(func() {
+			field.Input(c.Key(replyToolKey("ann-ex:"+key)), &excerpt, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: firstLine(it.Text),
+			}).Label("Quoted excerpt " + key)
+		})
+		m.replyAnnotateExcerpt[key] = excerpt
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 			field.Input(c.Key(replyToolKey("ann-in:"+key)), &draft, field.InputProps{
 				Size:        theme.Small,
@@ -202,11 +286,17 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 		if action.Button(c.Key(replyToolKey("ann-add:"+key)), locales.ReplyAnnotateAdd(), action.ButtonProps{
 			Size: theme.Small, Variant: action.Primary,
 		}).Disabled(strings.TrimSpace(draft) == "").Shrink(0).Clicked() {
-			m.addReplyAnnotation(s.ID, it.ID, firstLine(it.Text), strings.TrimSpace(draft))
+			chosenExcerpt := strings.TrimSpace(excerpt)
+			if chosenExcerpt == "" {
+				chosenExcerpt = firstLine(it.Text)
+			}
+			m.addReplyAnnotation(s.ID, it.ID, chosenExcerpt, strings.TrimSpace(draft))
 			delete(m.replyAnnotateDraft, key)
+			delete(m.replyAnnotateExcerpt, key)
 			delete(m.replyAnnotateOpen, key)
 		}
 		if action.ActionIcon(c.Key(replyToolKey("ann-cancel:"+key)), lucide.X(), small(locales.ScheduleCancel())).Clicked() {
+			delete(m.replyAnnotateExcerpt, key)
 			delete(m.replyAnnotateOpen, key)
 		}
 	})

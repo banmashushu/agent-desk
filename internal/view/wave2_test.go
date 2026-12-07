@@ -90,8 +90,16 @@ func TestWave2PortsTabListsAndStopsProcess(t *testing.T) {
 			t.Fatalf("Ports tab missing %q in %q", want, strings.Join(tt.Texts(), " | "))
 		}
 	}
+	// First click arms inline confirmation; second click confirms termination.
 	if err := tt.Click(locales.PortsStop() + " 5173"); err != nil {
-		t.Fatalf("click Stop port process: %v", err)
+		t.Fatalf("arm Stop port process: %v", err)
+	}
+	tt.Frame()
+	if killed != 0 {
+		t.Fatalf("first click should ask for confirmation, but killed pid = %d", killed)
+	}
+	if err := tt.Click(locales.PortsStop() + " 5173"); err != nil {
+		t.Fatalf("confirm Stop port process: %v", err)
 	}
 	if killed != 8888 {
 		t.Fatalf("killed pid = %d, want 8888", killed)

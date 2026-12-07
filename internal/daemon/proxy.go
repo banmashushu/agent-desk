@@ -83,13 +83,15 @@ func (p *CoreProxy) watchLoop(ctx context.Context) {
 		p.mu.RUnlock()
 
 		_ = p.client.Subscribe(ctx, seq, func(ev Event) {
-			if ev.Seq > 0 {
-				p.mu.Lock()
-				if ev.Seq > p.lastSeq {
-					p.lastSeq = ev.Seq
-				}
+			p.mu.Lock()
+			if ev.Seq > 0 && ev.Seq < p.lastSeq {
 				p.mu.Unlock()
+				return
 			}
+			if ev.Seq > p.lastSeq {
+				p.lastSeq = ev.Seq
+			}
+			p.mu.Unlock()
 			if ev.Kind == "sessions" && len(ev.Payload) > 0 {
 				var snaps []agent.Snapshot
 				if json.Unmarshal(ev.Payload, &snaps) == nil {
@@ -193,10 +195,6 @@ func (p *CoreProxy) Respond(sessionID, approvalID string, d agent.Decision) erro
 }
 
 func (p *CoreProxy) Subscribe(fn func()) func() {
-	var unsubBase func()
-	if p.Core != nil {
-		unsubBase = p.Core.Subscribe(fn)
-	}
 	p.mu.Lock()
 	p.nextSub++
 	id := p.nextSub
@@ -206,17 +204,22 @@ func (p *CoreProxy) Subscribe(fn func()) func() {
 		p.mu.Lock()
 		delete(p.subs, id)
 		p.mu.Unlock()
-		if unsubBase != nil {
-			unsubBase()
-		}
 	}
 }
 
 func (p *CoreProxy) refreshNow() {
+	p.mu.RLock()
+	seqBefore := p.lastSeq
+	p.mu.RUnlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if snaps, err := p.client.Sessions(ctx); err == nil {
 		p.mu.Lock()
+		if p.lastSeq != seqBefore {
+			p.mu.Unlock()
+			return
+		}
 		p.sessions = snaps
 		p.mu.Unlock()
 		p.notify()
