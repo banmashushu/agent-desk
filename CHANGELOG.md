@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.7.4 (2026-12-07)
+
+### Highlights
+- **Project Checks Gate (`internal/checks/`, `internal/view/panel_checks.go`)**:
+  - Added a collapsible **Project Checks** card inside the right-hand Changes panel that discovers configured project scripts or auto-detects stack verification checks (`go vet`/`go test`, `package.json` scripts, `cargo check`/`test`, `pytest`).
+  - Supports **Run All / Stop**, individual check runs, duration & pass/fail badges, collapsible tail logs (32 KB cap), and 1-click **Fix with Agent** to send failed check output straight to the active session.
+- **IDE-Grade Diff Modal Upgrades (`internal/gitx/staging.go`, `internal/app/staging.go`, `internal/view/diff_*.go`)**:
+  - Added **Hunk-level Stage / Unstage** (`git apply --cached` with safe path validation) directly on `@@` hunk headers in both Split and Unified Diff modes.
+  - Added pure-Go multi-language **syntax highlighting** (`diff_syntax.go`) blended with intraline diff highlights, upgraded **Unified Diff** with tinted add/delete row backgrounds and dual old/new line-number gutters, added hover `+` comment affordances with `Enter`/`⌘Enter` submission, and added per-file **Mark Reviewed / Reviewed ✓** toggles with a `done/total` progress counter.
+- **Task Board Detail Drawer, Squads Completeness & MCP Profile Delegation (`internal/view/task_board.go`, `squads_page.go`, `internal/orchestrator/`, `internal/mcpserver/`)**:
+  - Added a **Task Detail Drawer** for viewing/editing title, description, status, folder, engine, worktree, auto-start, and cycle-safe multi-select dependencies, plus a **Project Filter bar**, backward status transitions (**Rework** / **Reopen**), live linked-session status & branch badges, `N` shortcut & Enter-to-add, and 2-click delete confirmation.
+  - Completed Squads with a **Lead Agent** (`LeadProfileID`) selector, editable Profile **Model** field, and visible **Launch Folder** picker, and added optional `profile` delegation to the `create_agent` MCP tool (applying provider, model, instructions, and strictly clamped permission ceilings).
+- **429 Auto-Failover & Resume + Coding Plan Presets & CC Switch Import (`internal/config/accounts.go`, `routing.go`, `internal/view/scheduled_resume.go`, `settings_accounts.go`)**:
+  - Added opt-in **Auto-Failover on 429 / Quota Limit** (`Routing.AutoFailoverAccount`) that automatically rotates to a backup account, refreshes quotas, and resumes the interrupted turn once (with loop-prevention guard).
+  - Added 1-click **Coding Plan Templates** (Volcengine Ark, Zhipu GLM, MiniMax, Kimi, OpenRouter, Custom) and **Import from CC Switch** (auto-detecting `~/.cc-switch` or importing pasted JSON with deduplication).
+- **Automation Circuit Breaker & Session Concurrency LRU Eviction (`internal/config/automations.go`, `internal/desktop/automation_runner.go`, `internal/session/`)**:
+  - Added a 5-consecutive-failure **circuit breaker** that auto-pauses failing automations with desktop notification and red `Auto-Paused` badge while keeping manual **Run Now** test runs available (auto-resetting on success or re-enable).
+  - Added configurable `MaxActiveSubprocesses` LRU eviction in `session.Manager` to gracefully recycle the longest-idle background subprocess when the cap is reached while preserving transcripts and resume IDs (never killing active or waiting turns).
+- **Embedded Web Preview Console & Network Error Capture (`modules/webpreview/`, `internal/view/web_preview.go`)**:
+  - Injected a `.atDocumentStart` WKWebView interceptor capturing `console.error`/`warn`, uncaught errors, unhandled rejections, and failed `fetch`/`XHR` requests, surfaced via a **Console (N)** toolbar badge, docked **Console & Network** log drawer, and 1-click **Send Errors to Agent**.
+- **Full EN/ZH Localization & Windows CI Fix**:
+  - Added complete English and Simplified Chinese localization for all new features and fixed `openHandoffDialog` to preserve `s.Cwd` on Windows.
+
+### Commits
+- feat: add project checks gate, IDE diff upgrades, task drawer, 429 failover, circuit breaker, and web console capture (6c66306)
+
+
 ## v0.7.3 (2026-12-07)
 
 ### Highlights
@@ -18,7 +45,6 @@
 
 ### Commits
 - feat(ui): dual-row composer, inline diff/bash tool cards, single-row right panel rail, compact sidebar, and dual-pane settings (b2c3128)
-
 
 ## v0.7.2 (2026-12-07)
 
