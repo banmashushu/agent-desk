@@ -53,6 +53,15 @@ func (a *actor) send(ctx context.Context, out outgoing) {
 // deliverNotes hands on a message delivered to the session, as a task or
 // a child's result, with the notes the transcript shows for it.
 func (a *actor) deliverNotes(ctx context.Context, notes []agent.Item, out outgoing, onPersisted func()) {
+	// Single-turn agents (Claude, Antigravity, ACP/CLI) reject a second Send
+	// while a running session has an active turn: hold non-empty deliveries in
+	// pendingQueue until the turn ends. Note-only records (out.empty()) and
+	// deliveries arriving while the agent is still starting (a.sess == nil,
+	// handled by onStarted's dispatch queue) continue through postOrHoldWithAck.
+	if !out.empty() && a.queuesWhileBusy() && a.sess != nil && a.meta.Status.Busy() {
+		a.holdWithAck(notes, out, onPersisted)
+		return
+	}
 	a.postOrHoldWithAck(ctx, notes, out, onPersisted)
 }
 
