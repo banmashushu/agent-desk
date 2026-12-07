@@ -451,3 +451,56 @@ func TestFailFixCombinesTestFailureReasonAndSmartTruncates(t *testing.T) {
 		t.Fatalf("smartTruncate left unclosed backtick: %q", s)
 	}
 }
+
+func TestFailFixUnwrapsShellAndEnvAndCompactsDisplay(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "agent-desk")
+	// 1. Wrapped noisy commands (`/bin/zsh -lc "rg ..."`, `/bin/zsh -lc "git status && git log ..."`) are dropped.
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/view/chat.go", Text: "Updated"}
+	for _, cmd := range []string{
+		`/bin/zsh -lc "rg -n 'foo' internal/"`,
+		`/bin/zsh -lc "git status --short --branch && git log -4 --oneline"`,
+	} {
+		if got := detectSessionPitfalls(failFixSnap(proj,
+			agent.Item{Kind: agent.ItemTool, Title: cmd, Failed: true, Text: "exit status 1"},
+			edit,
+			agent.Item{Kind: agent.ItemTool, Title: cmd, Failed: false, Text: "ok"},
+		)); len(got) != 0 {
+			t.Fatalf("expected 0 drafts for wrapped noise %q, got %+v", cmd, got)
+		}
+	}
+
+	// 2. Wrapped real `go test` with boilerplate env vars is kept, unwrapped, and compacted.
+	got := detectSessionPitfalls(failFixSnap(proj,
+		agent.Item{
+			Kind:   agent.ItemTool,
+			Title:  `/bin/zsh -lc "env PATH=/opt/homebrew/bin:/usr/bin GOPATH=/tmp/gp GOCACHE=/tmp/gc CGO_ENABLED=0 go test ./internal/parser/..."`,
+			Failed: true,
+			Text:   "ok  repo/internal/other (cached)\n--- FAIL: TestEmpty (0.00s)\ninternal/parser/parse_test.go:12: unexpected EOF\nFAIL",
+		},
+		agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/parser/parse.go,internal/parser/lex.go", Text: "Updated"},
+		agent.Item{
+			Kind:   agent.ItemTool,
+			Title:  `/bin/zsh -lc "env PATH=/opt/homebrew/bin:/usr/bin GOPATH=/tmp/gp GOCACHE=/tmp/gc CGO_ENABLED=0 go test ./internal/parser/..."`,
+			Failed: false,
+			Text:   "ok  repo/internal/parser 0.02s",
+		},
+	))
+	if len(got) != 1 {
+		t.Fatalf("got %d drafts, want 1: %+v", len(got), got)
+	}
+	d := got[0]
+	if strings.Contains(d.Content, "/bin/zsh") || strings.Contains(d.Content, "GOCACHE=") {
+		t.Fatalf("expected shell wrapper and boilerplate env stripped from display:\n%s", d.Content)
+	}
+	if !strings.Contains(d.Content, "CGO_ENABLED=0 go test ./internal/parser/...") {
+		t.Fatalf("expected meaningful CGO_ENABLED=0 flag preserved:\n%s", d.Content)
+	}
+	// Tags must be deduplicated (`[go parser]`, not `[go parser parser]`).
+	if len(d.Tags) != 2 || d.Tags[0] != "go" || d.Tags[1] != "parser" {
+		t.Fatalf("tags = %v, want [go parser]", d.Tags)
+	}
+	// Fallback error line skips passing `ok` lines.
+	if errLine := extractKeyErrorLine("ok  repo/internal/other (cached)\nPASS\nreal failure detail here"); errLine != "real failure detail here" {
+		t.Fatalf("extractKeyErrorLine = %q, want real failure detail here", errLine)
+	}
+}

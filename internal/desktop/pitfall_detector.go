@@ -166,8 +166,8 @@ func detectFailFixPitfall(project, sessionLabel string, turn []agent.Item) (conf
 
 	title := buildFailFixTitle(failStem, touchedFiles, errLine)
 	var body strings.Builder
-	failCmd := smartTruncate(stripToolPrefix(failItem.Title), maxCommandRunes)
-	passCmd := smartTruncate(stripToolPrefix(passItem.Title), maxCommandRunes)
+	failCmd := smartTruncate(compactDisplayCommand(failItem.Title), maxCommandRunes)
+	passCmd := smartTruncate(compactDisplayCommand(passItem.Title), maxCommandRunes)
 	fmt.Fprintf(&body, "Failed: `%s`", failCmd)
 	if errLine != "" {
 		fmt.Fprintf(&body, "\nError: %s", errLine)
@@ -386,31 +386,22 @@ func isActionableFailStem(stem string) bool {
 }
 
 func commandStem(title string) string {
-	s := strings.TrimSpace(title)
-	// Strip common tool name prefixes like "Bash: ", "Run ", "shell: ".
-	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:"} {
-		if strings.HasPrefix(s, p) {
-			s = strings.TrimSpace(strings.TrimPrefix(s, p))
-		}
-	}
+	s := unwrapShellCommand(stripToolPrefix(title))
 	fields := strings.Fields(s)
-	// Skip leading env assignments like CGO_ENABLED=0 or GOOS=linux.
-	i := 0
-	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") {
-		i++
-	}
+	// Skip leading env / KEY=VALUE assignments like `env CGO_ENABLED=0 GOOS=linux`.
+	i := skipLeadingEnv(fields)
 	if i >= len(fields) {
 		return ""
 	}
-	bin := path.Base(fields[i])
+	bin := path.Base(strings.Trim(fields[i], `"'`))
 	if bin == "" || strings.HasPrefix(bin, "-") {
 		return ""
 	}
 	// Keep subcommand for multi-verb CLIs (go test, go tool mygo, npm run, cargo test, etc.).
 	if i+1 < len(fields) && !strings.HasPrefix(fields[i+1], "-") {
-		sub := fields[i+1]
+		sub := strings.Trim(fields[i+1], `"'`)
 		if bin == "go" && sub == "tool" && i+2 < len(fields) {
-			return strings.ToLower(bin + " " + sub + " " + fields[i+2])
+			return strings.ToLower(bin + " " + sub + " " + strings.Trim(fields[i+2], `"'`))
 		}
 		switch bin {
 		case "go", "npm", "pnpm", "yarn", "bun", "cargo", "git", "make", "pytest", "python", "python3", "uv", "docker", "kubectl", "swift", "xcodebuild", "gradle", "mvn":
@@ -418,6 +409,78 @@ func commandStem(title string) string {
 		}
 	}
 	return strings.ToLower(bin)
+}
+
+// skipLeadingEnv advances past leading `env` wrapper and KEY=VALUE assignments.
+func skipLeadingEnv(fields []string) int {
+	i := 0
+	for i < len(fields) {
+		f := fields[i]
+		if path.Base(f) == "env" {
+			i++
+			for i < len(fields) && strings.HasPrefix(fields[i], "-") {
+				if fields[i] == "-u" && i+1 < len(fields) {
+					i += 2
+				} else {
+					i++
+				}
+			}
+			continue
+		}
+		if strings.Contains(f, "=") && !strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "=") {
+			i++
+			continue
+		}
+		break
+	}
+	return i
+}
+
+// unwrapShellCommand strips outer shell invocation wrappers such as
+// `/bin/zsh -lc '...'`, `/bin/bash -c "..."`, or nested shells so command
+// detection inspects the actual command executed rather than "zsh"/"sh".
+func unwrapShellCommand(s string) string {
+	for depth := 0; depth < 3; depth++ {
+		trimmed := strings.TrimSpace(s)
+		fields := strings.Fields(trimmed)
+		if len(fields) < 3 {
+			return trimmed
+		}
+		bin := path.Base(fields[0])
+		if bin != "sh" && bin != "zsh" && bin != "bash" && bin != "fish" {
+			return trimmed
+		}
+		// Locate `-c` / `-lc` / `-ic` / `-lic` flag and extract the command string after it.
+		flagIdx := -1
+		for i := 1; i < len(fields)-1; i++ {
+			f := fields[i]
+			if strings.HasPrefix(f, "-") && strings.Contains(f, "c") && !strings.HasPrefix(f, "--") {
+				flagIdx = i
+				break
+			}
+		}
+		if flagIdx < 0 {
+			return trimmed
+		}
+		// Find the byte offset right after the flag in trimmed.
+		pos := 0
+		for i := 0; i <= flagIdx; i++ {
+			idx := strings.Index(trimmed[pos:], fields[i])
+			if idx < 0 {
+				return trimmed
+			}
+			pos += idx + len(fields[i])
+		}
+		rest := strings.TrimSpace(trimmed[pos:])
+		if len(rest) >= 2 && ((rest[0] == '\'' && rest[len(rest)-1] == '\'') || (rest[0] == '"' && rest[len(rest)-1] == '"')) {
+			rest = rest[1 : len(rest)-1]
+		}
+		if rest == "" || rest == trimmed {
+			return trimmed
+		}
+		s = rest
+	}
+	return strings.TrimSpace(s)
 }
 
 // stemsRelated reports whether a succeeding command b verifies what the
@@ -445,8 +508,8 @@ func stemsRelated(a, b string) bool {
 // command itself was the fix, as `go build` failing and `CGO_ENABLED=0 go
 // build` passing.
 func correctedInvocation(fail, pass string) bool {
-	ff := strings.Fields(stripToolPrefix(fail))
-	pf := strings.Fields(stripToolPrefix(pass))
+	ff := strings.Fields(unwrapShellCommand(stripToolPrefix(fail)))
+	pf := strings.Fields(unwrapShellCommand(stripToolPrefix(pass)))
 	if len(pf) <= len(ff) {
 		return false
 	}
@@ -519,14 +582,55 @@ func extractKeyErrorLine(output string) string {
 			}
 		}
 	}
-	// Fallback: first non-empty meaningful line.
+	// Fallback: first non-empty meaningful line (skipping passing/header lines).
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if len(trimmed) >= 8 && !strings.HasPrefix(trimmed, "===") {
-			return smartTruncate(trimmed, maxErrorLineRunes)
+		if len(trimmed) < 8 || strings.HasPrefix(trimmed, "===") ||
+			strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") ||
+			strings.HasPrefix(trimmed, "?\t") || strings.HasPrefix(trimmed, "? ") ||
+			trimmed == "PASS" {
+			continue
 		}
+		return smartTruncate(trimmed, maxErrorLineRunes)
 	}
 	return ""
+}
+
+// compactDisplayCommand removes shell wrappers and verbose boilerplate env vars
+// (PATH, GOPATH, GOCACHE, GOMODCACHE, GOTELEMETRY) while preserving meaningful
+// build flags like CGO_ENABLED=0, GOOS=linux, or GOTOOLCHAIN=...
+func compactDisplayCommand(title string) string {
+	s := unwrapShellCommand(stripToolPrefix(title))
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return s
+	}
+	i := 0
+	if path.Base(fields[0]) == "env" {
+		i = 1
+		for i < len(fields) && strings.HasPrefix(fields[i], "-") {
+			if fields[i] == "-u" && i+1 < len(fields) {
+				i += 2
+			} else {
+				i++
+			}
+		}
+	}
+	var keptEnv []string
+	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") && !strings.HasPrefix(fields[i], "=") {
+		k, _, _ := strings.Cut(fields[i], "=")
+		switch k {
+		case "PATH", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTELEMETRY", "HOME", "TMPDIR", "AGENT_DESK_LIVE":
+			// boilerplate path/cache vars omitted from display
+		default:
+			keptEnv = append(keptEnv, fields[i])
+		}
+		i++
+	}
+	if i >= len(fields) {
+		return s
+	}
+	return strings.Join(append(keptEnv, fields[i:]...), " ")
 }
 
 func extractResolutionSummary(tail []agent.Item) string {
@@ -589,17 +693,22 @@ func extractCorrectionTitle(text string) string {
 
 func extractPathsFromText(text string) []string {
 	var out []string
-	for _, tok := range strings.Fields(text) {
-		tok = strings.Trim(tok, "`\"'(),:;!?[]{}<>")
-		if idx := strings.Index(tok, ":"); idx > 1 && !strings.Contains(tok[:idx], " ") {
-			// Strip trailing :line:col (e.g. internal/view/chat.go:42:10).
-			tok = tok[:idx]
-		}
-		if len(tok) < 3 || len(tok) > 160 || strings.HasPrefix(tok, "http://") || strings.HasPrefix(tok, "https://") {
-			continue
-		}
-		if strings.Contains(tok, "/") && hasSourceExtension(tok) {
-			out = append(out, tok)
+	for _, raw := range strings.Fields(text) {
+		for _, tok := range strings.Split(raw, ",") {
+			tok = strings.Trim(tok, "`\"'(),:;!?[]{}<>")
+			if strings.ContainsAny(tok, "'\"`") {
+				continue
+			}
+			if idx := strings.Index(tok, ":"); idx > 1 && !strings.Contains(tok[:idx], " ") {
+				// Strip trailing :line:col (e.g. internal/view/chat.go:42:10).
+				tok = tok[:idx]
+			}
+			if len(tok) < 3 || len(tok) > 160 || strings.HasPrefix(tok, "http://") || strings.HasPrefix(tok, "https://") {
+				continue
+			}
+			if strings.Contains(tok, "/") && hasSourceExtension(tok) {
+				out = append(out, tok)
+			}
 		}
 	}
 	return out
@@ -659,14 +768,23 @@ func inferPathGlobs(relFiles []string) []string {
 
 func inferFailFixTags(stem string, touched []string) []string {
 	var tags []string
+	seen := map[string]struct{}{}
+	addTag := func(t string) {
+		t = strings.TrimSpace(strings.ToLower(t))
+		if t == "" || t == "." || t == "/" {
+			return
+		}
+		if _, ok := seen[t]; ok {
+			return
+		}
+		seen[t] = struct{}{}
+		tags = append(tags, t)
+	}
 	if parts := strings.Fields(stem); len(parts) > 0 {
-		tags = append(tags, parts[0])
+		addTag(parts[0])
 	}
 	for _, f := range touched {
-		dir := path.Base(path.Dir(f))
-		if dir != "." && dir != "/" && dir != "" {
-			tags = append(tags, dir)
-		}
+		addTag(path.Base(path.Dir(f)))
 		if len(tags) >= 4 {
 			break
 		}
@@ -793,11 +911,8 @@ var valueFlags = map[string]bool{
 
 func parseInvocation(title string) invocation {
 	inv := invocation{filters: map[string]string{}}
-	fields := strings.Fields(stripToolPrefix(title))
-	i := 0
-	for i < len(fields) && strings.Contains(fields[i], "=") && !strings.HasPrefix(fields[i], "-") {
-		i++
-	}
+	fields := strings.Fields(unwrapShellCommand(stripToolPrefix(title)))
+	i := skipLeadingEnv(fields)
 	i += len(strings.Fields(commandStem(title)))
 	for ; i < len(fields); i++ {
 		f := fields[i]
