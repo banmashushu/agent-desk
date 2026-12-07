@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.7.6 (2026-12-07)
+
+### Highlights
+- **Smart Initial Titles & Background AI Topic Summarization (`internal/session/title.go`, `internal/desktop/auto_title.go`, `wiring.go`)**:
+  - Upgraded initial session titling (`session.InitialTitle`) so pasting Jira/work-order URLs immediately extracts ticket keys (e.g. `POS-60536`) or compact `<host> · <path>` + descriptive text instead of raw `https://...` links, capped cleanly at 36 runes on word/punctuation boundaries.
+  - Added non-blocking background **AI Turn-1 auto-titling** (`autoTitler`) using lightweight headless CLI calls (`claude -p --no-session-persistence --model haiku` with `codex exec` fallback) to distill each new root session's first prompt + reply into a concise 6–14 character (or 3–6 word) sidebar topic title without ever overwriting manual user renames or pre-named task/subagent sessions.
+- **High-Signal Knowledge Draft Mining (`internal/desktop/pitfall_detector.go`)**:
+  - Filtered out file-edit mismatch retries (`File ...`, `edit_file`, `no edits were applied`), MCP/bare shell noise, read-only Git subcommands (`git diff`, `status`, `log`, `show`), and read-only text/search utilities (`rg`, `grep`, `sed`, `awk`, `jq`, `cat`, `ls`, `find`).
+  - Added recursive shell/env wrapper unwrapping (`/bin/zsh -lc`, `bash -c`, `env KEY=VAL`) so real `go test`/`build`/`vet` loops are accurately detected while stripping verbose `PATH`/`GOPATH`/`GOCACHE` boilerplate from displayed commands.
+  - Improved readability with sentence/word-boundary `smartTruncate` (no dangling `**` or unclosed backticks), combined `--- FAIL:` + assertion detail lines, deduplicated tags, comma-split path extraction, and passing `ok`/`PASS` line filtering.
+
+### Commits
+- feat(session): add smart URL-aware initial titles and background AI Turn-1 topic summarization (dbf9f0a)
+- fix(memory): unwrap zsh/env command wrappers and compact draft display in pitfall detector (d10a8d9)
+- fix(memory): filter noisy edit/read-only commands and improve draft truncation in pitfall detector (69a1bf8)
+
+
 ## v0.7.5 (2026-12-07)
 
 ### Highlights
@@ -14,7 +31,6 @@
 
 ### Commits
 - fix(settings): repair 2-pane scroll clipping, add per-engine default model picker, and gate CLI upgrades on detected updates (ee4d6ca)
-
 
 ## v0.7.4 (2026-12-07)
 
