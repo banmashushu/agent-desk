@@ -43,9 +43,12 @@ type dirtyCarrier interface {
 // CreateRequest is what an agent asks for.
 type CreateRequest struct {
 	// Agent is "codex" or "claude".
-	Agent  string
-	Prompt string
-	Title  string
+	Agent string
+	// Profile optionally names a reusable Agent Profile by ID or name; applies
+	// its provider, model, permission ceiling, and system instructions.
+	Profile string
+	Prompt  string
+	Title   string
 	// CarryDirty snapshots uncommitted parent changes into the child's worktree
 	// base commit when the parent checkout is dirty. When that fails the
 	// child is not started.
@@ -76,6 +79,22 @@ func (o *Orchestrator) CreateAgent(callerID string, req CreateRequest) (CreateRe
 // createAgent starts the child; byUser marks a task the user handed on,
 // which the child is told comes from the user.
 func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bool) (CreateResult, error) {
+	var profile ProfileSpec
+	hasProfile := false
+	if profQuery := strings.TrimSpace(req.Profile); profQuery != "" {
+		if o.resolveProfile == nil {
+			return CreateResult{}, errors.New("orchestrator: agent profiles are not configured")
+		}
+		spec, ok := o.resolveProfile(profQuery)
+		if !ok {
+			return CreateResult{}, fmt.Errorf("orchestrator: unknown agent profile %q", profQuery)
+		}
+		profile = spec
+		hasProfile = true
+		if strings.TrimSpace(req.Agent) == "" && spec.Provider != "" {
+			req.Agent = string(spec.Provider)
+		}
+	}
 	dec, err := o.checkRequest(req, byUser)
 	if err != nil {
 		return CreateResult{}, err
@@ -113,9 +132,25 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		o.dropWorktree(wt)
 		return CreateResult{}, err
 	}
+	model := o.childModel(provider)
+	perm := childPermission(caller, provider)
+	deliverPrompt := req.Prompt
+	if hasProfile {
+		if m := strings.TrimSpace(profile.Model); m != "" {
+			model = m
+		}
+		perm = childPermissionForProfile(caller, provider, profile.Permission)
+		if inst := strings.TrimSpace(profile.Instructions); inst != "" {
+			name := strings.TrimSpace(profile.Name)
+			if name == "" {
+				name = strings.TrimSpace(req.Profile)
+			}
+			deliverPrompt = fmt.Sprintf("[Agent Profile: %s]\n%s\n\n%s", name, inst, req.Prompt)
+		}
+	}
 	id, err := o.s.Create(session.Spec{
-		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: o.childModel(provider),
-		Permission: childPermission(caller, provider), Reporting: true,
+		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: model,
+		Permission: perm, Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
 		Env: childEnv(caller, provider),
 	})
@@ -130,7 +165,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 		// message gave the session.
 		caller.Items, caller.Live, caller.Title = nil, nil, ""
 	}
-	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, req.Prompt, newNonce(), wt, byUser)); err != nil {
+	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, deliverPrompt, newNonce(), wt, byUser)); err != nil {
 		o.unassign(id)
 		return CreateResult{}, err
 	}
@@ -269,6 +304,21 @@ func childEnv(caller agent.Snapshot, child agent.Provider) []string {
 // than the session had.
 func childPermission(caller agent.Snapshot, child agent.Provider) agent.Permission {
 	return agent.Within(child, agent.Freedom(caller.Provider, caller.Permission))
+}
+
+// childPermissionForProfile applies a profile's requested permission only when
+// it stays strictly within the caller's freedom ceiling (never escalating).
+func childPermissionForProfile(caller agent.Snapshot, child agent.Provider, profilePerm agent.Permission) agent.Permission {
+	base := childPermission(caller, child)
+	if profilePerm == "" || !profilePerm.Valid() {
+		return base
+	}
+	callerLimit := agent.Freedom(caller.Provider, caller.Permission)
+	fitted := agent.FitPermission(child, profilePerm)
+	if agent.Freedom(child, fitted) <= callerLimit && agent.Freedom(child, fitted) <= agent.Freedom(child, base) {
+		return fitted
+	}
+	return base
 }
 
 // childModel is the model the user chose for children of agent p: its

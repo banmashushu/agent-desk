@@ -137,8 +137,9 @@ type Model struct {
 	discussion discussionState
 	// scheduleStore persists quota-reset auto-resumes & scheduled delayed sends.
 	scheduleStore        *schedule.Store
-	scheduleMenuOpen     map[string]bool
-	quotaPromptDismissed map[string]int
+	scheduleMenuOpen      map[string]bool
+	quotaPromptDismissed  map[string]int
+	quotaAutoFailoverDone map[string]int
 	// daemonStatus and daemonHooks expose the independent Agent Host Daemon in the status bar.
 	daemonStatus   daemon.Status
 	daemonHooks    *DaemonHooks
@@ -306,6 +307,8 @@ type Model struct {
 	diffRevealed         string
 	diffFile             string
 	diffComments         map[string][]diffComment
+	diffReviewed         map[string]map[string]bool
+	checks               panelChecksState
 	crossReviewOpen      map[string]bool
 	diffCommentKey       string
 	diffCommentDraft     string

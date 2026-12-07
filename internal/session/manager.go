@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -23,8 +24,10 @@ import (
 
 // closeWait bounds how long Close waits for sessions to wind down.
 const (
-	closeWait          = 2 * time.Second
-	defaultIdleTimeout = 20 * time.Minute
+	closeWait                    = 2 * time.Second
+	defaultIdleTimeout           = 20 * time.Minute
+	defaultMaxActiveSubprocesses = 12
+	evictSlotTimeout             = 2 * time.Second
 )
 
 // Options configures a Manager.
@@ -39,6 +42,12 @@ type Options struct {
 	// memory is freed; the next message resumes it via --resume. Zero uses
 	// defaultIdleTimeout; negative disables eviction.
 	IdleTimeout time.Duration
+	// MaxActiveSubprocesses caps how many live driver subprocesses may stay
+	// open concurrently. When a session starts a new subprocess at or above
+	// this cap, the least-recently-used idle subprocess is gracefully closed
+	// while keeping its transcript and ProviderID intact for seamless resume.
+	// Zero uses defaultMaxActiveSubprocesses; negative disables cap eviction.
+	MaxActiveSubprocesses int
 	// MCP gives a session, each time its agent starts, its own way to
 	// agent-desk's MCP server, and a function that ends it. It may return
 	// nil.
@@ -136,6 +145,8 @@ type Manager struct {
 	// plans are the sessions' own plan modes as of the last change, which
 	// hold the sessions under them to plan mode too.
 	plans map[string]bool
+	// activitySeq breaks LRU ties deterministically when timestamps match.
+	activitySeq atomic.Uint64
 }
 
 // NewManager loads the stored sessions. Turns that were running when
@@ -149,6 +160,9 @@ func NewManager(opts Options) *Manager {
 	}
 	if opts.IdleTimeout == 0 {
 		opts.IdleTimeout = defaultIdleTimeout
+	}
+	if opts.MaxActiveSubprocesses == 0 {
+		opts.MaxActiveSubprocesses = defaultMaxActiveSubprocesses
 	}
 	if opts.BackgroundGrace <= 0 {
 		opts.BackgroundGrace = defaultBackgroundGrace
@@ -741,6 +755,68 @@ func (m *Manager) actor(id string) (*actor, error) {
 		return nil, fmt.Errorf("%w: %q", agent.ErrUnknownSession, id)
 	}
 	return a, nil
+}
+
+// acquireSubprocessSlot ensures fewer than MaxActiveSubprocesses other actors
+// hold a live driver subprocess before requestingID spawns a new one. If at or
+// above the cap, it evicts the least-recently-used idle subprocesses without
+// holding m.mu across actor messaging, and never kills actively busy turns.
+func (m *Manager) acquireSubprocessSlot(ctx context.Context, requestingID string) {
+	maxActive := m.opts.MaxActiveSubprocesses
+	if maxActive <= 0 {
+		return
+	}
+	tried := map[string]bool{}
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		m.mu.Lock()
+		actors := make([]*actor, 0, len(m.actors))
+		for _, a := range m.actors {
+			actors = append(actors, a)
+		}
+		m.mu.Unlock()
+
+		liveCount := 0
+		var victim *actor
+		var victimTime time.Time
+		var victimSeq uint64
+
+		for _, a := range actors {
+			if a.id == requestingID {
+				continue
+			}
+			st := a.procState.Load()
+			if st == nil || !st.liveProc {
+				continue
+			}
+			liveCount++
+			if !st.evictable || a.pendingWork.Load() > 0 || tried[a.id] {
+				continue
+			}
+			if victim == nil || st.lastActive.Before(victimTime) ||
+				(st.lastActive.Equal(victimTime) && st.activeSeq < victimSeq) {
+				victim = a
+				victimTime = st.lastActive
+				victimSeq = st.activeSeq
+			}
+		}
+
+		if liveCount < maxActive {
+			return
+		}
+		if victim == nil {
+			m.opts.Logger.Info("session: all live subprocesses are busy; proceeding above concurrency cap",
+				"requesting", requestingID, "live", liveCount, "max", maxActive)
+			return
+		}
+		tried[victim.id] = true
+		if victim.evictIfIdle(ctx) {
+			m.opts.Logger.Debug("session: evicted LRU idle subprocess for concurrency slot",
+				"evicted", victim.id, "requesting", requestingID, "max", maxActive)
+		}
+	}
 }
 
 // newID returns a random ID that is safe as a file name.

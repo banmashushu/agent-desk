@@ -37,17 +37,19 @@ func splitDiffHeader(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-// splitDiffView shows a file's diff lines side by side.
-func (m *Model) splitDiffView(c *ui.Context, tk *theme.Tokens, sessionID, file string, lines []string, rawHunks []string) {
+// splitDiffView shows a file's diff lines side by side with syntax
+// highlighting, intraline diffs, and hunk-level stage/unstage/revert controls.
+func (m *Model) splitDiffView(c *ui.Context, tk *theme.Tokens, sessionID, file string, lines []string, hunks []hunkAction) {
+	lang := diffLangForFile(file)
 	hunkPos := 0
 	for i, r := range splitRows(lines) {
 		if r.banner != "" {
-			hunkPatch := ""
+			var ha hunkAction
 			hunkKeyIdx := -1
 			if strings.HasPrefix(r.banner, "@@") {
 				hunkKeyIdx = hunkPos
-				if hunkPos < len(rawHunks) {
-					hunkPatch = rawHunks[hunkPos]
+				if hunkPos < len(hunks) {
+					ha = hunks[hunkPos]
 				}
 				hunkPos++
 			}
@@ -55,18 +57,15 @@ func (m *Model) splitDiffView(c *ui.Context, tk *theme.Tokens, sessionID, file s
 				Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
 				ui.Text(c, r.banner).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
 					TextColor(tk.TextDescription).SingleLine()
-				if hunkKeyIdx >= 0 && hunkPatch != "" {
-					if action.ActionIcon(c.Key(diffLineKey{file + ":shunk", hunkKeyIdx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
-						Label(locales.DiffRevertHunk()).Clicked() {
-						m.revertHunk(sessionID, hunkPatch)
-					}
+				if hunkKeyIdx >= 0 {
+					m.diffHunkActions(c, tk, sessionID, file+":shunk", hunkKeyIdx, ha)
 				}
 			})
 			continue
 		}
 		ui.Row(c.Key(diffLineKey{file, -1 - i})).AlignItems(ui.Stretch).Gap(1).Children(func() {
-			m.splitCellView(c, tk, file, r.left)
-			m.splitCellView(c, tk, file, r.right)
+			m.splitCellView(c, tk, file, lang, r.left)
+			m.splitCellView(c, tk, file, lang, r.right)
 		})
 		for _, cell := range []splitCell{r.left, r.right} {
 			if cell.comment {
@@ -76,9 +75,9 @@ func (m *Model) splitDiffView(c *ui.Context, tk *theme.Tokens, sessionID, file s
 	}
 }
 
-// splitCellView is one side of a row: its number and its text, colored as
-// IntelliJ colors them, with what changed within the line marked.
-func (m *Model) splitCellView(c *ui.Context, tk *theme.Tokens, file string, cell splitCell) {
+// splitCellView is one side of a row: its number and its text, colored with
+// syntax highlighting and intraline diff markers.
+func (m *Model) splitCellView(c *ui.Context, tk *theme.Tokens, file string, lang diffLang, cell splitCell) {
 	half := ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Start).Padding(1, 6, 1, 0)
 	line, mark := tk.FillQuaternary, ui.Color{}
 	switch cell.kind {
@@ -98,8 +97,14 @@ func (m *Model) splitCellView(c *ui.Context, tk *theme.Tokens, file string, cell
 		}
 		number := strconv.Itoa(cell.num)
 		m.diffGutter(c, tk, number, diffLineLabel(cell.dl), diffLineID(file, cell.idx, cell.dl), cell.comment)
-		ui.RichText(c, cellSpans(cell, mark)...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
+		ui.RichText(c, cellSyntaxSpans(tk, lang, cell, mark)...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
 	})
+}
+
+// cellSyntaxSpans combines syntax-highlighted tokens with intraline change
+// highlighting for a split-diff cell.
+func cellSyntaxSpans(tk *theme.Tokens, lang diffLang, cell splitCell, mark ui.Color) []ui.Span {
+	return buildDiffSpans(tk, lang, "", ui.Color{}, cell.text, cell.from, cell.to, mark)
 }
 
 // cellSpans are a cell's text, with the part that changed marked.

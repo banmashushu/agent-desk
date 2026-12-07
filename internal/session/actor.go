@@ -81,7 +81,11 @@ type (
 		queueID, resendID string
 		fresh             bool
 	}
-	cmdEvict   struct{ gen int }
+	cmdEvict     struct{ gen int }
+	cmdEvictSlot struct {
+		gen   int
+		reply chan bool
+	}
 	cmdRespond struct {
 		approvalID string
 		decision   agent.Decision
@@ -216,6 +220,20 @@ type actor struct {
 	lastActivityAt   time.Time
 	// idleTimer drops an idle Claude subprocess after IdleTimeout.
 	idleTimer *time.Timer
+	// procState publishes lock-free subprocess liveness and idle/LRU metadata
+	// for Manager.acquireSubprocessSlot.
+	procState        atomic.Pointer[actorProcState]
+	lastSyncedUpdate time.Time
+	lastSyncedStatus agent.Status
+	activeSeq        uint64
+}
+
+type actorProcState struct {
+	liveProc   bool
+	evictable  bool
+	lastActive time.Time
+	activeSeq  uint64
+	gen        int
 }
 
 // queuedEntry is a message that waits to go out: items are what the
@@ -247,6 +265,7 @@ func newActor(m *Manager, meta, saved store.SessionMeta, items []agent.Item) *ac
 		// kept): its first real message still gets the project's knowledge.
 		a.meta.ContextPending = true
 	}
+	a.syncProcState()
 	snap := a.snapshot()
 	a.published.Store(&snap)
 	return a
@@ -392,6 +411,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 	case cmdInterrupt:
 		a.interrupt(ctx)
 	case cmdCompact:
+		if a.sess == nil && a.cancelStart == nil && !a.queuesWhileBusy() {
+			a.markStarting()
+			a.m.acquireSubprocessSlot(ctx, a.id)
+		}
 		a.compact(ctx)
 	case cmdCancelQueued:
 		a.cancelQueued(m.queueID)
@@ -407,6 +430,16 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		if m.gen == a.gen && a.canEvictIdle() {
 			a.m.opts.Logger.Debug("session: stopping idle Claude process; will resume on next message", "session", a.id)
 			a.dropSession()
+		}
+	case cmdEvictSlot:
+		evicted := false
+		if m.gen == a.gen && a.canEvictForSlot() {
+			a.m.opts.Logger.Debug("session: stopping LRU idle subprocess for concurrency slot", "session", a.id)
+			a.dropSession()
+			evicted = true
+		}
+		if m.reply != nil {
+			m.reply <- evicted
 		}
 	case cmdRespond:
 		a.respond(m)
@@ -614,7 +647,15 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 			// Closing: the message is kept, but no agent starts for it.
 			a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
 		default:
+			a.markStarting()
+			a.m.acquireSubprocessSlot(ctx, a.id)
+			if ctx.Err() != nil {
+				a.syncProcState()
+				a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteNotSent})
+				return
+			}
 			a.beginStart(ctx)
+			a.syncProcState()
 		}
 		return
 	}
@@ -877,8 +918,15 @@ func (a *actor) shutdown() {
 func (a *actor) discardLeftovers() {
 	a.inbox.close()
 	for _, msg := range a.inbox.drain() {
-		if r, ok := msg.(startResult); ok && r.sess != nil {
-			_ = r.sess.Close()
+		switch r := msg.(type) {
+		case startResult:
+			if r.sess != nil {
+				_ = r.sess.Close()
+			}
+		case cmdEvictSlot:
+			if r.reply != nil {
+				r.reply <- false
+			}
 		}
 	}
 }
@@ -897,14 +945,99 @@ func (a *actor) dropSession() {
 	a.reportDue = false                         // nor will a report come
 	a.gen++
 	a.releaseMCP()
+	a.syncProcState()
+}
+
+func (a *actor) canEvictForSlot() bool {
+	return a.sess != nil && a.meta.ProviderID != "" &&
+		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 &&
+		len(a.afterTurn) == 0 && !a.compacting &&
+		a.backgroundRunning() == 0 && // letting it go would end its background tasks
+		!a.reportDue // or the turn that reports them
 }
 
 func (a *actor) canEvictIdle() bool {
 	caps := agent.CapabilitiesFor(a.meta.Provider)
-	return caps.PerSessionProcess && caps.SupportsResume && a.sess != nil && a.meta.ProviderID != "" &&
-		!a.meta.Status.Busy() && len(a.approvals) == 0 && len(a.pendingQueue) == 0 && a.m.opts.IdleTimeout > 0 &&
-		a.backgroundRunning() == 0 && // letting it go would end its background tasks
-		!a.reportDue // or the turn that reports them
+	return caps.PerSessionProcess && caps.SupportsResume && a.m.opts.IdleTimeout > 0 && a.canEvictForSlot()
+}
+
+func (a *actor) syncProcState() {
+	lastActive := a.meta.UpdatedAt
+	if a.lastActivityAt.After(lastActive) {
+		lastActive = a.lastActivityAt
+	}
+	if a.activeSeq == 0 || !lastActive.Equal(a.lastSyncedUpdate) || a.meta.Status != a.lastSyncedStatus {
+		a.activeSeq = a.m.activitySeq.Add(1)
+		a.lastSyncedUpdate = lastActive
+		a.lastSyncedStatus = a.meta.Status
+	}
+	a.procState.Store(&actorProcState{
+		liveProc:   a.sess != nil || a.cancelStart != nil,
+		evictable:  a.canEvictForSlot(),
+		lastActive: lastActive,
+		activeSeq:  a.activeSeq,
+		gen:        a.gen,
+	})
+}
+
+func (a *actor) markStarting() {
+	lastActive := a.meta.UpdatedAt
+	if a.lastActivityAt.After(lastActive) {
+		lastActive = a.lastActivityAt
+	}
+	if a.activeSeq == 0 || !lastActive.Equal(a.lastSyncedUpdate) || a.meta.Status != a.lastSyncedStatus {
+		a.activeSeq = a.m.activitySeq.Add(1)
+		a.lastSyncedUpdate = lastActive
+		a.lastSyncedStatus = a.meta.Status
+	}
+	a.procState.Store(&actorProcState{
+		liveProc:   true,
+		evictable:  false,
+		lastActive: lastActive,
+		activeSeq:  a.activeSeq,
+		gen:        a.gen,
+	})
+}
+
+func (a *actor) hasLiveProc() bool {
+	st := a.procState.Load()
+	return st != nil && st.liveProc
+}
+
+func (a *actor) isIdle() bool {
+	st := a.procState.Load()
+	return st != nil && st.evictable && a.pendingWork.Load() == 0
+}
+
+func (a *actor) lastActivity() time.Time {
+	st := a.procState.Load()
+	if st == nil {
+		return time.Time{}
+	}
+	return st.lastActive
+}
+
+func (a *actor) evictIfIdle(ctx context.Context) bool {
+	st := a.procState.Load()
+	if st == nil || !st.evictable || a.pendingWork.Load() > 0 {
+		return false
+	}
+	reply := make(chan bool, 1)
+	if !a.inbox.push(cmdEvictSlot{gen: st.gen, reply: reply}) {
+		return false
+	}
+	timer := time.NewTimer(evictSlotTimeout)
+	defer timer.Stop()
+	select {
+	case evicted := <-reply:
+		return evicted
+	case <-a.done:
+		return false
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 func (a *actor) stopIdleTimer() {
@@ -935,6 +1068,7 @@ func (a *actor) publish() {
 			a.saved = a.meta
 		}
 	}
+	a.syncProcState()
 	snap := a.snapshot()
 	a.published.Store(&snap)
 	for _, reply := range a.historyReplies {

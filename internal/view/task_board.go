@@ -2,6 +2,8 @@ package view
 
 import (
 	"log/slog"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -23,13 +25,20 @@ import (
 type taskBoardKey string
 
 type taskBoardState struct {
-	open      bool
-	title     string
-	provider  agent.Provider
-	worktree  bool
-	dependsOn string
-	autoStart bool
-	starting  map[string]bool
+	open            bool
+	title           string
+	provider        agent.Provider
+	worktree        bool
+	dependsOn       string
+	autoStart       bool
+	starting        map[string]bool
+	projectFilter   string
+	confirmDeleteID string
+	addInput        ui.Handle
+
+	detailOpen    bool
+	detailDraft   tasks.Task
+	detailPicking bool
 }
 
 // SetTasksStore attaches the persistent Kanban task store.
@@ -48,6 +57,7 @@ func (m *Model) taskStore() *tasks.Store {
 func (m *Model) OpenTaskBoard() {
 	m.showSession()
 	m.taskBoard.open = true
+	m.taskBoard.confirmDeleteID = ""
 	if m.taskBoard.provider == "" {
 		if ps := m.core.Providers(); len(ps) > 0 {
 			m.taskBoard.provider = ps[0]
@@ -60,6 +70,49 @@ func (m *Model) OpenTaskBoard() {
 	}
 }
 
+func (m *Model) taskBoardProjects(all []tasks.Task) []string {
+	seen := map[string]bool{}
+	var dirs []string
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" || dir == "." || seen[dir] {
+			return
+		}
+		seen[dir] = true
+		dirs = append(dirs, dir)
+	}
+	for _, t := range all {
+		add(t.ProjectDir)
+	}
+	for _, s := range m.sessions {
+		add(projectOf(s))
+	}
+	if m.taskBoard.projectFilter != "" {
+		add(m.taskBoard.projectFilter)
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		ni := strings.ToLower(m.projectDisplayName(dirs[i]))
+		nj := strings.ToLower(m.projectDisplayName(dirs[j]))
+		if ni != nj {
+			return ni < nj
+		}
+		return dirs[i] < dirs[j]
+	})
+	return dirs
+}
+
+func (m *Model) taskSessionSnapshot(sessionID string) (agent.Snapshot, bool) {
+	if sessionID == "" {
+		return agent.Snapshot{}, false
+	}
+	for _, s := range m.sessions {
+		if s.ID == sessionID {
+			return s, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
 func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 	edge := tk.Border
 	if tk.Dark {
@@ -67,6 +120,25 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 	}
 	all := m.taskStore().List()
 	providers := m.core.Providers()
+	projects := m.taskBoardProjects(all)
+
+	// Keyboard shortcuts when Task Board is active and no modal/drawer/text input owns focus.
+	if !m.taskBoard.detailOpen && !m.newSession.open && !m.inboxOpen && !m.palette.open && !c.FocusTakesText() {
+		if c.Shortcut(0, ui.KeyN) {
+			m.taskBoard.addInput.Focus(c)
+		}
+		if c.Shortcut(0, ui.KeyEscape) && m.taskBoard.confirmDeleteID != "" {
+			m.taskBoard.confirmDeleteID = ""
+		}
+	}
+
+	var visible []tasks.Task
+	for _, t := range all {
+		if m.taskBoard.projectFilter != "" && strings.TrimSpace(t.ProjectDir) != m.taskBoard.projectFilter {
+			continue
+		}
+		visible = append(visible, t)
+	}
 
 	ui.Box(c).Grow(1).Basis(0).MinWidth(0).Padding(0, 8, 8, 0).Children(func() {
 		ui.Column(c).Fill().Radius(tk.BorderRadiusLG).Background(tk.BgContainer).
@@ -77,17 +149,52 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 				ui.Text(c, locales.TasksBoardTitle()).Grow(1).FontSize(tk.FontSizeLG).FontWeight(600).TextColor(tk.Text).SingleLine()
 				if action.ActionIcon(c.Key(taskBoardKey("close")), lucide.X(), small(locales.NewSessionCancel())).Clicked() {
 					m.taskBoard.open = false
+					m.taskBoard.detailOpen = false
+					m.taskBoard.confirmDeleteID = ""
 				}
 			})
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 
-			// Quick-add bar with optional dependency selector & Auto-start toggle.
+			// Project Filter Bar.
+			if len(projects) > 0 {
+				ui.Row(c).Shrink(0).Padding(8, 16).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Folder()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+					allVar := action.Default
+					if m.taskBoard.projectFilter == "" {
+						allVar = action.Primary
+					}
+					if action.Button(c.Key(taskBoardKey("proj:all")), locales.TasksFilterAll(), action.ButtonProps{
+						Size: theme.Small, Variant: allVar,
+					}).Label("Project: " + locales.TasksFilterAll()).Shrink(0).Clicked() {
+						m.taskBoard.projectFilter = ""
+					}
+					for _, dir := range projects {
+						d := dir
+						pVar := action.Default
+						if m.taskBoard.projectFilter == d {
+							pVar = action.Primary
+						}
+						name := m.projectDisplayName(d)
+						if action.Button(c.Key(taskBoardKey("proj:"+d)), name, action.ButtonProps{
+							Size: theme.Small, Variant: pVar,
+						}).Label("Project: " + name).Shrink(0).Clicked() {
+							m.taskBoard.projectFilter = d
+						}
+					}
+				})
+				ui.Box(c).Height(1).Background(tk.BorderSecondary)
+			}
+
+			// Quick-add bar with Enter-to-add, dependency selector & Auto-start toggle.
 			ui.Row(c).Shrink(0).Padding(10, 16).Gap(8).Wrap().AlignItems(ui.Center).Background(tk.FillQuaternary).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(220).Children(func() {
-					field.Input(c.Key(taskBoardKey("add-title")), &m.taskBoard.title, field.InputProps{
+					addIn := field.Input(c.Key(taskBoardKey("add-title")), &m.taskBoard.title, field.InputProps{
 						Size:        theme.Small,
 						Placeholder: locales.TasksAddPlaceholder(),
-					}).Label(locales.TasksAddPlaceholder())
+					}).Bind(&m.taskBoard.addInput).Label(locales.TasksAddPlaceholder())
+					if addIn.Submitted() && strings.TrimSpace(m.taskBoard.title) != "" {
+						m.addBoardTask()
+					}
 				})
 				// Provider cycle pill.
 				pBtn := ui.ButtonBase(c.Key(taskBoardKey("add-prov"))).Label(providerName(m.taskBoard.provider)).
@@ -155,20 +262,11 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 
 			// 4-column Kanban board.
-			cols := []struct {
-				status tasks.Status
-				title  string
-				color  display.TagColor
-			}{
-				{tasks.StatusTodo, locales.TasksColTodo(), ""},
-				{tasks.StatusInProgress, locales.TasksColInProgress(), display.TagProcessing},
-				{tasks.StatusReview, locales.TasksColReview(), display.TagWarning},
-				{tasks.StatusDone, locales.TasksColDone(), display.TagSuccess},
-			}
+			cols := taskBoardColumns()
 			ui.Row(c).Grow(1).Basis(0).MinHeight(0).Padding(12).Gap(10).AlignItems(ui.Stretch).Children(func() {
 				for _, col := range cols {
 					var items []tasks.Task
-					for _, t := range all {
+					for _, t := range visible {
 						if t.Status == col.status {
 							items = append(items, t)
 						}
@@ -190,32 +288,93 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+
+	m.taskDetailDrawer(c, tk, all)
+}
+
+type taskBoardColumn struct {
+	status tasks.Status
+	title  string
+	color  display.TagColor
+}
+
+func taskBoardColumns() []taskBoardColumn {
+	return []taskBoardColumn{
+		{tasks.StatusTodo, locales.TasksColTodo(), ""},
+		{tasks.StatusInProgress, locales.TasksColInProgress(), display.TagProcessing},
+		{tasks.StatusReview, locales.TasksColReview(), display.TagWarning},
+		{tasks.StatusDone, locales.TasksColDone(), display.TagSuccess},
+	}
 }
 
 func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 	blocked := m.taskStore().BlockedCount(t)
+	confirmingDel := m.taskBoard.confirmDeleteID == t.ID
+
 	ui.Column(c).FillWidth().Padding(10).Gap(6).Radius(tk.BorderRadius).
 		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, t.Title).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text)
-			if action.ActionIcon(c.Key(taskBoardKey("del:"+t.ID)), lucide.Trash2(), small(locales.SquadsDelete())).Clicked() {
-				_ = m.taskStore().Delete(t.ID)
+		ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
+			titleBtn := ui.ButtonBase(c.Key(taskBoardKey("open-detail:"+t.ID))).Label("Details " + t.Title).
+				Row().Grow(1).MinWidth(0).Cursor(ui.CursorPointer)
+			titleBtn.Children(func() {
+				ui.Text(c, t.Title).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text)
+			})
+			if titleBtn.Clicked() {
+				m.openTaskDetail(t)
+			}
+			if action.ActionIcon(c.Key(taskBoardKey("edit:"+t.ID)), lucide.Pencil(), small("Edit "+t.Title)).
+				Label("Edit " + t.Title).Clicked() {
+				m.openTaskDetail(t)
+			}
+			if confirmingDel {
+				confirmBtn := ui.ButtonBase(c.Key(taskBoardKey("del-confirm:"+t.ID))).Label("Confirm delete "+t.Title).
+					Row().Height(22).Padding(0, 6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
+					Background(tk.Error).TextColor(tk.PrimaryForeground).Cursor(ui.CursorPointer).Shrink(0)
+				confirmBtn.Children(func() {
+					ui.Text(c, locales.TasksConfirmDelete()).FontSize(11).FontWeight(600).SingleLine()
+				})
+				if confirmBtn.Clicked() {
+					_ = m.taskStore().Delete(t.ID)
+					m.taskBoard.confirmDeleteID = ""
+					if m.taskBoard.detailOpen && m.taskBoard.detailDraft.ID == t.ID {
+						m.taskBoard.detailOpen = false
+					}
+				}
+				if action.ActionIcon(c.Key(taskBoardKey("del-cancel:"+t.ID)), lucide.X(), small("Cancel delete "+t.Title)).
+					Label("Cancel delete " + t.Title).Clicked() {
+					m.taskBoard.confirmDeleteID = ""
+				}
+			} else {
+				if action.ActionIcon(c.Key(taskBoardKey("del:"+t.ID)), lucide.Trash2(), small(locales.SquadsDelete())).
+					Label(locales.SquadsDelete() + " " + t.Title).Clicked() {
+					m.taskBoard.confirmDeleteID = t.ID
+				}
 			}
 		})
+		if desc := firstLine(strings.TrimSpace(t.Description)); desc != "" {
+			ui.Text(c, desc).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+		}
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 			if t.Provider != "" {
 				display.Tag(c, providerName(t.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
 			}
+			if m.taskBoard.projectFilter == "" && strings.TrimSpace(t.ProjectDir) != "" {
+				display.Tag(c, m.projectDisplayName(t.ProjectDir), display.TagProps{Size: theme.Small}).Shrink(0)
+			}
 			if blocked > 0 {
 				display.Tag(c, locales.TasksBlockedBy(strconv.Itoa(blocked)), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+			}
+			if snap, ok := m.taskSessionSnapshot(t.SessionID); ok {
+				m.taskLiveSessionBadge(c, tk, snap)
 			}
 		})
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 			if t.SessionID != "" {
 				if action.Button(c.Key(taskBoardKey("open:"+t.ID)), locales.TasksOpenSession(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Text,
-				}).Clicked() {
+				}).Label(locales.TasksOpenSession() + " " + t.Title).Clicked() {
 					m.taskBoard.open = false
+					m.taskBoard.detailOpen = false
 					m.OpenSession(t.SessionID)
 				}
 			}
@@ -233,6 +392,25 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 					_, _ = m.taskStore().SetStatus(t.ID, tasks.StatusReview)
 				}
 			}
+			if t.Status == tasks.StatusReview {
+				if action.Button(c.Key(taskBoardKey("rework:"+t.ID)), locales.TasksRework(), action.ButtonProps{
+					Size: theme.Small,
+				}).Label("Rework " + t.Title).Clicked() {
+					_, _ = m.taskStore().SetStatus(t.ID, tasks.StatusInProgress)
+				}
+			}
+			if t.Status == tasks.StatusDone {
+				if action.Button(c.Key(taskBoardKey("reopen:"+t.ID)), locales.TasksReopen(), action.ButtonProps{
+					Size: theme.Small,
+				}).Label("Reopen " + t.Title).Clicked() {
+					_, _ = m.taskStore().SetStatus(t.ID, tasks.StatusInProgress)
+				}
+				if action.Button(c.Key(taskBoardKey("todo:"+t.ID)), locales.TasksColTodo(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Text,
+				}).Label("Move to Todo " + t.Title).Clicked() {
+					_, _ = m.taskStore().SetStatus(t.ID, tasks.StatusTodo)
+				}
+			}
 			if t.Status != tasks.StatusDone {
 				if action.Button(c.Key(taskBoardKey("done:"+t.ID)), locales.TasksMarkDone(), action.ButtonProps{
 					Size: theme.Small,
@@ -244,17 +422,336 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 	})
 }
 
+func (m *Model) taskLiveSessionBadge(c *ui.Context, tk *theme.Tokens, snap agent.Snapshot) {
+	dotCol := tk.TextTertiary
+	switch snap.Status {
+	case agent.StatusWorking:
+		dotCol = tk.Primary
+	case agent.StatusWaiting:
+		dotCol = tk.Warning
+	case agent.StatusDone:
+		dotCol = tk.Success
+	case agent.StatusFailed, agent.StatusInterrupted:
+		dotCol = tk.Error
+	}
+	ui.Row(c).Height(20).Padding(0, 6).Gap(4).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
+		Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Shrink(0).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+		ui.Text(c, statusLabel(snap.Status)).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
+	})
+	branch := strings.TrimSpace(snap.Branch)
+	if branch == "" {
+		if b, _, _ := m.liveBranchInfo(snap); b != "" {
+			branch = b
+		}
+	}
+	if branch != "" {
+		ui.Row(c).Height(20).Padding(0, 6).Gap(3).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
+			Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Shrink(0).Children(func() {
+			ui.Icon(c, lucide.GitBranch()).FontSize(10).TextColor(tk.TextDescription).Shrink(0)
+			ui.Text(c, branch).FontSize(11).TextColor(tk.TextSecondary).SingleLine().MaxWidth(130)
+		})
+	}
+}
+
+func (m *Model) openTaskDetail(t tasks.Task) {
+	draft := t
+	draft.DependsOn = slices.Clone(t.DependsOn)
+	m.taskBoard.detailDraft = draft
+	m.taskBoard.detailOpen = true
+	m.taskBoard.confirmDeleteID = ""
+}
+
+func (m *Model) taskDetailDrawer(c *ui.Context, tk *theme.Tokens, all []tasks.Task) {
+	d := &m.taskBoard.detailDraft
+	providers := m.core.Providers()
+	if d.Provider != "" && !slices.Contains(providers, d.Provider) {
+		providers = append(slices.Clone(providers), d.Provider)
+	}
+
+	feedback.Drawer(c.Key(taskBoardKey("detail-drawer")), &m.taskBoard.detailOpen, feedback.DrawerProps{
+		Title: locales.TasksDetailTitle(),
+		Size:  460,
+		Footer: func() {
+			if action.Button(c.Key(taskBoardKey("td-cancel")), locales.NewSessionCancel(), action.ButtonProps{
+				Size: theme.Small,
+			}).Clicked() {
+				m.taskBoard.detailOpen = false
+			}
+			if action.Button(c.Key(taskBoardKey("td-save")), locales.SquadsSave(), action.ButtonProps{
+				Size: theme.Small, Variant: action.Primary,
+			}).Label("Save task").Disabled(strings.TrimSpace(d.Title) == "").Clicked() {
+				m.saveTaskDetail()
+			}
+		},
+	}, func() {
+		ui.Column(c).Gap(12).Children(func() {
+			// Title.
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.TasksFieldTitle())
+				field.Input(c.Key(taskBoardKey("td-title")), &d.Title, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: locales.TasksAddPlaceholder(),
+				}).Label("Task title")
+			})
+
+			// Description.
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.TasksFieldDesc())
+				field.TextArea(c.Key(taskBoardKey("td-desc")), &d.Description, field.TextAreaProps{
+					MinRows:     3,
+					MaxRows:     8,
+					Placeholder: locales.TasksFieldDescPlaceholder(),
+				}).Label("Task description")
+			})
+
+			// Status selector (supports forward and backward transitions).
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.TasksFieldStatus())
+				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					for _, col := range taskBoardColumns() {
+						st := col.status
+						v := action.Default
+						if d.Status == st {
+							v = action.Primary
+						}
+						if action.Button(c.Key(taskBoardKey("td-st:"+string(st))), col.title, action.ButtonProps{
+							Size: theme.Small, Variant: v,
+						}).Label("Status: " + col.title).Clicked() {
+							d.Status = st
+						}
+					}
+				})
+			})
+
+			// Project Folder + Choose button.
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.TasksFieldFolder())
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+						field.Input(c.Key(taskBoardKey("td-cwd")), &d.ProjectDir, field.InputProps{
+							Size:        theme.Small,
+							Placeholder: m.home,
+						}).Label("Project folder")
+					})
+					if m.pickFolder != nil {
+						if action.Button(c.Key(taskBoardKey("td-cwd-pick")), locales.NewSessionChoose(), action.ButtonProps{
+							Size: theme.Small,
+						}).Label("Choose task folder").Disabled(m.taskBoard.detailPicking).Shrink(0).Clicked() {
+							m.chooseTaskDetailFolder()
+						}
+					}
+				})
+			})
+
+			// Provider selector.
+			if len(providers) > 0 {
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.SquadsFieldEngine())
+					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						for _, p := range providers {
+							prov := p
+							v := action.Default
+							if d.Provider == prov {
+								v = action.Primary
+							}
+							if action.Button(c.Key(taskBoardKey("td-prov:"+string(prov))), providerName(prov), action.ButtonProps{
+								Size: theme.Small, Variant: v,
+							}).Label("Provider: " + providerName(prov)).Clicked() {
+								d.Provider = prov
+							}
+						}
+					})
+				})
+			}
+
+			// Worktree & AutoStart toggles.
+			ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Children(func() {
+				choice.Checkbox(c.Key(taskBoardKey("td-wt")), &d.Worktree, locales.ArenaIsolateWorktree(), choice.CheckboxProps{})
+				choice.Checkbox(c.Key(taskBoardKey("td-auto")), &d.AutoStart, locales.TasksAutoStart(), choice.CheckboxProps{})
+			})
+
+			// Dependencies multi-select (excludes self and cycles).
+			ui.Column(c).Gap(6).Children(func() {
+				formLabel(c, tk, locales.TasksFieldDependsOn())
+				var candidates []tasks.Task
+				for _, cand := range all {
+					if cand.ID == d.ID {
+						continue
+					}
+					if wouldCreateTaskCycle(all, d.ID, cand.ID) {
+						continue
+					}
+					candidates = append(candidates, cand)
+				}
+				if len(candidates) == 0 {
+					ui.Text(c, locales.TasksNoEligibleDeps()).FontSize(12).TextColor(tk.TextTertiary)
+				} else {
+					for _, cand := range candidates {
+						depID := cand.ID
+						checked := slices.Contains(d.DependsOn, depID)
+						cb := choice.Checkbox(c.Key(taskBoardKey("td-dep:"+depID)), &checked, cand.Title, choice.CheckboxProps{})
+						cb.Label("Depend on " + cand.Title)
+						cb.OnClick(func() {
+							if slices.Contains(d.DependsOn, depID) {
+								d.DependsOn = slices.DeleteFunc(d.DependsOn, func(id string) bool { return id == depID })
+							} else {
+								d.DependsOn = append(d.DependsOn, depID)
+							}
+						})
+					}
+				}
+			})
+
+			// Linked live session section.
+			if d.SessionID != "" {
+				ui.Column(c).Gap(6).Padding(10, 12).Radius(tk.BorderRadius).
+					Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, locales.TasksLinkedSession()).FontSize(12).FontWeight(600).TextColor(tk.TextSecondary)
+						if snap, ok := m.taskSessionSnapshot(d.SessionID); ok {
+							m.taskLiveSessionBadge(c, tk, snap)
+						}
+						ui.Spacer(c)
+						if action.Button(c.Key(taskBoardKey("td-open-sess")), locales.TasksOpenSession(), action.ButtonProps{
+							Size: theme.Small, Variant: action.Primary,
+						}).Clicked() {
+							m.taskBoard.detailOpen = false
+							m.taskBoard.open = false
+							m.OpenSession(d.SessionID)
+						}
+					})
+				})
+			}
+		})
+	})
+}
+
+func (m *Model) chooseTaskDetailFolder() {
+	if m.taskBoard.detailPicking || m.pickFolder == nil {
+		return
+	}
+	if m.post == nil {
+		path, err := m.pickFolder()
+		if err != nil {
+			slog.Warn("task detail folder picker failed", "error", err)
+			return
+		}
+		if path != "" {
+			m.taskBoard.detailDraft.ProjectDir = path
+		}
+		return
+	}
+	m.taskBoard.detailPicking = true
+	pick, post := m.pickFolder, m.post
+	m.background(func() {
+		path, err := pick()
+		m.toMain(post, func() {
+			m.taskBoard.detailPicking = false
+			if err != nil {
+				slog.Warn("task detail folder picker failed", "error", err)
+				return
+			}
+			if path != "" {
+				m.taskBoard.detailDraft.ProjectDir = path
+			}
+		})
+	})
+}
+
+func (m *Model) saveTaskDetail() {
+	d := m.taskBoard.detailDraft
+	d.Title = strings.TrimSpace(d.Title)
+	if d.Title == "" {
+		return
+	}
+	d.ProjectDir = strings.TrimSpace(d.ProjectDir)
+
+	all := m.taskStore().List()
+	var cleanDeps []string
+	for _, depID := range d.DependsOn {
+		if depID == "" || depID == d.ID || slices.Contains(cleanDeps, depID) {
+			continue
+		}
+		if wouldCreateTaskCycle(all, d.ID, depID) {
+			continue
+		}
+		cleanDeps = append(cleanDeps, depID)
+	}
+	d.DependsOn = cleanDeps
+
+	prev, existed := m.taskStore().ByID(d.ID)
+	becameDone := (!existed || prev.Status != tasks.StatusDone) && d.Status == tasks.StatusDone
+	if becameDone {
+		saveDraft := d
+		if existed {
+			saveDraft.Status = prev.Status
+		} else {
+			saveDraft.Status = tasks.StatusTodo
+		}
+		saved, err := m.taskStore().Save(saveDraft)
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.completeBoardTask(saved.ID)
+	} else {
+		if _, err := m.taskStore().Save(d); err != nil {
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+	}
+	m.taskBoard.detailOpen = false
+}
+
+// wouldCreateTaskCycle reports whether adding candidateDepID as a prerequisite
+// of taskID would create a cycle in the dependency graph.
+func wouldCreateTaskCycle(all []tasks.Task, taskID, candidateDepID string) bool {
+	if taskID == "" || candidateDepID == "" {
+		return false
+	}
+	if taskID == candidateDepID {
+		return true
+	}
+	depsByID := make(map[string][]string, len(all))
+	for _, t := range all {
+		depsByID[t.ID] = t.DependsOn
+	}
+	visited := map[string]bool{}
+	stack := []string{candidateDepID}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur == taskID {
+			return true
+		}
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		for _, next := range depsByID[cur] {
+			if !visited[next] {
+				stack = append(stack, next)
+			}
+		}
+	}
+	return false
+}
+
 func (m *Model) addBoardTask() {
 	title := strings.TrimSpace(m.taskBoard.title)
 	if title == "" {
 		return
 	}
-	cwd := m.lastCwd
-	if s, ok := m.Selected(); ok && projectOf(s) != "" {
-		cwd = projectOf(s)
-	}
+	cwd := strings.TrimSpace(m.taskBoard.projectFilter)
 	if cwd == "" {
-		cwd = m.home
+		cwd = m.lastCwd
+		if s, ok := m.Selected(); ok && projectOf(s) != "" {
+			cwd = projectOf(s)
+		}
+		if cwd == "" {
+			cwd = m.home
+		}
 	}
 	var deps []string
 	if m.taskBoard.dependsOn != "" {

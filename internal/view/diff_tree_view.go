@@ -18,12 +18,20 @@ import (
 const diffTreeIndent = 14
 
 // diffFileList shows the changed files beside the diff, as a tree of
-// folders or a flat list, with a button to switch between them.
+// folders or a flat list, with a reviewed counter and a button to switch views.
 func (m *Model) diffFileList(c *ui.Context, tk *theme.Tokens, sessionID string, files []gitx.FileChange, comments []diffComment) {
 	m.revealDiffFile(sessionID)
+	reviewedCount := m.countReviewedFiles(sessionID, files)
 	ui.Column(c).Fill().Gap(4).Padding(0, 6, 0, 0).Children(func() {
-		ui.Row(c).Padding(0, 4).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.DiffFileCount(strconv.Itoa(len(files)))).Grow(1).FontSize(11).TextColor(tk.TextDescription)
+		ui.Row(c).Padding(0, 4).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, locales.DiffFileCount(strconv.Itoa(len(files)))).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
+			revColor := tk.TextDescription
+			if len(files) > 0 && reviewedCount == len(files) {
+				revColor = tk.SuccessText
+			} else if reviewedCount > 0 {
+				revColor = tk.PrimaryText
+			}
+			ui.Text(c, locales.DiffReviewedProgress(strconv.Itoa(reviewedCount), strconv.Itoa(len(files)))).Grow(1).MinWidth(0).FontSize(11).TextColor(revColor).SingleLine()
 			icon, label := lucide.List(), locales.DiffShowFlat()
 			if m.diffFlat {
 				icon, label = lucide.ListTree(), locales.DiffShowTree()
@@ -36,13 +44,13 @@ func (m *Model) diffFileList(c *ui.Context, tk *theme.Tokens, sessionID string, 
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 			if m.diffFlat {
 				for _, f := range files {
-					m.diffFileRow(c, tk, f, f.Path, 0, comments)
+					m.diffFileRow(c, tk, f, f.Path, 0, comments, m.isDiffFileReviewed(sessionID, f.Path))
 				}
 				return
 			}
 			for _, n := range fileTreeRows(files, m.diffFolded[sessionID]) {
 				if n.file != nil {
-					m.diffFileRow(c, tk, *n.file, n.name, n.depth, comments)
+					m.diffFileRow(c, tk, *n.file, n.name, n.depth, comments, m.isDiffFileReviewed(sessionID, n.file.Path))
 				} else {
 					m.diffFolderRow(c, tk, sessionID, n)
 				}
@@ -124,9 +132,9 @@ func (m *Model) toggleDiffFolder(sessionID, dir string) {
 	m.diffFolded[sessionID] = next
 }
 
-// diffFileRow is a changed file: its status, its name, its review comments
-// and how many lines it adds and takes away.
-func (m *Model) diffFileRow(c *ui.Context, tk *theme.Tokens, f gitx.FileChange, name string, depth int, comments []diffComment) {
+// diffFileRow is a changed file: its status, its name, optional reviewed badge,
+// its review comments and how many lines it adds and takes away.
+func (m *Model) diffFileRow(c *ui.Context, tk *theme.Tokens, f gitx.FileChange, name string, depth int, comments []diffComment, reviewed bool) {
 	row := ui.ButtonBase(c.Key(diffFileKey(f.Path))).Label(f.Path).Row().
 		Padding(6, 8, 6, float32(8+depth*diffTreeIndent)).Gap(6).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 	if f.Path == m.diffFile {
@@ -136,7 +144,16 @@ func (m *Model) diffFileRow(c *ui.Context, tk *theme.Tokens, f gitx.FileChange, 
 	}
 	row.Children(func() {
 		ui.Text(c, statusMark(f.Status)).Font("monospace").FontSize(12).TextColor(tk.TextDescription)
-		ui.Text(c, name).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).SingleLine()
+		nameCol := tk.Text
+		if reviewed {
+			nameCol = tk.TextSecondary
+		}
+		ui.Text(c, name).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(nameCol).SingleLine()
+		if reviewed {
+			ui.Box(c).Padding(1, 3).Radius(tk.BorderRadiusXS).Background(tk.SuccessBg).Shrink(0).Children(func() {
+				ui.Icon(c, lucide.Check()).FontSize(10).TextColor(tk.SuccessText)
+			})
+		}
 		if n := countFileComments(comments, f.Path); n > 0 {
 			display.Tag(c, strconv.Itoa(n), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 		}

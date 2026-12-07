@@ -20,6 +20,9 @@ type RoutingSettings struct {
 	// the preferred engine's remaining quota drops at or below the threshold
 	// (or after a rate-limit error in workflows).
 	AutoFallback bool `json:"autoFallback"`
+	// AutoFailoverAccount automatically switches to a backup account for the
+	// same provider and resumes the turn when a 429 / quota limit occurs.
+	AutoFailoverAccount bool `json:"autoFailoverAccount,omitempty"`
 	// FallbackOrder is the ordered priority chain across built-in, discovered,
 	// and custom agents used by @auto and quota fallback.
 	FallbackOrder []agent.Provider `json:"fallbackOrder,omitempty"`
@@ -64,6 +67,7 @@ func (r RoutingSettings) Clone() RoutingSettings {
 // Equal reports whether r and other represent the same routing settings.
 func (r RoutingSettings) Equal(other RoutingSettings) bool {
 	return r.AutoFallback == other.AutoFallback &&
+		r.AutoFailoverAccount == other.AutoFailoverAccount &&
 		r.MinHeadroomPercent == other.MinHeadroomPercent &&
 		r.BackgroundReservePercent == other.BackgroundReservePercent &&
 		r.TreeMaxCostUSD == other.TreeMaxCostUSD &&

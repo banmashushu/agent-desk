@@ -67,6 +67,16 @@ type durableSessions interface {
 	CancelPendingDelivery(parentID string, childIDs []string) error
 }
 
+// ProfileSpec describes a reusable Agent Profile resolved for child creation.
+type ProfileSpec struct {
+	ID           string
+	Name         string
+	Provider     agent.Provider
+	Model        string
+	Permission   agent.Permission
+	Instructions string
+}
+
 // Options configures an Orchestrator.
 type Options struct {
 	Sessions Sessions
@@ -83,6 +93,8 @@ type Options struct {
 	Route func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
 	// TreeMaxCostUSD optionally returns the max estimated USD spend per tree (0 = unlimited).
 	TreeMaxCostUSD func() float64
+	// ProfileResolver optionally resolves a reusable Agent Profile by ID or name.
+	ProfileResolver func(nameOrID string) (ProfileSpec, bool)
 }
 
 // Orchestrator tracks which children report to which parent.
@@ -91,9 +103,10 @@ type Orchestrator struct {
 	wt          Worktrees
 	log         *slog.Logger
 	after       func(time.Duration, func())
-	model       func(agent.Provider) string
-	route       func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
-	treeMaxCost func() float64
+	model          func(agent.Provider) string
+	route          func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
+	treeMaxCost    func() float64
+	resolveProfile func(nameOrID string) (ProfileSpec, bool)
 
 	// createMu makes checking the limits and creating a child one step, so
 	// calls at the same time cannot all pass the check.
@@ -154,7 +167,7 @@ type report struct {
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
 		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, model: opts.ChildModel,
-		route: opts.Route, treeMaxCost: opts.TreeMaxCostUSD,
+		route: opts.Route, treeMaxCost: opts.TreeMaxCostUSD, resolveProfile: opts.ProfileResolver,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},

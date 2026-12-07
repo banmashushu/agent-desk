@@ -109,9 +109,9 @@ func (m *Model) openHandoffDialog(s agent.Snapshot) {
 	} else if all := m.core.Providers(); len(all) > 0 {
 		target = all[0]
 	}
-	targetCwd := projectOf(s)
+	targetCwd := s.Cwd
 	if targetCwd == "" {
-		targetCwd = s.Cwd
+		targetCwd = projectOf(s)
 	}
 	if targetCwd == "" {
 		targetCwd = m.home

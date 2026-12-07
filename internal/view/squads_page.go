@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,7 @@ type squadsPageState struct {
 	selectedSquad  string
 	launchPrompts  map[string]string
 	launchCwd      string
+	pickingCwd     bool
 	launching      bool
 	editingProfile bool
 	profileDraft   config.AgentProfile
@@ -180,10 +182,13 @@ func (m *Model) squadsProfilesTab(c *ui.Context, tk *theme.Tokens) {
 					}
 					display.Tag(c, badge, display.TagProps{Size: theme.Small, Color: badgeCol}).Shrink(0)
 					ui.Text(c, providerName(prof.Provider)).FontSize(12).TextColor(tk.TextDescription).SingleLine()
+					if strings.TrimSpace(prof.Model) != "" {
+						display.Tag(c, strings.TrimSpace(prof.Model), display.TagProps{Size: theme.Small}).Shrink(0)
+					}
 					ui.Spacer(c)
 					if action.Button(c.Key(squadKey("edit-p:"+prof.ID)), locales.SquadsEdit(), action.ButtonProps{
 						Size: theme.Small, Variant: action.Text,
-					}).Shrink(0).Clicked() {
+					}).Label(locales.SquadsEdit() + " " + prof.Name).Shrink(0).Clicked() {
 						m.squads.editingProfile = true
 						m.squads.profileDraft = prof
 					}
@@ -257,6 +262,13 @@ func (m *Model) profileEditorCard(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 		ui.Column(c).Gap(4).Children(func() {
+			formLabel(c, tk, locales.SquadsFieldModel())
+			field.Input(c.Key(squadKey("pe-model")), &d.Model, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.SquadsModelPlaceholder(),
+			}).Label("Profile model")
+		})
+		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.SquadsFieldDesc())
 			field.Input(c.Key(squadKey("pe-desc")), &d.Description, field.InputProps{Size: theme.Small}).Label(locales.SquadsFieldDesc())
 		})
@@ -269,7 +281,9 @@ func (m *Model) profileEditorCard(c *ui.Context, tk *theme.Tokens) {
 				m.squads.editingProfile = false
 			}
 			if action.Button(c.Key(squadKey("pe-save")), locales.SquadsSave(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
-				if saved, err := m.profiles().SaveProfile(*d); err == nil {
+				draft := *d
+				draft.Model = strings.TrimSpace(draft.Model)
+				if saved, err := m.profiles().SaveProfile(draft); err == nil {
 					m.squads.editingProfile = false
 					m.toast(feedback.ToastProps{Title: locales.SquadsProfileSaved(saved.Name), Type: feedback.ToastSuccess})
 				} else {
@@ -282,7 +296,35 @@ func (m *Model) profileEditorCard(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) squadsTeamsTab(c *ui.Context, tk *theme.Tokens) {
 	squads := m.profiles().Squads()
+	if strings.TrimSpace(m.squads.launchCwd) == "" {
+		if s, ok := m.Selected(); ok && projectOf(s) != "" {
+			m.squads.launchCwd = projectOf(s)
+		} else if m.lastCwd != "" {
+			m.squads.launchCwd = m.lastCwd
+		} else if m.home != "" {
+			m.squads.launchCwd = m.home
+		}
+	}
 	ui.Column(c).MaxWidth(780).Gap(14).Children(func() {
+		// Launch Folder selector bar so users always see and control where squads run.
+		ui.Row(c.Key(squadKey("sq-launch-cwd-bar"))).Padding(10, 14).Gap(8).AlignItems(ui.Center).
+			Radius(tk.BorderRadiusLG).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+			ui.Icon(c, lucide.FolderOpen()).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
+			ui.Text(c, locales.SquadsLaunchFolder()).FontSize(12).FontWeight(600).TextColor(tk.TextSecondary).Shrink(0)
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				field.Input(c.Key(squadKey("sq-launch-cwd")), &m.squads.launchCwd, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: m.home,
+				}).Label("Squad launch folder")
+			})
+			if m.pickFolder != nil {
+				if action.Button(c.Key(squadKey("sq-launch-cwd-pick")), locales.NewSessionChoose(), action.ButtonProps{
+					Size: theme.Small,
+				}).Label("Choose squad folder").Disabled(m.squads.pickingCwd).Shrink(0).Clicked() {
+					m.chooseSquadLaunchFolder()
+				}
+			}
+		})
 		if m.squads.editingSquad {
 			m.squadEditorCard(c, tk)
 		}
@@ -300,7 +342,7 @@ func (m *Model) squadsTeamsTab(c *ui.Context, tk *theme.Tokens) {
 					})
 					if action.Button(c.Key(squadKey("edit-sq:"+team.ID)), locales.SquadsEdit(), action.ButtonProps{
 						Size: theme.Small, Variant: action.Text,
-					}).Shrink(0).Clicked() {
+					}).Label(locales.SquadsEdit() + " " + team.Name).Shrink(0).Clicked() {
 						m.squads.editingSquad = true
 						m.squads.squadDraft = team
 					}
@@ -414,38 +456,49 @@ func (m *Model) squadEditorCard(c *ui.Context, tk *theme.Tokens) {
 			formLabel(c, tk, locales.SquadsDirectiveSection())
 			field.TextArea(c.Key(squadKey("se-dir")), &d.Directive, field.TextAreaProps{MinRows: 2, MaxRows: 5}).Label(locales.SquadsDirectiveSection())
 		})
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			for _, p := range profs {
-				prof := p
-				checked := false
-				for _, mid := range d.MemberProfileIDs {
-					if mid == prof.ID {
-						checked = true
-						break
+		// Lead Agent selector ("(None)" or any configured Agent Profile).
+		ui.Column(c).Gap(4).Children(func() {
+			formLabel(c, tk, locales.SquadsLeadSection())
+			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				noneVar := action.Default
+				if d.LeadProfileID == "" {
+					noneVar = action.Primary
+				}
+				if action.Button(c.Key(squadKey("se-lead:none")), locales.SquadsLeadNone(), action.ButtonProps{
+					Size: theme.Small, Variant: noneVar,
+				}).Label("Lead: " + locales.SquadsLeadNone()).Clicked() {
+					d.LeadProfileID = ""
+				}
+				for _, p := range profs {
+					prof := p
+					v := action.Default
+					if d.LeadProfileID == prof.ID {
+						v = action.Primary
+					}
+					if action.Button(c.Key(squadKey("se-lead:"+prof.ID)), prof.Name, action.ButtonProps{
+						Size: theme.Small, Variant: v,
+					}).Label("Lead: " + prof.Name).Clicked() {
+						d.LeadProfileID = prof.ID
 					}
 				}
-				choice.Checkbox(c.Key(squadKey("se-m:"+prof.ID)), &checked, prof.Name, choice.CheckboxProps{})
-				if checked {
-					found := false
-					for _, mid := range d.MemberProfileIDs {
-						if mid == prof.ID {
-							found = true
-							break
+			})
+		})
+		ui.Column(c).Gap(4).Children(func() {
+			formLabel(c, tk, locales.SquadsMembersSection())
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				for _, p := range profs {
+					profID := p.ID
+					checked := slices.Contains(d.MemberProfileIDs, profID)
+					cb := choice.Checkbox(c.Key(squadKey("se-m:"+profID)), &checked, p.Name, choice.CheckboxProps{})
+					cb.OnClick(func() {
+						if slices.Contains(d.MemberProfileIDs, profID) {
+							d.MemberProfileIDs = slices.DeleteFunc(d.MemberProfileIDs, func(mid string) bool { return mid == profID })
+						} else {
+							d.MemberProfileIDs = append(d.MemberProfileIDs, profID)
 						}
-					}
-					if !found {
-						d.MemberProfileIDs = append(d.MemberProfileIDs, prof.ID)
-					}
-				} else {
-					var next []string
-					for _, mid := range d.MemberProfileIDs {
-						if mid != prof.ID {
-							next = append(next, mid)
-						}
-					}
-					d.MemberProfileIDs = next
+					})
 				}
-			}
+			})
 		})
 		choice.Checkbox(c.Key(squadKey("se-wt")), &d.Worktree, locales.ArenaIsolateWorktree(), choice.CheckboxProps{})
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
@@ -459,6 +512,38 @@ func (m *Model) squadEditorCard(c *ui.Context, tk *theme.Tokens) {
 				} else {
 					m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 				}
+			}
+		})
+	})
+}
+
+func (m *Model) chooseSquadLaunchFolder() {
+	if m.squads.pickingCwd || m.pickFolder == nil {
+		return
+	}
+	if m.post == nil {
+		path, err := m.pickFolder()
+		if err != nil {
+			slog.Warn("squad launch folder picker failed", "error", err)
+			return
+		}
+		if path != "" {
+			m.squads.launchCwd = path
+		}
+		return
+	}
+	m.squads.pickingCwd = true
+	pick, post := m.pickFolder, m.post
+	m.background(func() {
+		path, err := pick()
+		m.toMain(post, func() {
+			m.squads.pickingCwd = false
+			if err != nil {
+				slog.Warn("squad launch folder picker failed", "error", err)
+				return
+			}
+			if path != "" {
+				m.squads.launchCwd = path
 			}
 		})
 	})

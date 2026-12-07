@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -48,16 +49,21 @@ type automationScheduler struct {
 	wfEngine *workflow.Engine
 	ciSource ciRunSource
 	route    func(preferred agent.Provider, background bool) (router.Decision, error)
+	notify   func(notice)
 
-	mu        sync.Mutex
-	lastFired map[string]time.Time // automation ID -> minute truncated timestamp
+	mu         sync.Mutex
+	lastFired  map[string]time.Time // automation ID -> minute truncated timestamp
 	lastCIPoll map[string]time.Time
-	watchCtx  context.Context      // app/scheduler lifecycle context for Dot watchers
+	watchCtx   context.Context // app/scheduler lifecycle context for Dot watchers
 }
 
 func newAutomationScheduler(store *config.Automations, core automationCore, logger *slog.Logger, settings *config.Store, envs *config.Environments) *automationScheduler {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	var defaultNotify func(notice)
+	if !testing.Testing() {
+		defaultNotify = showNotice
 	}
 	return &automationScheduler{
 		store:      store,
@@ -66,6 +72,7 @@ func newAutomationScheduler(store *config.Automations, core automationCore, logg
 		now:        time.Now,
 		settings:   settings,
 		envs:       envs,
+		notify:     defaultNotify,
 		lastFired:  map[string]time.Time{},
 		lastCIPoll: map[string]time.Time{},
 	}
@@ -81,6 +88,67 @@ func (s *automationScheduler) withWorkflows(wfStore *config.Workflows, wfEngine 
 func (s *automationScheduler) withRouter(fn func(preferred agent.Provider, background bool) (router.Decision, error)) *automationScheduler {
 	s.route = fn
 	return s
+}
+
+func (s *automationScheduler) withNotifier(fn func(notice)) *automationScheduler {
+	s.notify = fn
+	return s
+}
+
+func (s *automationScheduler) recordRun(job config.Automation, at time.Time, sessionID string, runErr error) {
+	if s.store == nil {
+		return
+	}
+	autoPaused, err := s.store.RecordRunResult(job.ID, at, sessionID, runErr)
+	if err != nil {
+		s.logger.Warn("automation: recording run failed", "id", job.ID, "error", err)
+		return
+	}
+	if autoPaused {
+		s.notifyAutoPaused(job, runErr)
+	}
+}
+
+func (s *automationScheduler) recordCIRun(job config.Automation, ciRunID int64, at time.Time, refID string, runErr error) {
+	if s.store == nil {
+		return
+	}
+	autoPaused, err := s.store.RecordCIRunResult(job.ID, ciRunID, at, refID, runErr)
+	if err != nil {
+		s.logger.Warn("automation: recording CI run failed", "id", job.ID, "error", err)
+		return
+	}
+	if autoPaused {
+		s.notifyAutoPaused(job, runErr)
+	}
+}
+
+func (s *automationScheduler) notifyAutoPaused(job config.Automation, runErr error) {
+	name := strings.TrimSpace(job.Name)
+	if name == "" {
+		name = job.ID
+	}
+	errMsg := ""
+	if runErr != nil {
+		errMsg = runErr.Error()
+	}
+	body := fmt.Sprintf("Auto-paused after %d consecutive failures", config.MaxConsecutiveFailures)
+	if errMsg != "" {
+		body += ": " + errMsg
+	}
+	s.logger.Warn("automation auto-paused after consecutive failures",
+		"id", job.ID,
+		"name", name,
+		"failures", config.MaxConsecutiveFailures,
+		"error", errMsg,
+	)
+	if s.notify != nil {
+		s.notify(notice{
+			ID:    "automation/" + job.ID + "/auto-paused",
+			Title: fmt.Sprintf("Automation paused: %s", name),
+			Body:  body,
+		})
+	}
 }
 
 // permission is how freely job's session works: exactly what a session the
@@ -174,9 +242,7 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 	now := s.now()
 	logs, err := s.ciSource.FailedCILogs(ctx, job.Cwd, target.DatabaseID)
 	if err != nil {
-		if s.store != nil {
-			_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
-		}
+		s.recordCIRun(job, target.DatabaseID, now, "", err)
 		return "", err
 	}
 	verifyCmd := strings.TrimSpace(job.VerifyCommand)
@@ -187,9 +253,7 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 	if s.route != nil {
 		dec, err := s.route(job.Provider, true)
 		if err != nil {
-			if s.store != nil {
-				_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
-			}
+			s.recordCIRun(job, target.DatabaseID, now, "", err)
 			return "", err
 		}
 		provider = dec.Provider
@@ -211,14 +275,10 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 		AutoApproveGates: true,
 	})
 	if err != nil {
-		if s.store != nil {
-			_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, "", err)
-		}
+		s.recordCIRun(job, target.DatabaseID, now, "", err)
 		return "", err
 	}
-	if s.store != nil {
-		_ = s.store.RecordCIRun(job.ID, target.DatabaseID, now, rec.ID, nil)
-	}
+	s.recordCIRun(job, target.DatabaseID, now, rec.ID, nil)
 	s.watchWorkflowForCompanion(job, rec.ID)
 	return rec.ID, nil
 }
@@ -233,8 +293,23 @@ func (s *automationScheduler) claimMinute(id string, minute time.Time) bool {
 	return true
 }
 
+// RunNow runs an automation by ID immediately, even when it is disabled or
+// auto-paused by the circuit breaker.
+func (s *automationScheduler) RunNow(ctx context.Context, id string) (string, error) {
+	if s == nil || s.store == nil {
+		return "", fmt.Errorf("automation runner unavailable")
+	}
+	for _, job := range s.store.List() {
+		if job.ID == id {
+			return s.RunJob(ctx, job)
+		}
+	}
+	return "", fmt.Errorf("automation %q not found", id)
+}
+
 // RunJob launches a single automation immediately (used both by the cron ticker
 // and the UI "Run now" button) and records the result back to automations.json.
+// Manual runs still execute even when job.Enabled is false (e.g. auto-paused).
 func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation) (string, error) {
 	if s == nil || s.core == nil {
 		return "", fmt.Errorf("automation runner unavailable")
@@ -243,9 +318,7 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 	if job.EffectiveTrigger() == config.TriggerGitHubCIFailure && s.ciSource != nil && s.wfEngine != nil {
 		runs, err := s.ciSource.ListCIRuns(ctx, job.Cwd, job.Branch, 10)
 		if err != nil {
-			if s.store != nil {
-				_ = s.store.RecordRun(job.ID, now, "", err)
-			}
+			s.recordRun(job, now, "", err)
 			return "", err
 		}
 		for _, r := range runs {
@@ -254,18 +327,14 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 			}
 		}
 		err = fmt.Errorf("no failed GitHub Actions CI run found")
-		if s.store != nil {
-			_ = s.store.RecordRun(job.ID, now, "", err)
-		}
+		s.recordRun(job, now, "", err)
 		return "", err
 	}
 	if job.WorkflowID != "" && s.wfEngine != nil {
 		graph, ok := s.resolveWorkflowGraph(job.WorkflowID, job.Cwd)
 		if !ok {
 			err := fmt.Errorf("workflow %q not found", job.WorkflowID)
-			if s.store != nil {
-				_ = s.store.RecordRun(job.ID, now, "", err)
-			}
+			s.recordRun(job, now, "", err)
 			return "", err
 		}
 		rec, err := s.wfEngine.Start(ctx, workflow.RunRequest{
@@ -277,14 +346,10 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 			AutoApproveGates: true,
 		})
 		if err != nil {
-			if s.store != nil {
-				_ = s.store.RecordRun(job.ID, now, "", err)
-			}
+			s.recordRun(job, now, "", err)
 			return "", err
 		}
-		if s.store != nil {
-			_ = s.store.RecordRun(job.ID, now, rec.ID, nil)
-		}
+		s.recordRun(job, now, rec.ID, nil)
 		s.watchWorkflowForCompanion(job, rec.ID)
 		return rec.ID, nil
 	}
@@ -292,9 +357,7 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 	if s.route != nil {
 		dec, err := s.route(job.Provider, true)
 		if err != nil {
-			if s.store != nil {
-				_ = s.store.RecordRun(job.ID, now, "", err)
-			}
+			s.recordRun(job, now, "", err)
 			return "", err
 		}
 		provider = dec.Provider
@@ -309,23 +372,17 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 		Permission: s.permission(job),
 	})
 	if err != nil {
-		if s.store != nil {
-			_ = s.store.RecordRun(job.ID, now, "", err)
-		}
+		s.recordRun(job, now, "", err)
 		return "", err
 	}
 	if job.Name != "" {
 		_ = s.core.Rename(sessionID, "[Auto] "+job.Name)
 	}
 	if err := s.core.Send(sessionID, job.Prompt); err != nil {
-		if s.store != nil {
-			_ = s.store.RecordRun(job.ID, now, sessionID, err)
-		}
+		s.recordRun(job, now, sessionID, err)
 		return sessionID, err
 	}
-	if s.store != nil {
-		_ = s.store.RecordRun(job.ID, now, sessionID, nil)
-	}
+	s.recordRun(job, now, sessionID, nil)
 	s.watchForCompanion(job, sessionID)
 	return sessionID, nil
 }

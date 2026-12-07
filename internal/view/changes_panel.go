@@ -80,6 +80,7 @@ func (m *Model) changesSection(c *ui.Context, tk *theme.Tokens) {
 			}
 		}
 		m.changesBody(c, tk, s, res)
+		m.projectChecksSection(c, tk, s)
 	})
 }
 

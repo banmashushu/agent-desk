@@ -27,10 +27,30 @@ import (
 )
 
 const (
-	defaultPreviewURL     = "http://localhost:3000"
-	previewMinPanelWidth  = 500
-	previewAuthModalWidth = 580
+	defaultPreviewURL          = "http://localhost:3000"
+	previewMinPanelWidth       = 500
+	previewAuthModalWidth      = 580
+	maxWebPreviewConsoleLogs   = 100
+	maxWebPreviewErrorsToSend  = 15
+	previewConsoleDrawerHeight = 180
 )
+
+type webPreviewConsoleKey int
+
+// WebPreviewConsoleEntry represents a captured console message, uncaught JS error,
+// or failed network request (fetch/XHR) from the embedded web preview.
+type WebPreviewConsoleEntry struct {
+	Level     string // "error", "warn", "network", "log"
+	Message   string
+	Source    string
+	Timestamp int64
+}
+
+// WebPreviewConsoleSource is optionally implemented by a WebPreviewBrowser
+// to report console and network errors captured inside the web preview.
+type WebPreviewConsoleSource interface {
+	SetConsoleCallback(onLog func(entry WebPreviewConsoleEntry))
+}
 
 // WebPreviewElement describes a DOM element selected inside the embedded web preview.
 type WebPreviewElement struct {
@@ -75,6 +95,8 @@ type webPreviewState struct {
 	authInput   string
 	authErr     string
 	lastAuthNum int
+	consoleLogs []WebPreviewConsoleEntry
+	consoleOpen bool
 }
 
 // SetWebPreviewFactory registers the lazy constructor for the native web preview.
@@ -140,6 +162,8 @@ func (m *Model) CloseWebPreview() {
 		m.webPreview.browser.Navigate("about:blank")
 	}
 	m.webPreview.inspecting = false
+	m.webPreview.consoleOpen = false
+	m.webPreview.consoleLogs = nil
 	m.webPreview.active = false
 	m.webPreview.started = false
 	if m.fileTree.tab == panelTabPreview {
@@ -351,30 +375,26 @@ func (m *Model) ensureWebPreview() WebPreviewBrowser {
 		return nil
 	}
 	m.webPreview.browser = b
+	post := m.post
 	b.SetCallbacks(
 		func(u string) {
-			apply := func() {
+			m.toMain(post, func() {
 				if u == "" || u == "about:blank" {
 					return
 				}
 				m.webPreview.currentURL = u
 				m.webPreview.urlInput = u
-			}
-			if m.post != nil {
-				m.post(apply)
-			} else {
-				apply()
-			}
+			})
 		},
 		func(el WebPreviewElement) {
-			apply := func() { m.handleWebPreviewPick(el) }
-			if m.post != nil {
-				m.post(apply)
-			} else {
-				apply()
-			}
+			m.toMain(post, func() { m.handleWebPreviewPick(el) })
 		},
 	)
+	if cs, ok := b.(WebPreviewConsoleSource); ok {
+		cs.SetConsoleCallback(func(entry WebPreviewConsoleEntry) {
+			m.toMain(post, func() { m.appendWebPreviewConsole(entry) })
+		})
+	}
 	if !m.webPreview.started {
 		m.webPreview.started = true
 		m.navigateWebPreview(m.webPreview.currentURL)
@@ -469,6 +489,117 @@ func formatPickedElementPrompt(el WebPreviewElement) string {
 		fmt.Fprintf(&b, "- HTML:\n```html\n%s\n```", html)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func (m *Model) appendWebPreviewConsole(entry WebPreviewConsoleEntry) {
+	entry.Level = strings.ToLower(strings.TrimSpace(entry.Level))
+	if entry.Level == "" {
+		entry.Level = "log"
+	}
+	entry.Message = strings.TrimSpace(entry.Message)
+	entry.Source = strings.TrimSpace(entry.Source)
+	if entry.Message == "" && entry.Source == "" {
+		return
+	}
+	m.webPreview.consoleLogs = append(m.webPreview.consoleLogs, entry)
+	if len(m.webPreview.consoleLogs) > maxWebPreviewConsoleLogs {
+		excess := len(m.webPreview.consoleLogs) - maxWebPreviewConsoleLogs
+		copy(m.webPreview.consoleLogs, m.webPreview.consoleLogs[excess:])
+		m.webPreview.consoleLogs = m.webPreview.consoleLogs[:maxWebPreviewConsoleLogs]
+	}
+}
+
+func (m *Model) clearWebPreviewConsole() {
+	m.webPreview.consoleLogs = nil
+}
+
+func (m *Model) webPreviewConsoleCounts() (errNet int, warn int, total int) {
+	total = len(m.webPreview.consoleLogs)
+	for _, e := range m.webPreview.consoleLogs {
+		switch e.Level {
+		case "error", "network":
+			errNet++
+		case "warn":
+			warn++
+		}
+	}
+	return errNet, warn, total
+}
+
+func (m *Model) sendWebPreviewErrorsToAgent() bool {
+	s, ok := m.Selected()
+	if !ok {
+		return false
+	}
+	block := formatWebPreviewConsolePrompt(m.activePreviewURL(), m.webPreview.consoleLogs)
+	if block == "" {
+		return false
+	}
+	cur := strings.TrimSpace(*m.draft(s.ID))
+	next := block
+	if cur != "" {
+		next = cur + "\n\n" + block
+	}
+	m.queueDraftReplace(s.ID, next)
+	m.focusComposer = true
+	m.toast(feedback.ToastProps{
+		Title:       locales.WebPreviewConsoleAddedToast(),
+		Description: m.activePreviewURL(),
+		Type:        feedback.ToastSuccess,
+	})
+	return true
+}
+
+func formatWebPreviewConsolePrompt(pageURL string, entries []WebPreviewConsoleEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var filtered []WebPreviewConsoleEntry
+	for _, e := range entries {
+		if e.Level == "error" || e.Level == "network" || e.Level == "warn" {
+			filtered = append(filtered, e)
+		}
+	}
+	if len(filtered) == 0 {
+		filtered = entries
+	}
+	if len(filtered) > maxWebPreviewErrorsToSend {
+		filtered = filtered[len(filtered)-maxWebPreviewErrorsToSend:]
+	}
+
+	var b strings.Builder
+	b.WriteString("[Web Preview Console & Network Errors]\n")
+	if u := strings.TrimSpace(pageURL); u != "" {
+		fmt.Fprintf(&b, "- URL: %s\n", u)
+	}
+	fmt.Fprintf(&b, "- Entries: %d\n\n", len(filtered))
+	for i, e := range filtered {
+		tag := consoleLevelTag(e.Level)
+		msg := strings.TrimSpace(e.Message)
+		if strings.Contains(msg, "\n") {
+			fmt.Fprintf(&b, "%d. **[%s]**\n```\n%s\n```\n", i+1, tag, msg)
+		} else {
+			fmt.Fprintf(&b, "%d. **[%s]** %s\n", i+1, tag, msg)
+		}
+		if src := strings.TrimSpace(e.Source); src != "" && src != msg {
+			fmt.Fprintf(&b, "   - Source: `%s`\n", src)
+		}
+	}
+	b.WriteString("\nPlease investigate and fix these browser console/network errors.")
+	return strings.TrimSpace(b.String())
+}
+
+func consoleLevelTag(level string) string {
+	switch level {
+	case "error":
+		return "ERR"
+	case "network":
+		return "NET"
+	case "warn":
+		return "WARN"
+	default:
+		return "LOG"
+	}
 }
 
 func (m *Model) openWebPreviewAuthModal() {
@@ -629,11 +760,44 @@ func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
 				m.openWebPreviewAuthModal()
 			}
 
+			errNetCount, warnCount, totalCount := m.webPreviewConsoleCounts()
+			consoleLabel := locales.WebPreviewConsole()
+			if totalCount > 0 {
+				consoleLabel = locales.WebPreviewConsoleCount(strconv.Itoa(totalCount))
+			}
+			consoleBtn := ui.ButtonBase(c).Label(consoleLabel).Row().Height(26).Padding(0, 10).Gap(5).
+				AlignItems(ui.Center).Radius(tk.BorderRadius).Cursor(ui.CursorPointer)
+			switch {
+			case errNetCount > 0:
+				consoleBtn.Background(tk.ErrorBg).Border(1, tk.ErrorBorder).TextColor(tk.ErrorText)
+			case warnCount > 0:
+				consoleBtn.Background(tk.WarningBg).Border(1, tk.WarningBorder).TextColor(tk.WarningText)
+			case m.webPreview.consoleOpen:
+				consoleBtn.Background(tk.FillSecondary).Border(1, tk.BorderSecondary).TextColor(tk.Text)
+			default:
+				consoleBtn.Background(tk.FillTertiary).TextColor(tk.Text)
+				if consoleBtn.Hovered() {
+					consoleBtn.Background(tk.FillSecondary)
+				}
+			}
+			consoleBtn.Children(func() {
+				ui.Icon(c, lucide.Terminal()).FontSize(12).Shrink(0)
+				ui.Text(c, consoleLabel).FontSize(12).FontWeight(500).SingleLine()
+			})
+			overlay.Tooltip(c, consoleBtn, locales.WebPreviewConsoleTitle(), overlay.TooltipProps{})
+			if consoleBtn.Clicked() {
+				m.webPreview.consoleOpen = !m.webPreview.consoleOpen
+			}
+
 			ui.Spacer(c)
 		})
 
 		// Native WKWebView container (or test placeholder).
-		viewport := ui.Box(c).Grow(1).Basis(0).MinHeight(200).
+		minVPHeight := float32(200)
+		if m.webPreview.consoleOpen {
+			minVPHeight = 120
+		}
+		viewport := ui.Box(c).Grow(1).Basis(0).MinHeight(minVPHeight).
 			Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgLayout).Clip()
 		viewport.Children(func() {
 			if b != nil && b.View() != nil {
@@ -649,6 +813,79 @@ func (m *Model) webPreviewSection(c *ui.Context, tk *theme.Tokens) {
 				}
 				ui.Text(c, msg).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 			})
+		})
+
+		if m.webPreview.consoleOpen {
+			m.webPreviewConsoleDrawer(c, tk)
+		}
+	})
+}
+
+func (m *Model) webPreviewConsoleDrawer(c *ui.Context, tk *theme.Tokens) {
+	errNetCount, warnCount, totalCount := m.webPreviewConsoleCounts()
+	ui.Column(c).Height(previewConsoleDrawerHeight).Shrink(0).
+		Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Clip().Children(func() {
+		// Header bar: title + count badge + Send Errors to Agent + Clear.
+		ui.Row(c).Height(32).Shrink(0).PaddingX(10).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Terminal()).FontSize(12).TextColor(tk.TextSecondary).Shrink(0)
+			ui.Text(c, locales.WebPreviewConsoleTitle()).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+			if errNetCount > 0 {
+				display.Tag(c, locales.WebPreviewConsoleErrTag(strconv.Itoa(errNetCount)), display.TagProps{
+					Size:  theme.Small,
+					Color: display.TagError,
+				}).Shrink(0)
+			} else if warnCount > 0 {
+				display.Tag(c, locales.WebPreviewConsoleWarnTag(strconv.Itoa(warnCount)), display.TagProps{
+					Size:  theme.Small,
+					Color: display.TagWarning,
+				}).Shrink(0)
+			}
+			ui.Spacer(c)
+			if action.Button(c, locales.WebPreviewConsoleSend(), action.ButtonProps{
+				Variant: action.Primary,
+				Size:    theme.Small,
+			}).Label(locales.WebPreviewConsoleSend()).Disabled(totalCount == 0).Shrink(0).Clicked() {
+				m.sendWebPreviewErrorsToAgent()
+			}
+			if action.Button(c, locales.WebPreviewConsoleClear(), action.ButtonProps{
+				Size: theme.Small,
+			}).Label(locales.WebPreviewConsoleClear()).Disabled(totalCount == 0).Shrink(0).Clicked() {
+				m.clearWebPreviewConsole()
+			}
+		})
+		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+		// Scrollable list of captured console & network entries.
+		ui.Scroll(c).Grow(1).Basis(0).Padding(6, 8).Gap(4).Children(func() {
+			if totalCount == 0 {
+				ui.Text(c, locales.WebPreviewConsoleEmpty()).FontSize(11).TextColor(tk.TextDescription)
+				return
+			}
+			for i, entry := range m.webPreview.consoleLogs {
+				tag := consoleLevelTag(entry.Level)
+				tagColor := display.TagColor("")
+				msgColor := tk.TextSecondary
+				switch entry.Level {
+				case "error":
+					tagColor = display.TagError
+					msgColor = tk.ErrorText
+				case "network":
+					tagColor = display.TagError
+					msgColor = tk.ErrorText
+				case "warn":
+					tagColor = display.TagWarning
+					msgColor = tk.WarningText
+				}
+				ui.Row(c.Key(webPreviewConsoleKey(i))).Gap(6).Padding(2, 4).Radius(tk.BorderRadiusSM).AlignItems(ui.Start).Children(func() {
+					display.Tag(c, tag, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+						ui.Text(c, entry.Message).Font("monospace").FontSize(11).TextColor(msgColor).Selectable()
+						if entry.Source != "" {
+							ui.Text(c, entry.Source).Font("monospace").FontSize(10).TextColor(tk.TextDescription).SingleLine()
+						}
+					})
+				})
+			}
 		})
 	})
 }

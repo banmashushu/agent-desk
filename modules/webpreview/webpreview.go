@@ -30,6 +30,15 @@ type AuthPayload struct {
 	Headers        map[string]string
 }
 
+// ConsoleEntry represents a captured console message, uncaught JS error,
+// or failed network request (fetch/XHR) from the embedded web preview.
+type ConsoleEntry struct {
+	Level     string // "error", "warn", "network", "log"
+	Message   string
+	Source    string // URL, filename:line, or HTTP method + URL
+	Timestamp int64  // Unix milliseconds
+}
+
 // Browser is an embedded native WKWebView view.
 //
 //mygo:native
@@ -43,4 +52,5 @@ type Browser interface {
 	ApplyAuth(auth AuthPayload)
 	ClearAuth(origin string)
 	SetCallbacks(onURL func(url string), onPick func(el PickedElement))
+	SetConsoleCallback(onLog func(entry ConsoleEntry))
 }

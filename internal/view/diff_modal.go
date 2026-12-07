@@ -16,6 +16,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/internal/changes"
 	"agent-desk/internal/gitx"
 	"agent-desk/locales"
@@ -51,8 +52,16 @@ type diffComment struct {
 type numberedDiffLine struct {
 	text    string
 	lineNum int
+	oldNum  int
+	newNum  int
 	oldLine bool
 	isHunk  bool
+}
+
+type hunkAction struct {
+	revertPatch string
+	stagePatch  string
+	staged      bool
 }
 
 func (m *Model) openDiffModal(files []gitx.FileChange) {
@@ -105,7 +114,10 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 		if !files[curIdx].PatchTruncated {
 			rawHunks = extractRawHunkPatches(res.Changes.Patch, m.diffFile, res.Changes.Truncated)
 		}
+		hunkActions := buildHunkActions(res.Changes, m.diffFile, rawHunks)
 		numbered := numberDiffLines(lines)
+		intraline := computeUnifiedIntraline(lines)
+		lang := diffLangForFile(m.diffFile)
 		comments := m.diffComments[s.ID]
 
 		m.diffModalBox.resizeChrome(c, tk, width, height, func() {
@@ -116,6 +128,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 					ui.Column(c).Fill().Padding(0, 0, 0, 6).Gap(8).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, m.diffFile).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).FontWeight(500).TextColor(tk.Text).SingleLine()
+							m.diffReviewedToggle(c, tk, s.ID, m.diffFile)
 							if len(files) > 1 {
 								ui.Text(c, fmt.Sprintf("%d / %d", curIdx+1, len(files))).Font("monospace").FontSize(11).TextColor(tk.TextDescription).Shrink(0)
 								if action.ActionIcon(c, lucide.ChevronUp(), small(locales.DiffPrevFile())).Label(locales.DiffPrevFile()).Clicked() {
@@ -155,17 +168,17 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 							if m.diffUnified {
 								hunkPos := 0
 								for i, dl := range numbered {
-									hunkPatch := ""
+									var ha hunkAction
 									if dl.isHunk && strings.HasPrefix(dl.text, "@@") {
-										if hunkPos < len(rawHunks) {
-											hunkPatch = rawHunks[hunkPos]
+										if hunkPos < len(hunkActions) {
+											ha = hunkActions[hunkPos]
 										}
 										hunkPos++
 									}
-									m.diffPatchLine(c, tk, s.ID, m.diffFile, i, dl, hunkPatch)
+									m.diffPatchLine(c, tk, s.ID, m.diffFile, lang, i, dl, intraline[i], ha)
 								}
 							} else {
-								m.splitDiffView(c, tk, s.ID, m.diffFile, lines, rawHunks)
+								m.splitDiffView(c, tk, s.ID, m.diffFile, lines, hunkActions)
 							}
 							if more > 0 {
 								ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
@@ -179,35 +192,316 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, dl numberedDiffLine, hunkPatch string) {
-	color := tk.TextSecondary
-	switch {
-	case strings.HasPrefix(dl.text, "+"):
-		color = tk.SuccessText
-	case strings.HasPrefix(dl.text, "-"):
-		color = tk.ErrorText
-	case dl.isHunk:
-		color = tk.TextDescription
+func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, lang diffLang, idx int, dl numberedDiffLine, hl [2]int, ha hunkAction) {
+	if dl.isHunk {
+		ui.Row(c.Key(diffLineKey{file, idx})).Margin(4, 0).Padding(2, 8).Gap(6).AlignItems(ui.Center).
+			Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
+			ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
+				TextColor(tk.TextDescription).SingleLine()
+			m.diffHunkActions(c, tk, sessionID, file+":hunk", idx, ha)
+		})
+		return
 	}
+
 	lineKey := diffLineID(file, idx, dl)
-	canComment := !dl.isHunk && dl.lineNum > 0
-	ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Center).Children(func() {
-		number := ""
-		if canComment {
-			number = diffLineLabel(dl)
+	canComment := dl.lineNum > 0
+	var (
+		rowBg       ui.Color
+		mark        ui.Color
+		prefix      string
+		prefixColor ui.Color
+		code        string
+		isMeta      bool
+	)
+	switch {
+	case strings.HasPrefix(dl.text, "+") && !strings.HasPrefix(dl.text, "+++"):
+		rowBg = tk.SuccessBg
+		mark = tk.SuccessBorder
+		prefix = "+"
+		prefixColor = tk.SuccessText
+		code = dl.text[1:]
+	case strings.HasPrefix(dl.text, "-") && !strings.HasPrefix(dl.text, "---"):
+		rowBg = tk.ErrorBg
+		mark = tk.ErrorBorder
+		prefix = "-"
+		prefixColor = tk.ErrorText
+		code = dl.text[1:]
+	case strings.HasPrefix(dl.text, " "):
+		prefix = " "
+		prefixColor = tk.TextDescription
+		code = dl.text[1:]
+	default:
+		isMeta = true
+		code = dl.text
+	}
+
+	oldNumStr, newNumStr := "", ""
+	if dl.oldNum > 0 {
+		oldNumStr = strconv.Itoa(dl.oldNum)
+	}
+	if dl.newNum > 0 {
+		newNumStr = strconv.Itoa(dl.newNum)
+	}
+	label := ""
+	if canComment {
+		label = diffLineLabel(dl)
+	}
+
+	row := ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Start).Padding(1, 6, 1, 0)
+	if rowBg != (ui.Color{}) {
+		row.Background(rowBg)
+	}
+	row.Children(func() {
+		m.diffDualGutter(c, tk, oldNumStr, newNumStr, label, lineKey, canComment)
+		if isMeta {
+			ui.Text(c, code).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextDescription).Selectable()
+			return
 		}
-		m.diffGutter(c, tk, number, number, lineKey, canComment)
-		ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(color).Selectable()
-		if dl.isHunk && hunkPatch != "" {
-			if action.ActionIcon(c.Key(diffLineKey{file + ":hunk", idx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
-				Label(locales.DiffRevertHunk()).Clicked() {
-				m.revertHunk(sessionID, hunkPatch)
-			}
-		}
+		spans := buildDiffSpans(tk, lang, prefix, prefixColor, code, hl[0], hl[1], mark)
+		ui.RichText(c, spans...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
 	})
 	if canComment {
 		m.diffLineExtras(c, tk, sessionID, file, lineKey, dl)
 	}
+}
+
+// diffHunkActions renders Stage/Unstage Hunk (when core supports HunkStaging)
+// alongside Revert Hunk on each @@ hunk header.
+func (m *Model) diffHunkActions(c *ui.Context, tk *theme.Tokens, sessionID, keyPrefix string, idx int, ha hunkAction) {
+	if ha.revertPatch == "" {
+		return
+	}
+	if _, ok := m.core.(app.HunkStaging); ok && ha.stagePatch != "" {
+		label := locales.DiffStageHunk()
+		icon := lucide.Plus()
+		accent := tk.SuccessText
+		hoverBg := tk.SuccessBg
+		border := tk.SuccessBorder
+		if ha.staged {
+			label = locales.DiffUnstageHunk()
+			icon = lucide.Minus()
+			accent = tk.WarningText
+			hoverBg = tk.WarningBg
+			border = tk.WarningBorder
+		}
+		btn := ui.ButtonBase(c.Key(diffLineKey{keyPrefix + ":stage", idx})).Label(label).Row().
+			Gap(4).AlignItems(ui.Center).Padding(2, 6).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+		if btn.Hovered() {
+			btn.Background(hoverBg).Border(1, border)
+		} else {
+			btn.Background(tk.BgElevated).Border(1, tk.BorderSecondary)
+		}
+		btn.Children(func() {
+			ui.Icon(c, icon).FontSize(11).TextColor(accent).Shrink(0)
+			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(accent).SingleLine()
+		})
+		if btn.Clicked() {
+			m.stageHunk(sessionID, ha.stagePatch, ha.staged)
+		}
+	}
+	if action.ActionIcon(c.Key(diffLineKey{keyPrefix, idx}), lucide.Undo2(), small(locales.DiffRevertHunk())).
+		Label(locales.DiffRevertHunk()).Clicked() {
+		m.revertHunk(sessionID, ha.revertPatch)
+	}
+}
+
+func (m *Model) stageHunk(sessionID, patch string, unstage bool) {
+	hs, ok := m.core.(app.HunkStaging)
+	if !ok {
+		return
+	}
+	op := hs.StagePatch
+	okTitle, failTitle := locales.DiffHunkStaged(), locales.DiffHunkStageFailed()
+	if unstage {
+		op = hs.UnstagePatch
+		okTitle, failTitle = locales.DiffHunkUnstaged(), locales.DiffHunkUnstageFailed()
+	}
+	done := func(err error) {
+		if err != nil {
+			slog.Warn("staging diff hunk failed", "unstage", unstage, "error", err)
+			m.toast(feedback.ToastProps{Title: failTitle, Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.toast(feedback.ToastProps{Title: okTitle, Type: feedback.ToastSuccess})
+		if s, ok := m.session(sessionID); ok {
+			m.core.RefreshChanges(s)
+		}
+		m.Refresh()
+	}
+	if m.post == nil || m.background == nil {
+		done(op(sessionID, patch))
+		return
+	}
+	post := m.post
+	m.background(func() {
+		err := op(sessionID, patch)
+		post(func() { done(err) })
+	})
+}
+
+func (m *Model) diffReviewedToggle(c *ui.Context, tk *theme.Tokens, sessionID, file string) {
+	reviewed := m.isDiffFileReviewed(sessionID, file)
+	label := locales.DiffMarkReviewed()
+	if reviewed {
+		label = locales.DiffReviewed()
+	}
+	btn := ui.ButtonBase(c.Key(diffFileKey("reviewed:"+sessionID+":"+file))).Label(label).Row().
+		Gap(4).AlignItems(ui.Center).Padding(3, 8).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+	if reviewed {
+		btn.Background(tk.SuccessBg).Border(1, tk.SuccessBorder)
+	} else if btn.Hovered() {
+		btn.Background(tk.FillTertiary).Border(1, tk.Border)
+	} else {
+		btn.Background(tk.FillQuaternary).Border(1, tk.BorderSecondary)
+	}
+	btn.Children(func() {
+		col := tk.TextSecondary
+		if reviewed {
+			col = tk.SuccessText
+		}
+		ui.Icon(c, lucide.Check()).FontSize(11).TextColor(col).Shrink(0)
+		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
+	})
+	if btn.Clicked() {
+		m.toggleDiffFileReviewed(sessionID, file)
+	}
+}
+
+func (m *Model) isDiffFileReviewed(sessionID, file string) bool {
+	return m.diffReviewed[sessionID][file]
+}
+
+func (m *Model) toggleDiffFileReviewed(sessionID, file string) {
+	if file == "" {
+		return
+	}
+	if m.diffReviewed == nil {
+		m.diffReviewed = map[string]map[string]bool{}
+	}
+	if m.diffReviewed[sessionID] == nil {
+		m.diffReviewed[sessionID] = map[string]bool{}
+	}
+	if m.diffReviewed[sessionID][file] {
+		delete(m.diffReviewed[sessionID], file)
+	} else {
+		m.diffReviewed[sessionID][file] = true
+	}
+}
+
+func (m *Model) countReviewedFiles(sessionID string, files []gitx.FileChange) int {
+	reviewed := m.diffReviewed[sessionID]
+	if len(reviewed) == 0 {
+		return 0
+	}
+	n := 0
+	for _, f := range files {
+		if reviewed[f.Path] {
+			n++
+		}
+	}
+	return n
+}
+
+func buildHunkActions(ch gitx.Changes, file string, rawHunks []string) []hunkAction {
+	if len(rawHunks) == 0 {
+		return nil
+	}
+	out := make([]hunkAction, len(rawHunks))
+	if !ch.Split {
+		for i, raw := range rawHunks {
+			out[i] = hunkAction{revertPatch: raw, stagePatch: raw}
+		}
+		return out
+	}
+
+	stagedBySig := map[string]string{}
+	for _, p := range extractRawHunkPatches(ch.StagedPatch, file, ch.Truncated) {
+		if sig := hunkBodySignature(p); sig != "" {
+			stagedBySig[sig] = p
+		}
+	}
+	unstagedBySig := map[string]string{}
+	for _, p := range extractRawHunkPatches(ch.UnstagedPatch, file, ch.Truncated) {
+		if sig := hunkBodySignature(p); sig != "" {
+			unstagedBySig[sig] = p
+		}
+	}
+	inStaged := slices.ContainsFunc(ch.Staged, func(f gitx.FileChange) bool { return f.Path == file })
+	inUnstaged := slices.ContainsFunc(ch.Unstaged, func(f gitx.FileChange) bool { return f.Path == file })
+
+	for i, raw := range rawHunks {
+		if raw == "" {
+			continue
+		}
+		sig := hunkBodySignature(raw)
+		switch {
+		case stagedBySig[sig] != "":
+			out[i] = hunkAction{revertPatch: raw, stagePatch: stagedBySig[sig], staged: true}
+		case unstagedBySig[sig] != "":
+			out[i] = hunkAction{revertPatch: raw, stagePatch: unstagedBySig[sig], staged: false}
+		case inStaged && !inUnstaged:
+			out[i] = hunkAction{revertPatch: raw, stagePatch: raw, staged: true}
+		default:
+			out[i] = hunkAction{revertPatch: raw, stagePatch: raw, staged: false}
+		}
+	}
+	return out
+}
+
+// hunkBodySignature returns the diff lines after the @@ header so matching a
+// combined hunk against StagedPatch/UnstagedPatch is resilient to line offsets.
+func hunkBodySignature(patch string) string {
+	if patch == "" {
+		return ""
+	}
+	idx := strings.Index(patch, "\n@@ ")
+	if idx < 0 {
+		if strings.HasPrefix(patch, "@@ ") {
+			idx = 0
+		} else {
+			return ""
+		}
+	} else {
+		idx++
+	}
+	nl := strings.IndexByte(patch[idx:], '\n')
+	if nl < 0 {
+		return ""
+	}
+	return strings.TrimRight(patch[idx+nl+1:], "\n")
+}
+
+// computeUnifiedIntraline pairs consecutive removed and added line blocks in a
+// unified diff and computes intraline changed byte ranges within each line's
+// code body (after the leading '-' or '+'), reusing changedSpans.
+func computeUnifiedIntraline(lines []string) [][2]int {
+	spans := make([][2]int, len(lines))
+	var dels, adds []int
+	flush := func() {
+		n := min(len(dels), len(adds))
+		for k := range n {
+			di, ai := dels[k], adds[k]
+			a, b := changedSpans(lines[di][1:], lines[ai][1:])
+			spans[di] = a
+			spans[ai] = b
+		}
+		dels, adds = nil, nil
+	}
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
+			if len(adds) > 0 {
+				flush()
+			}
+			dels = append(dels, i)
+		case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
+			adds = append(adds, i)
+		default:
+			flush()
+		}
+	}
+	flush()
+	return spans
 }
 
 // extractRawHunkPatches extracts standalone, lossless single-hunk unified
@@ -541,23 +835,25 @@ func numberDiffLines(lines []string) []numberedDiffLine {
 		}
 		switch {
 		case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-			out[i] = numberedDiffLine{text: l, lineNum: newLine}
+			out[i] = numberedDiffLine{text: l, lineNum: newLine, newNum: newLine}
 			if newLine > 0 {
 				newLine++
 			}
 		case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-			out[i] = numberedDiffLine{text: l, lineNum: oldLine, oldLine: true}
+			out[i] = numberedDiffLine{text: l, lineNum: oldLine, oldNum: oldLine, oldLine: true}
 			if oldLine > 0 {
 				oldLine++
 			}
-		default:
-			out[i] = numberedDiffLine{text: l, lineNum: newLine}
+		case strings.HasPrefix(l, " ") || l == "":
+			out[i] = numberedDiffLine{text: l, lineNum: newLine, oldNum: oldLine, newNum: newLine}
 			if oldLine > 0 {
 				oldLine++
 			}
 			if newLine > 0 {
 				newLine++
 			}
+		default:
+			out[i] = numberedDiffLine{text: l}
 		}
 	}
 	return out

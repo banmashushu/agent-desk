@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,5 +184,132 @@ func TestAutomationsFailedSaveKeepsTheOldList(t *testing.T) {
 	after := st.List()
 	if len(after) != len(before) || after[0] != before[0] {
 		t.Fatalf("list after failed saves = %+v, want %+v", after, before)
+	}
+}
+
+func TestAutomationsCircuitBreakerAndReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.json")
+	st, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(Automation{
+		Name:     "Nightly lint",
+		Schedule: "0 2 * * *",
+		Provider: agent.Claude,
+		Cwd:      "/repo",
+		Prompt:   "Run linter",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	// Failures 1..4 keep the automation enabled and do not set PausedReason.
+	for i := 1; i < MaxConsecutiveFailures; i++ {
+		paused, err := st.RecordRunResult(job.ID, now.Add(time.Duration(i)*time.Minute), "", errors.New("boom"))
+		if err != nil {
+			t.Fatalf("failure %d: %v", i, err)
+		}
+		if paused {
+			t.Fatalf("failure %d: expected autoPaused=false before threshold", i)
+		}
+		got := st.List()[0]
+		if !got.Enabled || got.ConsecutiveFailures != i || got.PausedReason != "" {
+			t.Fatalf("after failure %d: got = %+v", i, got)
+		}
+	}
+
+	// Success before threshold resets consecutive failure counter.
+	if paused, err := st.RecordRunResult(job.ID, now.Add(10*time.Minute), "s-ok", nil); err != nil || paused {
+		t.Fatalf("success RecordRunResult = (%v, %v)", paused, err)
+	}
+	got := st.List()[0]
+	if got.ConsecutiveFailures != 0 || got.LastError != "" || got.PausedReason != "" || !got.Enabled {
+		t.Fatalf("after success: got = %+v", got)
+	}
+
+	// 5 consecutive failures trip the circuit breaker and persist across reload.
+	for i := 1; i <= MaxConsecutiveFailures; i++ {
+		paused, err := st.RecordRunResult(job.ID, now.Add(time.Duration(20+i)*time.Minute), "", errors.New("quota exceeded"))
+		if err != nil {
+			t.Fatalf("trip failure %d: %v", i, err)
+		}
+		wantPaused := i == MaxConsecutiveFailures
+		if paused != wantPaused {
+			t.Fatalf("trip failure %d: autoPaused=%v, want %v", i, paused, wantPaused)
+		}
+	}
+
+	reloaded, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = reloaded.List()[0]
+	if got.Enabled {
+		t.Fatalf("expected automation to be auto-paused, got Enabled=true")
+	}
+	if got.ConsecutiveFailures != MaxConsecutiveFailures {
+		t.Fatalf("ConsecutiveFailures = %d, want %d", got.ConsecutiveFailures, MaxConsecutiveFailures)
+	}
+	if !strings.Contains(got.PausedReason, "Auto-paused after 5 consecutive failures") || !strings.Contains(got.PausedReason, "quota exceeded") {
+		t.Fatalf("PausedReason = %q", got.PausedReason)
+	}
+
+	// Re-enabling via SetEnabled clears consecutive failures and paused reason.
+	if err := reloaded.SetEnabled(job.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got = reloaded.List()[0]
+	if !got.Enabled || got.ConsecutiveFailures != 0 || got.PausedReason != "" {
+		t.Fatalf("after SetEnabled(true): got = %+v", got)
+	}
+
+	// Trip again via RecordCIRunResult and verify Upsert re-enable clears paused state.
+	for i := 1; i <= MaxConsecutiveFailures; i++ {
+		paused, err := reloaded.RecordCIRunResult(job.ID, int64(100+i), now.Add(time.Hour), "", errors.New("gh failed"))
+		if err != nil {
+			t.Fatalf("ci failure %d: %v", i, err)
+		}
+		if paused != (i == MaxConsecutiveFailures) {
+			t.Fatalf("ci failure %d: autoPaused=%v", i, paused)
+		}
+	}
+	got = reloaded.List()[0]
+	if got.Enabled || got.PausedReason == "" {
+		t.Fatalf("expected CI auto-pause, got %+v", got)
+	}
+	got.Enabled = true
+	saved, err := reloaded.Upsert(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Enabled || saved.ConsecutiveFailures != 0 || saved.PausedReason != "" {
+		t.Fatalf("after Upsert re-enable: got = %+v", saved)
+	}
+}
+
+func TestAutomationsUniqueIDsOnRapidUpsert(t *testing.T) {
+	st, err := OpenAutomations(filepath.Join(t.TempDir(), "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 20; i++ {
+		item, err := st.Upsert(Automation{
+			Name:     "Job",
+			Schedule: "0 9 * * *",
+			Cwd:      "/repo",
+			Prompt:   "run",
+			Enabled:  true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[item.ID] {
+			t.Fatalf("duplicate automation ID generated: %q", item.ID)
+		}
+		seen[item.ID] = true
 	}
 }

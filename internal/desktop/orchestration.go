@@ -3,9 +3,11 @@ package desktop
 import (
 	"errors"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/orchestrator"
 	"agent-desk/internal/router"
@@ -19,8 +21,9 @@ var errOrchestrationStarting = errors.New("agent-desk is still starting; try aga
 // the session engine, which gives each agent its own access, and the
 // orchestrator after it, as it creates sessions: so calls go through here.
 type orchestration struct {
-	srv  *mcpserver.Server
-	orch atomic.Pointer[orchestrator.Orchestrator]
+	srv      *mcpserver.Server
+	orch     atomic.Pointer[orchestrator.Orchestrator]
+	profiles atomic.Pointer[config.ProfilesStore]
 }
 
 // startOrchestration starts the MCP server. Without it, sessions run as
@@ -59,6 +62,10 @@ func (o *orchestration) attachWithRouting(
 	route func(preferred agent.Provider, allowFallback bool) (router.Decision, error),
 	treeMaxCost func() float64,
 ) {
+	log := logger
+	if log == nil {
+		log = slog.Default()
+	}
 	o.orch.Store(orchestrator.New(orchestrator.Options{
 		Sessions:       sessions,
 		Logger:         logger,
@@ -66,7 +73,50 @@ func (o *orchestration) attachWithRouting(
 		ChildModel:     model,
 		Route:          route,
 		TreeMaxCostUSD: treeMaxCost,
+		ProfileResolver: func(nameOrID string) (orchestrator.ProfileSpec, bool) {
+			if st := o.profiles.Load(); st != nil {
+				return resolveAgentProfile(st, nameOrID)
+			}
+			if dir, err := dataDir(); err == nil {
+				return resolveAgentProfile(openProfiles(dir, log), nameOrID)
+			}
+			return resolveAgentProfile(config.NewMemoryProfilesStore(), nameOrID)
+		},
 	}))
+}
+
+func (o *orchestration) setProfiles(st *config.ProfilesStore) {
+	o.profiles.Store(st)
+}
+
+func resolveAgentProfile(st *config.ProfilesStore, nameOrID string) (orchestrator.ProfileSpec, bool) {
+	q := strings.TrimSpace(nameOrID)
+	if q == "" || st == nil {
+		return orchestrator.ProfileSpec{}, false
+	}
+	profiles := st.Profiles()
+	for _, p := range profiles {
+		if p.ID == q {
+			return toProfileSpec(p), true
+		}
+	}
+	for _, p := range profiles {
+		if strings.EqualFold(strings.TrimSpace(p.Name), q) {
+			return toProfileSpec(p), true
+		}
+	}
+	return orchestrator.ProfileSpec{}, false
+}
+
+func toProfileSpec(p config.AgentProfile) orchestrator.ProfileSpec {
+	return orchestrator.ProfileSpec{
+		ID:           p.ID,
+		Name:         p.Name,
+		Provider:     p.Provider,
+		Model:        p.Model,
+		Permission:   p.Permission,
+		Instructions: p.Instructions,
+	}
 }
 
 // CreateAgent serves the MCP server's create_agent.

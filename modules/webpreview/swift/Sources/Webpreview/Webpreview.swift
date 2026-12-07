@@ -15,6 +15,7 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
     private var inspecting = false
     private var onURLCallback: ((String) -> Void)?
     private var onPickCallback: ((PickedElement) -> Void)?
+    private var onConsoleCallback: (@Sendable (ConsoleEntry) -> Void)?
 
     override init(frame frameRect: NSRect) {
         let ucc = WKUserContentController()
@@ -34,6 +35,8 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
         wv.navigationDelegate = self
         wv.uiDelegate = self
         ucc.add(WeakScriptHandler(target: self), name: "agentDeskPick")
+        ucc.add(WeakScriptHandler(target: self), name: "agentDeskConsole")
+        rebuildStorageScripts()
         addSubview(wv)
     }
 
@@ -43,11 +46,16 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
 
     deinit {
         contentController.removeScriptMessageHandler(forName: "agentDeskPick")
+        contentController.removeScriptMessageHandler(forName: "agentDeskConsole")
     }
 
     func setCallbacks(onURL: @escaping (String) -> Void, onPick: @escaping (PickedElement) -> Void) {
         self.onURLCallback = onURL
         self.onPickCallback = onPick
+    }
+
+    func setConsoleCallback(onLog: @escaping @Sendable (ConsoleEntry) -> Void) {
+        self.onConsoleCallback = onLog
     }
 
     func navigate(rawURL: String) {
@@ -169,6 +177,25 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "agentDeskConsole" {
+            guard let dict = message.body as? [String: Any] else { return }
+            let level = (dict["level"] as? String) ?? "log"
+            let msg = (dict["message"] as? String) ?? ""
+            let src = (dict["source"] as? String) ?? webView.url?.absoluteString ?? ""
+            let ts: Int64
+            if let d = dict["timestamp"] as? Double {
+                ts = Int64(d)
+            } else if let n = dict["timestamp"] as? Int64 {
+                ts = n
+            } else if let i = dict["timestamp"] as? Int {
+                ts = Int64(i)
+            } else {
+                ts = Int64(Date().timeIntervalSince1970 * 1000)
+            }
+            let entry = ConsoleEntry(level: level, message: msg, source: src, timestamp: ts)
+            onConsoleCallback?(entry)
+            return
+        }
         guard message.name == "agentDeskPick", let dict = message.body as? [String: Any] else { return }
         inspecting = false
 
@@ -275,6 +302,8 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
 
     private func rebuildStorageScripts() {
         contentController.removeAllUserScripts()
+        let consoleScript = WKUserScript(source: Self.consoleCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        contentController.addUserScript(consoleScript)
         var parts: [String] = []
         for (origin, auth) in authByOrigin {
             if auth.localStorage.isEmpty && auth.sessionStorage.isEmpty {
@@ -328,6 +357,135 @@ final class WebPreviewView: NSView, Browser, WKNavigationDelegate, WKUIDelegate,
         }
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
+
+    private static let consoleCaptureJS = """
+    (function(){
+      if (window.__agentDeskConsoleInstalled) return;
+      window.__agentDeskConsoleInstalled = true;
+      function emit(level, message, source) {
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agentDeskConsole) {
+            window.webkit.messageHandlers.agentDeskConsole.postMessage({
+              level: String(level || 'log'),
+              message: String(message == null ? '' : message).slice(0, 2000),
+              source: String(source == null ? '' : source).slice(0, 500),
+              timestamp: Date.now()
+            });
+          }
+        } catch (_) {}
+      }
+      function formatArg(a) {
+        if (a === null) return 'null';
+        if (a === undefined) return 'undefined';
+        if (typeof a === 'string') return a;
+        if (a instanceof Error) return a.stack || (a.name + ': ' + a.message);
+        if (typeof a === 'object') {
+          try { return JSON.stringify(a); } catch (_) { return String(a); }
+        }
+        return String(a);
+      }
+      function formatArgs(args) {
+        var out = [];
+        for (var i = 0; i < args.length; i++) {
+          out.push(formatArg(args[i]));
+        }
+        return out.join(' ').slice(0, 2000);
+      }
+      if (typeof console !== 'undefined') {
+        var origError = console.error;
+        var origWarn = console.warn;
+        console.error = function() {
+          emit('error', formatArgs(arguments), window.location ? window.location.href : '');
+          if (origError) return origError.apply(console, arguments);
+        };
+        console.warn = function() {
+          emit('warn', formatArgs(arguments), window.location ? window.location.href : '');
+          if (origWarn) return origWarn.apply(console, arguments);
+        };
+      }
+      window.addEventListener('error', function(e) {
+        if (!e) return;
+        var msg = (e.error && (e.error.stack || e.error.message)) || e.message;
+        if (!msg) return;
+        var src = e.filename ? (e.filename + (e.lineno ? ':' + e.lineno + (e.colno ? ':' + e.colno : '') : '')) : (window.location ? window.location.href : '');
+        emit('error', msg, src);
+      });
+      window.addEventListener('unhandledrejection', function(e) {
+        var reason = e ? e.reason : undefined;
+        emit('error', 'Unhandled Promise Rejection: ' + formatArg(reason), window.location ? window.location.href : '');
+      });
+      if (typeof window.fetch === 'function') {
+        var origFetch = window.fetch;
+        window.fetch = function(input, init) {
+          var method = 'GET';
+          var url = '';
+          try {
+            if (init && init.method) method = String(init.method).toUpperCase();
+            else if (input && typeof input === 'object' && input.method) method = String(input.method).toUpperCase();
+            if (typeof input === 'string') url = input;
+            else if (input && typeof input === 'object' && input.url) url = String(input.url);
+            else if (input != null) url = String(input);
+          } catch (_) {}
+          var p = origFetch.apply(this, arguments);
+          if (p && typeof p.then === 'function') {
+            p.then(function(res) {
+              try {
+                if (res && !res.ok) {
+                  var st = res.statusText ? (' ' + res.statusText) : '';
+                  var finalURL = res.url || url;
+                  emit('network', 'HTTP ' + res.status + st + ' (' + method + ' ' + finalURL + ')', method + ' ' + finalURL);
+                }
+              } catch (_) {}
+            }, function(err) {
+              try {
+                emit('network', 'Fetch failed: ' + formatArg(err), method + ' ' + url);
+              } catch (_) {}
+            });
+          }
+          return p;
+        };
+      }
+      if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+        var origOpen = window.XMLHttpRequest.prototype.open;
+        var origSend = window.XMLHttpRequest.prototype.send;
+        window.XMLHttpRequest.prototype.open = function(method, url) {
+          try {
+            this.__adMethod = String(method || 'GET').toUpperCase();
+            this.__adURL = String(url || '');
+          } catch (_) {}
+          return origOpen.apply(this, arguments);
+        };
+        window.XMLHttpRequest.prototype.send = function() {
+          var xhr = this;
+          var reported = false;
+          function reportOnce(msg) {
+            if (reported) return;
+            reported = true;
+            var m = xhr.__adMethod || 'GET';
+            var u = xhr.responseURL || xhr.__adURL || '';
+            emit('network', msg, m + ' ' + u);
+          }
+          try {
+            xhr.addEventListener('load', function() {
+              if (xhr.status >= 400) {
+                var st = xhr.statusText ? (' ' + xhr.statusText) : '';
+                var m = xhr.__adMethod || 'GET';
+                var u = xhr.responseURL || xhr.__adURL || '';
+                reportOnce('HTTP ' + xhr.status + st + ' (' + m + ' ' + u + ')');
+              }
+            });
+            xhr.addEventListener('error', function() {
+              reportOnce('XHR network error');
+            });
+            xhr.addEventListener('timeout', function() {
+              reportOnce('XHR request timed out');
+            });
+          } catch (_) {}
+          return origSend.apply(this, arguments);
+        };
+      }
+    })();
+    """
 
     private static let enableInspectorJS = """
     (function(){

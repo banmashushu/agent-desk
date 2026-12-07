@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,5 +136,109 @@ func TestCommitAllCommitsOnlyWhatIsStaged(t *testing.T) {
 	ch, _ = g.Changes(ctx, repo, "")
 	if len(ch.Files) != 0 {
 		t.Fatalf("nothing staged should commit everything: %s", pathsOf(ch.Files))
+	}
+}
+
+func TestStagePatchAndUnstagePatchSingleHunk(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+	authored(t, g, repo)
+
+	// Build a file with enough unchanged lines between edits to produce two separate hunks.
+	origLines := []string{
+		"line 1", "line 2", "line 3", "line 4", "line 5",
+		"line 6", "line 7", "line 8", "line 9", "line 10",
+		"line 11", "line 12", "line 13", "line 14", "line 15",
+	}
+	write(t, filepath.Join(repo, "multi.txt"), strings.Join(origLines, "\n")+"\n")
+	if err := g.Stage(ctx, repo, []string{"multi.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.CommitAll(ctx, repo, "add multi.txt"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Modify line 1 (hunk 1) and line 15 (hunk 2).
+	modLines := append([]string(nil), origLines...)
+	modLines[0] = "LINE 1 EDITED"
+	modLines[14] = "LINE 15 EDITED"
+	write(t, filepath.Join(repo, "multi.txt"), strings.Join(modLines, "\n")+"\n")
+
+	ch, err := g.Changes(ctx, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ch.UnstagedPatch, "+LINE 1 EDITED") || !strings.Contains(ch.UnstagedPatch, "+LINE 15 EDITED") {
+		t.Fatalf("expected both hunks unstaged:\n%s", ch.UnstagedPatch)
+	}
+
+	// Extract only hunk 1 as a standalone patch.
+	hunk1 := "diff --git a/multi.txt b/multi.txt\n" +
+		"--- a/multi.txt\n" +
+		"+++ b/multi.txt\n" +
+		"@@ -1,4 +1,4 @@\n" +
+		"-line 1\n" +
+		"+LINE 1 EDITED\n" +
+		" line 2\n" +
+		" line 3\n" +
+		" line 4\n"
+
+	// Stage hunk 1 only.
+	if err := g.StagePatch(ctx, repo, hunk1); err != nil {
+		t.Fatalf("StagePatch: %v", err)
+	}
+
+	ch, err = g.Changes(ctx, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ch.StagedPatch, "+LINE 1 EDITED") || strings.Contains(ch.StagedPatch, "+LINE 15 EDITED") {
+		t.Fatalf("staged patch should contain only hunk 1:\n%s", ch.StagedPatch)
+	}
+	if strings.Contains(ch.UnstagedPatch, "+LINE 1 EDITED") || !strings.Contains(ch.UnstagedPatch, "+LINE 15 EDITED") {
+		t.Fatalf("unstaged patch should contain only hunk 2:\n%s", ch.UnstagedPatch)
+	}
+
+	// Unstage hunk 1.
+	if err := g.UnstagePatch(ctx, repo, hunk1); err != nil {
+		t.Fatalf("UnstagePatch: %v", err)
+	}
+
+	ch, err = g.Changes(ctx, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Staged) != 0 {
+		t.Fatalf("expected nothing staged after UnstagePatch, got %s", pathsOf(ch.Staged))
+	}
+	if !strings.Contains(ch.UnstagedPatch, "+LINE 1 EDITED") || !strings.Contains(ch.UnstagedPatch, "+LINE 15 EDITED") {
+		t.Fatalf("both hunks should remain in working tree unstaged:\n%s", ch.UnstagedPatch)
+	}
+}
+
+func TestStagePatchRejectsUnsafeAndEmptyPatches(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+
+	if err := g.StagePatch(ctx, repo, "   \n"); !errors.Is(err, ErrEmptyPatch) {
+		t.Fatalf("empty StagePatch = %v, want ErrEmptyPatch", err)
+	}
+	if err := g.UnstagePatch(ctx, repo, ""); !errors.Is(err, ErrEmptyPatch) {
+		t.Fatalf("empty UnstagePatch = %v, want ErrEmptyPatch", err)
+	}
+
+	badPatches := []string{
+		"diff --git a/../outside b/../outside\n--- a/../outside\n+++ b/../outside\n@@ -1 +1 @@\n-a\n+b\n",
+		"diff --git a/.git/config b/.git/config\n--- a/.git/config\n+++ b/.git/config\n@@ -1 +1 @@\n-a\n+b\n",
+		"--- /etc/passwd\n+++ /etc/passwd\n@@ -1 +1 @@\n-a\n+b\n",
+		"not a valid patch at all\n",
+	}
+	for _, bad := range badPatches {
+		if err := g.StagePatch(ctx, repo, bad); !errors.Is(err, ErrBadPath) {
+			t.Errorf("StagePatch(%q) = %v, want ErrBadPath", bad, err)
+		}
+		if err := g.UnstagePatch(ctx, repo, bad); !errors.Is(err, ErrBadPath) {
+			t.Errorf("UnstagePatch(%q) = %v, want ErrBadPath", bad, err)
+		}
 	}
 }

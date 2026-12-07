@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -296,8 +297,12 @@ func (m *Model) saveAutomation() {
 }
 
 func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Automations, job config.Automation) {
+	borderColor := tk.BorderSecondary
+	if job.PausedReason != "" {
+		borderColor = tk.ErrorBorder
+	}
 	ui.Column(c.Key(autoModalKey("job:"+job.ID))).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
-		Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+		Border(1, borderColor).Background(tk.FillQuaternary).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			providerAvatar(c, tk, job.Provider, agent.StatusIdle, 18)
 			ui.Text(c, job.Name).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
@@ -318,8 +323,20 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 			}
 			if job.Enabled {
 				display.Tag(c, locales.ConnectorsEnabled(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+			} else if job.PausedReason != "" {
+				display.Tag(c, locales.AutoCircuitPaused(), display.TagProps{Size: theme.Small, Color: display.TagError}).Shrink(0)
 			} else {
 				display.Tag(c, locales.ConnectorsDisabled(), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+			}
+			if job.ConsecutiveFailures > 0 {
+				failColor := display.TagWarning
+				if job.ConsecutiveFailures >= config.MaxConsecutiveFailures || job.PausedReason != "" {
+					failColor = display.TagError
+				}
+				display.Tag(c, locales.AutoCircuitFailures(fmt.Sprintf("%d", job.ConsecutiveFailures), fmt.Sprintf("%d", config.MaxConsecutiveFailures)), display.TagProps{
+					Size:  theme.Small,
+					Color: failColor,
+				}).Shrink(0)
 			}
 			ui.Spacer(c)
 			running := m.autoDlg.running[job.ID]
@@ -359,7 +376,13 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 				}
 			}
 		})
-		if job.LastError != "" {
+		if job.PausedReason != "" {
+			ui.Row(c).Gap(6).Padding(6, 10).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
+				Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
+				ui.Icon(c, lucide.TriangleAlert()).FontSize(13).TextColor(tk.ErrorText).Shrink(0)
+				ui.Text(c, job.PausedReason).FontSize(11).TextColor(tk.ErrorText).Grow(1).MinWidth(0).MaxLines(2)
+			})
+		} else if job.LastError != "" {
 			ui.Text(c, job.LastError).FontSize(11).TextColor(tk.ErrorText).MaxLines(2)
 		}
 	})

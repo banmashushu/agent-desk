@@ -40,6 +40,8 @@ func (n *nativeWebPreviewBrowser) ApplyAuth(p config.BrowserAuthProfile) {
 	})
 }
 
+var _ view.WebPreviewConsoleSource = (*nativeWebPreviewBrowser)(nil)
+
 func (n *nativeWebPreviewBrowser) SetCallbacks(onURL func(url string), onPick func(el view.WebPreviewElement)) {
 	var pickFn func(el webpreview.PickedElement)
 	if onPick != nil {
@@ -60,4 +62,19 @@ func (n *nativeWebPreviewBrowser) SetCallbacks(onURL func(url string), onPick fu
 		}
 	}
 	n.b.SetCallbacks(onURL, pickFn)
+}
+
+func (n *nativeWebPreviewBrowser) SetConsoleCallback(onLog func(entry view.WebPreviewConsoleEntry)) {
+	var fn func(entry webpreview.ConsoleEntry)
+	if onLog != nil {
+		fn = func(entry webpreview.ConsoleEntry) {
+			onLog(view.WebPreviewConsoleEntry{
+				Level:     entry.Level,
+				Message:   entry.Message,
+				Source:    entry.Source,
+				Timestamp: entry.Timestamp,
+			})
+		}
+	}
+	n.b.SetConsoleCallback(fn)
 }

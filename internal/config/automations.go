@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -20,27 +21,35 @@ import (
 const (
 	TriggerCron            = "cron"
 	TriggerGitHubCIFailure = "github_ci_failure"
+
+	// MaxConsecutiveFailures is the number of consecutive failed runs after
+	// which an automation is automatically paused by the circuit breaker.
+	MaxConsecutiveFailures = 5
 )
+
+var automationIDSeq atomic.Uint64
 
 // Automation defines a scheduled or event-driven background job that runs
 // either a single agent session or a full headless workflow in an isolated worktree.
 type Automation struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Trigger       string         `json:"trigger,omitempty"` // "" / "cron" or "github_ci_failure"
-	Schedule      string         `json:"schedule"`          // standard 5-field cron (when Trigger is cron)
-	WorkflowID    string         `json:"workflowId,omitempty"`
-	Branch        string         `json:"branch,omitempty"`        // optional branch filter for GitHub CI triggers
-	VerifyCommand string         `json:"verifyCommand,omitempty"` // optional local verify command for CI auto-fix
-	Provider      agent.Provider `json:"provider"`
-	Cwd           string         `json:"cwd"`
-	Prompt        string         `json:"prompt"`
-	Worktree      bool           `json:"worktree"`
-	Enabled       bool           `json:"enabled"`
-	LastRunAt     time.Time      `json:"lastRunAt,omitempty"`
-	LastSessionID string         `json:"lastSessionId,omitempty"`
-	LastCIRunID   int64          `json:"lastCiRunId,omitempty"`
-	LastError     string         `json:"lastError,omitempty"`
+	ID                  string         `json:"id"`
+	Name                string         `json:"name"`
+	Trigger             string         `json:"trigger,omitempty"` // "" / "cron" or "github_ci_failure"
+	Schedule            string         `json:"schedule"`          // standard 5-field cron (when Trigger is cron)
+	WorkflowID          string         `json:"workflowId,omitempty"`
+	Branch              string         `json:"branch,omitempty"`        // optional branch filter for GitHub CI triggers
+	VerifyCommand       string         `json:"verifyCommand,omitempty"` // optional local verify command for CI auto-fix
+	Provider            agent.Provider `json:"provider"`
+	Cwd                 string         `json:"cwd"`
+	Prompt              string         `json:"prompt"`
+	Worktree            bool           `json:"worktree"`
+	Enabled             bool           `json:"enabled"`
+	LastRunAt           time.Time      `json:"lastRunAt,omitempty"`
+	LastSessionID       string         `json:"lastSessionId,omitempty"`
+	LastCIRunID         int64          `json:"lastCiRunId,omitempty"`
+	LastError           string         `json:"lastError,omitempty"`
+	ConsecutiveFailures int            `json:"consecutiveFailures,omitempty"`
+	PausedReason        string         `json:"pausedReason,omitempty"`
 }
 
 // EffectiveTrigger returns the normalized trigger kind for a.
@@ -112,11 +121,16 @@ func (a *Automations) Upsert(item Automation) (Automation, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if item.ID == "" {
-		item.ID = fmt.Sprintf("auto-%d", time.Now().UnixNano())
+		item.ID = fmt.Sprintf("auto-%d-%d", time.Now().UnixNano(), automationIDSeq.Add(1))
 	}
 	next := slices.Clone(a.list)
 	idx := slices.IndexFunc(next, func(x Automation) bool { return x.ID == item.ID })
 	if idx >= 0 {
+		prev := next[idx]
+		if item.Enabled && !prev.Enabled && (prev.PausedReason != "" || item.PausedReason != "" || prev.ConsecutiveFailures > 0 || item.ConsecutiveFailures > 0) {
+			item.ConsecutiveFailures = 0
+			item.PausedReason = ""
+		}
 		next[idx] = item
 	} else {
 		next = append(next, item)
@@ -127,7 +141,8 @@ func (a *Automations) Upsert(item Automation) (Automation, error) {
 	return item, nil
 }
 
-// SetEnabled toggles an automation on or off.
+// SetEnabled toggles an automation on or off. Re-enabling a paused automation
+// resets its consecutive failure counter and paused reason.
 func (a *Automations) SetEnabled(id string, enabled bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -136,38 +151,78 @@ func (a *Automations) SetEnabled(id string, enabled bool) error {
 		return nil
 	}
 	next := slices.Clone(a.list)
+	wasEnabled := next[idx].Enabled
 	next[idx].Enabled = enabled
+	if enabled && (!wasEnabled || next[idx].PausedReason != "") {
+		next[idx].ConsecutiveFailures = 0
+		next[idx].PausedReason = ""
+	}
 	return a.commitLocked(next)
+}
+
+// applyRunOutcome updates run error and circuit-breaker fields on item and
+// reports whether this failure tripped the circuit breaker (auto-pausing an
+// enabled automation).
+func applyRunOutcome(item *Automation, runErr error) (autoPaused bool) {
+	if runErr == nil {
+		item.LastError = ""
+		item.ConsecutiveFailures = 0
+		item.PausedReason = ""
+		return false
+	}
+	errMsg := runErr.Error()
+	item.LastError = errMsg
+	item.ConsecutiveFailures++
+	if item.ConsecutiveFailures >= MaxConsecutiveFailures {
+		wasEnabled := item.Enabled
+		item.Enabled = false
+		item.PausedReason = fmt.Sprintf("Auto-paused after %d consecutive failures: %s", item.ConsecutiveFailures, errMsg)
+		return wasEnabled
+	}
+	return false
 }
 
 // RecordRun updates an automation's last execution timestamp, session ID, and error.
 func (a *Automations) RecordRun(id string, at time.Time, sessionID string, runErr error) error {
+	_, err := a.RecordRunResult(id, at, sessionID, runErr)
+	return err
+}
+
+// RecordRunResult updates an automation's last execution timestamp, session ID,
+// error, and circuit-breaker state, reporting whether this run auto-paused it.
+func (a *Automations) RecordRunResult(id string, at time.Time, sessionID string, runErr error) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == id })
 	if idx < 0 {
-		return nil
+		return false, nil
 	}
 	next := slices.Clone(a.list)
 	next[idx].LastRunAt = at.UTC()
 	if sessionID != "" {
 		next[idx].LastSessionID = sessionID
 	}
-	if runErr != nil {
-		next[idx].LastError = runErr.Error()
-	} else {
-		next[idx].LastError = ""
+	autoPaused := applyRunOutcome(&next[idx], runErr)
+	if err := a.commitLocked(next); err != nil {
+		return false, err
 	}
-	return a.commitLocked(next)
+	return autoPaused, nil
 }
 
 // RecordCIRun updates the last processed GitHub Actions run ID alongside run status.
 func (a *Automations) RecordCIRun(id string, ciRunID int64, at time.Time, refID string, runErr error) error {
+	_, err := a.RecordCIRunResult(id, ciRunID, at, refID, runErr)
+	return err
+}
+
+// RecordCIRunResult updates the last processed GitHub Actions run ID alongside
+// run status and circuit-breaker state, reporting whether this run auto-paused it.
+func (a *Automations) RecordCIRunResult(id string, ciRunID int64, at time.Time, refID string, runErr error) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	idx := slices.IndexFunc(a.list, func(x Automation) bool { return x.ID == id })
 	if idx < 0 {
-		return nil
+		return false, nil
 	}
 	next := slices.Clone(a.list)
 	next[idx].LastRunAt = at.UTC()
@@ -177,12 +232,11 @@ func (a *Automations) RecordCIRun(id string, ciRunID int64, at time.Time, refID 
 	if refID != "" {
 		next[idx].LastSessionID = refID
 	}
-	if runErr != nil {
-		next[idx].LastError = runErr.Error()
-	} else {
-		next[idx].LastError = ""
+	autoPaused := applyRunOutcome(&next[idx], runErr)
+	if err := a.commitLocked(next); err != nil {
+		return false, err
 	}
-	return a.commitLocked(next)
+	return autoPaused, nil
 }
 
 // Delete removes an automation by ID.

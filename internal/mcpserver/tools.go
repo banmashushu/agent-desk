@@ -10,9 +10,10 @@ import (
 )
 
 type createAgentInput struct {
-	Agent  string `json:"agent" jsonschema:"which agent works on the task (e.g. codex, claude, antigravity, or any enabled discovered agent)"`
-	Prompt string `json:"prompt" jsonschema:"the whole task; the agent sees nothing else from this conversation"`
-	Title  string `json:"title,omitempty" jsonschema:"a short name for the task"`
+	Agent   string `json:"agent,omitempty" jsonschema:"which agent works on the task (e.g. codex, claude, antigravity, or any enabled discovered agent); optional when profile is specified"`
+	Profile string `json:"profile,omitempty" jsonschema:"optional reusable Agent Profile name or ID; applies its provider, model, permission ceiling, and system instructions"`
+	Prompt  string `json:"prompt" jsonschema:"the whole task; the agent sees nothing else from this conversation"`
+	Title   string `json:"title,omitempty" jsonschema:"a short name for the task"`
 }
 
 type createAgentOutput struct {
@@ -35,6 +36,7 @@ const createAgentDescription = "Start a new coding agent session on a task. " +
 	"current commit (your uncommitted changes are not in it); otherwise it works in this session's working directory. " +
 	"It works in its own session in the background, and this call returns at once. When it finishes, " +
 	"agent-desk sends you its result as a message, so do not wait or poll for it. " +
+	"You may pass a reusable Agent Profile name or ID in profile (agent becomes optional when profile is set). " +
 	"Write the whole task into prompt: the agent sees nothing else from this conversation."
 
 // newServer is the MCP server for one session: its tools act for that
@@ -73,7 +75,12 @@ func (s *Server) createAgent(sessionID string, in createAgentInput) (createAgent
 	if err := s.live(sessionID); err != nil {
 		return createAgentOutput{}, err
 	}
-	res, err := s.opts.Agents.CreateAgent(sessionID, orchestrator.CreateRequest{Agent: in.Agent, Prompt: in.Prompt, Title: in.Title})
+	res, err := s.opts.Agents.CreateAgent(sessionID, orchestrator.CreateRequest{
+		Agent:   in.Agent,
+		Profile: in.Profile,
+		Prompt:  in.Prompt,
+		Title:   in.Title,
+	})
 	if err != nil {
 		return createAgentOutput{}, err
 	}

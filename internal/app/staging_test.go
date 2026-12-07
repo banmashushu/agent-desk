@@ -22,6 +22,16 @@ func (w stagingWorktrees) Unstage(_ context.Context, dir string, paths []string)
 	return w.err
 }
 
+func (w stagingWorktrees) StagePatch(_ context.Context, dir, patch string) error {
+	*w.calls = append(*w.calls, "stage-patch "+dir+" "+patch)
+	return w.err
+}
+
+func (w stagingWorktrees) UnstagePatch(_ context.Context, dir, patch string) error {
+	*w.calls = append(*w.calls, "unstage-patch "+dir+" "+patch)
+	return w.err
+}
+
 func TestTheDeskStagesInTheSessionsFolder(t *testing.T) {
 	demo := NewDemo(fixedNow)
 	s := demo.Sessions()[0]
@@ -57,5 +67,49 @@ func TestStagingNeedsGit(t *testing.T) {
 	}
 	if demo.StageFiles(id, nil) != nil || demo.UnstageFiles(id, nil) != nil || demo.StageFiles("nobody", nil) == nil {
 		t.Fatal("the demo stages wrongly")
+	}
+}
+
+func TestHunkStagingOnDeskAndDemo(t *testing.T) {
+	demo := NewDemo(fixedNow)
+	s := demo.Sessions()[0]
+	var calls []string
+	d := NewDesk(demo, nil).WithWorktrees(stagingWorktrees{calls: &calls})
+
+	var hs HunkStaging = d
+	if err := hs.StagePatch(s.ID, "patch-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := hs.UnstagePatch(s.ID, "patch-2"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"stage-patch " + s.Cwd + " patch-1",
+		"unstage-patch " + s.Cwd + " patch-2",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls = %q, want %q", calls, want)
+	}
+	if err := d.StagePatch("nobody", "patch-1"); !errors.Is(err, ErrUnknownSession) {
+		t.Fatalf("unknown session = %v", err)
+	}
+	if err := NewDesk(demo, nil).StagePatch(s.ID, "patch-1"); !errors.Is(err, ErrNoGit) {
+		t.Fatalf("no git = %v", err)
+	}
+	if err := NewDesk(demo, nil).WithWorktrees(fakeWorktrees{}).UnstagePatch(s.ID, "patch-1"); !errors.Is(err, ErrNoGit) {
+		t.Fatalf("worktrees without patch stager = %v", err)
+	}
+	boom := errors.New("apply failed")
+	failing := NewDesk(demo, nil).WithWorktrees(stagingWorktrees{fakeWorktrees: fakeWorktrees{err: boom}, calls: &calls})
+	if err := failing.StagePatch(s.ID, "patch-1"); !errors.Is(err, boom) {
+		t.Fatalf("failing stage patch = %v", err)
+	}
+
+	var demoHS HunkStaging = demo
+	if demoHS.StagePatch(s.ID, "p") != nil || demoHS.UnstagePatch(s.ID, "p") != nil {
+		t.Fatal("demo HunkStaging failed on known session")
+	}
+	if !errors.Is(demoHS.StagePatch("nobody", "p"), ErrUnknownSession) {
+		t.Fatal("demo HunkStaging accepted unknown session")
 	}
 }

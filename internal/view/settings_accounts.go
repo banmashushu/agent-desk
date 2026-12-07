@@ -1,11 +1,17 @@
 package view
 
 import (
+	"fmt"
 	"log/slog"
+	"os"
+	"runtime"
 	"strings"
+	"sync"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
@@ -18,6 +24,109 @@ import (
 )
 
 type settingsAcctKey string
+
+type accountsImportUIState struct {
+	open     bool
+	formOpen bool
+	json     string
+}
+
+var (
+	accountsImportStatesMu sync.Mutex
+	accountsImportStates   = map[weak.Pointer[Model]]*accountsImportUIState{}
+)
+
+func (m *Model) accountsImportState() *accountsImportUIState {
+	wp := weak.Make(m)
+	accountsImportStatesMu.Lock()
+	defer accountsImportStatesMu.Unlock()
+	if st, ok := accountsImportStates[wp]; ok {
+		return st
+	}
+	st := &accountsImportUIState{}
+	accountsImportStates[wp] = st
+	runtime.AddCleanup(m, func(key weak.Pointer[Model]) {
+		accountsImportStatesMu.Lock()
+		delete(accountsImportStates, key)
+		accountsImportStatesMu.Unlock()
+	}, wp)
+	return st
+}
+
+func formatImportedAccountsToast(added, skipped int) string {
+	if skipped > 0 {
+		return locales.AccountsCCSwitchImportedSkipped(fmt.Sprintf("%d", added), fmt.Sprintf("%d", skipped))
+	}
+	return locales.AccountsCCSwitchImported(fmt.Sprintf("%d", added))
+}
+
+func (m *Model) detectAndImportCCSwitch() {
+	paths := config.DefaultCCSwitchPaths(m.home)
+	if len(paths) == 0 {
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchNotFound(), Type: feedback.ToastError})
+		return
+	}
+	store := m.accounts()
+	foundFiles := 0
+	totalAdded := 0
+	totalSkipped := 0
+	var lastErr error
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		foundFiles++
+		parsed, err := config.ParseCCSwitchJSON(raw)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		added, skipped, err := store.ImportAccounts(parsed)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		totalAdded += added
+		totalSkipped += skipped
+	}
+	switch {
+	case foundFiles == 0:
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchNotFound(), Type: feedback.ToastError})
+	case totalAdded > 0:
+		m.toast(feedback.ToastProps{Title: formatImportedAccountsToast(totalAdded, totalSkipped), Type: feedback.ToastSuccess})
+	case totalSkipped > 0:
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchAllExist(fmt.Sprintf("%d", totalSkipped)), Type: feedback.ToastInfo})
+	case lastErr != nil:
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchParseFailed(), Description: lastErr.Error(), Type: feedback.ToastError})
+	default:
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchNoneFound(), Type: feedback.ToastWarning})
+	}
+}
+
+func (m *Model) importCCSwitchJSON(imp *accountsImportUIState) {
+	parsed, err := config.ParseCCSwitchJSON([]byte(imp.json))
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchInvalidJSON(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	if len(parsed) == 0 {
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchJSONNoneFound(), Type: feedback.ToastWarning})
+		return
+	}
+	added, skipped, err := m.accounts().ImportAccounts(parsed)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchImportFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	if added > 0 {
+		imp.json = ""
+		imp.open = false
+		m.toast(feedback.ToastProps{Title: formatImportedAccountsToast(added, skipped), Type: feedback.ToastSuccess})
+		return
+	}
+	m.toast(feedback.ToastProps{Title: locales.AccountsCCSwitchSkippedDup(fmt.Sprintf("%d", skipped)), Type: feedback.ToastInfo})
+}
 
 func parseAccountEnvLines(raw string) []string {
 	var out []string
@@ -73,6 +182,67 @@ func (m *Model) accountsSettings(c *ui.Context, tk *theme.Tokens) {
 	}
 
 	settingsSection(c, tk, locales.AccountsTitle(), func() {
+		imp := m.accountsImportState()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if m.settings.hooks != nil && m.settings.hooks.Store != nil {
+				cur := m.settings.hooks.Store.Get()
+				next := cur.Clone()
+				ui.Row(c.Key(settingsAcctKey("auto-failover"))).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					choice.Switch(c, &next.Routing.AutoFailoverAccount, choice.SwitchProps{}).Label(locales.AccountsAutoFailover())
+					ui.Text(c, locales.AccountsAutoFailover()).FontSize(12.5).TextColor(tk.Text).SingleLine()
+				})
+				if !next.Equal(cur) {
+					m.saveChoices(next)
+				}
+			} else {
+				ui.Spacer(c)
+			}
+			if action.Button(c.Key(settingsAcctKey("cc-toggle")), locales.AccountsImportCCSwitch(), action.ButtonProps{
+				Size: theme.Small,
+			}).Shrink(0).Clicked() {
+				imp.open = !imp.open
+			}
+			showForm := m.settings.activeTab == settingsTabAgents ||
+				m.settings.acctEditID != "" ||
+				m.settings.acctEditName != "" ||
+				imp.formOpen
+			if !showForm {
+				if action.Button(c.Key(settingsAcctKey("add-open")), locales.AccountsAdd(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Primary,
+				}).Shrink(0).Clicked() {
+					imp.formOpen = true
+				}
+			}
+		})
+
+		if imp.open {
+			ui.Column(c.Key(settingsAcctKey("cc-panel"))).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+				Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.AccountsCCSwitchHint()).
+						Grow(1).MinWidth(0).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+					if action.Button(c.Key(settingsAcctKey("cc-detect")), locales.AccountsCCSwitchDetect(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.detectAndImportCCSwitch()
+					}
+				})
+				field.TextArea(c.Key(settingsAcctKey("cc-json")), &imp.json, field.TextAreaProps{
+					Placeholder: locales.AccountsCCSwitchPlaceholder(),
+					MinRows:     3,
+					MaxRows:     6,
+				}).Label("CC Switch JSON")
+				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+					if action.Button(c.Key(settingsAcctKey("cc-import")), locales.AccountsCCSwitchImport(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Disabled(strings.TrimSpace(imp.json) == "").Clicked() {
+						m.importCCSwitchJSON(imp)
+					}
+				})
+			})
+		}
+
 		if len(list) == 0 {
 			ui.Text(c, locales.AccountsEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		} else {
@@ -128,8 +298,29 @@ func (m *Model) accountsSettings(c *ui.Context, tk *theme.Tokens) {
 			})
 		}
 
-		// Add / Edit Account form.
-		ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+		// Add / Edit Account form (expanded by default in AI Agents tab or when adding/editing).
+		showForm := m.settings.activeTab == settingsTabAgents ||
+			m.settings.acctEditID != "" ||
+			m.settings.acctEditName != "" ||
+			imp.formOpen
+		if showForm {
+			ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+			// Coding Plan Quick Templates bar.
+			ui.Row(c.Key(settingsAcctKey("presets"))).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.AccountsCodingPlanTemplates()).FontSize(11).FontWeight(500).TextColor(tk.TextDescription).Shrink(0)
+				for _, p := range config.CodingPlanPresets() {
+					preset := p
+					if action.Button(c.Key(settingsAcctKey("preset:"+preset.ID)), preset.Name, action.ButtonProps{
+						Size: theme.Small, Variant: action.Text,
+					}).Label(preset.Name).Shrink(0).Clicked() {
+						m.settings.acctEditID = ""
+						m.settings.acctEditName = preset.Name
+						m.settings.acctEditProv = preset.Provider
+						m.settings.acctEditDir = ""
+						m.settings.acctEditEnv = strings.Join(preset.EnvTemplate, "\n")
+					}
+				}
+			})
 			ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 				ui.Column(c).Width(150).Gap(4).Children(func() {
 					formLabel(c, tk, locales.SquadsFieldEngine())
@@ -201,10 +392,12 @@ func (m *Model) accountsSettings(c *ui.Context, tk *theme.Tokens) {
 						m.settings.acctEditName = ""
 						m.settings.acctEditDir = ""
 						m.settings.acctEditEnv = ""
+						imp.formOpen = false
 						m.toast(feedback.ToastProps{Title: locales.AccountsSavedToast(saved.Name), Type: feedback.ToastSuccess})
 					}
 				}
 			})
-		})
+			})
+		}
 	})
 }

@@ -16051,3 +16051,725 @@ func ReplyAnnotationsSend() string { return In(i18n.Locale()).ReplyAnnotationsSe
 func (msgs Messages) ReplyAnnotationsSend() string {
 	return Catalog.Format(msgs.locale, "replyAnnotationsSend", nil)
 }
+
+// ChecksTitle says "Project Checks"
+// in the language the app shows.
+func ChecksTitle() string { return In(i18n.Locale()).ChecksTitle() }
+
+// ChecksTitle says "Project Checks"
+// in the language of msgs.
+func (msgs Messages) ChecksTitle() string {
+	return Catalog.Format(msgs.locale, "checksTitle", nil)
+}
+
+// ChecksToggle says "Toggle Project Checks"
+// in the language the app shows.
+func ChecksToggle() string { return In(i18n.Locale()).ChecksToggle() }
+
+// ChecksToggle says "Toggle Project Checks"
+// in the language of msgs.
+func (msgs Messages) ChecksToggle() string {
+	return Catalog.Format(msgs.locale, "checksToggle", nil)
+}
+
+// ChecksRunning says "Running..."
+// in the language the app shows.
+func ChecksRunning() string { return In(i18n.Locale()).ChecksRunning() }
+
+// ChecksRunning says "Running..."
+// in the language of msgs.
+func (msgs Messages) ChecksRunning() string {
+	return Catalog.Format(msgs.locale, "checksRunning", nil)
+}
+
+// ChecksFailedCount says "{count} failed"
+// in the language the app shows.
+func ChecksFailedCount(count string) string { return In(i18n.Locale()).ChecksFailedCount(count) }
+
+// ChecksFailedCount says "{count} failed"
+// in the language of msgs.
+func (msgs Messages) ChecksFailedCount(count string) string {
+	return Catalog.Format(msgs.locale, "checksFailedCount", map[string]any{"count": count})
+}
+
+// ChecksPassedCount says "{passed}/{total} passed"
+// in the language the app shows.
+func ChecksPassedCount(passed string, total string) string {
+	return In(i18n.Locale()).ChecksPassedCount(passed, total)
+}
+
+// ChecksPassedCount says "{passed}/{total} passed"
+// in the language of msgs.
+func (msgs Messages) ChecksPassedCount(passed string, total string) string {
+	return Catalog.Format(msgs.locale, "checksPassedCount", map[string]any{"passed": passed, "total": total})
+}
+
+// ChecksRunAll says "Run All"
+// in the language the app shows.
+func ChecksRunAll() string { return In(i18n.Locale()).ChecksRunAll() }
+
+// ChecksRunAll says "Run All"
+// in the language of msgs.
+func (msgs Messages) ChecksRunAll() string {
+	return Catalog.Format(msgs.locale, "checksRunAll", nil)
+}
+
+// ChecksStop says "Stop"
+// in the language the app shows.
+func ChecksStop() string { return In(i18n.Locale()).ChecksStop() }
+
+// ChecksStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) ChecksStop() string {
+	return Catalog.Format(msgs.locale, "checksStop", nil)
+}
+
+// ChecksFixWithAgent says "Fix with Agent"
+// in the language the app shows.
+func ChecksFixWithAgent() string { return In(i18n.Locale()).ChecksFixWithAgent() }
+
+// ChecksFixWithAgent says "Fix with Agent"
+// in the language of msgs.
+func (msgs Messages) ChecksFixWithAgent() string {
+	return Catalog.Format(msgs.locale, "checksFixWithAgent", nil)
+}
+
+// ChecksShowLog says "Show log {name}"
+// in the language the app shows.
+func ChecksShowLog(name string) string { return In(i18n.Locale()).ChecksShowLog(name) }
+
+// ChecksShowLog says "Show log {name}"
+// in the language of msgs.
+func (msgs Messages) ChecksShowLog(name string) string {
+	return Catalog.Format(msgs.locale, "checksShowLog", map[string]any{"name": name})
+}
+
+// ChecksHideLog says "Hide log {name}"
+// in the language the app shows.
+func ChecksHideLog(name string) string { return In(i18n.Locale()).ChecksHideLog(name) }
+
+// ChecksHideLog says "Hide log {name}"
+// in the language of msgs.
+func (msgs Messages) ChecksHideLog(name string) string {
+	return Catalog.Format(msgs.locale, "checksHideLog", map[string]any{"name": name})
+}
+
+// ChecksRunOne says "Run {name}"
+// in the language the app shows.
+func ChecksRunOne(name string) string { return In(i18n.Locale()).ChecksRunOne(name) }
+
+// ChecksRunOne says "Run {name}"
+// in the language of msgs.
+func (msgs Messages) ChecksRunOne(name string) string {
+	return Catalog.Format(msgs.locale, "checksRunOne", map[string]any{"name": name})
+}
+
+// ChecksStopOne says "Stop {name}"
+// in the language the app shows.
+func ChecksStopOne(name string) string { return In(i18n.Locale()).ChecksStopOne(name) }
+
+// ChecksStopOne says "Stop {name}"
+// in the language of msgs.
+func (msgs Messages) ChecksStopOne(name string) string {
+	return Catalog.Format(msgs.locale, "checksStopOne", map[string]any{"name": name})
+}
+
+// ChecksSentToAgent says "Sent check failures to agent"
+// in the language the app shows.
+func ChecksSentToAgent() string { return In(i18n.Locale()).ChecksSentToAgent() }
+
+// ChecksSentToAgent says "Sent check failures to agent"
+// in the language of msgs.
+func (msgs Messages) ChecksSentToAgent() string {
+	return Catalog.Format(msgs.locale, "checksSentToAgent", nil)
+}
+
+// ChecksDraftAdded says "Check failures added to draft"
+// in the language the app shows.
+func ChecksDraftAdded() string { return In(i18n.Locale()).ChecksDraftAdded() }
+
+// ChecksDraftAdded says "Check failures added to draft"
+// in the language of msgs.
+func (msgs Messages) ChecksDraftAdded() string {
+	return Catalog.Format(msgs.locale, "checksDraftAdded", nil)
+}
+
+// ChecksDraftAddedDesc says "Could not send directly; press Enter to send when ready."
+// in the language the app shows.
+func ChecksDraftAddedDesc() string { return In(i18n.Locale()).ChecksDraftAddedDesc() }
+
+// ChecksDraftAddedDesc says "Could not send directly; press Enter to send when ready."
+// in the language of msgs.
+func (msgs Messages) ChecksDraftAddedDesc() string {
+	return Catalog.Format(msgs.locale, "checksDraftAddedDesc", nil)
+}
+
+// DiffStageHunk says "Stage Hunk"
+// in the language the app shows.
+func DiffStageHunk() string { return In(i18n.Locale()).DiffStageHunk() }
+
+// DiffStageHunk says "Stage Hunk"
+// in the language of msgs.
+func (msgs Messages) DiffStageHunk() string {
+	return Catalog.Format(msgs.locale, "diffStageHunk", nil)
+}
+
+// DiffUnstageHunk says "Unstage Hunk"
+// in the language the app shows.
+func DiffUnstageHunk() string { return In(i18n.Locale()).DiffUnstageHunk() }
+
+// DiffUnstageHunk says "Unstage Hunk"
+// in the language of msgs.
+func (msgs Messages) DiffUnstageHunk() string {
+	return Catalog.Format(msgs.locale, "diffUnstageHunk", nil)
+}
+
+// DiffHunkStaged says "Hunk staged"
+// in the language the app shows.
+func DiffHunkStaged() string { return In(i18n.Locale()).DiffHunkStaged() }
+
+// DiffHunkStaged says "Hunk staged"
+// in the language of msgs.
+func (msgs Messages) DiffHunkStaged() string {
+	return Catalog.Format(msgs.locale, "diffHunkStaged", nil)
+}
+
+// DiffHunkUnstaged says "Hunk unstaged"
+// in the language the app shows.
+func DiffHunkUnstaged() string { return In(i18n.Locale()).DiffHunkUnstaged() }
+
+// DiffHunkUnstaged says "Hunk unstaged"
+// in the language of msgs.
+func (msgs Messages) DiffHunkUnstaged() string {
+	return Catalog.Format(msgs.locale, "diffHunkUnstaged", nil)
+}
+
+// DiffHunkStageFailed says "Failed to stage hunk"
+// in the language the app shows.
+func DiffHunkStageFailed() string { return In(i18n.Locale()).DiffHunkStageFailed() }
+
+// DiffHunkStageFailed says "Failed to stage hunk"
+// in the language of msgs.
+func (msgs Messages) DiffHunkStageFailed() string {
+	return Catalog.Format(msgs.locale, "diffHunkStageFailed", nil)
+}
+
+// DiffHunkUnstageFailed says "Failed to unstage hunk"
+// in the language the app shows.
+func DiffHunkUnstageFailed() string { return In(i18n.Locale()).DiffHunkUnstageFailed() }
+
+// DiffHunkUnstageFailed says "Failed to unstage hunk"
+// in the language of msgs.
+func (msgs Messages) DiffHunkUnstageFailed() string {
+	return Catalog.Format(msgs.locale, "diffHunkUnstageFailed", nil)
+}
+
+// DiffMarkReviewed says "Mark Reviewed"
+// in the language the app shows.
+func DiffMarkReviewed() string { return In(i18n.Locale()).DiffMarkReviewed() }
+
+// DiffMarkReviewed says "Mark Reviewed"
+// in the language of msgs.
+func (msgs Messages) DiffMarkReviewed() string {
+	return Catalog.Format(msgs.locale, "diffMarkReviewed", nil)
+}
+
+// DiffReviewed says "Reviewed ✓"
+// in the language the app shows.
+func DiffReviewed() string { return In(i18n.Locale()).DiffReviewed() }
+
+// DiffReviewed says "Reviewed ✓"
+// in the language of msgs.
+func (msgs Messages) DiffReviewed() string {
+	return Catalog.Format(msgs.locale, "diffReviewed", nil)
+}
+
+// DiffReviewedProgress says "{done}/{total} reviewed"
+// in the language the app shows.
+func DiffReviewedProgress(done string, total string) string {
+	return In(i18n.Locale()).DiffReviewedProgress(done, total)
+}
+
+// DiffReviewedProgress says "{done}/{total} reviewed"
+// in the language of msgs.
+func (msgs Messages) DiffReviewedProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "diffReviewedProgress", map[string]any{"done": done, "total": total})
+}
+
+// TasksFilterAll says "All"
+// in the language the app shows.
+func TasksFilterAll() string { return In(i18n.Locale()).TasksFilterAll() }
+
+// TasksFilterAll says "All"
+// in the language of msgs.
+func (msgs Messages) TasksFilterAll() string {
+	return Catalog.Format(msgs.locale, "tasksFilterAll", nil)
+}
+
+// TasksRework says "Rework"
+// in the language the app shows.
+func TasksRework() string { return In(i18n.Locale()).TasksRework() }
+
+// TasksRework says "Rework"
+// in the language of msgs.
+func (msgs Messages) TasksRework() string {
+	return Catalog.Format(msgs.locale, "tasksRework", nil)
+}
+
+// TasksReopen says "Reopen"
+// in the language the app shows.
+func TasksReopen() string { return In(i18n.Locale()).TasksReopen() }
+
+// TasksReopen says "Reopen"
+// in the language of msgs.
+func (msgs Messages) TasksReopen() string {
+	return Catalog.Format(msgs.locale, "tasksReopen", nil)
+}
+
+// TasksConfirmDelete says "Confirm?"
+// in the language the app shows.
+func TasksConfirmDelete() string { return In(i18n.Locale()).TasksConfirmDelete() }
+
+// TasksConfirmDelete says "Confirm?"
+// in the language of msgs.
+func (msgs Messages) TasksConfirmDelete() string {
+	return Catalog.Format(msgs.locale, "tasksConfirmDelete", nil)
+}
+
+// TasksDetailTitle says "Task Details"
+// in the language the app shows.
+func TasksDetailTitle() string { return In(i18n.Locale()).TasksDetailTitle() }
+
+// TasksDetailTitle says "Task Details"
+// in the language of msgs.
+func (msgs Messages) TasksDetailTitle() string {
+	return Catalog.Format(msgs.locale, "tasksDetailTitle", nil)
+}
+
+// TasksFieldTitle says "Title"
+// in the language the app shows.
+func TasksFieldTitle() string { return In(i18n.Locale()).TasksFieldTitle() }
+
+// TasksFieldTitle says "Title"
+// in the language of msgs.
+func (msgs Messages) TasksFieldTitle() string {
+	return Catalog.Format(msgs.locale, "tasksFieldTitle", nil)
+}
+
+// TasksFieldDesc says "Description"
+// in the language the app shows.
+func TasksFieldDesc() string { return In(i18n.Locale()).TasksFieldDesc() }
+
+// TasksFieldDesc says "Description"
+// in the language of msgs.
+func (msgs Messages) TasksFieldDesc() string {
+	return Catalog.Format(msgs.locale, "tasksFieldDesc", nil)
+}
+
+// TasksFieldDescPlaceholder says "Implementation notes, acceptance criteria, or context..."
+// in the language the app shows.
+func TasksFieldDescPlaceholder() string { return In(i18n.Locale()).TasksFieldDescPlaceholder() }
+
+// TasksFieldDescPlaceholder says "Implementation notes, acceptance criteria, or context..."
+// in the language of msgs.
+func (msgs Messages) TasksFieldDescPlaceholder() string {
+	return Catalog.Format(msgs.locale, "tasksFieldDescPlaceholder", nil)
+}
+
+// TasksFieldStatus says "Status"
+// in the language the app shows.
+func TasksFieldStatus() string { return In(i18n.Locale()).TasksFieldStatus() }
+
+// TasksFieldStatus says "Status"
+// in the language of msgs.
+func (msgs Messages) TasksFieldStatus() string {
+	return Catalog.Format(msgs.locale, "tasksFieldStatus", nil)
+}
+
+// TasksFieldFolder says "Project Folder"
+// in the language the app shows.
+func TasksFieldFolder() string { return In(i18n.Locale()).TasksFieldFolder() }
+
+// TasksFieldFolder says "Project Folder"
+// in the language of msgs.
+func (msgs Messages) TasksFieldFolder() string {
+	return Catalog.Format(msgs.locale, "tasksFieldFolder", nil)
+}
+
+// TasksFieldDependsOn says "Depends On"
+// in the language the app shows.
+func TasksFieldDependsOn() string { return In(i18n.Locale()).TasksFieldDependsOn() }
+
+// TasksFieldDependsOn says "Depends On"
+// in the language of msgs.
+func (msgs Messages) TasksFieldDependsOn() string {
+	return Catalog.Format(msgs.locale, "tasksFieldDependsOn", nil)
+}
+
+// TasksNoEligibleDeps says "No eligible prerequisite tasks"
+// in the language the app shows.
+func TasksNoEligibleDeps() string { return In(i18n.Locale()).TasksNoEligibleDeps() }
+
+// TasksNoEligibleDeps says "No eligible prerequisite tasks"
+// in the language of msgs.
+func (msgs Messages) TasksNoEligibleDeps() string {
+	return Catalog.Format(msgs.locale, "tasksNoEligibleDeps", nil)
+}
+
+// TasksLinkedSession says "Linked Session"
+// in the language the app shows.
+func TasksLinkedSession() string { return In(i18n.Locale()).TasksLinkedSession() }
+
+// TasksLinkedSession says "Linked Session"
+// in the language of msgs.
+func (msgs Messages) TasksLinkedSession() string {
+	return Catalog.Format(msgs.locale, "tasksLinkedSession", nil)
+}
+
+// SquadsFieldModel says "Model"
+// in the language the app shows.
+func SquadsFieldModel() string { return In(i18n.Locale()).SquadsFieldModel() }
+
+// SquadsFieldModel says "Model"
+// in the language of msgs.
+func (msgs Messages) SquadsFieldModel() string {
+	return Catalog.Format(msgs.locale, "squadsFieldModel", nil)
+}
+
+// SquadsModelPlaceholder says "e.g. claude-sonnet-4-5, gpt-5.3-codex (optional)"
+// in the language the app shows.
+func SquadsModelPlaceholder() string { return In(i18n.Locale()).SquadsModelPlaceholder() }
+
+// SquadsModelPlaceholder says "e.g. claude-sonnet-4-5, gpt-5.3-codex (optional)"
+// in the language of msgs.
+func (msgs Messages) SquadsModelPlaceholder() string {
+	return Catalog.Format(msgs.locale, "squadsModelPlaceholder", nil)
+}
+
+// SquadsLaunchFolder says "Launch Folder"
+// in the language the app shows.
+func SquadsLaunchFolder() string { return In(i18n.Locale()).SquadsLaunchFolder() }
+
+// SquadsLaunchFolder says "Launch Folder"
+// in the language of msgs.
+func (msgs Messages) SquadsLaunchFolder() string {
+	return Catalog.Format(msgs.locale, "squadsLaunchFolder", nil)
+}
+
+// SquadsLeadNone says "(None)"
+// in the language the app shows.
+func SquadsLeadNone() string { return In(i18n.Locale()).SquadsLeadNone() }
+
+// SquadsLeadNone says "(None)"
+// in the language of msgs.
+func (msgs Messages) SquadsLeadNone() string {
+	return Catalog.Format(msgs.locale, "squadsLeadNone", nil)
+}
+
+// AccountsAutoFailover says "Auto-Failover on 429 / Quota Limit"
+// in the language the app shows.
+func AccountsAutoFailover() string { return In(i18n.Locale()).AccountsAutoFailover() }
+
+// AccountsAutoFailover says "Auto-Failover on 429 / Quota Limit"
+// in the language of msgs.
+func (msgs Messages) AccountsAutoFailover() string {
+	return Catalog.Format(msgs.locale, "accountsAutoFailover", nil)
+}
+
+// AccountsAutoSwitchedToast says "Auto-switched {provider} to {account} and resumed"
+// in the language the app shows.
+func AccountsAutoSwitchedToast(provider string, account string) string {
+	return In(i18n.Locale()).AccountsAutoSwitchedToast(provider, account)
+}
+
+// AccountsAutoSwitchedToast says "Auto-switched {provider} to {account} and resumed"
+// in the language of msgs.
+func (msgs Messages) AccountsAutoSwitchedToast(provider string, account string) string {
+	return Catalog.Format(msgs.locale, "accountsAutoSwitchedToast", map[string]any{"provider": provider, "account": account})
+}
+
+// AccountsImportCCSwitch says "Import from CC Switch"
+// in the language the app shows.
+func AccountsImportCCSwitch() string { return In(i18n.Locale()).AccountsImportCCSwitch() }
+
+// AccountsImportCCSwitch says "Import from CC Switch"
+// in the language of msgs.
+func (msgs Messages) AccountsImportCCSwitch() string {
+	return Catalog.Format(msgs.locale, "accountsImportCCSwitch", nil)
+}
+
+// AccountsCCSwitchHint says "Detect existing ~/.cc-switch configs or paste CC Switch / Claude settings.json below."
+// in the language the app shows.
+func AccountsCCSwitchHint() string { return In(i18n.Locale()).AccountsCCSwitchHint() }
+
+// AccountsCCSwitchHint says "Detect existing ~/.cc-switch configs or paste CC Switch / Claude settings.json below."
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchHint() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchHint", nil)
+}
+
+// AccountsCCSwitchDetect says "Detect ~/.cc-switch"
+// in the language the app shows.
+func AccountsCCSwitchDetect() string { return In(i18n.Locale()).AccountsCCSwitchDetect() }
+
+// AccountsCCSwitchDetect says "Detect ~/.cc-switch"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchDetect() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchDetect", nil)
+}
+
+// AccountsCCSwitchPlaceholder says "Paste CC Switch config.json or Claude settings.json here..."
+// in the language the app shows.
+func AccountsCCSwitchPlaceholder() string { return In(i18n.Locale()).AccountsCCSwitchPlaceholder() }
+
+// AccountsCCSwitchPlaceholder says "Paste CC Switch config.json or Claude settings.json here..."
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchPlaceholder", nil)
+}
+
+// AccountsCCSwitchImport says "Import JSON"
+// in the language the app shows.
+func AccountsCCSwitchImport() string { return In(i18n.Locale()).AccountsCCSwitchImport() }
+
+// AccountsCCSwitchImport says "Import JSON"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchImport() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchImport", nil)
+}
+
+// AccountsCodingPlanTemplates says "Coding Plan Templates:"
+// in the language the app shows.
+func AccountsCodingPlanTemplates() string { return In(i18n.Locale()).AccountsCodingPlanTemplates() }
+
+// AccountsCodingPlanTemplates says "Coding Plan Templates:"
+// in the language of msgs.
+func (msgs Messages) AccountsCodingPlanTemplates() string {
+	return Catalog.Format(msgs.locale, "accountsCodingPlanTemplates", nil)
+}
+
+// AccountsCCSwitchNotFound says "No ~/.cc-switch config file found"
+// in the language the app shows.
+func AccountsCCSwitchNotFound() string { return In(i18n.Locale()).AccountsCCSwitchNotFound() }
+
+// AccountsCCSwitchNotFound says "No ~/.cc-switch config file found"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchNotFound() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchNotFound", nil)
+}
+
+// AccountsCCSwitchAllExist says "All {count} detected accounts already exist"
+// in the language the app shows.
+func AccountsCCSwitchAllExist(count string) string {
+	return In(i18n.Locale()).AccountsCCSwitchAllExist(count)
+}
+
+// AccountsCCSwitchAllExist says "All {count} detected accounts already exist"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchAllExist(count string) string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchAllExist", map[string]any{"count": count})
+}
+
+// AccountsCCSwitchParseFailed says "Failed to parse ~/.cc-switch config"
+// in the language the app shows.
+func AccountsCCSwitchParseFailed() string { return In(i18n.Locale()).AccountsCCSwitchParseFailed() }
+
+// AccountsCCSwitchParseFailed says "Failed to parse ~/.cc-switch config"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchParseFailed() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchParseFailed", nil)
+}
+
+// AccountsCCSwitchNoneFound says "No importable accounts found in ~/.cc-switch"
+// in the language the app shows.
+func AccountsCCSwitchNoneFound() string { return In(i18n.Locale()).AccountsCCSwitchNoneFound() }
+
+// AccountsCCSwitchNoneFound says "No importable accounts found in ~/.cc-switch"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchNoneFound() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchNoneFound", nil)
+}
+
+// AccountsCCSwitchInvalidJSON says "Invalid CC Switch JSON"
+// in the language the app shows.
+func AccountsCCSwitchInvalidJSON() string { return In(i18n.Locale()).AccountsCCSwitchInvalidJSON() }
+
+// AccountsCCSwitchInvalidJSON says "Invalid CC Switch JSON"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchInvalidJSON() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchInvalidJSON", nil)
+}
+
+// AccountsCCSwitchJSONNoneFound says "No importable accounts found in JSON"
+// in the language the app shows.
+func AccountsCCSwitchJSONNoneFound() string { return In(i18n.Locale()).AccountsCCSwitchJSONNoneFound() }
+
+// AccountsCCSwitchJSONNoneFound says "No importable accounts found in JSON"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchJSONNoneFound() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchJSONNoneFound", nil)
+}
+
+// AccountsCCSwitchImportFailed says "Failed to import accounts"
+// in the language the app shows.
+func AccountsCCSwitchImportFailed() string { return In(i18n.Locale()).AccountsCCSwitchImportFailed() }
+
+// AccountsCCSwitchImportFailed says "Failed to import accounts"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchImportFailed() string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchImportFailed", nil)
+}
+
+// AccountsCCSwitchSkippedDup says "Skipped {count} duplicate accounts"
+// in the language the app shows.
+func AccountsCCSwitchSkippedDup(count string) string {
+	return In(i18n.Locale()).AccountsCCSwitchSkippedDup(count)
+}
+
+// AccountsCCSwitchSkippedDup says "Skipped {count} duplicate accounts"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchSkippedDup(count string) string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchSkippedDup", map[string]any{"count": count})
+}
+
+// AccountsCCSwitchImported says "Imported {count} account(s)"
+// in the language the app shows.
+func AccountsCCSwitchImported(count string) string {
+	return In(i18n.Locale()).AccountsCCSwitchImported(count)
+}
+
+// AccountsCCSwitchImported says "Imported {count} account(s)"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchImported(count string) string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchImported", map[string]any{"count": count})
+}
+
+// AccountsCCSwitchImportedSkipped says "Imported {count} account(s) ({skipped} skipped)"
+// in the language the app shows.
+func AccountsCCSwitchImportedSkipped(count string, skipped string) string {
+	return In(i18n.Locale()).AccountsCCSwitchImportedSkipped(count, skipped)
+}
+
+// AccountsCCSwitchImportedSkipped says "Imported {count} account(s) ({skipped} skipped)"
+// in the language of msgs.
+func (msgs Messages) AccountsCCSwitchImportedSkipped(count string, skipped string) string {
+	return Catalog.Format(msgs.locale, "accountsCCSwitchImportedSkipped", map[string]any{"count": count, "skipped": skipped})
+}
+
+// AutoCircuitPaused says "Auto-Paused"
+// in the language the app shows.
+func AutoCircuitPaused() string { return In(i18n.Locale()).AutoCircuitPaused() }
+
+// AutoCircuitPaused says "Auto-Paused"
+// in the language of msgs.
+func (msgs Messages) AutoCircuitPaused() string {
+	return Catalog.Format(msgs.locale, "autoCircuitPaused", nil)
+}
+
+// AutoCircuitFailures says "{count}/{max} failures"
+// in the language the app shows.
+func AutoCircuitFailures(count string, max string) string {
+	return In(i18n.Locale()).AutoCircuitFailures(count, max)
+}
+
+// AutoCircuitFailures says "{count}/{max} failures"
+// in the language of msgs.
+func (msgs Messages) AutoCircuitFailures(count string, max string) string {
+	return Catalog.Format(msgs.locale, "autoCircuitFailures", map[string]any{"count": count, "max": max})
+}
+
+// WebPreviewConsole says "Console"
+// in the language the app shows.
+func WebPreviewConsole() string { return In(i18n.Locale()).WebPreviewConsole() }
+
+// WebPreviewConsole says "Console"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsole() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsole", nil)
+}
+
+// WebPreviewConsoleCount says "Console ({count})"
+// in the language the app shows.
+func WebPreviewConsoleCount(count string) string {
+	return In(i18n.Locale()).WebPreviewConsoleCount(count)
+}
+
+// WebPreviewConsoleCount says "Console ({count})"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleCount(count string) string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleCount", map[string]any{"count": count})
+}
+
+// WebPreviewConsoleTitle says "Console & Network"
+// in the language the app shows.
+func WebPreviewConsoleTitle() string { return In(i18n.Locale()).WebPreviewConsoleTitle() }
+
+// WebPreviewConsoleTitle says "Console & Network"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleTitle() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleTitle", nil)
+}
+
+// WebPreviewConsoleErrTag says "{count} err"
+// in the language the app shows.
+func WebPreviewConsoleErrTag(count string) string {
+	return In(i18n.Locale()).WebPreviewConsoleErrTag(count)
+}
+
+// WebPreviewConsoleErrTag says "{count} err"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleErrTag(count string) string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleErrTag", map[string]any{"count": count})
+}
+
+// WebPreviewConsoleWarnTag says "{count} warn"
+// in the language the app shows.
+func WebPreviewConsoleWarnTag(count string) string {
+	return In(i18n.Locale()).WebPreviewConsoleWarnTag(count)
+}
+
+// WebPreviewConsoleWarnTag says "{count} warn"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleWarnTag(count string) string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleWarnTag", map[string]any{"count": count})
+}
+
+// WebPreviewConsoleSend says "Send Errors to Agent"
+// in the language the app shows.
+func WebPreviewConsoleSend() string { return In(i18n.Locale()).WebPreviewConsoleSend() }
+
+// WebPreviewConsoleSend says "Send Errors to Agent"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleSend() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleSend", nil)
+}
+
+// WebPreviewConsoleClear says "Clear"
+// in the language the app shows.
+func WebPreviewConsoleClear() string { return In(i18n.Locale()).WebPreviewConsoleClear() }
+
+// WebPreviewConsoleClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleClear() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleClear", nil)
+}
+
+// WebPreviewConsoleEmpty says "No console or network errors captured."
+// in the language the app shows.
+func WebPreviewConsoleEmpty() string { return In(i18n.Locale()).WebPreviewConsoleEmpty() }
+
+// WebPreviewConsoleEmpty says "No console or network errors captured."
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleEmpty() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleEmpty", nil)
+}
+
+// WebPreviewConsoleAddedToast says "Console errors added to composer"
+// in the language the app shows.
+func WebPreviewConsoleAddedToast() string { return In(i18n.Locale()).WebPreviewConsoleAddedToast() }
+
+// WebPreviewConsoleAddedToast says "Console errors added to composer"
+// in the language of msgs.
+func (msgs Messages) WebPreviewConsoleAddedToast() string {
+	return Catalog.Format(msgs.locale, "webPreviewConsoleAddedToast", nil)
+}

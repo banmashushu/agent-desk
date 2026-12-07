@@ -63,7 +63,61 @@ func (m *Model) scheduledResumeStrip(c *ui.Context, tk *theme.Tokens, s agent.Sn
 	if !exhausted {
 		return
 	}
+	if m.tryAutoFailoverAccount(s) {
+		return
+	}
 	m.quotaExhaustedBanner(c.Key(scheduleKey("exhaust:"+s.ID)), tk, s, resetAt)
+}
+
+func (m *Model) tryAutoFailoverAccount(s agent.Snapshot) bool {
+	if !m.routingSettings().AutoFailoverAccount {
+		return false
+	}
+	prompt := locales.QuotaExhaustedResumePrompt()
+	if doneCount, done := m.quotaAutoFailoverDone[s.ID]; done {
+		if doneCount == len(s.Items) {
+			return true
+		}
+		if len(s.Items) == doneCount+1 && len(s.Items) > 0 {
+			last := s.Items[len(s.Items)-1]
+			if last.Kind == agent.ItemUser && strings.TrimSpace(last.Text) == strings.TrimSpace(prompt) {
+				return true
+			}
+		}
+	}
+	alt, ok := m.accounts().NextAlternative(s.Provider)
+	if !ok {
+		return false
+	}
+	if m.quotaAutoFailoverDone == nil {
+		m.quotaAutoFailoverDone = map[string]int{}
+	}
+	m.quotaAutoFailoverDone[s.ID] = len(s.Items)
+	if _, err := m.accounts().SetActive(s.Provider, alt.ID); err != nil {
+		return false
+	}
+	m.core.RefreshQuotas()
+	if !s.AtWork() {
+		m.sendAutoFailoverResume(s.ID, prompt)
+	}
+	m.toast(feedback.ToastProps{
+		Title: locales.AccountsAutoSwitchedToast(providerName(s.Provider), alt.Name),
+		Type:  feedback.ToastSuccess,
+	})
+	return true
+}
+
+func (m *Model) sendAutoFailoverResume(sessionID, prompt string) {
+	if m.post == nil {
+		_ = m.core.Send(sessionID, prompt)
+		m.Refresh()
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		_ = core.Send(sessionID, prompt)
+		post(func() { m.Refresh() })
+	})
 }
 
 func (m *Model) scheduledEntryCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, e schedule.Entry, now time.Time) {

@@ -3,13 +3,22 @@ package gitx
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	"agent-desk/internal/proc"
 )
 
 // ErrNoPaths is returned when staging or unstaging names no file.
 var ErrNoPaths = errors.New("gitx: no files given")
+
+// ErrEmptyPatch is returned when a patch operation receives blank input.
+var ErrEmptyPatch = errors.New("gitx: empty patch")
 
 // diffCommand is a diff of revs, after its options, with -z.
 func diffCommand(kind string, revs []string) []string {
@@ -94,4 +103,199 @@ func (g Git) onIndex(ctx context.Context, dir string, paths []string, change fun
 func (g Git) hasStaged(ctx context.Context, root string) (bool, error) {
 	out, err := g.run(ctx, root, append(append([]string{"diff", "--cached", "--name-only", "-z"}, diffArgs...), "--")...)
 	return strings.TrimSpace(out) != "", err
+}
+
+// StagePatch applies a single unified diff patch (such as one hunk) to dir's
+// repository index without modifying the working tree.
+func (g Git) StagePatch(ctx context.Context, dir, patch string) error {
+	return g.applyPatchToIndex(ctx, dir, patch, false)
+}
+
+// UnstagePatch reverse-applies a single unified diff patch out of dir's
+// repository index, keeping the working tree intact.
+func (g Git) UnstagePatch(ctx context.Context, dir, patch string) error {
+	return g.applyPatchToIndex(ctx, dir, patch, true)
+}
+
+// StagePatch applies a unified diff patch to dir's repository index.
+func (w *Worktrees) StagePatch(ctx context.Context, dir, patch string) error {
+	return w.Git.StagePatch(ctx, dir, patch)
+}
+
+// UnstagePatch reverse-applies a unified diff patch out of dir's repository index.
+func (w *Worktrees) UnstagePatch(ctx context.Context, dir, patch string) error {
+	return w.Git.UnstagePatch(ctx, dir, patch)
+}
+
+func (g Git) applyPatchToIndex(ctx context.Context, dir, patch string, reverse bool) error {
+	if strings.TrimSpace(patch) == "" {
+		return ErrEmptyPatch
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if err := validatePatchPaths(root, patch); err != nil {
+		return err
+	}
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return err
+	}
+	args := []string{"apply", "--cached"}
+	if reverse {
+		args = append(args, "-R")
+	}
+	args = append(args, "--unidiff-zero", "--whitespace=nowarn", "-")
+	if err := s.runWithStdin(ctx, root, patch, args...); err != nil {
+		if reverse {
+			return fmt.Errorf("gitx: unstage hunk: %w", err)
+		}
+		return fmt.Errorf("gitx: stage hunk: %w", err)
+	}
+	return nil
+}
+
+func (g Git) runWithStdin(ctx context.Context, dir, input string, args ...string) error {
+	env := g.Env
+	if env == nil {
+		env = proc.CleanEnv(os.Environ())
+	}
+	env = append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	cmd := exec.CommandContext(ctx, g.Path, append(slices.Clone(safeArgs), args...)...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(input)
+	if _, err := cmd.Output(); err != nil {
+		return gitError(args[0], err)
+	}
+	return nil
+}
+
+// validatePatchPaths checks that every file path referenced in a unified diff
+// patch stays within root (rejecting traversal, absolute paths, and .git).
+func validatePatchPaths(root, patch string) error {
+	lines := strings.Split(patch, "\n")
+	inHunk := false
+	oldRem, newRem := 0, 0
+	validPaths := 0
+
+	checkPath := func(raw, stripPrefix string) error {
+		if tab := strings.IndexByte(raw, '\t'); tab >= 0 {
+			raw = raw[:tab]
+		}
+		raw = strings.TrimSuffix(raw, "\r")
+		if raw == "/dev/null" {
+			return nil
+		}
+		if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+			unq, err := strconv.Unquote(raw)
+			if err != nil {
+				return ErrBadPath
+			}
+			raw = unq
+		}
+		if stripPrefix != "" {
+			raw = strings.TrimPrefix(raw, stripPrefix)
+		}
+		if _, _, err := safeRepoPath(root, raw); err != nil {
+			return err
+		}
+		validPaths++
+		return nil
+	}
+
+	for _, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if inHunk {
+			if oldRem == 0 && newRem == 0 {
+				if strings.HasPrefix(line, "\\") {
+					continue
+				}
+				inHunk = false
+			} else {
+				switch {
+				case strings.HasPrefix(line, " "):
+					oldRem--
+					newRem--
+				case strings.HasPrefix(line, "-"):
+					oldRem--
+				case strings.HasPrefix(line, "+"):
+					newRem--
+				case strings.HasPrefix(line, "\\"):
+					// No-newline marker does not consume hunk line counts.
+				default:
+					inHunk = false
+				}
+				if inHunk {
+					continue
+				}
+			}
+		}
+		switch {
+		case strings.HasPrefix(line, "@@ "):
+			oc, nc, ok := parsePatchHunkCounts(line)
+			if ok {
+				inHunk = true
+				oldRem, newRem = oc, nc
+			}
+		case strings.HasPrefix(line, "--- "):
+			if err := checkPath(strings.TrimPrefix(line, "--- "), "a/"); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "+++ "):
+			if err := checkPath(strings.TrimPrefix(line, "+++ "), "b/"); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "rename from "):
+			if err := checkPath(strings.TrimPrefix(line, "rename from "), ""); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "rename to "):
+			if err := checkPath(strings.TrimPrefix(line, "rename to "), ""); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "copy from "):
+			if err := checkPath(strings.TrimPrefix(line, "copy from "), ""); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "copy to "):
+			if err := checkPath(strings.TrimPrefix(line, "copy to "), ""); err != nil {
+				return err
+			}
+		}
+	}
+	if validPaths == 0 {
+		return ErrBadPath
+	}
+	return nil
+}
+
+func parsePatchHunkCounts(hunk string) (oldCount, newCount int, ok bool) {
+	rest := strings.TrimPrefix(hunk, "@@ ")
+	before, _, found := strings.Cut(rest, " @@")
+	if !found {
+		return 0, 0, false
+	}
+	fields := strings.Fields(before)
+	if len(fields) < 2 {
+		return 0, 0, false
+	}
+	parseCount := func(s string, prefix byte) (int, bool) {
+		if len(s) < 2 || s[0] != prefix {
+			return 0, false
+		}
+		_, cntStr, hasComma := strings.Cut(s[1:], ",")
+		if !hasComma {
+			return 1, true
+		}
+		n, err := strconv.Atoi(cntStr)
+		return n, err == nil && n >= 0
+	}
+	oc, ok1 := parseCount(fields[0], '-')
+	nc, ok2 := parseCount(fields[1], '+')
+	return oc, nc, ok1 && ok2
 }
