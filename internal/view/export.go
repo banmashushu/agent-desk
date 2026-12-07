@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
 	"agent-desk/internal/agent"
@@ -25,6 +26,12 @@ func formatTranscriptMarkdown(s agent.Snapshot, now time.Time) string {
 		title = "Session " + s.ID
 	}
 	fmt.Fprintf(&b, "# %s\n\n", title)
+	if s.ID != "" {
+		fmt.Fprintf(&b, "- **Session ID:** `%s`\n", s.ID)
+	}
+	if pid := strings.TrimSpace(s.ProviderID); pid != "" && pid != s.ID {
+		fmt.Fprintf(&b, "- **Provider Session ID:** `%s`\n", pid)
+	}
 	fmt.Fprintf(&b, "- **Agent:** %s", providerName(s.Provider))
 	if s.Model != "" {
 		fmt.Fprintf(&b, " (`%s`)", s.Model)
@@ -150,4 +157,35 @@ func (m *Model) exportTranscript(s agent.Snapshot) {
 		path, err := run()
 		post(func() { done(path, err) })
 	})
+}
+
+func (m *Model) copyTranscriptMarkdown(c *ui.Context, s agent.Snapshot) {
+	c.WriteClipboard(formatTranscriptMarkdown(s, m.now()))
+	m.toast(feedback.ToastProps{Title: locales.CopiedMarkdown(), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) copySessionID(c *ui.Context, s agent.Snapshot) {
+	if s.ID == "" {
+		return
+	}
+	c.WriteClipboard(s.ID)
+	m.toast(feedback.ToastProps{Title: locales.CopiedSessionID(s.ID), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) copyProviderSessionID(c *ui.Context, s agent.Snapshot) {
+	pid := strings.TrimSpace(s.ProviderID)
+	if pid == "" {
+		return
+	}
+	c.WriteClipboard(pid)
+	m.toast(feedback.ToastProps{Title: locales.CopiedProviderSessionID(pid), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) copyFolderPath(c *ui.Context, s agent.Snapshot) {
+	cwd := strings.TrimSpace(s.Cwd)
+	if cwd == "" {
+		return
+	}
+	c.WriteClipboard(cwd)
+	m.toast(feedback.ToastProps{Title: locales.CopiedFolderPath(), Type: feedback.ToastSuccess})
 }

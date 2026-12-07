@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -92,6 +93,8 @@ func (s *Store) ByID(id string) (Task, bool) {
 	return Task{}, false
 }
 
+var taskIDSeq atomic.Uint64
+
 // Save creates or updates a task and writes it to disk.
 func (s *Store) Save(t Task) (Task, error) {
 	if strings.TrimSpace(t.Title) == "" {
@@ -99,7 +102,7 @@ func (s *Store) Save(t Task) (Task, error) {
 	}
 	now := time.Now()
 	if t.ID == "" {
-		t.ID = fmt.Sprintf("task-%d", now.UnixNano())
+		t.ID = fmt.Sprintf("task-%d-%d", now.UnixNano(), taskIDSeq.Add(1))
 	}
 	if t.Status == "" {
 		t.Status = StatusTodo

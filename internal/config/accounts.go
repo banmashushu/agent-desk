@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -105,13 +106,15 @@ func (s *AccountsStore) NextAlternative(p agent.Provider) (Account, bool) {
 	return Account{}, false
 }
 
+var accountIDSeq atomic.Uint64
+
 // Save creates or updates an account and persists to disk.
 func (s *AccountsStore) Save(a Account) (Account, error) {
 	if strings.TrimSpace(a.Name) == "" {
 		return Account{}, fmt.Errorf("account name is required")
 	}
 	if a.ID == "" {
-		a.ID = fmt.Sprintf("acct-%d", time.Now().UnixNano())
+		a.ID = fmt.Sprintf("acct-%d-%d", time.Now().UnixNano(), accountIDSeq.Add(1))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

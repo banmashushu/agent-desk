@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"math"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -13,12 +14,40 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"rsc.io/qr"
 
 	"agent-desk/internal/config"
 	"agent-desk/locales"
 )
+
+func parseAllowedSenders(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	})
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range parts {
+		id := strings.TrimSpace(p)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+func remoteBaseOrigin(bridgeURL string, cfg config.RemoteSettings) string {
+	if raw := strings.TrimSpace(bridgeURL); raw != "" {
+		if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	host := "127.0.0.1"
+	return "http://" + host + ":" + strconv.Itoa(cfg.EffectivePort())
+}
 
 func (m *Model) applyRemoteSettings(next config.Settings) {
 	if next.Remote.Enabled {
@@ -108,8 +137,10 @@ func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 		}
 
 		// Live bridge status & offline scannable QR code card.
+		var liveBridgeURL string
 		if h.Remote.Status != nil {
 			running, bridgeURL := h.Remote.Status()
+			liveBridgeURL = bridgeURL
 			if running && bridgeURL != "" {
 				qrCode := m.cachedRemoteQR(bridgeURL)
 				ui.Row(c).Padding(12).Gap(14).AlignItems(ui.Center).Radius(tk.BorderRadius).
@@ -167,6 +198,78 @@ func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 
+		// Bidirectional IM Bot Channels (Feishu / DingTalk / Slack) card.
+		channelsReady := strings.TrimSpace(cur.Remote.ChannelSecret) != "" && len(cur.Remote.AllowedSenders) > 0
+		baseOrigin := remoteBaseOrigin(liveBridgeURL, cur.Remote)
+		ui.Column(c).Padding(12).Gap(10).Radius(tk.BorderRadius).
+			Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Icon(c, lucide.Bot()).FontSize(14).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, locales.SettingsRemoteChannelsTitle()).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).TextColor(tk.Text)
+				if channelsReady {
+					display.Tag(c, locales.SettingsRemoteChannelsReady(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+				} else {
+					display.Tag(c, locales.SettingsRemoteChannelsLocked(), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+				}
+			})
+			ui.Text(c, locales.SettingsRemoteChannelsDesc()).FontSize(12).TextColor(tk.TextDescription)
+
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRemoteChannelSecret())
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+						field.Input(c.Key(itemKey("remote-channel-secret")), &m.settings.remoteChannelSecret, field.InputProps{
+							Size:        theme.Small,
+							Placeholder: locales.SettingsRemoteChannelSecretPlaceholder(),
+						}).Label(locales.SettingsRemoteChannelSecret())
+					})
+					if action.Button(c.Key(itemKey("remote-channel-secret-gen")), locales.SettingsRemoteChannelSecretGen(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.settings.remoteChannelSecret = config.GenerateRemoteToken()
+					}
+				})
+			})
+
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.SettingsRemoteAllowedSenders())
+				field.Input(c.Key(itemKey("remote-allowed-senders")), &m.settings.remoteAllowedSenders, field.InputProps{
+					Size:        theme.Small,
+					Placeholder: locales.SettingsRemoteAllowedSendersPlaceholder(),
+				}).Label(locales.SettingsRemoteAllowedSenders())
+				ui.Text(c, locales.SettingsRemoteAllowedSendersHint()).FontSize(11).TextColor(tk.TextTertiary)
+			})
+
+			ui.Column(c).Gap(6).Children(func() {
+				formLabel(c, tk, locales.SettingsRemoteChannelEndpoints())
+				endpoints := []struct {
+					key      string
+					platform string
+					path     string
+				}{
+					{"feishu", "Feishu", "/api/channels/feishu"},
+					{"dingtalk", "DingTalk", "/api/channels/dingtalk"},
+					{"slack", "Slack", "/api/channels/slack"},
+				}
+				for _, ep := range endpoints {
+					fullURL := baseOrigin + ep.path
+					ui.Row(c.Key(itemKey("remote-ep:"+ep.key))).Padding(6, 8).Gap(8).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+						display.Tag(c, ep.platform, display.TagProps{Size: theme.Small}).Shrink(0)
+						ui.Text(c, fullURL).Grow(1).MinWidth(0).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).SingleLine().Selectable()
+						if action.ActionIcon(c.Key(itemKey("remote-ep-copy:"+ep.key)), lucide.Copy(), small(locales.SettingsRemoteCopyEndpoint(ep.platform))).
+							Label(locales.SettingsRemoteCopyEndpoint(ep.platform)).Clicked() {
+							c.WriteClipboard(fullURL)
+							m.toasts = append(m.toasts, feedback.ToastProps{
+								Title: locales.SettingsRemoteEndpointCopied(ep.platform),
+								Type:  feedback.ToastSuccess,
+							})
+						}
+					})
+				}
+			})
+		})
+
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if action.Button(c, locales.SettingsRemoteSave(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
 				updated := h.Store.Get()
@@ -176,6 +279,9 @@ func (m *Model) remoteSettings(c *ui.Context, tk *theme.Tokens) {
 					m.settings.remotePortText = strconv.Itoa(updated.Remote.EffectivePort())
 				}
 				updated.Remote.WebhookURL = strings.TrimSpace(m.settings.remoteWebhookURL)
+				updated.Remote.ChannelSecret = strings.TrimSpace(m.settings.remoteChannelSecret)
+				updated.Remote.AllowedSenders = parseAllowedSenders(m.settings.remoteAllowedSenders)
+				m.settings.remoteAllowedSenders = strings.Join(updated.Remote.AllowedSenders, ", ")
 				m.applyRemoteSettings(updated)
 			}
 			if h.Remote.TestWebhook != nil && strings.TrimSpace(m.settings.remoteWebhookURL) != "" {

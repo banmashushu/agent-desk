@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -179,13 +180,15 @@ type settingsState struct {
 	agentFormErr          string
 
 	// remote holds draft text inputs and live webhook test state.
-	remotePortText   string
-	remoteWebhookURL string
-	remoteTesting    bool
-	remoteStatusMsg  string
-	remoteStatusErr  bool
-	remoteQRURL      string
-	remoteQRCode     *qr.Code
+	remotePortText       string
+	remoteWebhookURL     string
+	remoteChannelSecret  string
+	remoteAllowedSenders string
+	remoteTesting        bool
+	remoteStatusMsg      string
+	remoteStatusErr      bool
+	remoteQRURL          string
+	remoteQRCode         *qr.Code
 
 	// routing draft budget text inputs (parsed into config.RoutingSettings).
 	routingTreeCapText  string
@@ -216,6 +219,8 @@ func (m *Model) OpenSettings() {
 	m.settings.compDeniedText = cur.ComputerUse.DeniedBundleIDs
 	m.settings.remotePortText = strconv.Itoa(cur.Remote.EffectivePort())
 	m.settings.remoteWebhookURL = cur.Remote.WebhookURL
+	m.settings.remoteChannelSecret = cur.Remote.ChannelSecret
+	m.settings.remoteAllowedSenders = strings.Join(cur.Remote.AllowedSenders, ", ")
 	m.settings.remoteStatusMsg = ""
 	m.settings.chromeStatus = ""
 	m.settings.routingTreeCapText = formatBudgetInput(cur.Routing.TreeMaxCostUSD)

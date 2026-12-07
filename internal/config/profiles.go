@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -159,13 +160,15 @@ func (s *ProfilesStore) ProfileByID(id string) (AgentProfile, bool) {
 	return AgentProfile{}, false
 }
 
+var profileIDSeq atomic.Uint64
+
 // SaveProfile inserts or updates a profile and persists to disk.
 func (s *ProfilesStore) SaveProfile(p AgentProfile) (AgentProfile, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return AgentProfile{}, fmt.Errorf("profile name is required")
 	}
 	if p.ID == "" {
-		p.ID = fmt.Sprintf("profile:%d", time.Now().UnixNano())
+		p.ID = fmt.Sprintf("profile:%d-%d", time.Now().UnixNano(), profileIDSeq.Add(1))
 	}
 	if p.Permission == "" {
 		p.Permission = agent.PermissionAsk
@@ -212,7 +215,7 @@ func (s *ProfilesStore) SaveSquad(sq Squad) (Squad, error) {
 		return Squad{}, fmt.Errorf("squad name is required")
 	}
 	if sq.ID == "" {
-		sq.ID = fmt.Sprintf("squad:%d", time.Now().UnixNano())
+		sq.ID = fmt.Sprintf("squad:%d-%d", time.Now().UnixNano(), profileIDSeq.Add(1))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

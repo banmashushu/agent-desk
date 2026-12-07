@@ -2,6 +2,7 @@ package view
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -477,8 +478,15 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		items = append(items,
 			overlay.MenuItem{Key: "handoff", Label: locales.HandoffAction(), Icon: lucide.ArrowLeftRight()},
 			overlay.MenuItem{Key: "fork", Label: locales.ForkSession(), Icon: lucide.GitFork()},
+			overlay.MenuItem{Key: "copy-md", Label: locales.CopyMarkdown(), Icon: lucide.Copy()},
 			overlay.MenuItem{Key: "export", Label: locales.ExportMarkdown(), Icon: lucide.Download()},
 		)
+	}
+	if s.ID != "" {
+		items = append(items, overlay.MenuItem{Key: "copy-id", Label: locales.CopySessionID(), Icon: lucide.Hash()})
+		if pid := strings.TrimSpace(s.ProviderID); pid != "" && pid != s.ID {
+			items = append(items, overlay.MenuItem{Key: "copy-provider-id", Label: locales.CopyProviderSessionID(), Icon: lucide.KeyRound()})
+		}
 	}
 	if s.Cwd != "" {
 		if len(items) > 0 {
@@ -490,6 +498,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 			overlay.MenuItem{Key: "ide", Label: locales.OpenInEditor(ed.Name), Icon: lucide.CodeXml()},
 			overlay.MenuItem{Key: "finder", Label: locales.RevealFolder(), Icon: lucide.FolderOpen()},
 			overlay.MenuItem{Key: "term", Label: locales.OpenTerminal(), Icon: lucide.SquareTerminal()},
+			overlay.MenuItem{Key: "copy-cwd", Label: locales.CopyFolderPath(), Icon: lucide.Copy()},
 		)
 	}
 	if len(items) > 0 {
@@ -511,8 +520,14 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		m.openHandoffDialog(s)
 	case "fork":
 		m.forkSession(s)
+	case "copy-md":
+		m.copyTranscriptMarkdown(c, s)
 	case "export":
 		m.exportTranscript(s)
+	case "copy-id":
+		m.copySessionID(c, s)
+	case "copy-provider-id":
+		m.copyProviderSessionID(c, s)
 	case "git-tree":
 		m.Select(s.ID)
 		m.showSession()
@@ -523,6 +538,8 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		m.reveal(s.Cwd)
 	case "term":
 		m.openExternalTerminal(s.Cwd)
+	case "copy-cwd":
+		m.copyFolderPath(c, s)
 	case "archive":
 		m.archive(s)
 	}

@@ -4310,14 +4310,94 @@ func (msgs Messages) PrAICreatePrompt() string {
 	return Catalog.Format(msgs.locale, "prAICreatePrompt", nil)
 }
 
-// ExportMarkdown says "Export Markdown"
+// ExportMarkdown says "Export Markdown…"
 // in the language the app shows.
 func ExportMarkdown() string { return In(i18n.Locale()).ExportMarkdown() }
 
-// ExportMarkdown says "Export Markdown"
+// ExportMarkdown says "Export Markdown…"
 // in the language of msgs.
 func (msgs Messages) ExportMarkdown() string {
 	return Catalog.Format(msgs.locale, "exportMarkdown", nil)
+}
+
+// CopyMarkdown says "Copy as Markdown"
+// in the language the app shows.
+func CopyMarkdown() string { return In(i18n.Locale()).CopyMarkdown() }
+
+// CopyMarkdown says "Copy as Markdown"
+// in the language of msgs.
+func (msgs Messages) CopyMarkdown() string {
+	return Catalog.Format(msgs.locale, "copyMarkdown", nil)
+}
+
+// CopiedMarkdown says "Copied transcript as Markdown"
+// in the language the app shows.
+func CopiedMarkdown() string { return In(i18n.Locale()).CopiedMarkdown() }
+
+// CopiedMarkdown says "Copied transcript as Markdown"
+// in the language of msgs.
+func (msgs Messages) CopiedMarkdown() string {
+	return Catalog.Format(msgs.locale, "copiedMarkdown", nil)
+}
+
+// CopySessionID says "Copy Session ID"
+// in the language the app shows.
+func CopySessionID() string { return In(i18n.Locale()).CopySessionID() }
+
+// CopySessionID says "Copy Session ID"
+// in the language of msgs.
+func (msgs Messages) CopySessionID() string {
+	return Catalog.Format(msgs.locale, "copySessionID", nil)
+}
+
+// CopiedSessionID says "Copied Session ID: {id}"
+// in the language the app shows.
+func CopiedSessionID(id string) string { return In(i18n.Locale()).CopiedSessionID(id) }
+
+// CopiedSessionID says "Copied Session ID: {id}"
+// in the language of msgs.
+func (msgs Messages) CopiedSessionID(id string) string {
+	return Catalog.Format(msgs.locale, "copiedSessionID", map[string]any{"id": id})
+}
+
+// CopyProviderSessionID says "Copy Provider Thread ID"
+// in the language the app shows.
+func CopyProviderSessionID() string { return In(i18n.Locale()).CopyProviderSessionID() }
+
+// CopyProviderSessionID says "Copy Provider Thread ID"
+// in the language of msgs.
+func (msgs Messages) CopyProviderSessionID() string {
+	return Catalog.Format(msgs.locale, "copyProviderSessionID", nil)
+}
+
+// CopiedProviderSessionID says "Copied Provider Thread ID: {id}"
+// in the language the app shows.
+func CopiedProviderSessionID(id string) string { return In(i18n.Locale()).CopiedProviderSessionID(id) }
+
+// CopiedProviderSessionID says "Copied Provider Thread ID: {id}"
+// in the language of msgs.
+func (msgs Messages) CopiedProviderSessionID(id string) string {
+	return Catalog.Format(msgs.locale, "copiedProviderSessionID", map[string]any{"id": id})
+}
+
+// CopyFolderPath says "Copy Folder Path"
+// in the language the app shows.
+func CopyFolderPath() string { return In(i18n.Locale()).CopyFolderPath() }
+
+// CopyFolderPath says "Copy Folder Path"
+// in the language of msgs.
+func (msgs Messages) CopyFolderPath() string {
+	return Catalog.Format(msgs.locale, "copyFolderPath", nil)
+}
+
+// CopiedFolderPath says "Copied folder path"
+// in the language the app shows.
+func CopiedFolderPath() string { return In(i18n.Locale()).CopiedFolderPath() }
+
+// CopiedFolderPath says "Copied folder path"
+// in the language of msgs.
+func (msgs Messages) CopiedFolderPath() string {
+	return Catalog.Format(msgs.locale, "copiedFolderPath", nil)
 }
 
 // Exported says "Exported {file}"
@@ -6232,31 +6312,31 @@ func (msgs Messages) TerminalExitBadge(code string) string {
 	return Catalog.Format(msgs.locale, "terminalExitBadge", map[string]any{"code": code})
 }
 
-// HandoffAction says "Switch engine & continue…"
+// HandoffAction says "Hand off / Continue in…"
 // in the language the app shows.
 func HandoffAction() string { return In(i18n.Locale()).HandoffAction() }
 
-// HandoffAction says "Switch engine & continue…"
+// HandoffAction says "Hand off / Continue in…"
 // in the language of msgs.
 func (msgs Messages) HandoffAction() string {
 	return Catalog.Format(msgs.locale, "handoffAction", nil)
 }
 
-// HandoffTitle says "Switch engine & continue"
+// HandoffTitle says "Hand off & continue"
 // in the language the app shows.
 func HandoffTitle() string { return In(i18n.Locale()).HandoffTitle() }
 
-// HandoffTitle says "Switch engine & continue"
+// HandoffTitle says "Hand off & continue"
 // in the language of msgs.
 func (msgs Messages) HandoffTitle() string {
 	return Catalog.Format(msgs.locale, "handoffTitle", nil)
 }
 
-// HandoffDesc says "Start a continuation session in the same workspace with another agent and carry over context."
+// HandoffDesc says "Continue this task with another engine or in a different project folder while carrying over context."
 // in the language the app shows.
 func HandoffDesc() string { return In(i18n.Locale()).HandoffDesc() }
 
-// HandoffDesc says "Start a continuation session in the same workspace with another agent and carry over context."
+// HandoffDesc says "Continue this task with another engine or in a different project folder while carrying over context."
 // in the language of msgs.
 func (msgs Messages) HandoffDesc() string {
 	return Catalog.Format(msgs.locale, "handoffDesc", nil)
@@ -6270,6 +6350,36 @@ func HandoffTarget() string { return In(i18n.Locale()).HandoffTarget() }
 // in the language of msgs.
 func (msgs Messages) HandoffTarget() string {
 	return Catalog.Format(msgs.locale, "handoffTarget", nil)
+}
+
+// HandoffTargetFolder says "Target folder"
+// in the language the app shows.
+func HandoffTargetFolder() string { return In(i18n.Locale()).HandoffTargetFolder() }
+
+// HandoffTargetFolder says "Target folder"
+// in the language of msgs.
+func (msgs Messages) HandoffTargetFolder() string {
+	return Catalog.Format(msgs.locale, "handoffTargetFolder", nil)
+}
+
+// HandoffCurrentEngine says "Current"
+// in the language the app shows.
+func HandoffCurrentEngine() string { return In(i18n.Locale()).HandoffCurrentEngine() }
+
+// HandoffCurrentEngine says "Current"
+// in the language of msgs.
+func (msgs Messages) HandoffCurrentEngine() string {
+	return Catalog.Format(msgs.locale, "handoffCurrentEngine", nil)
+}
+
+// HandoffCrossFolderBadge says "Cross-folder"
+// in the language the app shows.
+func HandoffCrossFolderBadge() string { return In(i18n.Locale()).HandoffCrossFolderBadge() }
+
+// HandoffCrossFolderBadge says "Cross-folder"
+// in the language of msgs.
+func (msgs Messages) HandoffCrossFolderBadge() string {
+	return Catalog.Format(msgs.locale, "handoffCrossFolderBadge", nil)
 }
 
 // HandoffRecommended says "Most headroom"
@@ -6352,11 +6462,11 @@ func (msgs Messages) HandoffNotePlaceholder() string {
 	return Catalog.Format(msgs.locale, "handoffNotePlaceholder", nil)
 }
 
-// HandoffConfirm says "Switch & Continue"
+// HandoffConfirm says "Hand off & Continue"
 // in the language the app shows.
 func HandoffConfirm() string { return In(i18n.Locale()).HandoffConfirm() }
 
-// HandoffConfirm says "Switch & Continue"
+// HandoffConfirm says "Hand off & Continue"
 // in the language of msgs.
 func (msgs Messages) HandoffConfirm() string {
 	return Catalog.Format(msgs.locale, "handoffConfirm", nil)
@@ -6372,6 +6482,18 @@ func (msgs Messages) HandoffDone(agent string) string {
 	return Catalog.Format(msgs.locale, "handoffDone", map[string]any{"agent": agent})
 }
 
+// HandoffDoneFolder says "Handed off to {agent} in {folder}"
+// in the language the app shows.
+func HandoffDoneFolder(agent string, folder string) string {
+	return In(i18n.Locale()).HandoffDoneFolder(agent, folder)
+}
+
+// HandoffDoneFolder says "Handed off to {agent} in {folder}"
+// in the language of msgs.
+func (msgs Messages) HandoffDoneFolder(agent string, folder string) string {
+	return Catalog.Format(msgs.locale, "handoffDoneFolder", map[string]any{"agent": agent, "folder": folder})
+}
+
 // HandoffFailed says "Could not start handoff session"
 // in the language the app shows.
 func HandoffFailed() string { return In(i18n.Locale()).HandoffFailed() }
@@ -6382,11 +6504,11 @@ func (msgs Messages) HandoffFailed() string {
 	return Catalog.Format(msgs.locale, "handoffFailed", nil)
 }
 
-// HandoffNoOther says "No other agent engine is configured."
+// HandoffNoOther says "No agent engine is configured."
 // in the language the app shows.
 func HandoffNoOther() string { return In(i18n.Locale()).HandoffNoOther() }
 
-// HandoffNoOther says "No other agent engine is configured."
+// HandoffNoOther says "No agent engine is configured."
 // in the language of msgs.
 func (msgs Messages) HandoffNoOther() string {
 	return Catalog.Format(msgs.locale, "handoffNoOther", nil)
@@ -13914,6 +14036,150 @@ func SettingsRemoteQRLocalHint() string { return In(i18n.Locale()).SettingsRemot
 // in the language of msgs.
 func (msgs Messages) SettingsRemoteQRLocalHint() string {
 	return Catalog.Format(msgs.locale, "settingsRemoteQRLocalHint", nil)
+}
+
+// SettingsRemoteChannelsTitle says "Bidirectional IM Bot Channels (Feishu / DingTalk / Slack)"
+// in the language the app shows.
+func SettingsRemoteChannelsTitle() string { return In(i18n.Locale()).SettingsRemoteChannelsTitle() }
+
+// SettingsRemoteChannelsTitle says "Bidirectional IM Bot Channels (Feishu / DingTalk / Slack)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelsTitle", nil)
+}
+
+// SettingsRemoteChannelsDesc says "Let authorized teammates @mention your bot in Feishu, DingTalk, or Slack to start read-only (Plan) sessions and recei…"
+// in the language the app shows.
+func SettingsRemoteChannelsDesc() string { return In(i18n.Locale()).SettingsRemoteChannelsDesc() }
+
+// SettingsRemoteChannelsDesc says "Let authorized teammates @mention your bot in Feishu, DingTalk, or Slack to start read-only (Plan) sessions and recei…"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelsDesc() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelsDesc", nil)
+}
+
+// SettingsRemoteChannelsReady says "Ready (read-only)"
+// in the language the app shows.
+func SettingsRemoteChannelsReady() string { return In(i18n.Locale()).SettingsRemoteChannelsReady() }
+
+// SettingsRemoteChannelsReady says "Ready (read-only)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelsReady() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelsReady", nil)
+}
+
+// SettingsRemoteChannelsLocked says "Locked (secret & allowlist required)"
+// in the language the app shows.
+func SettingsRemoteChannelsLocked() string { return In(i18n.Locale()).SettingsRemoteChannelsLocked() }
+
+// SettingsRemoteChannelsLocked says "Locked (secret & allowlist required)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelsLocked() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelsLocked", nil)
+}
+
+// SettingsRemoteChannelSecret says "Channel signing secret / verification token"
+// in the language the app shows.
+func SettingsRemoteChannelSecret() string { return In(i18n.Locale()).SettingsRemoteChannelSecret() }
+
+// SettingsRemoteChannelSecret says "Channel signing secret / verification token"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelSecret() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelSecret", nil)
+}
+
+// SettingsRemoteChannelSecretPlaceholder says "Slack Signing Secret / DingTalk AppSecret / Feishu Verification Token"
+// in the language the app shows.
+func SettingsRemoteChannelSecretPlaceholder() string {
+	return In(i18n.Locale()).SettingsRemoteChannelSecretPlaceholder()
+}
+
+// SettingsRemoteChannelSecretPlaceholder says "Slack Signing Secret / DingTalk AppSecret / Feishu Verification Token"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelSecretPlaceholder() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelSecretPlaceholder", nil)
+}
+
+// SettingsRemoteChannelSecretGen says "Generate"
+// in the language the app shows.
+func SettingsRemoteChannelSecretGen() string {
+	return In(i18n.Locale()).SettingsRemoteChannelSecretGen()
+}
+
+// SettingsRemoteChannelSecretGen says "Generate"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelSecretGen() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelSecretGen", nil)
+}
+
+// SettingsRemoteAllowedSenders says "Allowed sender IDs (comma or newline separated)"
+// in the language the app shows.
+func SettingsRemoteAllowedSenders() string { return In(i18n.Locale()).SettingsRemoteAllowedSenders() }
+
+// SettingsRemoteAllowedSenders says "Allowed sender IDs (comma or newline separated)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteAllowedSenders() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteAllowedSenders", nil)
+}
+
+// SettingsRemoteAllowedSendersPlaceholder says "ou_feishu_open_id, U0123456789, dingtalk_sender_id"
+// in the language the app shows.
+func SettingsRemoteAllowedSendersPlaceholder() string {
+	return In(i18n.Locale()).SettingsRemoteAllowedSendersPlaceholder()
+}
+
+// SettingsRemoteAllowedSendersPlaceholder says "ou_feishu_open_id, U0123456789, dingtalk_sender_id"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteAllowedSendersPlaceholder() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteAllowedSendersPlaceholder", nil)
+}
+
+// SettingsRemoteAllowedSendersHint says "Feishu: open_id · Slack: event.user ID · DingTalk: senderId or senderNick. Empty list blocks all inbound bot prompts."
+// in the language the app shows.
+func SettingsRemoteAllowedSendersHint() string {
+	return In(i18n.Locale()).SettingsRemoteAllowedSendersHint()
+}
+
+// SettingsRemoteAllowedSendersHint says "Feishu: open_id · Slack: event.user ID · DingTalk: senderId or senderNick. Empty list blocks all inbound bot prompts."
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteAllowedSendersHint() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteAllowedSendersHint", nil)
+}
+
+// SettingsRemoteChannelEndpoints says "Platform callback URLs (POST)"
+// in the language the app shows.
+func SettingsRemoteChannelEndpoints() string {
+	return In(i18n.Locale()).SettingsRemoteChannelEndpoints()
+}
+
+// SettingsRemoteChannelEndpoints says "Platform callback URLs (POST)"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteChannelEndpoints() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteChannelEndpoints", nil)
+}
+
+// SettingsRemoteCopyEndpoint says "Copy {platform} URL"
+// in the language the app shows.
+func SettingsRemoteCopyEndpoint(platform string) string {
+	return In(i18n.Locale()).SettingsRemoteCopyEndpoint(platform)
+}
+
+// SettingsRemoteCopyEndpoint says "Copy {platform} URL"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteCopyEndpoint(platform string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteCopyEndpoint", map[string]any{"platform": platform})
+}
+
+// SettingsRemoteEndpointCopied says "Copied {platform} callback URL"
+// in the language the app shows.
+func SettingsRemoteEndpointCopied(platform string) string {
+	return In(i18n.Locale()).SettingsRemoteEndpointCopied(platform)
+}
+
+// SettingsRemoteEndpointCopied says "Copied {platform} callback URL"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteEndpointCopied(platform string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteEndpointCopied", map[string]any{"platform": platform})
 }
 
 // PermissionUnsupported says "This agent cannot be held to this mode, so it would refuse to start in it."

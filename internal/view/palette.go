@@ -106,11 +106,29 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("fork", locales.ForkSession(), "fork branch duplicate", lucide.GitFork(), func(*ui.Context) {
 			m.forkSession(sel)
 		})
-		addAction("export", locales.ExportMarkdown(), "export markdown transcript save", lucide.Download(), func(*ui.Context) {
+		addAction("copy-md", locales.CopyMarkdown(), "copy markdown transcript md clipboard 复制 导出", lucide.Copy(), func(c *ui.Context) {
+			m.copyTranscriptMarkdown(c, sel)
+		})
+		addAction("export", locales.ExportMarkdown(), "export markdown transcript save 导出", lucide.Download(), func(*ui.Context) {
 			m.exportTranscript(sel)
 		})
 	}
 	if hasSel {
+		if sel.ID != "" {
+			addAction("copy-id", locales.CopySessionID(), "copy session id uuid 复制 会话 id", lucide.Hash(), func(c *ui.Context) {
+				m.copySessionID(c, sel)
+			})
+			if pid := strings.TrimSpace(sel.ProviderID); pid != "" && pid != sel.ID {
+				addAction("copy-provider-id", locales.CopyProviderSessionID(), "copy provider thread resume id 引擎 会话 id", lucide.KeyRound(), func(c *ui.Context) {
+					m.copyProviderSessionID(c, sel)
+				})
+			}
+		}
+		if sel.Cwd != "" {
+			addAction("copy-cwd", locales.CopyFolderPath(), "copy folder path cwd directory 复制 目录 路径", lucide.Copy(), func(c *ui.Context) {
+				m.copyFolderPath(c, sel)
+			})
+		}
 		if _, _, hasAp := m.nextPendingApproval(); hasAp {
 			addAction("approve-next", locales.MenuApproveNext(), "approve allow permit yes shortcut", lucide.Check(), func(*ui.Context) {
 				m.ApproveNext()
@@ -160,7 +178,7 @@ func (m *Model) paletteItems() []paletteItem {
 		addAction("rules", locales.RulesTitle(filepath.Base(projectOf(sel))), "rules instructions agents.md claude.md gemini.md", lucide.FileText(), func(*ui.Context) {
 			m.openProjectRules(projectOf(sel))
 		})
-		addAction("handoff", locales.HandoffTitle(), "handoff switch engine continue provider quota", lucide.ArrowLeftRight(), func(*ui.Context) {
+		addAction("handoff", locales.HandoffTitle(), "handoff switch engine folder directory move transfer continue provider quota 接力 跨目录 切换", lucide.ArrowLeftRight(), func(*ui.Context) {
 			m.openHandoffDialog(sel)
 		})
 		for _, sc := range m.projectScripts(sel) {

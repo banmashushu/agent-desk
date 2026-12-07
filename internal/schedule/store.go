@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-desk/internal/agent"
@@ -124,6 +125,8 @@ func (s *Store) ForSession(sessionID string) []Entry {
 	return out
 }
 
+var scheduleIDSeq atomic.Uint64
+
 // Upsert inserts or replaces an entry by ID (or replaces an existing
 // KindQuotaResume for the same session so only one auto-resume waits).
 func (s *Store) Upsert(e Entry) error {
@@ -131,7 +134,7 @@ func (s *Store) Upsert(e Entry) error {
 		return nil
 	}
 	if e.ID == "" {
-		e.ID = fmt.Sprintf("sch-%d", time.Now().UnixNano())
+		e.ID = fmt.Sprintf("sch-%d-%d", time.Now().UnixNano(), scheduleIDSeq.Add(1))
 	}
 	if e.CreatedAt.IsZero() {
 		e.CreatedAt = time.Now()
