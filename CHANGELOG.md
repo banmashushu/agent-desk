@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.7.5 (2026-12-07)
+
+### Highlights
+- **Settings 2-Pane Scroll & Clipping Fix (`internal/view/settings_page.go`)**:
+  - Fixed a flexbox cross-axis height constraint bug in the 2-pane Settings page where long content (e.g. Archived Sessions & Worktrees) expanded both scroll panes beyond viewport height, overlapping the header search bar and preventing scrolling. Both panes now clip cleanly below the header and scroll independently.
+- **Per-Engine Default Model Selection (`internal/config/`, `internal/view/settings_agents.go`, `settings_children.go`, `newsession.go`, `task_board.go`, `quick_ask.go`, `handoff.go`)**:
+  - Added a persistent **Default Model** picker inside **Settings → AI Agents & Accounts → Configure** for every built-in, discovered, and custom agent, plus a compact default-model summary right on each agent card.
+  - Automatically applies each engine's configured default model (while respecting per-project Environment model overrides) across new draft sessions, draft provider switches, Quick Ask, Handoff, and Task Board manual & dependency auto-start launches.
+- **Verified CLI Update Detection (`internal/view/settings_tools_upgrade.go`, `settings_agents.go`)**:
+  - Gated per-agent **Upgrade** buttons and **Upgrade all** behind real remote latest-version detection and strict SemVer comparison (`hasNewerCLIVersion`).
+  - Only shows **Upgrade to X.Y.Z** when a strictly newer release is detected; up-to-date CLIs display a green **Up to date** badge with no redundant Upgrade button, alongside a **Check CLI updates** toolbar button for on-demand checks.
+
+### Commits
+- fix(settings): repair 2-pane scroll clipping, add per-engine default model picker, and gate CLI upgrades on detected updates (ee4d6ca)
+
+
 ## v0.7.4 (2026-12-07)
 
 ### Highlights
@@ -25,7 +41,6 @@
 
 ### Commits
 - feat: add project checks gate, IDE diff upgrades, task drawer, 429 failover, circuit breaker, and web console capture (6c66306)
-
 
 ## v0.7.3 (2026-12-07)
 
