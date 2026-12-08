@@ -613,6 +613,9 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 	if !running {
 		a.clearSteps()
 	}
+	if a.sess == nil {
+		a.background = nil // the user's turn: what ended was shown until now
+	}
 	if len(a.approvals) > 0 {
 		a.beforeWaiting = agent.StatusWorking
 		a.setStatus(agent.StatusWaiting)
@@ -639,7 +642,6 @@ func (a *actor) postWithAck(ctx context.Context, items []agent.Item, out outgoin
 		out.itemID = userItem
 	}
 	if a.sess == nil {
-		a.background = nil // the user's turn: what ended was shown until now
 		a.queued = append(a.queued, out)
 		switch {
 		case a.cancelStart != nil:
