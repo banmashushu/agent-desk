@@ -16,6 +16,7 @@ import (
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/gitx"
 	"agent-desk/internal/remote"
 	"agent-desk/internal/router"
 	"agent-desk/internal/schedule"
@@ -215,6 +216,18 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 					return workflow.RunRecord{}, errors.New("workflow engine unavailable")
 				}
 				return eng.workflows.RetryFromFailed(ctx, runID, fromNodeID, env)
+			},
+			Changes: func(ctx context.Context, runID string) (gitx.Changes, error) {
+				if eng.workflows == nil {
+					return gitx.Changes{}, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.RunChanges(ctx, runID)
+			},
+			Merge: func(ctx context.Context, runID string) (int, error) {
+				if eng.workflows == nil {
+					return 0, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.MergeRun(ctx, runID)
 			},
 			TriggerCIFix: func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (workflow.RunRecord, error) {
 				rec, _, err := eng.triggerCIFix(ctx, CIFixRequest{

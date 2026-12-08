@@ -11,6 +11,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
 	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
@@ -373,5 +374,163 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 	}
 	if _, active := m.workflowRunByID("run-3"); !active {
 		t.Fatal("active run-3 should be preserved after Clear History")
+	}
+}
+
+func TestWorkflowRunDiffMergeLaunchModalAndSidebarStrip(t *testing.T) {
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	core.sessions = []agent.Snapshot{
+		{ID: "user-1", Provider: agent.Claude, Cwd: "/repo", Title: "Main chat", Status: agent.StatusIdle},
+	}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	var startedReqs []wfengine.RunRequest
+	var mergedRunID string
+	runActive := wfengine.RunRecord{
+		ID:           "run-active",
+		Title:        "POS-777 Checkout Fix",
+		WorkflowID:   "tpl:dev",
+		WorkflowName: "Dev Loop",
+		Task:         "Fix checkout race",
+		Cwd:          "/repo",
+		WorktreeDir:  "/wt/run-active",
+		WorktreePath: "/wt/run-active",
+		WorktreeRef:  "wf/checkout-fix",
+		Status:       wfengine.RunRunning,
+		StartedAt:    time.Now(),
+		Graph: config.WorkflowGraph{
+			ID:   "tpl:dev",
+			Name: "Dev Loop",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "impl"}},
+		},
+		Nodes: map[string]*wfengine.NodeState{
+			"in":   {NodeID: "in", Status: wfengine.NodeDone, Output: "Fix checkout race"},
+			"impl": {NodeID: "impl", Status: wfengine.NodeRunning},
+		},
+	}
+	runDone := runActive.Clone()
+	runDone.ID = "run-done"
+	runDone.Title = "POS-888 Tip Flow"
+	runDone.Status = wfengine.RunDone
+	runDone.Nodes["impl"].Status = wfengine.NodeDone
+
+	runs := []wfengine.RunRecord{runActive, runDone}
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return runs },
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				startedReqs = append(startedReqs, req)
+				rec := wfengine.RunRecord{
+					ID:           "run-launched",
+					Title:        req.Title,
+					WorkflowID:   req.Graph.ID,
+					WorkflowName: req.Graph.Name,
+					Task:         req.Task,
+					Cwd:          req.Cwd,
+					Status:       wfengine.RunRunning,
+					StartedAt:    time.Now(),
+					Graph:        req.Graph.Clone(),
+					Nodes:        map[string]*wfengine.NodeState{},
+				}
+				runs = append([]wfengine.RunRecord{rec}, runs...)
+				return rec, nil
+			},
+			Changes: func(_ context.Context, _ string) (gitx.Changes, error) {
+				return gitx.Changes{
+					Files: []gitx.FileChange{{Path: "pkg/tip.go", Added: 2, Deleted: 1}},
+					Patch: "diff --git a/pkg/tip.go b/pkg/tip.go\n--- a/pkg/tip.go\n+++ b/pkg/tip.go\n@@ -1,2 +1,3 @@\n package pkg\n-func oldTip() {}\n+func newTip() {}\n+func extraTip() {}\n",
+				}, nil
+			},
+			Merge: func(_ context.Context, runID string) (int, error) {
+				mergedRunID = runID
+				for i := range runs {
+					if runs[i].ID == runID {
+						runs[i].WorktreeMerged = true
+						runs[i].WorktreeMergeFiles = 1
+					}
+				}
+				return 1, nil
+			},
+		},
+	})
+
+	// 1. Active workflow run appears in the sidebar Active section even while viewing a normal chat.
+	m.Select("user-1")
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+	if _, ok := tt.Find("POS-777 Checkout Fix"); !ok {
+		t.Fatal("expected active workflow run visible in sidebar active section")
+	}
+	if err := tt.Click("workflow POS-777 Checkout Fix"); err != nil {
+		t.Fatalf("click active workflow row in sidebar: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.open || m.wfCanvas.tab != wfTabRuns || m.wfCanvas.selectedRunID != "run-active" {
+		t.Fatalf("clicking sidebar workflow row did not open run-active: open=%v tab=%v sel=%q", m.wfCanvas.open, m.wfCanvas.tab, m.wfCanvas.selectedRunID)
+	}
+
+	// 2. Open finished worktree run, inspect Diff modal, and Merge to Main.
+	m.OpenWorkflowRun("run-done")
+	tt.Frame()
+	if err := tt.Click(locales.WfRunsViewDiff()); err != nil {
+		t.Fatalf("click View Diff: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.diffOpen {
+		t.Fatal("expected Run Diff modal to open")
+	}
+	if _, ok := tt.Find("pkg/tip.go"); !ok {
+		t.Fatal("expected changed file pkg/tip.go rendered in Run Diff modal")
+	}
+	if err := tt.Click(locales.WfRunsMergeToMain()); err != nil {
+		t.Fatalf("click Merge to Main in Diff modal: %v", err)
+	}
+	tt.Frame()
+	if mergedRunID != "run-done" {
+		t.Fatalf("mergedRunID = %q, want run-done", mergedRunID)
+	}
+	if _, ok := tt.Find(locales.WfRunsMergedMainBadge()); !ok {
+		t.Fatal("expected Merged to Main badge after merge")
+	}
+	m.wfCanvas.diffOpen = false
+	tt.Frame()
+
+	// 3. Lightweight Launch Workflow modal starts a concurrent run with custom title without entering 2D canvas.
+	if err := tt.Click(locales.WfRunsNewFromTemplate()); err != nil {
+		t.Fatalf("click Run Template button: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.launchOpen {
+		t.Fatal("expected lightweight Launch Workflow modal to open")
+	}
+	m.wfCanvas.launchTitle = "POS-999 Refund Flow"
+	m.wfCanvas.launchTask = "Implement refund validation"
+	tt.Frame()
+	if err := tt.Click(locales.WfLaunchStart()); err != nil {
+		t.Fatalf("click Start Run in launch modal: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.launchOpen {
+		t.Fatal("expected launch modal to close after starting run")
+	}
+	if len(startedReqs) != 1 || startedReqs[0].Title != "POS-999 Refund Flow" || startedReqs[0].Task != "Implement refund validation" {
+		t.Fatalf("unexpected launch request: %+v", startedReqs)
+	}
+	if m.wfCanvas.selectedRunID != "run-launched" || m.wfCanvas.tab != wfTabRuns {
+		t.Fatalf("expected new run selected on Runs tab, got tab=%v sel=%q", m.wfCanvas.tab, m.wfCanvas.selectedRunID)
 	}
 }

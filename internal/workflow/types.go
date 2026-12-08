@@ -91,7 +91,10 @@ type RunRecord struct {
 	WorktreePath         string                `json:"worktreePath,omitempty"`
 	WorktreeRepo         string                `json:"worktreeRepo,omitempty"`
 	WorktreeRef          string                `json:"worktreeRef,omitempty"`
+	WorktreeBase         string                `json:"worktreeBase,omitempty"`
 	WorktreeCarriedDirty bool                  `json:"worktreeCarriedDirty,omitempty"`
+	WorktreeMerged       bool                  `json:"worktreeMerged,omitempty"`
+	WorktreeMergeFiles   int                   `json:"worktreeMergeFiles,omitempty"`
 	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
 	Status               RunStatus             `json:"status"`
 	Error                string                `json:"error,omitempty"`

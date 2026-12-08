@@ -105,7 +105,7 @@ func (m *Model) wfHubHeader(c *ui.Context, tk *theme.Tokens) {
 				Size:    theme.Small,
 				Variant: action.Primary,
 			}).Shrink(0).Clicked() {
-				m.wfCanvas.tab = wfTabTemplates
+				m.openWorkflowLaunchModal("", "")
 			}
 		}
 
@@ -346,7 +346,7 @@ func (m *Model) wfRunsListPane(c *ui.Context, tk *theme.Tokens, runs []wfengine.
 						Size:    theme.Small,
 						Variant: action.Primary,
 					}).Clicked() {
-						m.wfCanvas.tab = wfTabTemplates
+						m.openWorkflowLaunchModal("", "")
 					}
 				}
 			})
@@ -544,6 +544,33 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 			})
 
 			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				hasWT := r.WorktreePath != "" || r.WorktreeDir != ""
+				if hasWT && m.canInspectWorkflowDiff() {
+					if action.Button(c.Key(wfRunKey("diff:"+r.ID)), locales.WfRunsViewDiff(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.openWorkflowRunDiff(r)
+					}
+				}
+				if hasWT && r.Status.Terminal() && !r.WorktreeMerged && m.canMergeWorkflowRun() {
+					lbl := locales.WfRunsMergeToMain()
+					disabled := false
+					if m.wfCanvas.mergingRunID == r.ID {
+						lbl = locales.WfRunsMerging()
+						disabled = true
+					}
+					if action.Button(c.Key(wfRunKey("merge:"+r.ID)), lbl, action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Disabled(disabled).Shrink(0).Clicked() {
+						m.mergeWorkflowRun(r)
+					}
+				} else if r.WorktreeMerged {
+					display.Tag(c, locales.WfRunsMergedMainBadge(), display.TagProps{
+						Size:  theme.Small,
+						Color: display.TagSuccess,
+					}).Shrink(0)
+				}
 				if !r.Status.Terminal() {
 					if action.Button(c.Key(wfRunKey("stop:"+r.ID)), locales.WfCanvasStop(), action.ButtonProps{
 						Size: theme.Small,
@@ -561,7 +588,7 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 					}
 				}
 				rerunVariant := action.Primary
-				if canRetry {
+				if canRetry || (hasWT && r.Status.Terminal() && !r.WorktreeMerged && m.canMergeWorkflowRun()) {
 					rerunVariant = action.Default
 				}
 				if action.Button(c.Key(wfRunKey("rerun:"+r.ID)), locales.WfRunsRunAgain(), action.ButtonProps{

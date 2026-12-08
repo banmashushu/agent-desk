@@ -56,6 +56,10 @@ type worktreeMerger interface {
 	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
 }
 
+type worktreeChangesReader interface {
+	Changes(ctx context.Context, dir, base string) (gitx.Changes, error)
+}
+
 const (
 	worktreeCleanupTimeout = 15 * time.Second
 	worktreeCreateTimeout  = 30 * time.Second
@@ -178,7 +182,7 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 	}
 
 	workCwd := cwd
-	var wtDir, wtPath, wtRepo, wtRef string
+	var wtDir, wtPath, wtRepo, wtRef, wtBase string
 	var wtCarriedDirty bool
 	wantRunWT := req.Worktree || graph.Worktree
 	if wantRunWT && e.worktrees != nil {
@@ -192,6 +196,7 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		}
 		wtPath = wt.Path
 		wtRepo = wt.Repo
+		wtBase = wt.Base
 		wtCarriedDirty = wt.CarriedDirty
 		wtDir = wt.Cwd
 		if wtDir == "" {
@@ -228,6 +233,7 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		WorktreePath:         wtPath,
 		WorktreeRepo:         wtRepo,
 		WorktreeRef:          wtRef,
+		WorktreeBase:         wtBase,
 		WorktreeCarriedDirty: wtCarriedDirty,
 		Trigger:              req.Trigger,
 		Status:               RunRunning,
@@ -419,6 +425,80 @@ func (e *Engine) ClearFinishedRuns() (int, error) {
 	return len(removed), nil
 }
 
+// RunChanges reads the git diff of runID's isolated worktree (or working
+// directory when not isolated) so the UI can preview all code changes made by
+// the workflow run before merging them back into the main checkout.
+func (e *Engine) RunChanges(ctx context.Context, runID string) (gitx.Changes, error) {
+	if e == nil || e.worktrees == nil {
+		return gitx.Changes{}, errors.New("workflow: git changes unavailable")
+	}
+	reader, ok := e.worktrees.(worktreeChangesReader)
+	if !ok {
+		return gitx.Changes{}, errors.New("workflow: worktree diff reader unavailable")
+	}
+	rec, found := e.Get(runID)
+	if !found {
+		return gitx.Changes{}, fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	if wt, _, ok := runWorktreeSpec(rec); ok {
+		return reader.Changes(ctx, wt.Path, wt.Base)
+	}
+	if strings.TrimSpace(rec.Cwd) == "" {
+		return gitx.Changes{}, errors.New("workflow: run has no working directory")
+	}
+	return reader.Changes(ctx, rec.Cwd, "")
+}
+
+// MergeRun merges a finished run's isolated git worktree back into its main
+// repository checkout (rec.Cwd) and records the merge outcome on the run.
+func (e *Engine) MergeRun(ctx context.Context, runID string) (int, error) {
+	if e == nil || e.worktrees == nil {
+		return 0, errors.New("workflow: git worktrees unavailable")
+	}
+	merger, ok := e.worktrees.(worktreeMerger)
+	if !ok {
+		return 0, errors.New("workflow: worktree merge unavailable")
+	}
+	rec, found := e.Get(runID)
+	if !found {
+		return 0, fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	if !rec.Status.Terminal() {
+		return 0, fmt.Errorf("workflow: run %q is still active", runID)
+	}
+	wt, _, ok := runWorktreeSpec(rec)
+	if !ok {
+		return 0, errors.New("workflow: run has no isolated worktree to merge")
+	}
+	if strings.TrimSpace(rec.Cwd) == "" {
+		return 0, errors.New("workflow: run has no target checkout directory")
+	}
+	nFiles, err := merger.Merge(ctx, wt, rec.Cwd)
+	if errors.Is(err, gitx.ErrNothingToMerge) {
+		nFiles = 0
+		err = nil
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar != nil {
+		ar.mu.Lock()
+		ar.rec.WorktreeMerged = true
+		ar.rec.WorktreeMergeFiles = nFiles
+		rec = ar.rec.Clone()
+		ar.mu.Unlock()
+	} else {
+		rec.WorktreeMerged = true
+		rec.WorktreeMergeFiles = nFiles
+	}
+	e.publish(rec)
+	return nFiles, nil
+}
+
 func runWorktreeSpec(rec RunRecord) (gitx.Worktree, string, bool) {
 	path := strings.TrimSpace(rec.WorktreePath)
 	if path == "" {
@@ -440,6 +520,7 @@ func runWorktreeSpec(rec RunRecord) (gitx.Worktree, string, bool) {
 		Path:         path,
 		Cwd:          rec.WorktreeDir,
 		Branch:       rec.WorktreeRef,
+		Base:         rec.WorktreeBase,
 		CarriedDirty: rec.WorktreeCarriedDirty,
 	}, cleanKey, true
 }
@@ -605,6 +686,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 	wtPath := ""
 	wtRepo := ""
 	wtRef := ""
+	wtBase := ""
 	wtCarriedDirty := false
 	if prev.WorktreeDir != "" {
 		if info, err := os.Stat(prev.WorktreeDir); err == nil && info.IsDir() {
@@ -618,6 +700,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 				wtRepo = prev.Cwd
 			}
 			wtRef = prev.WorktreeRef
+			wtBase = prev.WorktreeBase
 			wtCarriedDirty = prev.WorktreeCarriedDirty
 			workCwd = wtDir
 		}
@@ -633,6 +716,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		}
 		wtPath = wt.Path
 		wtRepo = wt.Repo
+		wtBase = wt.Base
 		wtCarriedDirty = wt.CarriedDirty
 		wtDir = wt.Cwd
 		if wtDir == "" {
@@ -675,6 +759,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		WorktreePath:         wtPath,
 		WorktreeRepo:         wtRepo,
 		WorktreeRef:          wtRef,
+		WorktreeBase:         wtBase,
 		WorktreeCarriedDirty: wtCarriedDirty,
 		Trigger:              "retry",
 		Status:               RunRunning,

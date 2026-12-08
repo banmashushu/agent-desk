@@ -1764,5 +1764,22 @@
   "wfRunsRenamedToast": "Renamed run to \"{title}\"",
   "wfRunsAllTemplates": "All templates",
   "wfRunsFilterTemplate": "Filter by template",
-  "wfRunsResetFilters": "Reset filters"
+  "wfRunsResetFilters": "Reset filters",
+  "wfRunsViewDiff": "View Diff",
+  "wfRunsDiffModalTitle": "Workflow Diff · {title}",
+  "wfRunsDiffFileCount": "{count} file(s)",
+  "wfRunsDiffLoading": "Loading worktree changes…",
+  "wfRunsMergeToMain": "Merge to Main",
+  "wfRunsMerging": "Merging…",
+  "wfRunsMergedMainBadge": "Merged to Main",
+  "wfRunsMergedToast": "Merged changes from {count} file(s) into main checkout",
+  "wfRunsMergeNothingToast": "No uncommitted file changes to merge",
+  "wfRunsMergeFailed": "Merge to main failed",
+  "wfLaunchTitle": "Run Workflow",
+  "wfLaunchTemplateLabel": "Workflow template",
+  "wfLaunchNodeCount": "{count} steps",
+  "wfLaunchPickProject": "Choose project",
+  "wfLaunchTitleField": "Requirement title (optional)",
+  "wfLaunchTitlePlaceholder": "Leave blank to auto-extract from task or ticket URL…",
+  "wfLaunchStart": "Start Run"
 }

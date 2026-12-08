@@ -228,6 +228,11 @@ func (g Git) resetClean(ctx context.Context, dir, commit string) error {
 // Remove takes back a worktree nothing was done in, as when the session it
 // was cut for could not start: git refuses to remove one with changes, or
 // to delete a branch with commits of its own, and nothing here forces it.
+// Changes reads the uncommitted changes in dir relative to base (or HEAD when empty).
+func (w Worktrees) Changes(ctx context.Context, dir, base string) (Changes, error) {
+	return w.Git.Changes(ctx, dir, base)
+}
+
 func (w Worktrees) Remove(ctx context.Context, wt Worktree) error {
 	if wt.Repo == "" || wt.Path == "" {
 		return fmt.Errorf("gitx: no worktree to remove")

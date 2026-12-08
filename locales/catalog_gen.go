@@ -17541,3 +17541,173 @@ func WfRunsResetFilters() string { return In(i18n.Locale()).WfRunsResetFilters()
 func (msgs Messages) WfRunsResetFilters() string {
 	return Catalog.Format(msgs.locale, "wfRunsResetFilters", nil)
 }
+
+// WfRunsViewDiff says "View Diff"
+// in the language the app shows.
+func WfRunsViewDiff() string { return In(i18n.Locale()).WfRunsViewDiff() }
+
+// WfRunsViewDiff says "View Diff"
+// in the language of msgs.
+func (msgs Messages) WfRunsViewDiff() string {
+	return Catalog.Format(msgs.locale, "wfRunsViewDiff", nil)
+}
+
+// WfRunsDiffModalTitle says "Workflow Diff · {title}"
+// in the language the app shows.
+func WfRunsDiffModalTitle(title string) string { return In(i18n.Locale()).WfRunsDiffModalTitle(title) }
+
+// WfRunsDiffModalTitle says "Workflow Diff · {title}"
+// in the language of msgs.
+func (msgs Messages) WfRunsDiffModalTitle(title string) string {
+	return Catalog.Format(msgs.locale, "wfRunsDiffModalTitle", map[string]any{"title": title})
+}
+
+// WfRunsDiffFileCount says "{count} file(s)"
+// in the language the app shows.
+func WfRunsDiffFileCount(count string) string { return In(i18n.Locale()).WfRunsDiffFileCount(count) }
+
+// WfRunsDiffFileCount says "{count} file(s)"
+// in the language of msgs.
+func (msgs Messages) WfRunsDiffFileCount(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsDiffFileCount", map[string]any{"count": count})
+}
+
+// WfRunsDiffLoading says "Loading worktree changes…"
+// in the language the app shows.
+func WfRunsDiffLoading() string { return In(i18n.Locale()).WfRunsDiffLoading() }
+
+// WfRunsDiffLoading says "Loading worktree changes…"
+// in the language of msgs.
+func (msgs Messages) WfRunsDiffLoading() string {
+	return Catalog.Format(msgs.locale, "wfRunsDiffLoading", nil)
+}
+
+// WfRunsMergeToMain says "Merge to Main"
+// in the language the app shows.
+func WfRunsMergeToMain() string { return In(i18n.Locale()).WfRunsMergeToMain() }
+
+// WfRunsMergeToMain says "Merge to Main"
+// in the language of msgs.
+func (msgs Messages) WfRunsMergeToMain() string {
+	return Catalog.Format(msgs.locale, "wfRunsMergeToMain", nil)
+}
+
+// WfRunsMerging says "Merging…"
+// in the language the app shows.
+func WfRunsMerging() string { return In(i18n.Locale()).WfRunsMerging() }
+
+// WfRunsMerging says "Merging…"
+// in the language of msgs.
+func (msgs Messages) WfRunsMerging() string {
+	return Catalog.Format(msgs.locale, "wfRunsMerging", nil)
+}
+
+// WfRunsMergedMainBadge says "Merged to Main"
+// in the language the app shows.
+func WfRunsMergedMainBadge() string { return In(i18n.Locale()).WfRunsMergedMainBadge() }
+
+// WfRunsMergedMainBadge says "Merged to Main"
+// in the language of msgs.
+func (msgs Messages) WfRunsMergedMainBadge() string {
+	return Catalog.Format(msgs.locale, "wfRunsMergedMainBadge", nil)
+}
+
+// WfRunsMergedToast says "Merged changes from {count} file(s) into main checkout"
+// in the language the app shows.
+func WfRunsMergedToast(count string) string { return In(i18n.Locale()).WfRunsMergedToast(count) }
+
+// WfRunsMergedToast says "Merged changes from {count} file(s) into main checkout"
+// in the language of msgs.
+func (msgs Messages) WfRunsMergedToast(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsMergedToast", map[string]any{"count": count})
+}
+
+// WfRunsMergeNothingToast says "No uncommitted file changes to merge"
+// in the language the app shows.
+func WfRunsMergeNothingToast() string { return In(i18n.Locale()).WfRunsMergeNothingToast() }
+
+// WfRunsMergeNothingToast says "No uncommitted file changes to merge"
+// in the language of msgs.
+func (msgs Messages) WfRunsMergeNothingToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsMergeNothingToast", nil)
+}
+
+// WfRunsMergeFailed says "Merge to main failed"
+// in the language the app shows.
+func WfRunsMergeFailed() string { return In(i18n.Locale()).WfRunsMergeFailed() }
+
+// WfRunsMergeFailed says "Merge to main failed"
+// in the language of msgs.
+func (msgs Messages) WfRunsMergeFailed() string {
+	return Catalog.Format(msgs.locale, "wfRunsMergeFailed", nil)
+}
+
+// WfLaunchTitle says "Run Workflow"
+// in the language the app shows.
+func WfLaunchTitle() string { return In(i18n.Locale()).WfLaunchTitle() }
+
+// WfLaunchTitle says "Run Workflow"
+// in the language of msgs.
+func (msgs Messages) WfLaunchTitle() string {
+	return Catalog.Format(msgs.locale, "wfLaunchTitle", nil)
+}
+
+// WfLaunchTemplateLabel says "Workflow template"
+// in the language the app shows.
+func WfLaunchTemplateLabel() string { return In(i18n.Locale()).WfLaunchTemplateLabel() }
+
+// WfLaunchTemplateLabel says "Workflow template"
+// in the language of msgs.
+func (msgs Messages) WfLaunchTemplateLabel() string {
+	return Catalog.Format(msgs.locale, "wfLaunchTemplateLabel", nil)
+}
+
+// WfLaunchNodeCount says "{count} steps"
+// in the language the app shows.
+func WfLaunchNodeCount(count string) string { return In(i18n.Locale()).WfLaunchNodeCount(count) }
+
+// WfLaunchNodeCount says "{count} steps"
+// in the language of msgs.
+func (msgs Messages) WfLaunchNodeCount(count string) string {
+	return Catalog.Format(msgs.locale, "wfLaunchNodeCount", map[string]any{"count": count})
+}
+
+// WfLaunchPickProject says "Choose project"
+// in the language the app shows.
+func WfLaunchPickProject() string { return In(i18n.Locale()).WfLaunchPickProject() }
+
+// WfLaunchPickProject says "Choose project"
+// in the language of msgs.
+func (msgs Messages) WfLaunchPickProject() string {
+	return Catalog.Format(msgs.locale, "wfLaunchPickProject", nil)
+}
+
+// WfLaunchTitleField says "Requirement title (optional)"
+// in the language the app shows.
+func WfLaunchTitleField() string { return In(i18n.Locale()).WfLaunchTitleField() }
+
+// WfLaunchTitleField says "Requirement title (optional)"
+// in the language of msgs.
+func (msgs Messages) WfLaunchTitleField() string {
+	return Catalog.Format(msgs.locale, "wfLaunchTitleField", nil)
+}
+
+// WfLaunchTitlePlaceholder says "Leave blank to auto-extract from task or ticket URL…"
+// in the language the app shows.
+func WfLaunchTitlePlaceholder() string { return In(i18n.Locale()).WfLaunchTitlePlaceholder() }
+
+// WfLaunchTitlePlaceholder says "Leave blank to auto-extract from task or ticket URL…"
+// in the language of msgs.
+func (msgs Messages) WfLaunchTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfLaunchTitlePlaceholder", nil)
+}
+
+// WfLaunchStart says "Start Run"
+// in the language the app shows.
+func WfLaunchStart() string { return In(i18n.Locale()).WfLaunchStart() }
+
+// WfLaunchStart says "Start Run"
+// in the language of msgs.
+func (msgs Messages) WfLaunchStart() string {
+	return Catalog.Format(msgs.locale, "wfLaunchStart", nil)
+}

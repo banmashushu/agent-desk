@@ -14,6 +14,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	"agent-desk/internal/gitx"
 	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
@@ -98,6 +99,25 @@ type wfCanvasState struct {
 	inspectedNode        map[string]string  // runID -> selected nodeID for live execution log panel
 	expandedStepLogs     map[string]bool    // runID + "\x00" + nodeID -> inline log expanded inside step card
 	confirmClearHistory  bool
+
+	// Run Diff modal & merge-to-main state.
+	diffOpen     bool
+	diffRunID    string
+	diffLoading  bool
+	diffErr      string
+	diffChanges  gitx.Changes
+	diffFile     string
+	mergingRunID string
+
+	// Lightweight Launch Workflow modal state.
+	launchOpen             bool
+	launchTemplateID       string
+	launchTemplateMenuOpen bool
+	launchCwd              string
+	launchCwdMenuOpen      bool
+	launchTitle            string
+	launchTask             string
+	launchWorktree         bool
 
 	// Legacy single-run fallback state (used only when headless engine hook is absent).
 	running   bool
@@ -585,6 +605,10 @@ func (m *Model) deleteCurrentWorkflow() {
 // startWorkflowRun creates a new independent concurrent run from template g on
 // the headless workflow engine without stopping or locking any other runs.
 func (m *Model) startWorkflowRun(g config.WorkflowGraph, cwd, task string, worktree bool, trigger string) (wfengine.RunRecord, error) {
+	return m.startWorkflowRunWithTitle(g, cwd, "", task, worktree, trigger)
+}
+
+func (m *Model) startWorkflowRunWithTitle(g config.WorkflowGraph, cwd, title, task string, worktree bool, trigger string) (wfengine.RunRecord, error) {
 	task = strings.TrimSpace(task)
 	if task == "" {
 		m.toast(feedback.ToastProps{Title: locales.WfCanvasNeedTask(), Type: feedback.ToastWarning})
@@ -603,6 +627,7 @@ func (m *Model) startWorkflowRun(g config.WorkflowGraph, cwd, task string, workt
 	}
 	req := wfengine.RunRequest{
 		Graph:    g.Clone(),
+		Title:    strings.TrimSpace(title),
 		Task:     task,
 		Cwd:      cwd,
 		Worktree: worktree,

@@ -1723,5 +1723,22 @@
   "wfRunsRenamedToast": "已重命名为「{title}」",
   "wfRunsAllTemplates": "全部模板",
   "wfRunsFilterTemplate": "按模板筛选",
-  "wfRunsResetFilters": "重置筛选"
+  "wfRunsResetFilters": "重置筛选",
+  "wfRunsViewDiff": "查看 Diff",
+  "wfRunsDiffModalTitle": "工作流代码改动 · {title}",
+  "wfRunsDiffFileCount": "{count} 个文件",
+  "wfRunsDiffLoading": "正在读取 Worktree 代码改动…",
+  "wfRunsMergeToMain": "合回主分支",
+  "wfRunsMerging": "合并中…",
+  "wfRunsMergedMainBadge": "已合回主分支",
+  "wfRunsMergedToast": "已将 {count} 个文件的改动合回主分支",
+  "wfRunsMergeNothingToast": "没有需要合并的代码改动",
+  "wfRunsMergeFailed": "合回主分支失败",
+  "wfLaunchTitle": "运行工作流",
+  "wfLaunchTemplateLabel": "选择工作流模板",
+  "wfLaunchNodeCount": "{count} 个步骤",
+  "wfLaunchPickProject": "选择项目",
+  "wfLaunchTitleField": "需求短标题（可选）",
+  "wfLaunchTitlePlaceholder": "留空则自动从任务正文或工单链接提炼…",
+  "wfLaunchStart": "立即运行"
 }

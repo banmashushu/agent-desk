@@ -1136,6 +1136,90 @@ func TestEngineSmartRunTitleAndRenameRun(t *testing.T) {
 	_, _ = eng.Wait(ctx, r2.ID)
 }
 
+func TestEngineRunChangesAndMergeRunToMainCheckout(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	repoDir := initTestGitRepo(t, map[string]string{"main.go": "package main\n"})
+	wtRoot := filepath.Join(t.TempDir(), "worktrees")
+	wts := &gitx.Worktrees{Git: gitx.Git{Path: gitPath}, Root: wtRoot}
+	st, err := OpenRunStore(filepath.Join(t.TempDir(), "workflow-runs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	sessionCwds := map[string]string{}
+	agents := newFakeAgentRunner(func(sid, _ string) (string, agent.Status) {
+		mu.Lock()
+		cwd := sessionCwds[sid]
+		mu.Unlock()
+		if err := os.WriteFile(filepath.Join(cwd, "feature.go"), []byte("package main\nfunc Feature() {}\n"), 0o600); err != nil {
+			return err.Error(), agent.StatusFailed
+		}
+		return "added feature.go", agent.StatusDone
+	})
+	runner := &cwdCapturingRunner{fakeAgentRunner: agents, onNew: func(id, cwd string) {
+		mu.Lock()
+		sessionCwds[id] = cwd
+		mu.Unlock()
+	}}
+
+	eng := NewEngine(EngineOptions{Agents: runner, Worktrees: wts, Store: st})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:       "wt-deliver",
+		Name:     "Deliver Flow",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task"},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "impl"}},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	started, err := eng.Start(ctx, RunRequest{Graph: graph, Title: "Add Feature", Task: "implement feature", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := eng.Wait(ctx, started.ID)
+	if err != nil || final.Status != RunDone {
+		t.Fatalf("final = %s err=%v", final.Status, err)
+	}
+
+	// RunChanges inspects the run worktree diff against its base commit.
+	ch, err := eng.RunChanges(ctx, final.ID)
+	if err != nil {
+		t.Fatalf("RunChanges: %v", err)
+	}
+	if len(ch.Files) != 1 || ch.Files[0].Path != "feature.go" || !strings.Contains(ch.Patch, "func Feature()") {
+		t.Fatalf("unexpected RunChanges: files=%+v patch=%q", ch.Files, ch.Patch)
+	}
+
+	// MergeRun applies the run worktree changes cleanly into main repoDir.
+	nFiles, err := eng.MergeRun(ctx, final.ID)
+	if err != nil {
+		t.Fatalf("MergeRun: %v", err)
+	}
+	if nFiles != 1 {
+		t.Fatalf("MergeRun nFiles = %d, want 1", nFiles)
+	}
+	got, err := os.ReadFile(filepath.Join(repoDir, "feature.go"))
+	if err != nil || !strings.Contains(string(got), "func Feature()") {
+		t.Fatalf("merged feature.go = %q err=%v", string(got), err)
+	}
+	updated, ok := eng.Get(final.ID)
+	if !ok || !updated.WorktreeMerged || updated.WorktreeMergeFiles != 1 {
+		t.Fatalf("expected WorktreeMerged=true files=1, got %+v", updated)
+	}
+	_ = eng.DeleteRun(final.ID)
+}
+
 func formatNodes(m map[string]*NodeState) map[string]NodeState {
 	out := make(map[string]NodeState, len(m))
 	for k, v := range m {

@@ -90,6 +90,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.mergeDialog(c, tk)
 		m.mergeConflictDialog(c, tk)
 		m.diffModal(c, tk)
+		m.wfRunDiffModal(c, tk)
+		m.wfLaunchModal(c, tk)
 		m.codePreviewModal(c, tk)
 		m.codeSearchModal(c, tk)
 		m.globalSearchModal(c, tk)
