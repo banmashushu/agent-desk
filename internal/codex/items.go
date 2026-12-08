@@ -20,7 +20,8 @@ type wireItem struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 	// agentMessage, plan
-	Text string `json:"text"`
+	Text      string          `json:"text"`
+	Questions []asyncQuestion `json:"questions"`
 	// reasoning
 	Summary []string `json:"summary"`
 	Content []string `json:"content"`
@@ -53,6 +54,11 @@ type wireItem struct {
 	Kind          string `json:"kind"`
 }
 
+type asyncQuestion struct {
+	Title   string   `json:"title"`
+	Options []string `json:"options"`
+}
+
 type collabAgentState struct {
 	Status  string  `json:"status"`
 	Message *string `json:"message"`
@@ -75,6 +81,7 @@ func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 	switch w.Type {
 	case "agentMessage", "plan":
 		it.Kind, it.Text = agent.ItemAgent, w.Text
+		it.Questions = asyncQuestions(w.ID, w.Questions)
 	case "reasoning":
 		text := reasoningText(w.Summary, w.Content)
 		if text == "" {
@@ -111,6 +118,35 @@ func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 		return agent.Item{}, false
 	}
 	return it, true
+}
+
+func asyncQuestions(itemID string, raw []asyncQuestion) []agent.Question {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]agent.Question, 0, len(raw))
+	for i, aq := range raw {
+		title := strings.TrimSpace(aq.Title)
+		if title == "" {
+			continue
+		}
+		opts := make([]agent.QuestionOption, 0, len(aq.Options))
+		for _, opt := range aq.Options {
+			if lbl := strings.TrimSpace(opt); lbl != "" {
+				opts = append(opts, agent.QuestionOption{Label: lbl})
+			}
+		}
+		out = append(out, agent.Question{
+			ID:         fmt.Sprintf("%s-q%d", itemID, i+1),
+			Text:       title,
+			Options:    opts,
+			AllowOther: true,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func collabToolTitle(w wireItem) string {

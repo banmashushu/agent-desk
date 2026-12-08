@@ -225,3 +225,230 @@ func (m *Model) submitAnswers(c *ui.Context, sessionID, approvalID string, answe
 	delete(m.questions, approvalID)
 	m.Refresh()
 }
+
+// asyncQuestionCard renders clickable options for non-blocking follow-up
+// questions on the latest completed assistant message (both Codex v2's
+// structured agentMessage.questions and plain Markdown trailing choice lists).
+func (m *Model) asyncQuestionCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	itemID, qs, ok := latestAsyncQuestions(s)
+	if !ok {
+		return
+	}
+	stateKey := "async:" + rowKey(s.ID, itemID)
+	if m.dismissedAsyncQ[stateKey] {
+		return
+	}
+	draft := m.questionState(stateKey)
+	ui.Scroll(c.Key(approvalKey(stateKey))).MaxHeight(approvalsHeight).Shrink(0).Gap(8).Padding(0, 16, 8, 16).Children(func() {
+		ui.Column(c).Padding(10, 12).Gap(10).Radius(tk.BorderRadiusLG).
+			Border(1, tk.InfoBorder).Background(tk.InfoBg).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				display.Tag(c, locales.ApprovalQuestion(), display.TagProps{Size: theme.Small, Color: display.TagInfo})
+				ui.Text(c, locales.ApprovalWaiting()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+			})
+			ui.Scroll(c).MaxHeight(maxQuestionScrollHeight).Gap(12).Children(func() {
+				for _, q := range qs {
+					m.questionBlock(c.Key(questionKey(stateKey+":"+q.ID)), tk, draft, q)
+				}
+			})
+			answers, ready := draft.collect(qs)
+			ui.Row(c).Gap(8).Children(func() {
+				submit := action.Button(c.Key(questionKey(stateKey+":submit")), locales.QuestionSubmit(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Primary,
+				}).Disabled(!ready)
+				if submit.Clicked() && ready {
+					reply := formatAsyncQuestionAnswers(qs, answers)
+					if reply == "" {
+						return
+					}
+					if err := m.core.Send(s.ID, reply); err != nil {
+						slog.Warn("sending async question answer failed", "session", s.ID, "error", err)
+						feedback.ShowToast(c, feedback.ToastProps{Title: locales.QuestionFailed(), Type: feedback.ToastError})
+						return
+					}
+					delete(m.questions, stateKey)
+					m.Refresh()
+				}
+				dismiss := action.Button(c.Key(questionKey(stateKey+":dismiss")), locales.QuestionDismiss(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Default,
+				})
+				if dismiss.Clicked() {
+					if m.dismissedAsyncQ == nil {
+						m.dismissedAsyncQ = map[string]bool{}
+					}
+					m.dismissedAsyncQ[stateKey] = true
+					delete(m.questions, stateKey)
+				}
+			})
+		})
+	})
+}
+
+func latestAsyncQuestions(s agent.Snapshot) (string, []agent.Question, bool) {
+	if s.ID == "" || s.AtWork() || len(s.Approvals) > 0 {
+		return "", nil, false
+	}
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		if it.Kind == agent.ItemUser {
+			return "", nil, false
+		}
+		if it.Kind != agent.ItemAgent {
+			continue
+		}
+		if len(it.Questions) > 0 {
+			return it.ID, it.Questions, true
+		}
+		if qs := extractTrailingChoices(it.ID, it.Text); len(qs) > 0 {
+			return it.ID, qs, true
+		}
+		return "", nil, false
+	}
+	return "", nil, false
+}
+
+func formatAsyncQuestionAnswers(qs []agent.Question, answers map[string][]string) string {
+	if len(qs) == 1 {
+		vals := answers[qs[0].ID]
+		return strings.TrimSpace(strings.Join(vals, ", "))
+	}
+	var lines []string
+	for _, q := range qs {
+		vals := answers[q.ID]
+		if len(vals) == 0 {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s", q.Text, strings.Join(vals, ", ")))
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// extractTrailingChoices conservatively detects a trailing multiple-choice
+// question (a short question paragraph followed by 2..5 concise bullet options
+// at the very end of an assistant reply) so plain-text questions from Codex
+// can still be answered with one click.
+func extractTrailingChoices(itemID, text string) []agent.Question {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
+	// Reject if message ends inside an unclosed fenced code block.
+	fences := 0
+	for _, ln := range lines {
+		if strings.HasPrefix(strings.TrimSpace(ln), "```") {
+			fences++
+		}
+	}
+	if fences%2 != 0 {
+		return nil
+	}
+	end := len(lines) - 1
+	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+		end--
+	}
+	if end < 2 {
+		return nil
+	}
+	var revOpts []agent.QuestionOption
+	idx := end
+	for idx >= 0 {
+		raw := lines[idx]
+		if strings.TrimSpace(raw) == "" {
+			break
+		}
+		// Require top-level bullet (at most 2 spaces indent).
+		if strings.HasPrefix(raw, "   ") || strings.HasPrefix(raw, "\t") {
+			return nil
+		}
+		opt, ok := parseShortChoiceBullet(strings.TrimSpace(raw))
+		if !ok {
+			break
+		}
+		revOpts = append(revOpts, agent.QuestionOption{Label: opt})
+		idx--
+	}
+	if len(revOpts) < 2 || len(revOpts) > 5 {
+		return nil
+	}
+	// Skip blank lines between the question paragraph and the option list.
+	for idx >= 0 && strings.TrimSpace(lines[idx]) == "" {
+		idx--
+	}
+	if idx < 0 {
+		return nil
+	}
+	// Collect up to 3 contiguous non-empty lines forming the preceding question paragraph.
+	var revLead []string
+	for idx >= 0 && len(revLead) < 3 {
+		s := strings.TrimSpace(lines[idx])
+		if s == "" || strings.HasPrefix(s, "```") {
+			break
+		}
+		if _, isBullet := parseShortChoiceBullet(s); isBullet {
+			return nil
+		}
+		revLead = append(revLead, s)
+		idx--
+	}
+	if len(revLead) == 0 {
+		return nil
+	}
+	for i, j := 0, len(revLead)-1; i < j; i, j = i+1, j-1 {
+		revLead[i], revLead[j] = revLead[j], revLead[i]
+	}
+	lead := strings.Join(revLead, " ")
+	if strings.HasPrefix(lead, "#") || len([]rune(lead)) > 240 {
+		return nil
+	}
+	if !strings.ContainsAny(lead, "?？") {
+		return nil
+	}
+	opts := make([]agent.QuestionOption, len(revOpts))
+	for i := range revOpts {
+		opts[i] = revOpts[len(revOpts)-1-i]
+	}
+	return []agent.Question{{
+		ID:         itemID + "-choices",
+		Text:       lead,
+		Options:    opts,
+		AllowOther: true,
+	}}
+}
+
+func parseShortChoiceBullet(line string) (string, bool) {
+	var body string
+	switch {
+	case strings.HasPrefix(line, "- "):
+		body = strings.TrimSpace(line[2:])
+	case strings.HasPrefix(line, "* "):
+		body = strings.TrimSpace(line[2:])
+	case strings.HasPrefix(line, "• "):
+		body = strings.TrimSpace(strings.TrimPrefix(line, "• "))
+	default:
+		// Support single-digit ordered choices: "1. foo" / "1) foo".
+		if len(line) >= 3 && line[0] >= '1' && line[0] <= '9' && (line[1] == '.' || line[1] == ')') && line[2] == ' ' {
+			body = strings.TrimSpace(line[3:])
+		} else {
+			return "", false
+		}
+	}
+	if body == "" {
+		return "", false
+	}
+	// Exclude markdown task checkboxes, links, URLs, and code fences.
+	if strings.HasPrefix(body, "[ ]") || strings.HasPrefix(body, "[x]") || strings.HasPrefix(body, "[X]") {
+		return "", false
+	}
+	if strings.Contains(body, "```") || strings.Contains(body, "http://") || strings.Contains(body, "https://") || strings.Contains(body, "](") {
+		return "", false
+	}
+	// Strip outer bold markers if the whole option is bolded.
+	if len(body) > 4 && strings.HasPrefix(body, "**") && strings.HasSuffix(body, "**") && strings.Count(body, "**") == 2 {
+		body = strings.TrimSpace(body[2 : len(body)-2])
+	}
+	if body == "" || len([]rune(body)) > 60 {
+		return "", false
+	}
+	return body, true
+}

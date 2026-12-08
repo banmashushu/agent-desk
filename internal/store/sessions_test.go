@@ -308,6 +308,12 @@ func TestStreamSpeedSurvivesReopen(t *testing.T) {
 	if err := log.Append(agent.Item{
 		ID: "a1", Kind: agent.ItemAgent, Text: "streamed reply",
 		GenTokens: 120, GenDurationMs: 1250,
+		Questions: []agent.Question{{
+			ID:         "a1-q1",
+			Text:       "Which option?",
+			Options:    []agent.QuestionOption{{Label: "A"}, {Label: "B"}},
+			AllowOther: true,
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -332,5 +338,8 @@ func TestStreamSpeedSurvivesReopen(t *testing.T) {
 	}
 	if items[0].GenTokens != 120 || items[0].GenDurationMs != 1250 {
 		t.Fatalf("reloaded item speed = %+v", items[0])
+	}
+	if len(items[0].Questions) != 1 || items[0].Questions[0].Text != "Which option?" || len(items[0].Questions[0].Options) != 2 {
+		t.Fatalf("reloaded item questions = %+v", items[0].Questions)
 	}
 }

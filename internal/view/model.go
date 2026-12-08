@@ -136,7 +136,7 @@ type Model struct {
 	// discussion is the Antumi-style multi-agent read-only group discussion page.
 	discussion discussionState
 	// scheduleStore persists quota-reset auto-resumes & scheduled delayed sends.
-	scheduleStore        *schedule.Store
+	scheduleStore         *schedule.Store
 	scheduleMenuOpen      map[string]bool
 	quotaPromptDismissed  map[string]int
 	quotaAutoFailoverDone map[string]int
@@ -166,17 +166,17 @@ type Model struct {
 	accountDraftDir  string
 	accountDraftProv agent.Provider
 	// replyTranslations & replyAnnotations power 1-click reply translation and plan/reply batch annotations.
-	replyTranslations  map[string]*replyTranslation
-	translateText      func(text, targetLang string) (string, error)
-	replyAnnotateOpen  map[string]bool
+	replyTranslations    map[string]*replyTranslation
+	translateText        func(text, targetLang string) (string, error)
+	replyAnnotateOpen    map[string]bool
 	replyAnnotateDraft   map[string]string
 	replyAnnotateExcerpt map[string]string
 	contextMenuOpen      map[string]bool
 	thinkingStart        map[string]time.Time
 	thinkingDur          map[string]time.Duration
 	findActiveKey        string
-	replyAnnotations   map[string][]replyAnnotation
-	annotationSeq      int
+	replyAnnotations     map[string][]replyAnnotation
+	annotationSeq        int
 	// wfCanvas is the interactive 2D GPU multi-agent workflow canvas page.
 	wfCanvas wfCanvasState
 	// gitTree is the lazygit-style Git branches, worktrees & commit graph modal.
@@ -240,7 +240,7 @@ type Model struct {
 	completeToken     string
 	completeDismissed bool
 	// panelGit caches the compact Branch & Commit Graph shown in the right side panel.
-	panelGit panelGitState
+	panelGit           panelGitState
 	composerInput      ui.Handle
 	splitComposerInput ui.Handle
 	focusComposer      bool
@@ -257,13 +257,13 @@ type Model struct {
 	childTreeOverride  map[string]bool
 	sidebarProject     string
 	navCollapsed       bool
-	probeCLI          func(ctx context.Context, bin string) string
-	probeCLILatest    func(ctx context.Context, key, bin string) string
-	upgradeCLI        func(ctx context.Context, key, bin string) (string, error)
-	refineMemoryDraft func(ctx context.Context, entry config.MemoryEntry) (config.MemoryEntry, error)
-	retitleSession    func(ctx context.Context, sessionID string) (string, error)
-	retitling         map[string]bool
-	batchRetitling    map[string]bool
+	probeCLI           func(ctx context.Context, bin string) string
+	probeCLILatest     func(ctx context.Context, key, bin string) string
+	upgradeCLI         func(ctx context.Context, key, bin string) (string, error)
+	refineMemoryDraft  func(ctx context.Context, entry config.MemoryEntry) (config.MemoryEntry, error)
+	retitleSession     func(ctx context.Context, sessionID string) (string, error)
+	retitling          map[string]bool
+	batchRetitling     map[string]bool
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
 	// in one, and waits for that to start; openEditor opens a folder or file
 	// in the user's preferred IDE.
@@ -341,7 +341,8 @@ type Model struct {
 	toolGroupURLs genCache[toolGroupURLsEntry]
 	// questions holds in-progress answers for waiting ApprovalQuestion cards,
 	// keyed by approval ID.
-	questions map[string]*questionDraft
+	questions       map[string]*questionDraft
+	dismissedAsyncQ map[string]bool
 	// foldedChildren are the sessions whose strip of children is closed.
 	foldedChildren map[string]bool
 	// foldedSteps are the sessions whose live task checklist card is collapsed.
@@ -403,52 +404,52 @@ type Model struct {
 // first one selected.
 func NewModel(core app.Core) *Model {
 	m := &Model{
-		core:           core,
-		drafts:         map[string]*string{},
-		attached:       map[string][]string{},
-		pastedBlocks:   map[string][]pastedBlock{},
-		imageCache:     map[string]cachedImgEntry{},
-		sessionEnvs:    map[sessionEnvKey][]string{},
-		sidebarWidth:   defaultSidebarWidth,
-		sidebarOpen:    true,
-		panelWidth:     defaultPanelWidth,
-		panelOpen:      true,
-		sessionList:    ui.ListState{KeepOffset: true},
-		transcripts:    map[string]*ui.ListState{},
-		openTools:      map[string]bool{},
-		openToolGroups: map[string]bool{},
-		openThinking:   map[string]bool{},
-		openUserMsgs:   map[string]bool{},
-		replyCache:     newGenCache[replyLinkCache](maxReplyCacheEntries),
-		toolURLCache:   newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
-		toolGroupURLs:  newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
-		questions:      map[string]*questionDraft{},
-		foldedChildren: map[string]bool{},
-		delegating:     map[string]bool{},
-		delegateOpen:   map[string]bool{},
-		plusOpen:       map[string]bool{},
-		modelMenuOpen:  map[string]bool{},
-		seen:           map[string]time.Time{},
-		now:            time.Now,
-		after:          func(d time.Duration, f func()) { time.AfterFunc(d, f) },
-		background:     func(f func()) { go f() },
-		pickFolder:     pickFolderDialog,
-		pickFiles:      pickFilesDialog,
-		saveExport:     saveExportDialog,
-		listFiles:      listWorkspaceFiles,
-		fileIndex:      map[string]*fileCache{},
-		historyIdx:     map[string]int{},
-		historySaved:   map[string]string{},
+		core:               core,
+		drafts:             map[string]*string{},
+		attached:           map[string][]string{},
+		pastedBlocks:       map[string][]pastedBlock{},
+		imageCache:         map[string]cachedImgEntry{},
+		sessionEnvs:        map[sessionEnvKey][]string{},
+		sidebarWidth:       defaultSidebarWidth,
+		sidebarOpen:        true,
+		panelWidth:         defaultPanelWidth,
+		panelOpen:          true,
+		sessionList:        ui.ListState{KeepOffset: true},
+		transcripts:        map[string]*ui.ListState{},
+		openTools:          map[string]bool{},
+		openToolGroups:     map[string]bool{},
+		openThinking:       map[string]bool{},
+		openUserMsgs:       map[string]bool{},
+		replyCache:         newGenCache[replyLinkCache](maxReplyCacheEntries),
+		toolURLCache:       newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
+		toolGroupURLs:      newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
+		questions:          map[string]*questionDraft{},
+		foldedChildren:     map[string]bool{},
+		delegating:         map[string]bool{},
+		delegateOpen:       map[string]bool{},
+		plusOpen:           map[string]bool{},
+		modelMenuOpen:      map[string]bool{},
+		seen:               map[string]time.Time{},
+		now:                time.Now,
+		after:              func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		background:         func(f func()) { go f() },
+		pickFolder:         pickFolderDialog,
+		pickFiles:          pickFilesDialog,
+		saveExport:         saveExportDialog,
+		listFiles:          listWorkspaceFiles,
+		fileIndex:          map[string]*fileCache{},
+		historyIdx:         map[string]int{},
+		historySaved:       map[string]string{},
 		foldedProjects:     map[string]bool{},
 		pinnedProjects:     map[string]bool{},
 		expandedProjectAll: map[string]bool{},
 		childTreeOverride:  map[string]bool{},
-		reveal:         revealInFinder,
-		openTerminal:   terminalAt,
-		openEditor:     openInIDE,
-		openEditorAt:   openInIDEAtLine,
-		openExternal:   mygo.Shell.OpenExternal,
-		diffComments:   map[string][]diffComment{},
+		reveal:             revealInFinder,
+		openTerminal:       terminalAt,
+		openEditor:         openInIDE,
+		openEditorAt:       openInIDEAtLine,
+		openExternal:       mygo.Shell.OpenExternal,
+		diffComments:       map[string][]diffComment{},
 	}
 	m.home, _ = os.UserHomeDir()
 	home := m.home

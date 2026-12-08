@@ -217,7 +217,7 @@ func (w *historyWireItem) transcriptItem(cwd string) (agent.Item, string, bool) 
 		}
 	case "agentMessage", "plan":
 		w.Text = strings.TrimSpace(w.Text)
-		if w.Text == "" {
+		if w.Text == "" && len(w.Questions) == 0 {
 			return agent.Item{}, "", false
 		}
 		legacyKind = "a"

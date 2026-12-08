@@ -45,6 +45,17 @@ func predictorSpec(p agent.Provider, tools config.Tools) (proc.Spec, bool) {
 			"--tools", "",
 			"--output-format", "text",
 		}}, path != ""
+	case agent.Codex:
+		path := strings.TrimSpace(tools.Codex)
+		return proc.Spec{Path: path, Args: []string{
+			"exec",
+			"--ephemeral",
+			"--sandbox", "read-only",
+			"--skip-git-repo-check",
+			"--ignore-rules",
+			"--color", "never",
+			"-c", `model_reasoning_effort="low"`,
+		}}, path != ""
 	case agent.Antigravity:
 		path := strings.TrimSpace(tools.Antigravity)
 		// agy requires -p to immediately precede the prompt argument.
@@ -55,8 +66,6 @@ func predictorSpec(p agent.Provider, tools config.Tools) (proc.Spec, bool) {
 			"-p",
 		}}, path != ""
 	default:
-		// Codex has no one-shot predictor wired up yet, so its sessions
-		// get only the local suggestion.
 		return proc.Spec{}, false
 	}
 }

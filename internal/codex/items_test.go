@@ -106,3 +106,17 @@ func TestCommandApprovalTitles(t *testing.T) {
 		t.Fatalf("network approval = %+v", a)
 	}
 }
+
+func TestAgentMessageAsyncQuestions(t *testing.T) {
+	js := `{"type":"agentMessage","id":"msg-9","text":"小箭头还在原位吗？","questions":[{"title":"小箭头还留在屏幕原来的位置吗？","options":["还在屏幕原位","只在 Chrome 里，随窗口移动","没留意"]}]}`
+	it, ok := item(t, js)
+	if !ok || it.Kind != agent.ItemAgent {
+		t.Fatalf("item = (%+v, %v)", it, ok)
+	}
+	if len(it.Questions) != 1 || it.Questions[0].ID != "msg-9-q1" || !it.Questions[0].AllowOther {
+		t.Fatalf("questions = %+v", it.Questions)
+	}
+	if got := len(it.Questions[0].Options); got != 3 || it.Questions[0].Options[0].Label != "还在屏幕原位" {
+		t.Fatalf("options = %+v", it.Questions[0].Options)
+	}
+}

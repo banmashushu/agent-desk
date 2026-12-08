@@ -222,7 +222,31 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 				turns = append(turns, "User: "+truncateRunes(t, 400))
 			}
 		case agent.ItemAgent:
-			if t := strings.TrimSpace(it.Text); t != "" {
+			t := strings.TrimSpace(it.Text)
+			if len(it.Questions) > 0 {
+				var qParts []string
+				for _, q := range it.Questions {
+					if q.Text == "" {
+						continue
+					}
+					line := q.Text
+					if len(q.Options) > 0 {
+						labels := make([]string, 0, len(q.Options))
+						for _, opt := range q.Options {
+							labels = append(labels, opt.Label)
+						}
+						line += " [" + strings.Join(labels, " / ") + "]"
+					}
+					qParts = append(qParts, line)
+				}
+				if len(qParts) > 0 {
+					if t != "" {
+						t += "\n"
+					}
+					t += "Questions: " + strings.Join(qParts, "; ")
+				}
+			}
+			if t != "" {
 				turns = append(turns, "Assistant: "+truncateRunes(t, 800))
 			}
 		case agent.ItemTool:
@@ -252,6 +276,7 @@ func buildSuggestionPrompt(s agent.Snapshot, ch changes.Result) string {
 	var b strings.Builder
 	b.WriteString("You predict the user's single most likely next message in a coding assistant chat.\n")
 	b.WriteString("Rules:\n")
+	b.WriteString("- Do NOT run any tools, shell commands, or file reads; answer directly from the conversation below.\n")
 	b.WriteString("- Match the exact language of the user's messages (Chinese if Chinese, English if English).\n")
 	b.WriteString("- Output ONLY the predicted prompt text: 1 natural, specific, actionable sentence referencing concrete files/modules/issues just discussed.\n")
 	b.WriteString("- No quotes, no bullet points, no markdown, no preamble, max 70 words.\n\n")

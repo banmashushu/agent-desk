@@ -29,10 +29,11 @@ func TestPromptPredictorsStayWithTheirOwnProvider(t *testing.T) {
 		Antigravity: fakeCLI(t, "agy", "echo agy"),
 	}
 	preds := newPromptPredictors(tools, nil)
-	if _, ok := preds[agent.Codex]; ok {
-		t.Fatal("Codex sessions got a predictor, but Codex has no one-shot predictor")
-	}
-	for p, want := range map[agent.Provider]string{agent.Claude: "claude", agent.Antigravity: "agy"} {
+	for p, want := range map[agent.Provider]string{
+		agent.Claude:      "claude",
+		agent.Codex:       "codex",
+		agent.Antigravity: "agy",
+	} {
 		predict, ok := preds[p]
 		if !ok {
 			t.Fatalf("no predictor for %s", p)
@@ -53,8 +54,11 @@ func TestPromptPredictorsNeverFallBackToAnotherProvider(t *testing.T) {
 	if len(preds) != 1 || preds[agent.Antigravity] == nil {
 		t.Fatalf("predictors = %v, want only antigravity", preds)
 	}
-	if got := newPromptPredictors(config.Tools{Codex: "/bin/codex"}, nil); len(got) != 0 {
-		t.Fatalf("predictors with only Codex = %v, want none", got)
+	if got := newPromptPredictors(config.Tools{Codex: fakeCLI(t, "codex", "echo codex")}, nil); len(got) != 1 || got[agent.Codex] == nil {
+		t.Fatalf("predictors with only Codex = %v, want only codex", got)
+	}
+	if got := newPromptPredictors(config.Tools{}, nil); len(got) != 0 {
+		t.Fatalf("predictors with no tools = %v, want none", got)
 	}
 }
 
@@ -76,8 +80,15 @@ func TestClaudePredictorRunsWithoutToolsOrSessions(t *testing.T) {
 			t.Fatalf("claude predictor args %q lack %q", args, want)
 		}
 	}
-	if _, ok := predictorSpec(agent.Codex, config.Tools{Codex: "/bin/codex"}); ok {
-		t.Fatal("Codex has a predictor spec")
+	codexSpec, ok := predictorSpec(agent.Codex, config.Tools{Codex: " /bin/codex "})
+	if !ok || codexSpec.Path != "/bin/codex" {
+		t.Fatalf("codex spec = %+v, %v", codexSpec, ok)
+	}
+	codexArgs := strings.Join(codexSpec.Args, " ")
+	for _, want := range []string{"exec", "--ephemeral", "--sandbox read-only", "--skip-git-repo-check", "--color never"} {
+		if !strings.Contains(codexArgs, want) {
+			t.Fatalf("codex predictor args %q lack %q", codexArgs, want)
+		}
 	}
 	agySpec, ok := predictorSpec(agent.Antigravity, config.Tools{Antigravity: " /bin/agy "})
 	if !ok || agySpec.Path != "/bin/agy" || len(agySpec.Args) == 0 || agySpec.Args[len(agySpec.Args)-1] != "-p" {
@@ -108,15 +119,22 @@ func TestPromptPredictorRunsWithTheSessionsProjectEnv(t *testing.T) {
 		t.Fatalf("predictor env gave %q, want the app's alone", got)
 	}
 
-	// Shared-process Antigravity sessions run with base env, not per-session
-	// project overrides, so Antigravity predictions stay on base env.
-	agyCLI := fakeCLI(t, "agy", `echo "$BASE_MARK"`)
-	agyPreds := newPromptPredictors(config.Tools{Antigravity: agyCLI}, base)
-	out, err = agyPreds[agent.Antigravity](context.Background(), "predict", []string{"BASE_MARK=project-override"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(out); got != "app" {
-		t.Fatalf("Antigravity predictor env gave %q, want base app route", got)
+	// Shared-process Codex & Antigravity sessions run with base env, not per-session
+	// project overrides, so their predictions stay on base env.
+	for _, tc := range []struct {
+		p     agent.Provider
+		tools config.Tools
+	}{
+		{agent.Antigravity, config.Tools{Antigravity: fakeCLI(t, "agy", `echo "$BASE_MARK"`)}},
+		{agent.Codex, config.Tools{Codex: fakeCLI(t, "codex", `echo "$BASE_MARK"`)}},
+	} {
+		preds := newPromptPredictors(tc.tools, base)
+		out, err = preds[tc.p](context.Background(), "predict", []string{"BASE_MARK=project-override"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(out); got != "app" {
+			t.Fatalf("%s predictor env gave %q, want base app route", tc.p, got)
+		}
 	}
 }

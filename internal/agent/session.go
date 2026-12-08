@@ -107,6 +107,9 @@ type Item struct {
 	// streamed assistant reply (0 when unknown or not streamed).
 	GenTokens     int64 `json:"genTokens,omitempty"`
 	GenDurationMs int64 `json:"genDurationMs,omitempty"`
+	// Questions holds structured non-blocking follow-up questions attached to
+	// an assistant message (e.g. Codex v2 AgentMessageThreadItem.questions).
+	Questions []Question `json:"questions,omitempty"`
 }
 
 // TokensPerSecond returns the reply's streaming output speed (tok/s) when
