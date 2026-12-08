@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.11 (2026-12-08)
+
+### Highlights
+- **Smart Workflow Run Titles & Inline Rename (`internal/workflow/types.go`, `engine.go`, `internal/view/workflow_runs.go`)**:
+  - Added a dedicated `Title` field and `DisplayTitle()` helper to `workflow.RunRecord` powered by `session.InitialTitle`, automatically distilling ticket keys and concise requirement titles (e.g. `POS-60536 · ...`) instead of raw URLs or repeating the template name across concurrent runs.
+  - Inverted the visual hierarchy in both the Runs list cards and Run detail header so each run's **requirement title** is the bold headline, with the workflow template, start timestamp, elapsed duration, project folder, and worktree indicator shown cleanly underneath; added inline renaming (`Engine.RenameRun`, persisted across restarts and inherited by `RetryFromFailed`).
+- **Workflow Runs Search & Template Filter (`internal/view/workflow_runs.go`)**:
+  - Added a live search bar (matching requirement title, task body, template name, project folder, worktree branch, or run ID) and a **Filter by Template** dropdown with per-template run counts plus a 1-click **Reset filters** action.
+
+### Commits
+- feat(workflow,view): add smart run titles, inline rename, search, and template filtering for workflow runs (dcd9402)
+
+
 ## v0.7.10 (2026-12-08)
 
 ### Highlights
@@ -12,7 +25,6 @@
 
 ### Commits
 - feat(workflow): support per-node isolated worktrees under run worktrees with auto-merge and force cleanup (9103e52)
-
 
 ## v0.7.9 (2026-12-08)
 
