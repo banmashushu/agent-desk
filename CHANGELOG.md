@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.7 (2026-12-08)
+
+### Highlights
+- **Codex MCP Tool Approval Improvements (`internal/codex/`)**:
+  - In **Auto-Approve (`PermissionAuto`)** mode (outside read-only Plan mode), Codex now automatically approves readable `mcpServer/elicitation/request` MCP tool calls instead of pausing on every step, while keeping unreadable/partial arguments, Plan mode, and non-tool elicitations strictly protected.
+  - Added **Allow for Session (`AllowForSession`)** to Codex MCP tool approval cards, sending `_meta: {"persist": "session"}` when offered by the server and caching session-approved `server.tool` permissions locally (auto-clearing when switching back to Ask/Plan mode).
+- **AI Knowledge Draft Polish & Clear All (`internal/desktop/memory_polish.go`, `internal/view/memory_modal.go`)**:
+  - Added 1-click **AI Polish** on Knowledge Base draft cards and inside the Edit & Adopt form to distill noisy error-fix transcripts into clean, structured title/category/body/paths/tags entries, plus a 2-step **Clear All** action for pending drafts.
+- **Single & Per-Project Batch Long-Title AI Rewrite (`internal/desktop/auto_title.go`, `internal/view/sidebar.go`, `sidebar_groups.go`)**:
+  - Added **AI Regenerate Title** to the session context menu and **AI Clean Long Titles (N)** to project group context menus so existing URL/long historical session titles can be summarized on demand.
+- **Session Eviction Reliability Fix (`internal/session/actor.go`)**:
+  - Fixed a race condition (causing intermittent `TestEvictionKeepsTheFinishedTaskCard` CI failures on Linux) by clearing stale finished background task cards before publishing `StatusWorking` when starting a new turn after idle process eviction.
+
+### Commits
+- feat(memory,sidebar): add AI draft polish, clear-all drafts, and single/batch long-title rewrite (26f77a8)
+- feat(codex): auto-approve readable MCP tool calls in auto mode and support allow-for-session (6c69bd5)
+- fix(session): clear stale background tasks before publishing next turn after eviction (89467d1)
+
+
 ## v0.7.6 (2026-12-07)
 
 ### Highlights
@@ -15,7 +34,6 @@
 - feat(session): add smart URL-aware initial titles and background AI Turn-1 topic summarization (dbf9f0a)
 - fix(memory): unwrap zsh/env command wrappers and compact draft display in pitfall detector (d10a8d9)
 - fix(memory): filter noisy edit/read-only commands and improve draft truncation in pitfall detector (69a1bf8)
-
 
 ## v0.7.5 (2026-12-07)
 
