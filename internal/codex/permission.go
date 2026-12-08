@@ -64,9 +64,13 @@ func (t *thread) SetPermission(_ context.Context, p agent.Permission) error {
 		return agent.ErrClosed
 	}
 	t.permission = p
+	if asksForEverything(p) {
+		clear(t.allowedTools)
+	}
 	if t.turnID != "" {
 		return agent.ErrPermissionNextTurn
 	}
+	t.activePermission = p
 	return nil
 }
 

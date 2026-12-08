@@ -43,6 +43,7 @@ type approvalParams struct {
 	RequestedSchema json.RawMessage `json:"requestedSchema"`
 	Meta            struct {
 		ApprovalKind string          `json:"codex_approval_kind"`
+		Persist      []string        `json:"persist"`
 		ToolName     string          `json:"tool_name"`
 		ToolParams   json.RawMessage `json:"tool_params"`
 	} `json:"_meta"`
@@ -62,6 +63,13 @@ func (p approvalParams) isToolCall() bool {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	return len(p.RequestedSchema) == 0 || (json.Unmarshal(p.RequestedSchema, &schema) == nil && len(schema.Properties) == 0)
+}
+
+func (p approvalParams) toolKey() string {
+	if p.ServerName == "" || p.Meta.ToolName == "" {
+		return ""
+	}
+	return p.ServerName + "." + p.Meta.ToolName
 }
 
 // toolCall describes an MCP tool call: its tool and its exact arguments.
@@ -138,7 +146,7 @@ func newApproval(kind agent.ApprovalKind, p approvalParams, id string, started *
 		a.Options = []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny}
 	case agent.ApprovalTool:
 		a.Title, a.Detail, readable = p.toolCall()
-		a.Options = []agent.Decision{agent.Allow, agent.Deny, agent.DenyAndStop}
+		a.Options = allDecisions
 	}
 	if !readable {
 		a.Access = nil
@@ -203,8 +211,14 @@ func approvalAnswer(kind agent.ApprovalKind, p approvalParams, d agent.Decision)
 		return map[string]string{"decision": commandDecision(d, p.offered())}
 	case agent.ApprovalTool:
 		switch d {
-		case agent.Allow, agent.AllowForSession:
+		case agent.Allow:
 			return map[string]any{"action": "accept", "content": map[string]any{}}
+		case agent.AllowForSession:
+			ans := map[string]any{"action": "accept", "content": map[string]any{}}
+			if slices.Contains(p.Meta.Persist, "session") {
+				ans["_meta"] = map[string]any{"persist": "session"}
+			}
+			return ans
 		case agent.Deny:
 			return map[string]any{"action": "decline"}
 		default:

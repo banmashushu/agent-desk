@@ -143,6 +143,7 @@ func (d *Driver) open(ctx context.Context, method string, params map[string]any,
 	t := newThread(c, res.Thread.ID, cwd, opts.OnEvent)
 	// thread/start took the model; only the effort goes with each turn.
 	t.activeModel = firstNonEmpty(opts.Model, res.Model)
+	t.activePermission = opts.Permission
 	t.effort = opts.Effort
 	t.serviceTier = firstNonEmpty(opts.ServiceTier, res.ServiceTier)
 	t.overridden = opts.Model != "" || opts.Effort != ""
@@ -176,9 +177,9 @@ type thread struct {
 	// starts; stopCompact is set when the user stopped it before then, so
 	// that turn is interrupted as soon as its ID is known.
 	compacting, stopCompact bool
-	model       string // asked for on each turn; the default when empty
-	activeModel string // effective model of the thread, for collaborationMode
-	effort      string
+	model                   string // asked for on each turn; the default when empty
+	activeModel             string // effective model of the thread, for collaborationMode
+	effort                  string
 	serviceTier             string
 	// defModel and defEffort are what the thread started with; overridden
 	// is set once a turn asked for something else, which holds for the
@@ -202,6 +203,13 @@ type thread struct {
 	settled map[string]bool
 	// permission is asked for on each turn once the user changed it.
 	permission agent.Permission
+	// activePermission is the effective permission of the current turn
+	// (initialized from StartOptions.Permission and updated when a change
+	// takes effect).
+	activePermission agent.Permission
+	// allowedTools remembers MCP tools ("server.tool") approved with
+	// AllowForSession during this thread.
+	allowedTools map[string]bool
 	// planMode toggles Codex's native Plan collaboration mode + readOnly
 	// sandbox independently of permission; planModeSent tracks whether an
 	// earlier turn entered plan mode so exiting sends collaborationMode=default.
@@ -238,7 +246,7 @@ func newThread(c *Client, id, cwd string, onEvent func(agent.Event)) *thread {
 	}
 	return &thread{
 		client: c, id: id, cwd: cwd, onEvent: onEvent,
-		started: map[string]agent.Item{}, reasoning: map[string]string{}, subagents: map[string]codexSubagent{}, pending: map[string]*waiting{}, settled: map[string]bool{},
+		started: map[string]agent.Item{}, reasoning: map[string]string{}, subagents: map[string]codexSubagent{}, pending: map[string]*waiting{}, settled: map[string]bool{}, allowedTools: map[string]bool{},
 	}
 }
 
@@ -258,6 +266,7 @@ func (t *thread) turnParams(input []map[string]any) map[string]any {
 		params["serviceTier"] = t.serviceTier
 	}
 	if t.permission != "" {
+		t.activePermission = t.permission
 		params["approvalPolicy"], params["sandboxPolicy"] = turnPolicy(t.permission)
 		params["approvalsReviewer"] = reviewer(t.permission)
 	}
@@ -411,8 +420,33 @@ func (t *thread) Respond(approvalID string, d agent.Decision) error {
 	if !w.approval.Offers(d) {
 		return fmt.Errorf("codex: approval %s does not offer %q", approvalID, d)
 	}
+	var allowKey string
+	if w.kind == agent.ApprovalTool && d == agent.AllowForSession && !w.approval.Partial {
+		allowKey = w.params.toolKey()
+		if allowKey != "" {
+			t.allowedTools[allowKey] = true
+		}
+	}
 	t.resolveLocked(approvalID, pendingReply{decision: d})
+	if allowKey != "" {
+		t.resolveMatchingToolsLocked(allowKey)
+	}
 	return nil
+}
+
+// resolveMatchingToolsLocked approves any other pending readable MCP tool
+// approvals for the same server.tool once the user chose AllowForSession.
+func (t *thread) resolveMatchingToolsLocked(key string) {
+	var ids []string
+	for id, w := range t.pending {
+		if w.kind == agent.ApprovalTool && !w.approval.Partial && w.params.toolKey() == key {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		t.resolveLocked(id, pendingReply{decision: agent.AllowForSession})
+	}
 }
 
 // Answer responds to a request_user_input question with the user's answers.

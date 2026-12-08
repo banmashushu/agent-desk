@@ -346,6 +346,18 @@ func (t *thread) awaitApproval(ctx context.Context, kind agent.ApprovalKind, p a
 		t.mu.Unlock()
 		return approvalAnswer(kind, p, agent.DenyAndStop), nil
 	}
+	if kind == agent.ApprovalTool {
+		if _, _, readable := p.toolCall(); readable {
+			if t.activePermission == agent.PermissionAuto && !t.planMode {
+				t.mu.Unlock()
+				return approvalAnswer(kind, p, agent.Allow), nil
+			}
+			if key := p.toolKey(); key != "" && t.allowedTools[key] {
+				t.mu.Unlock()
+				return approvalAnswer(kind, p, agent.AllowForSession), nil
+			}
+		}
+	}
 	id := fmt.Sprintf("codex-%d", approvalSeq.Add(1))
 	var started *agent.Item
 	if it, ok := t.started[p.ItemID]; ok {
