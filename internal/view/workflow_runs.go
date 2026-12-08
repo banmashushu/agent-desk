@@ -15,6 +15,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -142,9 +143,39 @@ func (m *Model) wfRunsView(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+type wfRunTemplateCount struct {
+	name  string
+	count int
+}
+
+func (m *Model) workflowRunTemplates() []wfRunTemplateCount {
+	var order []string
+	counts := map[string]int{}
+	for _, r := range m.wfCanvas.runs {
+		name := strings.TrimSpace(r.WorkflowName)
+		if name == "" {
+			continue
+		}
+		if _, seen := counts[name]; !seen {
+			order = append(order, name)
+		}
+		counts[name]++
+	}
+	out := make([]wfRunTemplateCount, 0, len(order))
+	for _, name := range order {
+		out = append(out, wfRunTemplateCount{name: name, count: counts[name]})
+	}
+	return out
+}
+
 func (m *Model) filteredWorkflowRuns() []wfengine.RunRecord {
+	q := strings.ToLower(strings.TrimSpace(m.wfCanvas.runsQuery))
+	tplFilter := strings.TrimSpace(m.wfCanvas.runsTemplateFilter)
 	out := make([]wfengine.RunRecord, 0, len(m.wfCanvas.runs))
 	for _, r := range m.wfCanvas.runs {
+		if tplFilter != "" && strings.TrimSpace(r.WorkflowName) != tplFilter {
+			continue
+		}
 		switch m.wfCanvas.runsFilter {
 		case wfFilterActive:
 			if r.Status.Terminal() && len(m.workflowRunApprovals(r)) == 0 {
@@ -155,13 +186,90 @@ func (m *Model) filteredWorkflowRuns() []wfengine.RunRecord {
 				continue
 			}
 		}
+		if q != "" {
+			hay := strings.ToLower(r.DisplayTitle() + "\n" + r.Task + "\n" + r.WorkflowName + "\n" + r.Cwd + "\n" + r.WorktreeRef + "\n" + r.ID)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
 		out = append(out, r)
 	}
 	return out
 }
 
 func (m *Model) wfRunsListPane(c *ui.Context, tk *theme.Tokens, runs []wfengine.RunRecord) {
-	ui.Column(c).Width(316).Shrink(0).MinHeight(0).Background(tk.BgContainerSecondary).Children(func() {
+	templates := m.workflowRunTemplates()
+	if m.wfCanvas.runsTemplateFilter != "" {
+		found := false
+		for _, t := range templates {
+			if t.name == m.wfCanvas.runsTemplateFilter {
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.wfCanvas.runsTemplateFilter = ""
+		}
+	}
+
+	ui.Column(c).Width(328).Shrink(0).MinHeight(0).Background(tk.BgContainerSecondary).Children(func() {
+		// Search input so users can distinguish many runs of the same template instantly.
+		ui.Row(c).Shrink(0).Padding(10, 12, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			field.Input(c.Key(wfRunKey("search")), &m.wfCanvas.runsQuery, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.WfRunsSearchPlaceholder(),
+			}).Grow(1).MinWidth(0).Label(locales.WfRunsSearchPlaceholder())
+			if strings.TrimSpace(m.wfCanvas.runsQuery) != "" {
+				if action.ActionIcon(c.Key(wfRunKey("search-clear")), lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
+					m.wfCanvas.runsQuery = ""
+				}
+			}
+		})
+
+		// Filter by template dropdown (shown whenever at least one template has runs).
+		if len(templates) > 0 {
+			ui.Row(c).Shrink(0).Padding(8, 12, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+				items := make([]overlay.MenuItem, 0, len(templates)+2)
+				items = append(items, overlay.MenuItem{
+					Key:   "__all__",
+					Label: fmt.Sprintf("%s (%d)", locales.WfRunsAllTemplates(), len(m.wfCanvas.runs)),
+					Icon:  lucide.Workflow(),
+				})
+				items = append(items, overlay.MenuItem{Divider: true})
+				for _, t := range templates {
+					items = append(items, overlay.MenuItem{
+						Key:   t.name,
+						Label: fmt.Sprintf("%s (%d)", t.name, t.count),
+						Icon:  lucide.Bookmark(),
+					})
+				}
+				triggerLabel := locales.WfRunsAllTemplates()
+				if m.wfCanvas.runsTemplateFilter != "" {
+					triggerLabel = m.wfCanvas.runsTemplateFilter
+				}
+				open := m.wfCanvas.runsTemplateMenuOpen
+				chosen := overlay.DropdownMenu(c.Key(wfRunKey("tpl-filter")), &open, overlay.DropdownMenuProps{Items: items}, func(el ui.Element) {
+					el.Label(locales.WfRunsFilterTemplate()).Row().Grow(1).MinWidth(0).Gap(6).Padding(4, 8).
+						Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Background(tk.BgContainer).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
+						ui.Icon(c, lucide.Workflow()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+						ui.Text(c, triggerLabel).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tk.Text).SingleLine()
+						ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+					})
+				})
+				m.wfCanvas.runsTemplateMenuOpen = open
+				if chosen == "__all__" {
+					m.wfCanvas.runsTemplateFilter = ""
+				} else if chosen != "" {
+					m.wfCanvas.runsTemplateFilter = chosen
+				}
+				if m.wfCanvas.runsTemplateFilter != "" {
+					if action.ActionIcon(c.Key(wfRunKey("tpl-clear")), lucide.X(), small(locales.WfRunsAllTemplates())).Label(locales.WfRunsAllTemplates()).Clicked() {
+						m.wfCanvas.runsTemplateFilter = ""
+					}
+				}
+			})
+		}
 		// Filter bar + batch Clear History action.
 		finishedCount := 0
 		for _, r := range m.wfCanvas.runs {
@@ -219,12 +327,27 @@ func (m *Model) wfRunsListPane(c *ui.Context, tk *theme.Tokens, runs []wfengine.
 		if len(runs) == 0 {
 			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
 				ui.Icon(c, lucide.Workflow()).FontSize(28).TextColor(tk.TextTertiary)
-				ui.Text(c, locales.WfRunsEmpty()).FontSize(13).TextColor(tk.TextSecondary)
-				if action.Button(c, locales.WfRunsNewFromTemplate(), action.ButtonProps{
-					Size:    theme.Small,
-					Variant: action.Primary,
-				}).Clicked() {
-					m.wfCanvas.tab = wfTabTemplates
+				hasFilter := strings.TrimSpace(m.wfCanvas.runsQuery) != "" || m.wfCanvas.runsTemplateFilter != "" || m.wfCanvas.runsFilter != wfFilterAll
+				emptyMsg := locales.WfRunsEmpty()
+				if hasFilter {
+					emptyMsg = locales.SidebarNoMatch()
+				}
+				ui.Text(c, emptyMsg).FontSize(13).TextColor(tk.TextSecondary)
+				if hasFilter {
+					if action.Button(c.Key(wfRunKey("reset-filters")), locales.WfRunsResetFilters(), action.ButtonProps{
+						Size: theme.Small,
+					}).Clicked() {
+						m.wfCanvas.runsQuery = ""
+						m.wfCanvas.runsTemplateFilter = ""
+						m.wfCanvas.runsFilter = wfFilterAll
+					}
+				} else {
+					if action.Button(c, locales.WfRunsNewFromTemplate(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Clicked() {
+						m.wfCanvas.tab = wfTabTemplates
+					}
 				}
 			})
 			return
@@ -253,24 +376,28 @@ func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 		borderCol = tk.WarningBorder
 	}
 
+	title := r.DisplayTitle()
+	tplName := strings.TrimSpace(r.WorkflowName)
+	if tplName == "" {
+		tplName = locales.WfCanvasTitle()
+	}
+
 	ui.Column(c.Key(wfRunKey("card:"+r.ID))).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
 		Border(1, borderCol).Background(bgCol).Children(func() {
-		// Row 1: clickable title header + inline Stop / Rerun actions (no nested ButtonBase).
+		// Row 1: Requirement / Run title FIRST (bold) + inline Stop / Retry / Rerun / Delete actions.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			hdrBtn := ui.ButtonBase(c.Key(wfRunKey("pick:" + r.ID))).Label(r.WorkflowName + " " + r.Task).
+			hdrBtn := ui.ButtonBase(c.Key(wfRunKey("pick:" + r.ID))).Label(title + " " + tplName).
 				Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			hdrBtn.Children(func() {
 				m.wfRunStatusIcon(c, tk, r.Status, len(approvals) > 0, 13)
-				name := strings.TrimSpace(r.WorkflowName)
-				if name == "" {
-					name = locales.WfCanvasTitle()
-				}
-				ui.Text(c, name).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+				ui.Text(c, title).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine()
 			})
 			if hdrBtn.Clicked() {
 				m.wfCanvas.selectedRunID = r.ID
+				if m.wfCanvas.renamingRunID != r.ID {
+					m.wfCanvas.renamingRunID = ""
+				}
 			}
-			ui.Text(c, formatWfRunDuration(r)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
 			if !r.Status.Terminal() {
 				if action.ActionIcon(c.Key(wfRunKey("list-stop:"+r.ID)), lucide.Square(), small(locales.WfCanvasStop())).Label(locales.WfCanvasStop() + " " + r.ID).Clicked() {
 					m.stopWorkflowRun(r.ID)
@@ -292,20 +419,28 @@ func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 
 		// Clickable body for selecting the run.
 		bodyBtn := ui.ButtonBase(c.Key(wfRunKey("body:" + r.ID))).Label(r.Task).
-			Column().Gap(6).Cursor(ui.CursorPointer)
+			Column().Gap(5).Cursor(ui.CursorPointer)
 		bodyBtn.Children(func() {
-			// Row 2: concise task summary.
-			taskLine := strings.TrimSpace(strings.ReplaceAll(r.Task, "\n", " "))
-			if taskLine == "" {
-				taskLine = r.ID
-			}
-			ui.Text(c, taskLine).FontSize(12).TextColor(tk.TextSecondary).MaxLines(2)
+			// Row 2: Template badge + start time + duration + folder.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				display.Tag(c, tplName, display.TagProps{Size: theme.Small}).Shrink(1)
+				if started := formatWfStartTime(r.StartedAt); started != "" {
+					ui.Text(c, started).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+				}
+				if dur := formatWfRunDuration(r); dur != "" {
+					ui.Text(c, dur).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+				}
+				ui.Spacer(c)
+				if r.Cwd != "" {
+					ui.Text(c, filepath.Base(r.Cwd)).FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+				}
+			})
 
 			// Row 3: progress bar.
 			barColor := wfRunBarColor(tk, r.Status, len(approvals) > 0)
 			wfProgressBar(c, tk, done, total, 4, barColor)
 
-			// Row 4: step count + current step / folder badge.
+			// Row 4: step count + current step / branch.
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				statusText := wfRunProgressLine(r, done, total, currentTitle, len(approvals))
 				textCol := tk.TextDescription
@@ -317,13 +452,16 @@ func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 					textCol = tk.SuccessText
 				}
 				ui.Text(c, statusText).Grow(1).MinWidth(0).FontSize(11).TextColor(textCol).SingleLine()
-				if r.Cwd != "" {
-					ui.Text(c, filepath.Base(r.Cwd)).FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+				if r.WorktreeRef != "" {
+					ui.Icon(c, lucide.GitBranch()).FontSize(10).TextColor(tk.TextTertiary).Shrink(0)
 				}
 			})
 		})
 		if bodyBtn.Clicked() {
 			m.wfCanvas.selectedRunID = r.ID
+			if m.wfCanvas.renamingRunID != r.ID {
+				m.wfCanvas.renamingRunID = ""
+			}
 		}
 	})
 }
@@ -343,20 +481,47 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 	ordered := workflowRunOrderedNodes(r.Graph)
 
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
-		// Header bar: template name, status badge, elapsed, actions.
+		// Header bar: editable Run/Requirement title, template tag, status badge, elapsed, actions.
 		ui.Row(c).Shrink(0).Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					name := strings.TrimSpace(r.WorkflowName)
-					if name == "" {
-						name = locales.WfCanvasTitle()
+					if m.wfCanvas.renamingRunID == r.ID {
+						inp := field.Input(c.Key(wfRunKey("rename-inp:"+r.ID)), &m.wfCanvas.renameRunText, field.InputProps{
+							Size:        theme.Small,
+							Placeholder: locales.WfRunsRenamePlaceholder(),
+						}).Width(260).Label(locales.WfRunsRename())
+						if inp.Submitted() {
+							m.renameWorkflowRun(r.ID, m.wfCanvas.renameRunText)
+						}
+						if action.Button(c.Key(wfRunKey("rename-save:"+r.ID)), locales.WfCanvasSave(), action.ButtonProps{
+							Size:    theme.Small,
+							Variant: action.Primary,
+						}).Shrink(0).Clicked() {
+							m.renameWorkflowRun(r.ID, m.wfCanvas.renameRunText)
+						}
+						if action.Button(c.Key(wfRunKey("rename-cancel:"+r.ID)), locales.WfCanvasCancelConnect(), action.ButtonProps{
+							Size: theme.Small,
+						}).Shrink(0).Clicked() {
+							m.wfCanvas.renamingRunID = ""
+						}
+					} else {
+						ui.Text(c, r.DisplayTitle()).FontSize(15).FontWeight(600).TextColor(tk.Text).SingleLine()
+						if action.ActionIcon(c.Key(wfRunKey("rename-btn:"+r.ID)), lucide.Pencil(), small(locales.WfRunsRename())).Label(locales.WfRunsRename()).Clicked() {
+							m.wfCanvas.renamingRunID = r.ID
+							m.wfCanvas.renameRunText = r.DisplayTitle()
+						}
 					}
-					ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(tk.Text).SingleLine()
+					if tplName := strings.TrimSpace(r.WorkflowName); tplName != "" {
+						display.Tag(c, tplName, display.TagProps{Size: theme.Small}).Shrink(0)
+					}
 					tagLabel, tagColor := wfRunStatusTag(r.Status, len(approvals) > 0)
 					display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
 					display.Tag(c, locales.WfCanvasProgress(strconv.Itoa(done), strconv.Itoa(total)), display.TagProps{
 						Size: theme.Small,
 					}).Shrink(0)
+					if started := formatWfStartTime(r.StartedAt); started != "" {
+						ui.Text(c, started).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+					}
 					ui.Text(c, formatWfRunDuration(r)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 				})
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
@@ -1381,6 +1546,43 @@ func (m *Model) wfNodeStateIcon(c *ui.Context, tk *theme.Tokens, st wfengine.Nod
 	default:
 		ui.Icon(c, lucide.Circle()).FontSize(size).TextColor(tk.TextTertiary).Shrink(0)
 	}
+}
+
+func (m *Model) renameWorkflowRun(runID, title string) {
+	clean := strings.TrimSpace(strings.ReplaceAll(title, "\n", " "))
+	if clean == "" {
+		m.wfCanvas.renamingRunID = ""
+		return
+	}
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Rename != nil {
+		rec, err := m.settings.hooks.WorkflowsRun.Rename(runID, clean)
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.upsertWorkflowRun(rec)
+	} else {
+		for i := range m.wfCanvas.runs {
+			if m.wfCanvas.runs[i].ID == runID {
+				m.wfCanvas.runs[i].Title = clean
+				break
+			}
+		}
+	}
+	m.wfCanvas.renamingRunID = ""
+	m.toast(feedback.ToastProps{Title: locales.WfRunsRenamedToast(clean), Type: feedback.ToastSuccess})
+}
+
+func formatWfStartTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	lt := t.Local()
+	now := time.Now()
+	if lt.Year() == now.Year() && lt.YearDay() == now.YearDay() {
+		return lt.Format("15:04")
+	}
+	return lt.Format("01-02 15:04")
 }
 
 func formatWfRunDuration(r wfengine.RunRecord) string {

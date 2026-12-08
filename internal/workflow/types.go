@@ -6,9 +6,11 @@ package workflow
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"agent-desk/internal/config"
+	"agent-desk/internal/session"
 )
 
 // RunStatus reports the lifecycle state of a workflow execution.
@@ -80,6 +82,7 @@ func (n NodeState) Clone() *NodeState {
 // ~/.agent-desk/workflow-runs.json and broadcast to UI / CLI subscribers.
 type RunRecord struct {
 	ID                   string                `json:"id"`
+	Title                string                `json:"title,omitempty"`
 	WorkflowID           string                `json:"workflowId"`
 	WorkflowName         string                `json:"workflowName"`
 	Task                 string                `json:"task"`
@@ -118,9 +121,26 @@ func (r RunRecord) Clone() RunRecord {
 	return out
 }
 
+// DisplayTitle returns the concise human-facing requirement title for this run,
+// preferring an explicit/renamed Title, then a smart summary derived from Task,
+// and falling back to WorkflowName or ID.
+func (r RunRecord) DisplayTitle() string {
+	if t := strings.TrimSpace(r.Title); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(session.InitialTitle(r.Task)); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(r.WorkflowName); t != "" {
+		return t
+	}
+	return r.ID
+}
+
 // RunRequest configures a new headless or interactive workflow execution.
 type RunRequest struct {
 	Graph            config.WorkflowGraph
+	Title            string
 	Task             string
 	Cwd              string
 	Worktree         bool

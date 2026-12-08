@@ -19,6 +19,7 @@ import (
 	"agent-desk/internal/config"
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/router"
+	"agent-desk/internal/session"
 )
 
 // AgentRunner is the session backend used by Engine to drive Agent nodes
@@ -212,8 +213,13 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		nodeByID[n.ID] = n
 	}
 
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = session.InitialTitle(req.Task)
+	}
 	rec := RunRecord{
 		ID:                   runID,
+		Title:                title,
 		WorkflowID:           graph.ID,
 		WorkflowName:         graph.Name,
 		Task:                 req.Task,
@@ -316,6 +322,45 @@ func (e *Engine) Stop(runID string) {
 		return
 	}
 	ar.stop()
+}
+
+// RenameRun updates the human-facing title of an active or persisted run.
+func (e *Engine) RenameRun(runID, title string) (RunRecord, error) {
+	if e == nil || runID == "" {
+		return RunRecord{}, errors.New("workflow: run ID is required")
+	}
+	clean := strings.TrimSpace(strings.ReplaceAll(title, "\n", " "))
+	if runes := []rune(clean); len(runes) > 60 {
+		clean = strings.TrimSpace(string(runes[:60]))
+	}
+	if clean == "" {
+		return RunRecord{}, errors.New("workflow: title cannot be empty")
+	}
+
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar != nil {
+		ar.mu.Lock()
+		ar.rec.Title = clean
+		snap := ar.rec.Clone()
+		ar.mu.Unlock()
+		e.publish(snap)
+		return snap, nil
+	}
+	if e.store == nil {
+		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	rec, ok := e.store.Get(runID)
+	if !ok {
+		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	rec.Title = clean
+	if err := e.store.Save(rec); err != nil {
+		return RunRecord{}, err
+	}
+	e.publish(rec)
+	return rec, nil
 }
 
 // DeleteRun stops runID if active, removes it from persisted history, and
@@ -621,6 +666,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 
 	rec := RunRecord{
 		ID:                   runID,
+		Title:                prev.DisplayTitle(),
 		WorkflowID:           graph.ID,
 		WorkflowName:         graph.Name,
 		Task:                 prev.Task,

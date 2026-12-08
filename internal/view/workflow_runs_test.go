@@ -51,6 +51,7 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 	var gateRun, gateNode, gateNote string
 	var stoppedID, deletedID string
 	var retryRunID, retryFromNode string
+	var renamedID, renamedTitle string
 	clearedCount := 0
 	runsByID := map[string]wfengine.RunRecord{}
 	runSeq := 0
@@ -100,6 +101,13 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 			},
 			Stop: func(runID string) {
 				stoppedID = runID
+			},
+			Rename: func(runID, title string) (wfengine.RunRecord, error) {
+				renamedID, renamedTitle = runID, title
+				rec := runsByID[runID]
+				rec.Title = title
+				runsByID[runID] = rec
+				return rec, nil
 			},
 			Delete: func(runID string) error {
 				deletedID = runID
@@ -207,6 +215,53 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 	}
 	if _, ok := tt.Find("Second concurrent task"); !ok {
 		t.Fatal("expected second concurrent run visible in Runs list")
+	}
+
+	// Search filters runs by requirement title / task even when they share the same template.
+	m.wfCanvas.runsQuery = "Second"
+	if got := m.filteredWorkflowRuns(); len(got) != 1 || got[0].ID != "run-2" {
+		t.Fatalf("filteredWorkflowRuns(Second) = %+v, want only run-2", got)
+	}
+	m.wfCanvas.runsQuery = ""
+
+	// Template filter isolates runs belonging to one specific workflow template.
+	otherTplRun := wfengine.RunRecord{
+		ID:           "run-other-tpl",
+		WorkflowID:   "tpl:bugfix",
+		WorkflowName: "Bugfix Flow",
+		Title:        "Fix login timeout",
+		Task:         "Fix login timeout",
+		Status:       wfengine.RunRunning,
+	}
+	m.upsertWorkflowRun(otherTplRun)
+	m.wfCanvas.runsTemplateFilter = "Bugfix Flow"
+	if got := m.filteredWorkflowRuns(); len(got) != 1 || got[0].ID != "run-other-tpl" {
+		t.Fatalf("filteredWorkflowRuns(Bugfix Flow) = %+v, want only run-other-tpl", got)
+	}
+	// Combined template + search filter narrows further.
+	m.wfCanvas.runsQuery = "nonexistent"
+	if got := m.filteredWorkflowRuns(); len(got) != 0 {
+		t.Fatalf("expected 0 runs for combined mismatch filter, got %+v", got)
+	}
+	m.wfCanvas.runsQuery = ""
+	m.wfCanvas.runsTemplateFilter = ""
+	m.wfCanvas.runs = m.wfCanvas.runs[1:] // remove synthetic run-other-tpl before remaining assertions
+
+	// Inline rename updates the run's human-facing title.
+	if err := tt.Click(locales.WfRunsRename()); err != nil {
+		t.Fatalf("click rename run: %v", err)
+	}
+	tt.Frame()
+	m.wfCanvas.renameRunText = "POS-60536 Tip Bug"
+	if err := tt.Click(locales.WfCanvasSave()); err != nil {
+		t.Fatalf("click save rename: %v", err)
+	}
+	tt.Frame()
+	if renamedID != "run-1" || renamedTitle != "POS-60536 Tip Bug" {
+		t.Fatalf("Rename = (%q, %q), want (run-1, POS-60536 Tip Bug)", renamedID, renamedTitle)
+	}
+	if _, ok := tt.Find("POS-60536 Tip Bug"); !ok {
+		t.Fatal("expected renamed run title rendered in Runs UI")
 	}
 	if _, ok := tt.Find("cua_repl.get_app_state"); !ok {
 		t.Fatal("expected hidden worker session approval surfaced on Run detail view")

@@ -17471,3 +17471,73 @@ func WfRunsNodeMergeConflict() string { return In(i18n.Locale()).WfRunsNodeMerge
 func (msgs Messages) WfRunsNodeMergeConflict() string {
 	return Catalog.Format(msgs.locale, "wfRunsNodeMergeConflict", nil)
 }
+
+// WfRunsSearchPlaceholder says "Search runs by requirement, ticket, template, or branch…"
+// in the language the app shows.
+func WfRunsSearchPlaceholder() string { return In(i18n.Locale()).WfRunsSearchPlaceholder() }
+
+// WfRunsSearchPlaceholder says "Search runs by requirement, ticket, template, or branch…"
+// in the language of msgs.
+func (msgs Messages) WfRunsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfRunsSearchPlaceholder", nil)
+}
+
+// WfRunsRename says "Rename run"
+// in the language the app shows.
+func WfRunsRename() string { return In(i18n.Locale()).WfRunsRename() }
+
+// WfRunsRename says "Rename run"
+// in the language of msgs.
+func (msgs Messages) WfRunsRename() string {
+	return Catalog.Format(msgs.locale, "wfRunsRename", nil)
+}
+
+// WfRunsRenamePlaceholder says "Enter a short requirement title…"
+// in the language the app shows.
+func WfRunsRenamePlaceholder() string { return In(i18n.Locale()).WfRunsRenamePlaceholder() }
+
+// WfRunsRenamePlaceholder says "Enter a short requirement title…"
+// in the language of msgs.
+func (msgs Messages) WfRunsRenamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfRunsRenamePlaceholder", nil)
+}
+
+// WfRunsRenamedToast says "Renamed run to \"{title}\""
+// in the language the app shows.
+func WfRunsRenamedToast(title string) string { return In(i18n.Locale()).WfRunsRenamedToast(title) }
+
+// WfRunsRenamedToast says "Renamed run to \"{title}\""
+// in the language of msgs.
+func (msgs Messages) WfRunsRenamedToast(title string) string {
+	return Catalog.Format(msgs.locale, "wfRunsRenamedToast", map[string]any{"title": title})
+}
+
+// WfRunsAllTemplates says "All templates"
+// in the language the app shows.
+func WfRunsAllTemplates() string { return In(i18n.Locale()).WfRunsAllTemplates() }
+
+// WfRunsAllTemplates says "All templates"
+// in the language of msgs.
+func (msgs Messages) WfRunsAllTemplates() string {
+	return Catalog.Format(msgs.locale, "wfRunsAllTemplates", nil)
+}
+
+// WfRunsFilterTemplate says "Filter by template"
+// in the language the app shows.
+func WfRunsFilterTemplate() string { return In(i18n.Locale()).WfRunsFilterTemplate() }
+
+// WfRunsFilterTemplate says "Filter by template"
+// in the language of msgs.
+func (msgs Messages) WfRunsFilterTemplate() string {
+	return Catalog.Format(msgs.locale, "wfRunsFilterTemplate", nil)
+}
+
+// WfRunsResetFilters says "Reset filters"
+// in the language the app shows.
+func WfRunsResetFilters() string { return In(i18n.Locale()).WfRunsResetFilters() }
+
+// WfRunsResetFilters says "Reset filters"
+// in the language of msgs.
+func (msgs Messages) WfRunsResetFilters() string {
+	return Catalog.Format(msgs.locale, "wfRunsResetFilters", nil)
+}

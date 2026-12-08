@@ -1067,6 +1067,75 @@ func (c *cwdCapturingRunner) NewSession(req app.NewSessionRequest) (string, erro
 	return id, err
 }
 
+func TestEngineSmartRunTitleAndRenameRun(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "workflow-runs.json")
+	st, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+		return "failed", agent.StatusFailed
+	})
+	eng := NewEngine(EngineOptions{Agents: agents, Store: st})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:   "tpl-title",
+		Name: "Dev Loop",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "w", Kind: config.NodeAgent, Title: "Work", Provider: "codex"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "w"}},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	r1, err := eng.Start(ctx, RunRequest{
+		Graph: graph,
+		Task:  "https://chowbus.atlassian.net/browse/POS-60536 修复小费失败",
+		Cwd:   "/repo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r1.Title, "POS-60536") || strings.Contains(r1.Title, "https://") {
+		t.Fatalf("expected smart ticket title without raw URL, got %q", r1.Title)
+	}
+	if _, err := eng.Wait(ctx, r1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	renamed, err := eng.RenameRun(r1.ID, "小费失败排查")
+	if err != nil {
+		t.Fatalf("RenameRun: %v", err)
+	}
+	if renamed.Title != "小费失败排查" || renamed.DisplayTitle() != "小费失败排查" {
+		t.Fatalf("renamed title = %q", renamed.Title)
+	}
+
+	// Verify rename persisted to disk.
+	reloaded, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, ok := reloaded.Get(r1.ID)
+	if !ok || persisted.Title != "小费失败排查" {
+		t.Fatalf("persisted title = %q (ok=%v)", persisted.Title, ok)
+	}
+
+	// RetryFromFailed preserves the custom run title.
+	r2, err := eng.RetryFromFailed(ctx, r1.ID, "", nil)
+	if err != nil {
+		t.Fatalf("RetryFromFailed: %v", err)
+	}
+	if r2.Title != "小费失败排查" {
+		t.Fatalf("retried run title = %q, want 小费失败排查", r2.Title)
+	}
+	_, _ = eng.Wait(ctx, r2.ID)
+}
+
 func formatNodes(m map[string]*NodeState) map[string]NodeState {
 	out := make(map[string]NodeState, len(m))
 	for k, v := range m {

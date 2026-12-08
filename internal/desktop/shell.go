@@ -192,6 +192,12 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 					eng.workflows.Stop(runID)
 				}
 			},
+			Rename: func(runID, title string) (workflow.RunRecord, error) {
+				if eng.workflows == nil {
+					return workflow.RunRecord{}, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.RenameRun(runID, title)
+			},
 			Delete: func(runID string) error {
 				if eng.workflows == nil {
 					return nil

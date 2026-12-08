@@ -84,15 +84,20 @@ type wfCanvasState struct {
 
 	// Multi-run state: decoupled from template editing so one template can
 	// spawn many concurrent workflow runs with independent live progress.
-	runs                []wfengine.RunRecord
-	selectedRunID       string
-	runsFilter          wfRunsFilter
-	runsUnsub           func()
-	gateNotes           map[string]*string // keyed by runID + "\x00" + nodeID
-	expandedOutputs     map[string]bool    // keyed by runID + "\x00" + nodeID
-	inspectedNode       map[string]string  // runID -> selected nodeID for live execution log panel
-	expandedStepLogs    map[string]bool    // runID + "\x00" + nodeID -> inline log expanded inside step card
-	confirmClearHistory bool
+	runs                 []wfengine.RunRecord
+	selectedRunID        string
+	runsFilter           wfRunsFilter
+	runsQuery            string
+	runsTemplateFilter   string
+	runsTemplateMenuOpen bool
+	renamingRunID        string
+	renameRunText        string
+	runsUnsub            func()
+	gateNotes            map[string]*string // keyed by runID + "\x00" + nodeID
+	expandedOutputs      map[string]bool    // keyed by runID + "\x00" + nodeID
+	inspectedNode        map[string]string  // runID -> selected nodeID for live execution log panel
+	expandedStepLogs     map[string]bool    // runID + "\x00" + nodeID -> inline log expanded inside step card
+	confirmClearHistory  bool
 
 	// Legacy single-run fallback state (used only when headless engine hook is absent).
 	running   bool

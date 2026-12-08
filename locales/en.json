@@ -1757,5 +1757,12 @@
   "wfRunsRetryFromNode": "Retry from here",
   "wfRunsRetryStartedToast": "Retrying \"{name}\" from failed step",
   "wfRunsNodeMerged": "Merged ({count} files)",
-  "wfRunsNodeMergeConflict": "Merge conflict"
+  "wfRunsNodeMergeConflict": "Merge conflict",
+  "wfRunsSearchPlaceholder": "Search runs by requirement, ticket, template, or branch…",
+  "wfRunsRename": "Rename run",
+  "wfRunsRenamePlaceholder": "Enter a short requirement title…",
+  "wfRunsRenamedToast": "Renamed run to \"{title}\"",
+  "wfRunsAllTemplates": "All templates",
+  "wfRunsFilterTemplate": "Filter by template",
+  "wfRunsResetFilters": "Reset filters"
 }
