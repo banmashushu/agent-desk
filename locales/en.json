@@ -1755,5 +1755,7 @@
   "wfRunsDeletedToast": "Deleted workflow run",
   "wfRunsRetryFailed": "Retry failed",
   "wfRunsRetryFromNode": "Retry from here",
-  "wfRunsRetryStartedToast": "Retrying \"{name}\" from failed step"
+  "wfRunsRetryStartedToast": "Retrying \"{name}\" from failed step",
+  "wfRunsNodeMerged": "Merged ({count} files)",
+  "wfRunsNodeMergeConflict": "Merge conflict"
 }

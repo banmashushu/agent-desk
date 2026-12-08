@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -774,6 +775,296 @@ func TestEngineDeleteAndClearRemovesUnreferencedWorktrees(t *testing.T) {
 	if removedPaths[activeRun.WorktreePath] {
 		t.Fatalf("active run worktree %q was unexpectedly removed", activeRun.WorktreePath)
 	}
+}
+
+func initTestGitRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	for name, content := range files {
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
+	return dir
+}
+
+func TestEngineParallelNodeWorktreesUnderRunWorktreeAutoMergeAndCleanup(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	repoDir := initTestGitRepo(t, map[string]string{"base.txt": "base\n"})
+	wtRoot := filepath.Join(t.TempDir(), "worktrees")
+	wts := &gitx.Worktrees{Git: gitx.Git{Path: gitPath}, Root: wtRoot}
+	st, err := OpenRunStore(filepath.Join(t.TempDir(), "workflow-runs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	sessionCwds := map[string]string{}
+	var verifyPrompt string
+	var verifySawFiles []string
+
+	agents := newFakeAgentRunner(func(sid, prompt string) (string, agent.Status) {
+		mu.Lock()
+		cwd := sessionCwds[sid]
+		mu.Unlock()
+		switch {
+		case strings.HasPrefix(prompt, "SETUP"):
+			if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("from-setup\n"), 0o600); err != nil {
+				return err.Error(), agent.StatusFailed
+			}
+			return "setup wrote shared.txt", agent.StatusDone
+		case strings.HasPrefix(prompt, "BRANCH_A"):
+			got, err := os.ReadFile(filepath.Join(cwd, "shared.txt"))
+			if err != nil || string(got) != "from-setup\n" {
+				return fmt.Sprintf("missing carried shared.txt: %q err=%v", string(got), err), agent.StatusFailed
+			}
+			if err := os.WriteFile(filepath.Join(cwd, "a.txt"), []byte("from-A\n"), 0o600); err != nil {
+				return err.Error(), agent.StatusFailed
+			}
+			return "branch A implemented a.txt", agent.StatusDone
+		case strings.HasPrefix(prompt, "BRANCH_B"):
+			got, err := os.ReadFile(filepath.Join(cwd, "shared.txt"))
+			if err != nil || string(got) != "from-setup\n" {
+				return fmt.Sprintf("missing carried shared.txt: %q err=%v", string(got), err), agent.StatusFailed
+			}
+			if err := os.WriteFile(filepath.Join(cwd, "b.txt"), []byte("from-B\n"), 0o600); err != nil {
+				return err.Error(), agent.StatusFailed
+			}
+			return "branch B implemented b.txt", agent.StatusDone
+		case strings.HasPrefix(prompt, "VERIFY"):
+			mu.Lock()
+			verifyPrompt = prompt
+			for _, name := range []string{"shared.txt", "a.txt", "b.txt"} {
+				if raw, err := os.ReadFile(filepath.Join(cwd, name)); err == nil {
+					verifySawFiles = append(verifySawFiles, name+"="+strings.TrimSpace(string(raw)))
+				}
+			}
+			mu.Unlock()
+			return "verified merged workspace", agent.StatusDone
+		default:
+			return "unexpected prompt: " + prompt, agent.StatusFailed
+		}
+	})
+	// Record each spawned session's Cwd so the fake handler can write into it.
+	origAgents := &cwdCapturingRunner{fakeAgentRunner: agents, onNew: func(id, cwd string) {
+		mu.Lock()
+		sessionCwds[id] = cwd
+		mu.Unlock()
+	}}
+
+	eng := NewEngine(EngineOptions{Agents: origAgents, Worktrees: wts, Store: st})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:       "parallel-merge",
+		Name:     "Parallel Merge",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task"},
+			{ID: "setup", Kind: config.NodeAgent, Title: "Setup", Provider: "codex", Prompt: "SETUP {{task}}"},
+			{ID: "a", Kind: config.NodeAgent, Title: "Branch A", Provider: "codex", Worktree: true, Prompt: "BRANCH_A {{upstream}}"},
+			{ID: "b", Kind: config.NodeAgent, Title: "Branch B", Provider: "claude", Worktree: true, Prompt: "BRANCH_B {{upstream}}"},
+			{ID: "verify", Kind: config.NodeAgent, Title: "Verify", Provider: "codex", Prompt: "VERIFY\n{{upstream}}"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "setup"},
+			{ID: "e2", From: "setup", To: "a"},
+			{ID: "e3", From: "setup", To: "b"},
+			{ID: "e4", From: "a", To: "verify"},
+			{ID: "e5", From: "b", To: "verify"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	started, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "parallel feature", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := eng.Wait(ctx, started.ID)
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if final.Status != RunDone {
+		t.Fatalf("final status = %s err=%q nodes=%+v", final.Status, final.Error, formatNodes(final.Nodes))
+	}
+
+	stA, stB := final.Nodes["a"], final.Nodes["b"]
+	if stA.WorktreePath == "" || stB.WorktreePath == "" || stA.WorktreePath == stB.WorktreePath || stA.WorktreePath == final.WorktreePath {
+		t.Fatalf("expected distinct isolated worktrees: run=%q a=%q b=%q", final.WorktreePath, stA.WorktreePath, stB.WorktreePath)
+	}
+	if !stA.WorktreeMerged || stA.WorktreeMergeFiles != 1 || !stB.WorktreeMerged || stB.WorktreeMergeFiles != 1 {
+		t.Fatalf("expected both parallel worktrees merged cleanly: a=%+v b=%+v", stA, stB)
+	}
+
+	mu.Lock()
+	saw := slices.Clone(verifySawFiles)
+	vp := verifyPrompt
+	mu.Unlock()
+	if len(saw) != 3 {
+		t.Fatalf("verify node saw %v, want shared.txt, a.txt, and b.txt all merged into run worktree", saw)
+	}
+	if !strings.Contains(vp, "Isolated worktree merged into workflow workspace") {
+		t.Fatalf("expected merge summary in verify prompt, got:\n%s", vp)
+	}
+
+	// Deleting the run must clean up BOTH per-node worktrees AND the run worktree on disk.
+	if err := eng.DeleteRun(final.ID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+	for _, p := range []string{stA.WorktreePath, stB.WorktreePath, final.WorktreePath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("worktree %q still exists after DeleteRun (err=%v)", p, err)
+		}
+	}
+}
+
+func TestEngineParallelNodeWorktreesConflictPreservesBothAndSurfacesDiff(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	repoDir := initTestGitRepo(t, map[string]string{"conflict.txt": "line1\noriginal\nline3\n"})
+	wtRoot := filepath.Join(t.TempDir(), "worktrees")
+	wts := &gitx.Worktrees{Git: gitx.Git{Path: gitPath}, Root: wtRoot}
+
+	var mu sync.Mutex
+	sessionCwds := map[string]string{}
+	var reconcilePrompt string
+	var reconcileFile string
+
+	agents := newFakeAgentRunner(func(sid, prompt string) (string, agent.Status) {
+		mu.Lock()
+		cwd := sessionCwds[sid]
+		mu.Unlock()
+		switch {
+		case strings.HasPrefix(prompt, "EDIT_A"):
+			if err := os.WriteFile(filepath.Join(cwd, "conflict.txt"), []byte("line1\nfrom-A\nline3\n"), 0o600); err != nil {
+				return err.Error(), agent.StatusFailed
+			}
+			return "edited conflict.txt to from-A", agent.StatusDone
+		case strings.HasPrefix(prompt, "EDIT_B"):
+			if err := os.WriteFile(filepath.Join(cwd, "conflict.txt"), []byte("line1\nfrom-B\nline3\n"), 0o600); err != nil {
+				return err.Error(), agent.StatusFailed
+			}
+			return "edited conflict.txt to from-B", agent.StatusDone
+		case strings.HasPrefix(prompt, "RECONCILE"):
+			raw, _ := os.ReadFile(filepath.Join(cwd, "conflict.txt"))
+			mu.Lock()
+			reconcilePrompt = prompt
+			reconcileFile = string(raw)
+			mu.Unlock()
+			return "reconciled", agent.StatusDone
+		default:
+			return "unexpected: " + prompt, agent.StatusFailed
+		}
+	})
+	runner := &cwdCapturingRunner{fakeAgentRunner: agents, onNew: func(id, cwd string) {
+		mu.Lock()
+		sessionCwds[id] = cwd
+		mu.Unlock()
+	}}
+
+	eng := NewEngine(EngineOptions{Agents: runner, Worktrees: wts})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:       "parallel-conflict",
+		Name:     "Parallel Conflict",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task"},
+			{ID: "a", Kind: config.NodeAgent, Title: "Branch A", Provider: "codex", Worktree: true, Prompt: "EDIT_A"},
+			{ID: "b", Kind: config.NodeAgent, Title: "Branch B", Provider: "claude", Worktree: true, Prompt: "EDIT_B"},
+			{ID: "rec", Kind: config.NodeAgent, Title: "Reconcile", Provider: "codex", Prompt: "RECONCILE\n{{upstream}}"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "a"},
+			{ID: "e2", From: "in", To: "b"},
+			{ID: "e3", From: "a", To: "rec"},
+			{ID: "e4", From: "b", To: "rec"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	started, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "conflict test", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := eng.Wait(ctx, started.ID)
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if final.Status != RunDone {
+		t.Fatalf("final status = %s err=%q", final.Status, final.Error)
+	}
+
+	stA, stB := final.Nodes["a"], final.Nodes["b"]
+	mergedCount := 0
+	conflictCount := 0
+	for _, st := range []*NodeState{stA, stB} {
+		if st.WorktreeMerged {
+			mergedCount++
+		}
+		if st.WorktreeMergeErr != "" && st.WorktreeMergeConflict != "" {
+			conflictCount++
+		}
+	}
+	if mergedCount != 1 || conflictCount != 1 {
+		t.Fatalf("expected 1 merged + 1 conflict, got a=%+v b=%+v", stA, stB)
+	}
+
+	mu.Lock()
+	rp, rf := reconcilePrompt, reconcileFile
+	mu.Unlock()
+	if !strings.Contains(rp, "Isolated worktree merge conflict") || !strings.Contains(rp, "```diff") {
+		t.Fatalf("expected conflict metadata and diff in reconcile prompt, got:\n%s", rp)
+	}
+	if rf != "line1\nfrom-A\nline3\n" && rf != "line1\nfrom-B\nline3\n" {
+		t.Fatalf("run worktree conflict.txt should cleanly hold first merged branch without corruption, got %q", rf)
+	}
+
+	_ = eng.DeleteRun(final.ID)
+}
+
+type cwdCapturingRunner struct {
+	*fakeAgentRunner
+	onNew func(id, cwd string)
+}
+
+func (c *cwdCapturingRunner) NewSession(req app.NewSessionRequest) (string, error) {
+	id, err := c.fakeAgentRunner.NewSession(req)
+	if err == nil && c.onNew != nil {
+		c.onNew(id, req.Cwd)
+	}
+	return id, err
 }
 
 func formatNodes(m map[string]*NodeState) map[string]NodeState {

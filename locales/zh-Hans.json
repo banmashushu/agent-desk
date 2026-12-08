@@ -1714,5 +1714,7 @@
   "wfRunsDeletedToast": "已删除工作流运行记录",
   "wfRunsRetryFailed": "从失败节点重试",
   "wfRunsRetryFromNode": "从此节点重试",
-  "wfRunsRetryStartedToast": "已从失败节点重试工作流「{name}」"
+  "wfRunsRetryStartedToast": "已从失败节点重试工作流「{name}」",
+  "wfRunsNodeMerged": "已合并 ({count} 个文件)",
+  "wfRunsNodeMergeConflict": "合并冲突"
 }

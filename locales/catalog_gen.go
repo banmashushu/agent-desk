@@ -17451,3 +17451,23 @@ func WfRunsRetryStartedToast(name string) string {
 func (msgs Messages) WfRunsRetryStartedToast(name string) string {
 	return Catalog.Format(msgs.locale, "wfRunsRetryStartedToast", map[string]any{"name": name})
 }
+
+// WfRunsNodeMerged says "Merged ({count} files)"
+// in the language the app shows.
+func WfRunsNodeMerged(count string) string { return In(i18n.Locale()).WfRunsNodeMerged(count) }
+
+// WfRunsNodeMerged says "Merged ({count} files)"
+// in the language of msgs.
+func (msgs Messages) WfRunsNodeMerged(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsNodeMerged", map[string]any{"count": count})
+}
+
+// WfRunsNodeMergeConflict says "Merge conflict"
+// in the language the app shows.
+func WfRunsNodeMergeConflict() string { return In(i18n.Locale()).WfRunsNodeMergeConflict() }
+
+// WfRunsNodeMergeConflict says "Merge conflict"
+// in the language of msgs.
+func (msgs Messages) WfRunsNodeMergeConflict() string {
+	return Catalog.Format(msgs.locale, "wfRunsNodeMergeConflict", nil)
+}

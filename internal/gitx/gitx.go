@@ -187,6 +187,17 @@ func (g Git) RemoveWorktree(ctx context.Context, repoDir, path string) error {
 	return err
 }
 
+// ForceRemoveWorktree removes a worktree even when it holds modified or
+// untracked files (e.g. when deleting finished workflow run history).
+func (g Git) ForceRemoveWorktree(ctx context.Context, repoDir, path string) error {
+	s, err := g.sealed(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(ctx, repoDir, "worktree", "remove", "--force", path)
+	return err
+}
+
 // DeleteBranch deletes a branch whose commits the repository's checkout
 // has. git's own check would also let go of a branch its upstream has,
 // such as one an agent pushed, whose commits the checkout lacks: those

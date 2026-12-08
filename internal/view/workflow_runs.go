@@ -763,6 +763,21 @@ func (m *Model) wfRunStepCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 			}
 			tagLabel, tagColor := wfNodeStatusTag(status)
 			display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+			if st != nil && st.WorktreePath != "" {
+				if st.WorktreeMerged {
+					display.Tag(c, locales.WfRunsNodeMerged(strconv.Itoa(st.WorktreeMergeFiles)), display.TagProps{
+						Size:  theme.Small,
+						Color: display.TagSuccess,
+					}).Shrink(0)
+				} else if st.WorktreeMergeErr != "" {
+					display.Tag(c, locales.WfRunsNodeMergeConflict(), display.TagProps{
+						Size:  theme.Small,
+						Color: display.TagWarning,
+					}).Shrink(0)
+				} else if st.WorktreeRef != "" {
+					display.Tag(c, st.WorktreeRef, display.TagProps{Size: theme.Small}).Shrink(0)
+				}
+			}
 			ui.Spacer(c)
 			if st != nil && !st.StartedAt.IsZero() {
 				ui.Text(c, formatWfNodeDuration(st)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine().Shrink(0)

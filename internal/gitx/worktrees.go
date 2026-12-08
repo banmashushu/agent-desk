@@ -241,6 +241,27 @@ func (w Worktrees) Remove(ctx context.Context, wt Worktree) error {
 	return w.Git.DeleteBranch(ctx, wt.Repo, wt.Branch)
 }
 
+// ForceRemove removes an Agent Desk-managed worktree under Root even when it
+// contains modified or untracked files, along with its branch when safe.
+func (w Worktrees) ForceRemove(ctx context.Context, wt Worktree) error {
+	if wt.Repo == "" || wt.Path == "" {
+		return fmt.Errorf("gitx: no worktree to remove")
+	}
+	if !samePath(filepath.Dir(wt.Path), w.Root) {
+		return fmt.Errorf("gitx: %q is not a worktree agent-desk made", wt.Path)
+	}
+	if err := w.Git.ForceRemoveWorktree(ctx, wt.Repo, wt.Path); err != nil {
+		return err
+	}
+	if wt.Branch == "" {
+		return nil
+	}
+	if wt.CarriedDirty {
+		return w.Git.ForceDeleteBranch(ctx, wt.Repo, wt.Branch)
+	}
+	return w.Git.DeleteBranch(ctx, wt.Repo, wt.Branch)
+}
+
 // within is dir's place inside the repository root, "." at the top.
 func within(root, dir string) string {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {

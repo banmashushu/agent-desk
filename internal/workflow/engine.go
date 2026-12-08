@@ -43,7 +43,24 @@ type worktreeRemover interface {
 	Remove(ctx context.Context, wt gitx.Worktree) error
 }
 
-const worktreeCleanupTimeout = 15 * time.Second
+type worktreeForceRemover interface {
+	ForceRemove(ctx context.Context, wt gitx.Worktree) error
+}
+
+type worktreeDirtyCarrier interface {
+	CarryDirty(ctx context.Context, wt gitx.Worktree, fromDir string) (gitx.Worktree, error)
+}
+
+type worktreeMerger interface {
+	Merge(ctx context.Context, from gitx.Worktree, intoDir string) (int, error)
+}
+
+const (
+	worktreeCleanupTimeout = 15 * time.Second
+	worktreeCreateTimeout  = 30 * time.Second
+	worktreeMergeTimeout   = 30 * time.Second
+	maxMergeConflictBytes  = 4 << 10
+)
 
 // EngineOptions configures a headless workflow Engine.
 type EngineOptions struct {
@@ -382,12 +399,41 @@ func runWorktreeSpec(rec RunRecord) (gitx.Worktree, string, bool) {
 	}, cleanKey, true
 }
 
+func nodeWorktreeSpec(rec RunRecord, st *NodeState) (gitx.Worktree, string, bool) {
+	if st == nil {
+		return gitx.Worktree{}, "", false
+	}
+	path := strings.TrimSpace(st.WorktreePath)
+	if path == "" {
+		return gitx.Worktree{}, "", false
+	}
+	repo := strings.TrimSpace(st.WorktreeRepo)
+	if repo == "" {
+		repo = strings.TrimSpace(rec.WorktreeRepo)
+	}
+	if repo == "" {
+		repo = strings.TrimSpace(rec.Cwd)
+	}
+	if repo == "" {
+		return gitx.Worktree{}, "", false
+	}
+	return gitx.Worktree{
+		Repo:         repo,
+		Path:         path,
+		Cwd:          st.WorktreeDir,
+		Branch:       st.WorktreeRef,
+		Base:         st.WorktreeBase,
+		CarriedDirty: st.WorktreeCarriedDirty,
+	}, filepath.Clean(path), true
+}
+
 func (e *Engine) cleanupRunWorktrees(removed []RunRecord) {
 	if e == nil || len(removed) == 0 || e.worktrees == nil {
 		return
 	}
-	remover, ok := e.worktrees.(worktreeRemover)
-	if !ok {
+	forceRem, hasForce := e.worktrees.(worktreeForceRemover)
+	plainRem, hasPlain := e.worktrees.(worktreeRemover)
+	if !hasForce && !hasPlain {
 		return
 	}
 	inUse := map[string]bool{}
@@ -395,19 +441,38 @@ func (e *Engine) cleanupRunWorktrees(removed []RunRecord) {
 		if _, key, ok := runWorktreeSpec(rem); ok {
 			inUse[key] = true
 		}
+		for _, st := range rem.Nodes {
+			if _, key, ok := nodeWorktreeSpec(rem, st); ok {
+				inUse[key] = true
+			}
+		}
 	}
 	cleaned := map[string]bool{}
-	for _, rec := range removed {
-		wt, key, ok := runWorktreeSpec(rec)
-		if !ok || inUse[key] || cleaned[key] {
-			continue
+	removeOne := func(runID string, wt gitx.Worktree, key string) {
+		if inUse[key] || cleaned[key] {
+			return
 		}
 		cleaned[key] = true
 		ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
-		err := remover.Remove(ctx, wt)
+		var err error
+		if hasForce {
+			err = forceRem.ForceRemove(ctx, wt)
+		} else {
+			err = plainRem.Remove(ctx, wt)
+		}
 		cancel()
 		if err != nil {
-			e.logger.Warn("workflow: remove run worktree failed", "run", rec.ID, "path", wt.Path, "error", err)
+			e.logger.Warn("workflow: remove run worktree failed", "run", runID, "path", wt.Path, "error", err)
+		}
+	}
+	for _, rec := range removed {
+		for _, st := range rec.Nodes {
+			if wt, key, ok := nodeWorktreeSpec(rec, st); ok {
+				removeOne(rec.ID, wt, key)
+			}
+		}
+		if wt, key, ok := runWorktreeSpec(rec); ok {
+			removeOne(rec.ID, wt, key)
 		}
 	}
 }
@@ -733,7 +798,10 @@ type activeRun struct {
 	runHasWorktree   bool
 	env              []string
 	autoApproveGates bool
-	nodeByID         map[string]config.WorkflowNode
+	// wtMu serializes git worktree create/carry/merge operations on this run so
+	// parallel isolated branches never contend on git lock files.
+	wtMu     sync.Mutex
+	nodeByID map[string]config.WorkflowNode
 
 	mu           sync.Mutex
 	rec          RunRecord
@@ -844,6 +912,8 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 	progressed := false
 	outputChanged := false
 	var ops []dispatchOp
+	var merges []nodeMergeOp
+	canMerge := r.runHasWorktree && r.hasWorktreeMerger()
 	for nodeID, w := range r.agentWatch {
 		st := r.rec.Nodes[nodeID]
 		if st == nil || st.Status != NodeRunning || w.sessionID == "" {
@@ -872,22 +942,27 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 		if atWork || w.sending {
 			continue
 		}
+		completeNode := func() {
+			delete(r.agentWatch, nodeID)
+			if canMerge && st.WorktreePath != "" && !st.WorktreeMerged {
+				if wt, _, ok := nodeWorktreeSpec(r.rec, st); ok {
+					merges = append(merges, nodeMergeOp{nodeID: nodeID, gen: w.op.gen, wt: wt})
+					return
+				}
+			}
+			st.Status = NodeDone
+			st.FinishedAt = r.eng.now().UTC()
+			r.onNodeCompletedLocked(nodeID)
+			progressed = true
+		}
 		switch s.Status {
 		case agent.StatusDone:
 			if w.sawWorking || countAgentItems(s) > w.beforeReplies {
-				st.Status = NodeDone
-				st.FinishedAt = r.eng.now().UTC()
-				delete(r.agentWatch, nodeID)
-				r.onNodeCompletedLocked(nodeID)
-				progressed = true
+				completeNode()
 			}
 		case agent.StatusIdle:
 			if countAgentItems(s) > w.beforeReplies {
-				st.Status = NodeDone
-				st.FinishedAt = r.eng.now().UTC()
-				delete(r.agentWatch, nodeID)
-				r.onNodeCompletedLocked(nodeID)
-				progressed = true
+				completeNode()
 			}
 		case agent.StatusFailed, agent.StatusInterrupted:
 			if !w.sawWorking && len(s.Items) <= w.beforeTranscript {
@@ -907,7 +982,7 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 			progressed = true
 		}
 	}
-	if !progressed && !outputChanged && len(ops) == 0 {
+	if !progressed && !outputChanged && len(ops) == 0 && len(merges) == 0 {
 		r.mu.Unlock()
 		return
 	}
@@ -919,6 +994,82 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 	} else {
 		snap = r.rec.Clone()
 	}
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(snap)
+	r.executeOps(ops)
+	for _, m := range merges {
+		go r.finishNodeWithMerge(m)
+	}
+}
+
+type nodeMergeOp struct {
+	nodeID string
+	gen    int
+	wt     gitx.Worktree
+}
+
+func (r *activeRun) hasWorktreeMerger() bool {
+	if r.eng == nil || r.eng.worktrees == nil {
+		return false
+	}
+	_, ok := r.eng.worktrees.(worktreeMerger)
+	return ok
+}
+
+// finishNodeWithMerge merges a completed per-node isolated worktree back into
+// the run's shared worktree (serialized by wtMu) before marking the node Done
+// and unlocking downstream nodes. If a conflict occurs, the node completes with
+// merge conflict metadata so downstream nodes can inspect/reconcile both branches.
+func (r *activeRun) finishNodeWithMerge(m nodeMergeOp) {
+	merger, ok := r.eng.worktrees.(worktreeMerger)
+	if !ok {
+		return
+	}
+	r.wtMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeMergeTimeout)
+	nFiles, err := merger.Merge(ctx, m.wt, r.workCwd)
+	cancel()
+	r.wtMu.Unlock()
+
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() || r.nodeGen[m.nodeID] != m.gen {
+		r.mu.Unlock()
+		return
+	}
+	st := r.rec.Nodes[m.nodeID]
+	if st == nil || st.Status != NodeRunning {
+		r.mu.Unlock()
+		return
+	}
+	switch {
+	case err == nil:
+		st.WorktreeMerged = true
+		st.WorktreeMergeFiles = nFiles
+		st.WorktreeMergeErr = ""
+		st.WorktreeMergeConflict = ""
+	case errors.Is(err, gitx.ErrNothingToMerge):
+		st.WorktreeMerged = true
+		st.WorktreeMergeFiles = 0
+		st.WorktreeMergeErr = ""
+		st.WorktreeMergeConflict = ""
+	default:
+		st.WorktreeMerged = false
+		st.WorktreeMergeErr = err.Error()
+		var mc *gitx.MergeConflictError
+		if errors.As(err, &mc) && len(mc.Patch) > 0 {
+			patch := strings.TrimSpace(string(mc.Patch))
+			if len(patch) > maxMergeConflictBytes {
+				patch = patch[:maxMergeConflictBytes] + "\n… (truncated)"
+			}
+			st.WorktreeMergeConflict = patch
+		}
+		r.eng.logger.Warn("workflow: merge isolated node worktree failed", "run", r.id, "node", m.nodeID, "branch", m.wt.Branch, "error", err)
+	}
+	st.Status = NodeDone
+	st.FinishedAt = r.eng.now().UTC()
+	r.onNodeCompletedLocked(m.nodeID)
+	ops, snap := r.advanceLocked()
 	r.mu.Unlock()
 
 	r.publishAndMaybeClose(snap)
@@ -1326,7 +1477,7 @@ func (r *activeRun) agentOpActive(op dispatchOp) bool {
 	return r.agentOpActiveLocked(op)
 }
 
-func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, error) {
+func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *gitx.Worktree, error) {
 	p := agent.Provider(op.node.Provider)
 	if r.eng.route != nil {
 		var exclude []agent.Provider
@@ -1337,11 +1488,11 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, erro
 		background := r.rec.Trigger == config.TriggerCron || r.rec.Trigger == config.TriggerGitHubCIFailure
 		dec, err := r.eng.route(p, background, exclude)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		p = dec.Provider
 		if p == "" || p == op.fallbackFrom {
-			return "", "", router.ErrNoAvailableProvider
+			return "", "", nil, router.ErrNoAvailableProvider
 		}
 		if dec.FallbackFrom != "" && dec.FallbackFrom != p {
 			r.eng.logger.Info("workflow: quota-routed node", "node", op.node.ID, "from", dec.FallbackFrom, "to", p, "reason", dec.Reason)
@@ -1353,24 +1504,79 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, erro
 		}
 	}
 	if !r.agentOpActive(op) {
-		return "", "", context.Canceled
+		return "", "", nil, context.Canceled
 	}
+
+	cwd := r.workCwd
+	delegateWT := false
+	var nodeWT *gitx.Worktree
+	removeIfUnused := func(wt *gitx.Worktree) {
+		if wt == nil || r.eng.worktrees == nil {
+			return
+		}
+		if rem, ok := r.eng.worktrees.(worktreeRemover); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+			_ = rem.Remove(ctx, *wt)
+			cancel()
+		}
+	}
+
+	if op.node.Worktree {
+		if r.eng.worktrees != nil {
+			title := strings.TrimSpace(op.node.Title)
+			if title == "" {
+				title = op.node.ID
+			}
+			r.wtMu.Lock()
+			ctx, cancel := context.WithTimeout(context.Background(), worktreeCreateTimeout)
+			wt, err := r.eng.worktrees.Create(ctx, r.workCwd, title)
+			if err == nil {
+				if carrier, ok := r.eng.worktrees.(worktreeDirtyCarrier); ok {
+					var carryErr error
+					wt, carryErr = carrier.CarryDirty(ctx, wt, r.workCwd)
+					if carryErr != nil {
+						err = carryErr
+						removeIfUnused(&wt)
+					}
+				}
+			}
+			cancel()
+			r.wtMu.Unlock()
+			if err != nil {
+				return "", "", nil, fmt.Errorf("workflow: node %s worktree: %w", op.node.ID, err)
+			}
+			if !r.agentOpActive(op) {
+				removeIfUnused(&wt)
+				return "", "", nil, context.Canceled
+			}
+			wtCwd := wt.Cwd
+			if wtCwd == "" {
+				wtCwd = wt.Path
+			}
+			cwd = wtCwd
+			nodeWT = &wt
+		} else {
+			delegateWT = true
+		}
+	}
+
 	id, err := r.eng.agents.NewSession(app.NewSessionRequest{
 		Provider:       p,
-		Cwd:            r.workCwd,
-		Worktree:       op.node.Worktree && !r.runHasWorktree,
+		Cwd:            cwd,
+		Worktree:       delegateWT,
 		Permission:     op.node.AgentPermission(p, r.eng.permFn),
 		Env:            r.env,
 		WorkflowRunID:  r.id,
 		WorkflowNodeID: op.node.ID,
 	})
 	if err != nil {
-		return "", "", err
+		removeIfUnused(nodeWT)
+		return "", "", nil, err
 	}
 	if title := strings.TrimSpace(op.node.Title); title != "" {
 		_ = r.eng.agents.Rename(id, "[WF] "+title)
 	}
-	return id, p, nil
+	return id, p, nodeWT, nil
 }
 
 func (r *activeRun) agentSnapshot(id string) agent.Snapshot {
@@ -1392,9 +1598,10 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	}
 	sid := op.sessionID
 	var provider agent.Provider
+	var nodeWT *gitx.Worktree
 	if sid == "" {
 		var err error
-		sid, provider, err = r.newAgentSession(op)
+		sid, provider, nodeWT, err = r.newAgentSession(op)
 		if err != nil {
 			reason := err.Error()
 			if op.quotaFailure != "" {
@@ -1422,8 +1629,29 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	st := r.rec.Nodes[op.node.ID]
 	if st.SessionID != sid {
 		st.WorktreeDir = ""
+		st.WorktreePath = ""
+		st.WorktreeRepo = ""
+		st.WorktreeRef = ""
+		st.WorktreeBase = ""
+		st.WorktreeCarriedDirty = false
 		st.Output = ""
 	}
+	if nodeWT != nil {
+		wtCwd := nodeWT.Cwd
+		if wtCwd == "" {
+			wtCwd = nodeWT.Path
+		}
+		st.WorktreeDir = wtCwd
+		st.WorktreePath = nodeWT.Path
+		st.WorktreeRepo = nodeWT.Repo
+		st.WorktreeRef = nodeWT.Branch
+		st.WorktreeBase = nodeWT.Base
+		st.WorktreeCarriedDirty = nodeWT.CarriedDirty
+	}
+	st.WorktreeMerged = false
+	st.WorktreeMergeFiles = 0
+	st.WorktreeMergeErr = ""
+	st.WorktreeMergeConflict = ""
 	st.SessionID = sid
 	r.agentWatch[op.node.ID] = w
 	snap := r.rec.Clone()
@@ -1546,7 +1774,23 @@ func formatNodeSection(n config.WorkflowNode, st *NodeState) string {
 	if title == "" {
 		title = n.ID
 	}
-	return fmt.Sprintf("### %s\n%s", title, strings.TrimSpace(st.Output))
+	var b strings.Builder
+	fmt.Fprintf(&b, "### %s\n", title)
+	if st.WorktreePath != "" {
+		switch {
+		case st.WorktreeMerged:
+			fmt.Fprintf(&b, "[Isolated worktree merged into workflow workspace (%d file(s)), branch: %s]\n", st.WorktreeMergeFiles, st.WorktreeRef)
+		case st.WorktreeMergeErr != "":
+			fmt.Fprintf(&b, "[Isolated worktree merge conflict — path: %s, branch: %s, error: %s]\n", st.WorktreeDir, st.WorktreeRef, st.WorktreeMergeErr)
+			if st.WorktreeMergeConflict != "" {
+				fmt.Fprintf(&b, "```diff\n%s\n```\n", st.WorktreeMergeConflict)
+			}
+		default:
+			fmt.Fprintf(&b, "[Isolated worktree — path: %s, branch: %s]\n", st.WorktreeDir, st.WorktreeRef)
+		}
+	}
+	b.WriteString(strings.TrimSpace(st.Output))
+	return strings.TrimSpace(b.String())
 }
 
 func formatGateOutput(up, note string) string {
