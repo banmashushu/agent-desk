@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.14 (2026-12-08)
+
+### Highlights
+- **Codex v2 `agentMessage.questions` & Markdown Multiple-Choice Clickable Cards (`internal/agent/session.go`, `internal/store/log.go`, `internal/codex/items.go`, `internal/view/question_card.go`, `chat.go`, `split.go`)**:
+  - Added `Questions []Question` persistence on `agent.Item` and decoded Codex app-server v2 `AgentMessageThreadItem.questions` (`AsyncUserInputQuestion`) for both live turns and external session imports.
+  - Added `asyncQuestionCard` above the composer in main chat and split view to render clickable option cards (with custom "Other" input, Submit, and Dismiss) for both structured `agentMessage.questions` and conservative trailing Markdown question + bullet option lists, sending the chosen answer directly back into the session.
+- **Context-Aware Prompt Prediction for Codex (`internal/desktop/suggest.go`, `internal/view/suggestion.go`)**:
+  - Wired Codex's own ephemeral, read-only one-shot predictor (`codex exec --ephemeral --sandbox read-only --skip-git-repo-check --ignore-rules --color never -c model_reasoning_effort="low"`) so Codex sessions predict follow-up prompts from recent conversation turns (including structured follow-up questions) instead of always falling back to git diff templates.
+  - Reinforced the suggestion prompt with a strict no-tool/no-shell instruction so read-only prediction runs return quickly in a single turn.
+
+### Commits
+- feat(codex,view,desktop): render Codex v2 async questions as clickable cards and enable context-aware Codex prompt prediction (a2ad5c6)
+
+
 ## v0.7.13 (2026-12-08)
 
 ### Highlights
@@ -16,7 +30,6 @@
 
 ### Commits
 - fix(workflow,mcp,view): hot-reload workflows.json with save conflict guard, add cancel_workflow, enforce MCP gate pauses, and restore live animated DAG flow (7be72c1)
-
 
 ## v0.7.12 (2026-12-08)
 
