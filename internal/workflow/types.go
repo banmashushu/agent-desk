@@ -70,21 +70,24 @@ func (n NodeState) Clone() *NodeState {
 // RunRecord is a complete immutable snapshot of a workflow run, persisted to
 // ~/.agent-desk/workflow-runs.json and broadcast to UI / CLI subscribers.
 type RunRecord struct {
-	ID           string                `json:"id"`
-	WorkflowID   string                `json:"workflowId"`
-	WorkflowName string                `json:"workflowName"`
-	Task         string                `json:"task"`
-	Cwd          string                `json:"cwd"`
-	WorktreeDir  string                `json:"worktreeDir,omitempty"`
-	WorktreeRef  string                `json:"worktreeRef,omitempty"`
-	Trigger      string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
-	Status       RunStatus             `json:"status"`
-	Error        string                `json:"error,omitempty"`
-	StartedAt    time.Time             `json:"startedAt"`
-	FinishedAt   time.Time             `json:"finishedAt,omitempty"`
-	Nodes        map[string]*NodeState `json:"nodes"`
-	LoopCounts   map[string]int        `json:"loopCounts,omitempty"`
-	Graph        config.WorkflowGraph  `json:"graph"`
+	ID                   string                `json:"id"`
+	WorkflowID           string                `json:"workflowId"`
+	WorkflowName         string                `json:"workflowName"`
+	Task                 string                `json:"task"`
+	Cwd                  string                `json:"cwd"`
+	WorktreeDir          string                `json:"worktreeDir,omitempty"`
+	WorktreePath         string                `json:"worktreePath,omitempty"`
+	WorktreeRepo         string                `json:"worktreeRepo,omitempty"`
+	WorktreeRef          string                `json:"worktreeRef,omitempty"`
+	WorktreeCarriedDirty bool                  `json:"worktreeCarriedDirty,omitempty"`
+	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
+	Status               RunStatus             `json:"status"`
+	Error                string                `json:"error,omitempty"`
+	StartedAt            time.Time             `json:"startedAt"`
+	FinishedAt           time.Time             `json:"finishedAt,omitempty"`
+	Nodes                map[string]*NodeState `json:"nodes"`
+	LoopCounts           map[string]int        `json:"loopCounts,omitempty"`
+	Graph                config.WorkflowGraph  `json:"graph"`
 }
 
 // Clone returns a deep copy of r safe to read outside locks.

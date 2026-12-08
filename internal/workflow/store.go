@@ -115,22 +115,29 @@ func (s *RunStore) Delete(id string) error {
 // ClearTerminal removes all completed, failed, or stopped runs from history
 // while preserving any non-terminal runs, returning how many were removed.
 func (s *RunStore) ClearTerminal() (int, error) {
+	removed, err := s.ClearTerminalRecords()
+	return len(removed), err
+}
+
+// ClearTerminalRecords removes all terminal runs from history while preserving
+// any non-terminal runs, returning snapshots of the removed runs.
+func (s *RunStore) ClearTerminalRecords() ([]RunRecord, error) {
 	if s == nil {
-		return 0, nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := make([]RunRecord, 0, len(s.runs))
-	removed := 0
+	var removed []RunRecord
 	for _, r := range s.runs {
 		if r.Status.Terminal() {
-			removed++
+			removed = append(removed, r.Clone())
 			continue
 		}
 		kept = append(kept, r)
 	}
-	if removed == 0 {
-		return 0, nil
+	if len(removed) == 0 {
+		return nil, nil
 	}
 	s.runs = kept
 	return removed, s.persistLocked()

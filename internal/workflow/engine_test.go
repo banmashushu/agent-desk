@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -604,6 +606,173 @@ func TestEngineRetryFromFailedPreservesCompletedNodesAndClearFinished(t *testing
 	}
 	if cleared != 2 || len(eng.List(10)) != 0 {
 		t.Fatalf("cleared=%d remaining=%d, want 2 and 0", cleared, len(eng.List(10)))
+	}
+}
+
+type trackingWorktrees struct {
+	mu      sync.Mutex
+	seq     int
+	removed []gitx.Worktree
+}
+
+func (w *trackingWorktrees) Create(_ context.Context, dir, title string) (gitx.Worktree, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.seq++
+	wtPath := filepath.Join(dir, ".wt", fmt.Sprintf("run-%d", w.seq))
+	if err := os.MkdirAll(wtPath, 0o700); err != nil {
+		return gitx.Worktree{}, err
+	}
+	return gitx.Worktree{
+		Repo:         dir,
+		Path:         wtPath,
+		Cwd:          wtPath,
+		Branch:       fmt.Sprintf("wf/%s-%d", title, w.seq),
+		CarriedDirty: true,
+	}, nil
+}
+
+func (w *trackingWorktrees) Remove(_ context.Context, wt gitx.Worktree) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.removed = append(w.removed, wt)
+	return nil
+}
+
+func (w *trackingWorktrees) removedList() []gitx.Worktree {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]gitx.Worktree, len(w.removed))
+	copy(out, w.removed)
+	return out
+}
+
+func TestEngineDeleteAndClearRemovesUnreferencedWorktrees(t *testing.T) {
+	repoDir := t.TempDir()
+	storePath := filepath.Join(t.TempDir(), "workflow-runs.json")
+	st, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wts := &trackingWorktrees{}
+	failFirst := true
+	var mu sync.Mutex
+	agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+		mu.Lock()
+		shouldFail := failFirst
+		failFirst = false
+		mu.Unlock()
+		if shouldFail {
+			return "boom", agent.StatusFailed
+		}
+		return "ok", agent.StatusDone
+	})
+	eng := NewEngine(EngineOptions{Agents: agents, Worktrees: wts, Store: st})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:       "wt-clean",
+		Name:     "wt",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "w", Kind: config.NodeAgent, Title: "Work", Provider: "codex"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "w"}},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Run 1 fails inside worktree run-1; RetryFromFailed reuses that same worktree.
+	r1, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "t1", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f1, err := eng.Wait(ctx, r1.ID)
+	if err != nil || f1.Status != RunFailed {
+		t.Fatalf("r1 = %s, err = %v", f1.Status, err)
+	}
+	r2, err := eng.RetryFromFailed(ctx, r1.ID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, err := eng.Wait(ctx, r2.ID)
+	if err != nil || f2.Status != RunDone {
+		t.Fatalf("r2 = %s, err = %v", f2.Status, err)
+	}
+	if f2.WorktreePath != f1.WorktreePath {
+		t.Fatalf("expected retry to reuse worktree %q, got %q", f1.WorktreePath, f2.WorktreePath)
+	}
+
+	// Deleting r1 MUST NOT remove the shared worktree while r2 still references it.
+	if err := eng.DeleteRun(r1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := wts.removedList(); len(got) != 0 {
+		t.Fatalf("shared worktree removed prematurely while r2 still exists: %+v", got)
+	}
+
+	// Deleting r2 now removes the worktree with exact Repo, Path, Branch, and CarriedDirty.
+	if err := eng.DeleteRun(r2.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := wts.removedList()
+	if len(got) != 1 || got[0].Path != f1.WorktreePath || got[0].Repo != repoDir || got[0].Branch != f1.WorktreeRef || !got[0].CarriedDirty {
+		t.Fatalf("unexpected removed worktree: %+v", got)
+	}
+
+	// 2. ClearFinishedRuns cleans up finished runs' worktrees while keeping active runs' worktrees.
+	gateGraph := config.WorkflowGraph{
+		ID:       "wt-gate",
+		Name:     "gate",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "g", Kind: config.NodeGate, Title: "Wait"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "g"}},
+	}
+	activeRun, err := eng.Start(ctx, RunRequest{Graph: gateGraph, Task: "keep active", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doneRun, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "clear me", Cwd: repoDir, Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doneFinal, err := eng.Wait(ctx, doneRun.ID)
+	if err != nil || doneFinal.Status != RunDone {
+		t.Fatalf("doneRun = %s, err = %v", doneFinal.Status, err)
+	}
+	// Also test legacy persisted record that only had WorktreeDir + Cwd.
+	legacyWT := filepath.Join(repoDir, ".wt", "legacy")
+	if err := st.Save(RunRecord{
+		ID:          "legacy-1",
+		Cwd:         repoDir,
+		WorktreeDir: legacyWT,
+		WorktreeRef: "wf/legacy",
+		Status:      RunStopped,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cleared, err := eng.ClearFinishedRuns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared != 2 {
+		t.Fatalf("cleared = %d, want 2", cleared)
+	}
+	removedPaths := map[string]bool{}
+	for _, wt := range wts.removedList() {
+		removedPaths[wt.Path] = true
+	}
+	if !removedPaths[doneFinal.WorktreePath] || !removedPaths[legacyWT] {
+		t.Fatalf("expected both finished and legacy worktrees removed, got %+v", wts.removedList())
+	}
+	if removedPaths[activeRun.WorktreePath] {
+		t.Fatalf("active run worktree %q was unexpectedly removed", activeRun.WorktreePath)
 	}
 }
 

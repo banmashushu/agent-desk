@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,12 @@ type AgentRunner interface {
 type WorktreeCreator interface {
 	Create(ctx context.Context, dir, title string) (gitx.Worktree, error)
 }
+
+type worktreeRemover interface {
+	Remove(ctx context.Context, wt gitx.Worktree) error
+}
+
+const worktreeCleanupTimeout = 15 * time.Second
 
 // EngineOptions configures a headless workflow Engine.
 type EngineOptions struct {
@@ -153,7 +160,8 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 	}
 
 	workCwd := cwd
-	var wtDir, wtRef string
+	var wtDir, wtPath, wtRepo, wtRef string
+	var wtCarriedDirty bool
 	wantRunWT := req.Worktree || graph.Worktree
 	if wantRunWT && e.worktrees != nil {
 		title := graph.Name
@@ -164,6 +172,9 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		if err != nil {
 			return RunRecord{}, fmt.Errorf("workflow: create worktree: %w", err)
 		}
+		wtPath = wt.Path
+		wtRepo = wt.Repo
+		wtCarriedDirty = wt.CarriedDirty
 		wtDir = wt.Cwd
 		if wtDir == "" {
 			wtDir = wt.Path
@@ -185,19 +196,22 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 	}
 
 	rec := RunRecord{
-		ID:           runID,
-		WorkflowID:   graph.ID,
-		WorkflowName: graph.Name,
-		Task:         req.Task,
-		Cwd:          cwd,
-		WorktreeDir:  wtDir,
-		WorktreeRef:  wtRef,
-		Trigger:      req.Trigger,
-		Status:       RunRunning,
-		StartedAt:    now,
-		Nodes:        nodes,
-		LoopCounts:   map[string]int{},
-		Graph:        graph,
+		ID:                   runID,
+		WorkflowID:           graph.ID,
+		WorkflowName:         graph.Name,
+		Task:                 req.Task,
+		Cwd:                  cwd,
+		WorktreeDir:          wtDir,
+		WorktreePath:         wtPath,
+		WorktreeRepo:         wtRepo,
+		WorktreeRef:          wtRef,
+		WorktreeCarriedDirty: wtCarriedDirty,
+		Trigger:              req.Trigger,
+		Status:               RunRunning,
+		StartedAt:            now,
+		Nodes:                nodes,
+		LoopCounts:           map[string]int{},
+		Graph:                graph,
 	}
 
 	ar := &activeRun{
@@ -287,46 +301,115 @@ func (e *Engine) Stop(runID string) {
 	ar.stop()
 }
 
-// DeleteRun stops runID if active and removes it from persisted history.
+// DeleteRun stops runID if active, removes it from persisted history, and
+// cleans up its run-level git worktree if no other run still references it.
 func (e *Engine) DeleteRun(runID string) error {
 	if e == nil || runID == "" {
 		return nil
 	}
+	prev, had := e.Get(runID)
 	e.Stop(runID)
 	e.mu.Lock()
 	delete(e.runs, runID)
 	e.mu.Unlock()
 	if e.store != nil {
-		return e.store.Delete(runID)
+		if err := e.store.Delete(runID); err != nil {
+			return err
+		}
+	}
+	if had {
+		e.cleanupRunWorktrees([]RunRecord{prev})
 	}
 	return nil
 }
 
 // ClearFinishedRuns removes all terminal (done/failed/stopped) runs from both
-// in-memory active tracking and persisted history without touching active runs.
+// in-memory active tracking and persisted history without touching active runs,
+// and cleans up any unreferenced run-level git worktrees.
 func (e *Engine) ClearFinishedRuns() (int, error) {
 	if e == nil {
 		return 0, nil
 	}
-	memRemoved := 0
+	removedByID := map[string]RunRecord{}
 	e.mu.Lock()
 	for id, ar := range e.runs {
-		if ar.snapshot().Status.Terminal() {
+		snap := ar.snapshot()
+		if snap.Status.Terminal() {
 			delete(e.runs, id)
-			memRemoved++
+			removedByID[id] = snap
 		}
 	}
 	e.mu.Unlock()
 	if e.store != nil {
-		n, err := e.store.ClearTerminal()
+		storeRemoved, err := e.store.ClearTerminalRecords()
 		if err != nil {
-			return n, err
+			return 0, err
 		}
-		if n > memRemoved {
-			return n, nil
+		for _, r := range storeRemoved {
+			removedByID[r.ID] = r
 		}
 	}
-	return memRemoved, nil
+	removed := make([]RunRecord, 0, len(removedByID))
+	for _, r := range removedByID {
+		removed = append(removed, r)
+	}
+	e.cleanupRunWorktrees(removed)
+	return len(removed), nil
+}
+
+func runWorktreeSpec(rec RunRecord) (gitx.Worktree, string, bool) {
+	path := strings.TrimSpace(rec.WorktreePath)
+	if path == "" {
+		path = strings.TrimSpace(rec.WorktreeDir)
+	}
+	if path == "" {
+		return gitx.Worktree{}, "", false
+	}
+	repo := strings.TrimSpace(rec.WorktreeRepo)
+	if repo == "" {
+		repo = strings.TrimSpace(rec.Cwd)
+	}
+	if repo == "" {
+		return gitx.Worktree{}, "", false
+	}
+	cleanKey := filepath.Clean(path)
+	return gitx.Worktree{
+		Repo:         repo,
+		Path:         path,
+		Cwd:          rec.WorktreeDir,
+		Branch:       rec.WorktreeRef,
+		CarriedDirty: rec.WorktreeCarriedDirty,
+	}, cleanKey, true
+}
+
+func (e *Engine) cleanupRunWorktrees(removed []RunRecord) {
+	if e == nil || len(removed) == 0 || e.worktrees == nil {
+		return
+	}
+	remover, ok := e.worktrees.(worktreeRemover)
+	if !ok {
+		return
+	}
+	inUse := map[string]bool{}
+	for _, rem := range e.List(0) {
+		if _, key, ok := runWorktreeSpec(rem); ok {
+			inUse[key] = true
+		}
+	}
+	cleaned := map[string]bool{}
+	for _, rec := range removed {
+		wt, key, ok := runWorktreeSpec(rec)
+		if !ok || inUse[key] || cleaned[key] {
+			continue
+		}
+		cleaned[key] = true
+		ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+		err := remover.Remove(ctx, wt)
+		cancel()
+		if err != nil {
+			e.logger.Warn("workflow: remove run worktree failed", "run", rec.ID, "path", wt.Path, "error", err)
+		}
+	}
 }
 
 // RetryFromFailed starts a new resumed run based on a failed or stopped run:
@@ -409,11 +492,23 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 	// completed upstream edits are preserved; otherwise fall back cleanly.
 	workCwd := cwd
 	wtDir := ""
+	wtPath := ""
+	wtRepo := ""
 	wtRef := ""
+	wtCarriedDirty := false
 	if prev.WorktreeDir != "" {
 		if info, err := os.Stat(prev.WorktreeDir); err == nil && info.IsDir() {
 			wtDir = prev.WorktreeDir
+			wtPath = prev.WorktreePath
+			if wtPath == "" {
+				wtPath = prev.WorktreeDir
+			}
+			wtRepo = prev.WorktreeRepo
+			if wtRepo == "" {
+				wtRepo = prev.Cwd
+			}
 			wtRef = prev.WorktreeRef
+			wtCarriedDirty = prev.WorktreeCarriedDirty
 			workCwd = wtDir
 		}
 	}
@@ -426,6 +521,9 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		if err != nil {
 			return RunRecord{}, fmt.Errorf("workflow: create worktree: %w", err)
 		}
+		wtPath = wt.Path
+		wtRepo = wt.Repo
+		wtCarriedDirty = wt.CarriedDirty
 		wtDir = wt.Cwd
 		if wtDir == "" {
 			wtDir = wt.Path
@@ -457,19 +555,22 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 	}
 
 	rec := RunRecord{
-		ID:           runID,
-		WorkflowID:   graph.ID,
-		WorkflowName: graph.Name,
-		Task:         prev.Task,
-		Cwd:          cwd,
-		WorktreeDir:  wtDir,
-		WorktreeRef:  wtRef,
-		Trigger:      "retry",
-		Status:       RunRunning,
-		StartedAt:    now,
-		Nodes:        nodes,
-		LoopCounts:   map[string]int{},
-		Graph:        graph,
+		ID:                   runID,
+		WorkflowID:           graph.ID,
+		WorkflowName:         graph.Name,
+		Task:                 prev.Task,
+		Cwd:                  cwd,
+		WorktreeDir:          wtDir,
+		WorktreePath:         wtPath,
+		WorktreeRepo:         wtRepo,
+		WorktreeRef:          wtRef,
+		WorktreeCarriedDirty: wtCarriedDirty,
+		Trigger:              "retry",
+		Status:               RunRunning,
+		StartedAt:            now,
+		Nodes:                nodes,
+		LoopCounts:           map[string]int{},
+		Graph:                graph,
 	}
 
 	ar := &activeRun{

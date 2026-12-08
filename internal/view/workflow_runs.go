@@ -927,60 +927,94 @@ func (m *Model) stopWorkflowRun(runID string) {
 }
 
 func (m *Model) deleteWorkflowRun(runID string) {
+	delFn := func(string) error { return nil }
 	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Delete != nil {
-		if err := m.settings.hooks.WorkflowsRun.Delete(runID); err != nil {
-			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
-			return
-		}
+		delFn = m.settings.hooks.WorkflowsRun.Delete
 	}
-	m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
-		return r.ID == runID
-	})
-	delete(m.wfCanvas.inspectedNode, runID)
-	m.wfCanvas.confirmClearHistory = false
-	if m.wfCanvas.selectedRunID == runID {
-		m.wfCanvas.selectedRunID = ""
-	}
-	m.toast(feedback.ToastProps{Title: locales.WfRunsDeletedToast(), Type: feedback.ToastInfo})
-}
-
-func (m *Model) clearFinishedWorkflowRuns() {
-	m.wfCanvas.confirmClearHistory = false
-	removed := 0
-	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.ClearFinished != nil {
-		n, err := m.settings.hooks.WorkflowsRun.ClearFinished()
+	finish := func(err error) {
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
 			return
 		}
-		removed = n
-	} else {
-		for _, r := range m.wfCanvas.runs {
-			if !r.Status.Terminal() {
-				continue
-			}
-			if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Delete != nil {
-				if err := m.settings.hooks.WorkflowsRun.Delete(r.ID); err != nil {
-					m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
-					return
-				}
-			}
-			removed++
+		m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
+			return r.ID == runID
+		})
+		delete(m.wfCanvas.inspectedNode, runID)
+		m.wfCanvas.confirmClearHistory = false
+		if m.wfCanvas.selectedRunID == runID {
+			m.wfCanvas.selectedRunID = ""
 		}
+		m.toast(feedback.ToastProps{Title: locales.WfRunsDeletedToast(), Type: feedback.ToastInfo})
 	}
-	m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
-		if r.Status.Terminal() {
-			delete(m.wfCanvas.inspectedNode, r.ID)
-			if m.wfCanvas.selectedRunID == r.ID {
-				m.wfCanvas.selectedRunID = ""
-			}
-			return true
-		}
-		return false
+	if m.post == nil || m.background == nil {
+		finish(delFn(runID))
+		return
+	}
+	post := m.post
+	m.background(func() {
+		err := delFn(runID)
+		post(func() { finish(err) })
 	})
-	if removed > 0 {
-		m.toast(feedback.ToastProps{Title: locales.WfRunsClearedHistoryToast(strconv.Itoa(removed)), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) clearFinishedWorkflowRuns() {
+	m.wfCanvas.confirmClearHistory = false
+	var clearFn func() (int, error)
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.ClearFinished != nil {
+		clearFn = m.settings.hooks.WorkflowsRun.ClearFinished
+	} else {
+		var ids []string
+		for _, r := range m.wfCanvas.runs {
+			if r.Status.Terminal() {
+				ids = append(ids, r.ID)
+			}
+		}
+		var delFn func(string) error
+		if m.settings.hooks != nil {
+			delFn = m.settings.hooks.WorkflowsRun.Delete
+		}
+		clearFn = func() (int, error) {
+			removed := 0
+			for _, id := range ids {
+				if delFn != nil {
+					if err := delFn(id); err != nil {
+						return removed, err
+					}
+				}
+				removed++
+			}
+			return removed, nil
+		}
 	}
+	finish := func(removed int, err error) {
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
+			if r.Status.Terminal() {
+				delete(m.wfCanvas.inspectedNode, r.ID)
+				if m.wfCanvas.selectedRunID == r.ID {
+					m.wfCanvas.selectedRunID = ""
+				}
+				return true
+			}
+			return false
+		})
+		if removed > 0 {
+			m.toast(feedback.ToastProps{Title: locales.WfRunsClearedHistoryToast(strconv.Itoa(removed)), Type: feedback.ToastSuccess})
+		}
+	}
+	if m.post == nil || m.background == nil {
+		n, err := clearFn()
+		finish(n, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		n, err := clearFn()
+		post(func() { finish(n, err) })
+	})
 }
 
 func (m *Model) canRetryWorkflowFailed() bool {
