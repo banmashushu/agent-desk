@@ -75,6 +75,10 @@ type NewSessionRequest struct {
 	// SetupScript is an optional shell command run in a newly created
 	// worktree before starting the session.
 	SetupScript string
+	// WorkflowRunID and WorkflowNodeID associate an internal worker session
+	// with the workflow run & node that spawned it.
+	WorkflowRunID  string
+	WorkflowNodeID string
 }
 
 // Core runs agent sessions and tracks quota for the interface.

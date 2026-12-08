@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -284,6 +285,215 @@ func (e *Engine) Stop(runID string) {
 		return
 	}
 	ar.stop()
+}
+
+// DeleteRun stops runID if active and removes it from persisted history.
+func (e *Engine) DeleteRun(runID string) error {
+	if e == nil || runID == "" {
+		return nil
+	}
+	e.Stop(runID)
+	e.mu.Lock()
+	delete(e.runs, runID)
+	e.mu.Unlock()
+	if e.store != nil {
+		return e.store.Delete(runID)
+	}
+	return nil
+}
+
+// ClearFinishedRuns removes all terminal (done/failed/stopped) runs from both
+// in-memory active tracking and persisted history without touching active runs.
+func (e *Engine) ClearFinishedRuns() (int, error) {
+	if e == nil {
+		return 0, nil
+	}
+	memRemoved := 0
+	e.mu.Lock()
+	for id, ar := range e.runs {
+		if ar.snapshot().Status.Terminal() {
+			delete(e.runs, id)
+			memRemoved++
+		}
+	}
+	e.mu.Unlock()
+	if e.store != nil {
+		n, err := e.store.ClearTerminal()
+		if err != nil {
+			return n, err
+		}
+		if n > memRemoved {
+			return n, nil
+		}
+	}
+	return memRemoved, nil
+}
+
+// RetryFromFailed starts a new resumed run based on a failed or stopped run:
+// all already-completed (NodeDone) steps keep their outputs and timestamps,
+// while failed/skipped/incomplete steps (and optionally fromNodeID plus its
+// downstream descendants) are reset to NodeIdle and re-dispatched.
+func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID string, env []string) (RunRecord, error) {
+	if e == nil {
+		return RunRecord{}, errors.New("workflow: engine unavailable")
+	}
+	prev, ok := e.Get(prevRunID)
+	if !ok {
+		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", prevRunID)
+	}
+	if !prev.Status.Terminal() {
+		return RunRecord{}, fmt.Errorf("workflow: run %q is still active", prevRunID)
+	}
+	graph := prev.Graph.Clone()
+	if len(graph.Nodes) == 0 {
+		return RunRecord{}, errors.New("workflow: graph has no nodes")
+	}
+	if config.WorkflowHasCycle(graph) {
+		return RunRecord{}, config.ErrBadWorkflow
+	}
+	cwd := strings.TrimSpace(prev.Cwd)
+	if cwd == "" {
+		return RunRecord{}, errors.New("workflow: working directory is required")
+	}
+
+	// Determine which nodes must be reset: any node that did not finish cleanly
+	// (plus fromNodeID and its downstream non-loop descendants if specified).
+	resetSet := map[string]bool{}
+	if fromNodeID != "" {
+		resetSet[fromNodeID] = true
+		queue := []string{fromNodeID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, edge := range graph.Edges {
+				if edge.Loop || edge.From != cur {
+					continue
+				}
+				if !resetSet[edge.To] {
+					resetSet[edge.To] = true
+					queue = append(queue, edge.To)
+				}
+			}
+		}
+	}
+	for _, n := range graph.Nodes {
+		st := prev.Nodes[n.ID]
+		if st == nil || st.Status != NodeDone {
+			resetSet[n.ID] = true
+		}
+	}
+	if len(resetSet) == 0 {
+		return RunRecord{}, errors.New("workflow: no failed or incomplete nodes to retry")
+	}
+	// Also reset any downstream descendant of a reset node so stale results
+	// never mix with retried upstream outputs.
+	queue := make([]string, 0, len(resetSet))
+	for id := range resetSet {
+		queue = append(queue, id)
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, edge := range graph.Edges {
+			if edge.Loop || edge.From != cur {
+				continue
+			}
+			if !resetSet[edge.To] {
+				resetSet[edge.To] = true
+				queue = append(queue, edge.To)
+			}
+		}
+	}
+
+	// Reuse the prior worktree directory when it still exists on disk so
+	// completed upstream edits are preserved; otherwise fall back cleanly.
+	workCwd := cwd
+	wtDir := ""
+	wtRef := ""
+	if prev.WorktreeDir != "" {
+		if info, err := os.Stat(prev.WorktreeDir); err == nil && info.IsDir() {
+			wtDir = prev.WorktreeDir
+			wtRef = prev.WorktreeRef
+			workCwd = wtDir
+		}
+	}
+	if wtDir == "" && graph.Worktree && e.worktrees != nil {
+		title := graph.Name
+		if title == "" {
+			title = "workflow"
+		}
+		wt, err := e.worktrees.Create(ctx, cwd, title)
+		if err != nil {
+			return RunRecord{}, fmt.Errorf("workflow: create worktree: %w", err)
+		}
+		wtDir = wt.Cwd
+		if wtDir == "" {
+			wtDir = wt.Path
+		}
+		wtRef = wt.Branch
+		workCwd = wtDir
+	}
+
+	runID := newRunID()
+	now := e.now().UTC()
+	nodes := make(map[string]*NodeState, len(graph.Nodes))
+	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		nodeByID[n.ID] = n
+		prevSt := prev.Nodes[n.ID]
+		if !resetSet[n.ID] && prevSt != nil && prevSt.Status == NodeDone {
+			nodes[n.ID] = prevSt.Clone()
+			continue
+		}
+		attempts := 0
+		if prevSt != nil {
+			attempts = prevSt.Attempts
+		}
+		nodes[n.ID] = &NodeState{
+			NodeID:   n.ID,
+			Status:   NodeIdle,
+			Attempts: attempts,
+		}
+	}
+
+	rec := RunRecord{
+		ID:           runID,
+		WorkflowID:   graph.ID,
+		WorkflowName: graph.Name,
+		Task:         prev.Task,
+		Cwd:          cwd,
+		WorktreeDir:  wtDir,
+		WorktreeRef:  wtRef,
+		Trigger:      "retry",
+		Status:       RunRunning,
+		StartedAt:    now,
+		Nodes:        nodes,
+		LoopCounts:   map[string]int{},
+		Graph:        graph,
+	}
+
+	ar := &activeRun{
+		id:             runID,
+		eng:            e,
+		rec:            rec,
+		workCwd:        workCwd,
+		runHasWorktree: wtDir != "",
+		env:            cloneStrings(env),
+		nodeByID:       nodeByID,
+		nodeGen:        map[string]int{},
+		pendingGen:     map[string]int{},
+		loopFeedback:   map[string]string{},
+		agentWatch:     map[string]*agentWatchState{},
+		cancels:        map[string]context.CancelFunc{},
+		doneCh:         make(chan struct{}),
+	}
+
+	e.mu.Lock()
+	e.runs[runID] = ar
+	e.mu.Unlock()
+
+	ar.step()
+	return ar.snapshot(), nil
 }
 
 // Wait blocks until runID reaches a terminal state or ctx is canceled.
@@ -1045,11 +1255,13 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, erro
 		return "", "", context.Canceled
 	}
 	id, err := r.eng.agents.NewSession(app.NewSessionRequest{
-		Provider:   p,
-		Cwd:        r.workCwd,
-		Worktree:   op.node.Worktree && !r.runHasWorktree,
-		Permission: op.node.AgentPermission(p, r.eng.permFn),
-		Env:        r.env,
+		Provider:       p,
+		Cwd:            r.workCwd,
+		Worktree:       op.node.Worktree && !r.runHasWorktree,
+		Permission:     op.node.AgentPermission(p, r.eng.permFn),
+		Env:            r.env,
+		WorkflowRunID:  r.id,
+		WorkflowNodeID: op.node.ID,
 	})
 	if err != nil {
 		return "", "", err

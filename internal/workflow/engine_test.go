@@ -397,6 +397,216 @@ func TestEngineHumanGateAndPerNodeWorktrees(t *testing.T) {
 	}
 }
 
+func TestEngineConcurrentRunsOfSameTemplateTagSessionsAndDelete(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "workflow-runs.json")
+	st, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+		return "done: " + prompt, agent.StatusDone
+	})
+	eng := NewEngine(EngineOptions{Agents: agents, Store: st})
+	defer eng.Close()
+
+	tpl := config.WorkflowGraph{
+		ID:   "tpl-multi",
+		Name: "Multi Run Template",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Input"},
+			{ID: "work", Kind: config.NodeAgent, Title: "Worker", Provider: "codex"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "work"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	r1, err := eng.Start(ctx, RunRequest{Graph: tpl, Task: "task alpha", Cwd: "/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := eng.Start(ctx, RunRequest{Graph: tpl, Task: "task beta", Cwd: "/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.ID == r2.ID {
+		t.Fatalf("expected distinct run IDs, both got %q", r1.ID)
+	}
+
+	f1, err := eng.Wait(ctx, r1.ID)
+	if err != nil || f1.Status != RunDone {
+		t.Fatalf("r1 = %s, err = %v", f1.Status, err)
+	}
+	f2, err := eng.Wait(ctx, r2.ID)
+	if err != nil || f2.Status != RunDone {
+		t.Fatalf("r2 = %s, err = %v", f2.Status, err)
+	}
+
+	// Verify both node sessions were tagged with their owning WorkflowRunID and WorkflowNodeID.
+	seenRuns := map[string]bool{}
+	agents.mu.Lock()
+	for _, req := range agents.requests {
+		if req.WorkflowRunID == "" || req.WorkflowNodeID != "work" {
+			t.Errorf("expected WorkflowRunID and WorkflowNodeID=work, got %+v", req)
+		}
+		seenRuns[req.WorkflowRunID] = true
+	}
+	agents.mu.Unlock()
+	if !seenRuns[r1.ID] || !seenRuns[r2.ID] {
+		t.Fatalf("seen WorkflowRunIDs = %v, want %q and %q", seenRuns, r1.ID, r2.ID)
+	}
+
+	if err := eng.DeleteRun(r1.ID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+	if _, ok := eng.Get(r1.ID); ok {
+		t.Fatal("deleted run still present")
+	}
+	if _, ok := eng.Get(r2.ID); !ok {
+		t.Fatal("other run was unexpectedly deleted")
+	}
+}
+
+func TestRunStoreRecoversStaleNonTerminalRunsOnRestart(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "workflow-runs.json")
+	st, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := RunRecord{
+		ID:     "run-stale",
+		Status: RunRunning,
+		Nodes: map[string]*NodeState{
+			"a": {NodeID: "a", Status: NodeDone},
+			"b": {NodeID: "b", Status: NodeRunning},
+			"c": {NodeID: "c", Status: NodeWaitingGate},
+		},
+	}
+	if err := st.Save(stale); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reloaded.Get("run-stale")
+	if !ok {
+		t.Fatal("expected run-stale after reload")
+	}
+	if got.Status != RunStopped {
+		t.Fatalf("reloaded stale status = %s, want stopped", got.Status)
+	}
+	if got.Nodes["a"].Status != NodeDone || got.Nodes["b"].Status != NodeSkipped || got.Nodes["c"].Status != NodeSkipped {
+		t.Fatalf("unexpected reloaded node states: %+v", formatNodes(got.Nodes))
+	}
+}
+
+func TestEngineRetryFromFailedPreservesCompletedNodesAndClearFinished(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "workflow-runs.json")
+	st, err := OpenRunStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	callsByTitle := map[string]int{}
+	failStep2 := true
+	agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasPrefix(prompt, "STEP1"):
+			callsByTitle["step1"]++
+			return "step1-artifact", agent.StatusDone
+		case strings.HasPrefix(prompt, "STEP2"):
+			callsByTitle["step2"]++
+			if failStep2 {
+				return "transient error", agent.StatusFailed
+			}
+			return "step2-recovered: " + prompt, agent.StatusDone
+		default:
+			callsByTitle["step3"]++
+			return "step3-final: " + prompt, agent.StatusDone
+		}
+	})
+
+	eng := NewEngine(EngineOptions{Agents: agents, Store: st})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:   "tpl-retry",
+		Name: "Retry Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Input"},
+			{ID: "s1", Kind: config.NodeAgent, Title: "Step 1", Provider: "codex", Prompt: "STEP1 {{task}}"},
+			{ID: "s2", Kind: config.NodeAgent, Title: "Step 2", Provider: "codex", Prompt: "STEP2 {{upstream}}"},
+			{ID: "s3", Kind: config.NodeAgent, Title: "Step 3", Provider: "codex", Prompt: "STEP3 {{upstream}}"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "s1"},
+			{ID: "e2", From: "s1", To: "s2"},
+			{ID: "e3", From: "s2", To: "s3"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Run 1 fails at Step 2; Step 1 succeeded and Step 3 was skipped.
+	r1, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "ship it", Cwd: "/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f1, err := eng.Wait(ctx, r1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f1.Status != RunFailed || f1.Nodes["s1"].Status != NodeDone || f1.Nodes["s2"].Status != NodeFailed || f1.Nodes["s3"].Status != NodeSkipped {
+		t.Fatalf("unexpected first run: status=%s nodes=%+v", f1.Status, formatNodes(f1.Nodes))
+	}
+
+	// Retry from failed node: Step 1 MUST NOT re-run; Step 2 recovers with Step 1's output and unlocks Step 3.
+	mu.Lock()
+	failStep2 = false
+	mu.Unlock()
+	r2, err := eng.RetryFromFailed(ctx, r1.ID, "", nil)
+	if err != nil {
+		t.Fatalf("RetryFromFailed: %v", err)
+	}
+	f2, err := eng.Wait(ctx, r2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f2.Status != RunDone || f2.Nodes["s1"].Status != NodeDone || f2.Nodes["s2"].Status != NodeDone || f2.Nodes["s3"].Status != NodeDone {
+		t.Fatalf("unexpected retry run: status=%s nodes=%+v", f2.Status, formatNodes(f2.Nodes))
+	}
+	if f2.Nodes["s2"].Attempts != 2 {
+		t.Fatalf("expected s2 Attempts=2 after retry, got %d", f2.Nodes["s2"].Attempts)
+	}
+	if !strings.Contains(f2.Nodes["s2"].Output, "step1-artifact") {
+		t.Fatalf("expected s2 retry to receive preserved step1 output, got %q", f2.Nodes["s2"].Output)
+	}
+	mu.Lock()
+	c1, c2, c3 := callsByTitle["step1"], callsByTitle["step2"], callsByTitle["step3"]
+	mu.Unlock()
+	if c1 != 1 || c2 != 2 || c3 != 1 {
+		t.Fatalf("call counts = (s1:%d, s2:%d, s3:%d), want (1, 2, 1)", c1, c2, c3)
+	}
+
+	// ClearFinishedRuns clears both terminal runs (r1 and r2).
+	cleared, err := eng.ClearFinishedRuns()
+	if err != nil {
+		t.Fatalf("ClearFinishedRuns: %v", err)
+	}
+	if cleared != 2 || len(eng.List(10)) != 0 {
+		t.Fatalf("cleared=%d remaining=%d, want 2 and 0", cleared, len(eng.List(10)))
+	}
+}
+
 func formatNodes(m map[string]*NodeState) map[string]NodeState {
 	out := make(map[string]NodeState, len(m))
 	for k, v := range m {

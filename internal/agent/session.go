@@ -309,6 +309,10 @@ type Snapshot struct {
 	// ParentID is the session that created this one to work on a task, or
 	// "" for a session the user started.
 	ParentID string
+	// WorkflowRunID and WorkflowNodeID identify the workflow run & node that
+	// own this internal worker session (empty for regular user/child sessions).
+	WorkflowRunID  string
+	WorkflowNodeID string
 	// ModelChoice is the model the user chose, "" for the agent's default;
 	// Model is what the agent says it runs. Effort is the chosen reasoning
 	// effort, "" for the default.

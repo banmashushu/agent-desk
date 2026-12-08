@@ -1092,7 +1092,7 @@ func (a *actor) snapshot() agent.Snapshot {
 	s := agent.Snapshot{
 		ID: a.meta.ID, Title: a.meta.Title, Provider: a.meta.Provider, ProviderID: a.meta.ProviderID, Model: a.meta.Model,
 		Status: a.meta.Status, Items: a.items[:n:n], Approvals: a.approvals,
-		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, UpdatedAt: a.meta.UpdatedAt,
+		Cwd: a.meta.Cwd, ParentID: a.meta.ParentID, WorkflowRunID: a.meta.WorkflowRunID, WorkflowNodeID: a.meta.WorkflowNodeID, UpdatedAt: a.meta.UpdatedAt,
 		ModelChoice: a.meta.ModelChoice, Effort: a.meta.Effort, ServiceTier: a.meta.ServiceTier,
 		Permission: a.meta.Permission, PlanMode: a.effectivePlanMode(), Reporting: a.meta.Reporting, Pinned: a.meta.Pinned,
 		Worktree: a.meta.Worktree, Branch: a.meta.Branch, Base: a.meta.Base, Repo: a.meta.Repo,

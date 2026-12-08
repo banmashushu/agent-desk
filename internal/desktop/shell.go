@@ -175,6 +175,12 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 				}
 				return eng.workflows.Start(ctx, req)
 			},
+			List: func(limit int) []workflow.RunRecord {
+				if eng.workflows == nil {
+					return nil
+				}
+				return eng.workflows.List(limit)
+			},
 			ApproveGate: func(runID, nodeID, note string) error {
 				if eng.workflows == nil {
 					return errors.New("workflow engine unavailable")
@@ -185,6 +191,24 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 				if eng.workflows != nil {
 					eng.workflows.Stop(runID)
 				}
+			},
+			Delete: func(runID string) error {
+				if eng.workflows == nil {
+					return nil
+				}
+				return eng.workflows.DeleteRun(runID)
+			},
+			ClearFinished: func() (int, error) {
+				if eng.workflows == nil {
+					return 0, nil
+				}
+				return eng.workflows.ClearFinishedRuns()
+			},
+			RetryFailed: func(ctx context.Context, runID, fromNodeID string, env []string) (workflow.RunRecord, error) {
+				if eng.workflows == nil {
+					return workflow.RunRecord{}, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.RetryFromFailed(ctx, runID, fromNodeID, env)
 			},
 			TriggerCIFix: func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (workflow.RunRecord, error) {
 				rec, _, err := eng.triggerCIFix(ctx, CIFixRequest{

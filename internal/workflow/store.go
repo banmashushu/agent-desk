@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"agent-desk/internal/store"
 )
@@ -44,11 +45,33 @@ func OpenRunStore(path string) (*RunStore, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return s, fmt.Errorf("workflow: decode %s: %w", path, err)
 	}
+	changed := false
+	now := time.Now().UTC()
 	for _, r := range f.Runs {
-		s.runs = append(s.runs, r.Clone())
+		rec := r.Clone()
+		if !rec.Status.Terminal() {
+			rec.Status = RunStopped
+			if rec.FinishedAt.IsZero() {
+				rec.FinishedAt = now
+			}
+			for _, st := range rec.Nodes {
+				if st != nil && (st.Status == NodeRunning || st.Status == NodeWaitingGate) {
+					st.Status = NodeSkipped
+					if st.FinishedAt.IsZero() {
+						st.FinishedAt = now
+					}
+				}
+			}
+			changed = true
+		}
+		s.runs = append(s.runs, rec)
 	}
 	if len(s.runs) > maxStoredRuns {
 		s.runs = s.runs[:maxStoredRuns]
+		changed = true
+	}
+	if changed {
+		_ = s.persistLocked()
 	}
 	return s, nil
 }
@@ -71,6 +94,49 @@ func (s *RunStore) Save(rec RunRecord) error {
 			s.runs = s.runs[:maxStoredRuns]
 		}
 	}
+	return s.persistLocked()
+}
+
+// Delete removes the persisted run with id and flushes to disk.
+func (s *RunStore) Delete(id string) error {
+	if s == nil || id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := slices.IndexFunc(s.runs, func(r RunRecord) bool { return r.ID == id })
+	if idx < 0 {
+		return nil
+	}
+	s.runs = append(s.runs[:idx], s.runs[idx+1:]...)
+	return s.persistLocked()
+}
+
+// ClearTerminal removes all completed, failed, or stopped runs from history
+// while preserving any non-terminal runs, returning how many were removed.
+func (s *RunStore) ClearTerminal() (int, error) {
+	if s == nil {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make([]RunRecord, 0, len(s.runs))
+	removed := 0
+	for _, r := range s.runs {
+		if r.Status.Terminal() {
+			removed++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	s.runs = kept
+	return removed, s.persistLocked()
+}
+
+func (s *RunStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}

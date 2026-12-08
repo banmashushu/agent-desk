@@ -206,6 +206,7 @@ func (d *Desk) NewSession(req NewSessionRequest) (string, error) {
 		Provider: req.Provider, Cwd: req.Cwd, Model: req.Model,
 		Effort: req.Effort, ServiceTier: req.ServiceTier, PlanMode: req.PlanMode,
 		Permission: req.Permission, Env: req.Env,
+		WorkflowRunID: req.WorkflowRunID, WorkflowNodeID: req.WorkflowNodeID,
 	}
 	if !req.Worktree {
 		return d.sessions.Create(spec)

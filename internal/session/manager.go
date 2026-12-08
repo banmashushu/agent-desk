@@ -101,6 +101,11 @@ type Spec struct {
 	PlanMode bool
 	// ParentID is the session that asked for this one, if an agent did.
 	ParentID string
+	// WorkflowRunID and WorkflowNodeID tag internal worker sessions created by
+	// a workflow run so they stay grouped under the run instead of cluttering
+	// the main sidebar.
+	WorkflowRunID  string
+	WorkflowNodeID string
 	// Title names the session; its first message does when empty.
 	Title string
 	// Permission is how freely the session's agent works; the agent's
@@ -362,7 +367,8 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	meta := store.SessionMeta{
 		ID: newID(), Title: spec.Title, Provider: spec.Provider, Model: spec.Model, ModelChoice: spec.Model,
 		Effort: spec.Effort, ServiceTier: spec.ServiceTier, PlanMode: spec.PlanMode, Cwd: filepath.Clean(spec.Cwd),
-		ParentID: spec.ParentID, Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
+		ParentID: spec.ParentID, WorkflowRunID: spec.WorkflowRunID, WorkflowNodeID: spec.WorkflowNodeID,
+		Permission: agent.FitPermission(spec.Provider, spec.Permission), Reporting: spec.Reporting,
 		Worktree: spec.Worktree, Branch: spec.Branch, Base: spec.Base, Repo: spec.Repo, EnvText: strings.Join(spec.Env, "\n"),
 		Status: agent.StatusIdle, CreatedAt: now, UpdatedAt: now,
 		ContextPending: true, // its first real message gets the project's knowledge

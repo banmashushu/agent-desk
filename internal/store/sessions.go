@@ -39,6 +39,11 @@ type SessionMeta struct {
 	Cwd            string
 	// ParentID is the session that created this one, if an agent did.
 	ParentID string
+	// WorkflowRunID and WorkflowNodeID identify the workflow run & node that
+	// spawned this internal worker session, so the UI can hide it from the
+	// main session list and surface its progress/approvals on the run itself.
+	WorkflowRunID  string `json:"workflowRunId,omitempty"`
+	WorkflowNodeID string `json:"workflowNodeId,omitempty"`
 	// ModelChoice is the model the user chose, "" for the agent's default;
 	// Model is what the agent reported it runs.
 	ModelChoice string
