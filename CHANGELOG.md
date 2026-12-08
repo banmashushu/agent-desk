@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.9 (2026-12-08)
+
+### Highlights
+- **Automatic Git Worktree Cleanup on Workflow History Deletion (`internal/workflow/engine.go`, `store.go`, `types.go`, `internal/view/workflow_runs.go`)**:
+  - Deleting a single workflow run (`DeleteRun`) or batch-clearing finished history (`ClearFinishedRuns`) now automatically removes the associated run-level git worktree and branch via `gitx.Worktrees.Remove` (persisting `WorktreePath`, `WorktreeRepo`, and `WorktreeCarriedDirty`, with clean fallback for legacy run records).
+  - Added reference-count protection so shared worktrees reused by `RetryFromFailed` or still-active runs are never deleted prematurely until the last referencing run is removed.
+  - Offloaded delete/clear operations in the Runs UI to background goroutines so `git worktree remove` never blocks UI frame rendering.
+
+### Commits
+- fix(workflow): clean up unreferenced git worktrees when deleting or clearing run history (db04534)
+
+
 ## v0.7.8 (2026-12-08)
 
 ### Highlights
@@ -16,7 +28,6 @@
 ### Commits
 - feat(view): decouple workflow templates from concurrent runs with live progress, node logs, stop/rerun, retry, and history deletion (4638b29)
 - feat(workflow): tag worker sessions, recover stale runs, and support retry-from-failed and history cleanup (2f6c35b)
-
 
 ## v0.7.7 (2026-12-08)
 
