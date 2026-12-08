@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.7.12 (2026-12-08)
+
+### Highlights
+- **1-Click Workflow Run Diff Preview & Merge to Main (`internal/gitx/worktrees.go`, `internal/workflow/engine.go`, `internal/view/workflow_run_diff.go`, `workflow_runs.go`)**:
+  - Added `Worktrees.Changes`, `Engine.RunChanges`, and `Engine.MergeRun` (persisting `WorktreeBase`, `WorktreeMerged`, and `WorktreeMergeFiles` on `RunRecord`) so finished workflow runs executed in isolated git worktrees can be reviewed and merged cleanly back into the main checkout (`rec.Cwd`).
+  - Built a wide 2-pane **Run Diff Modal** with changed file list (`+N/-M`), syntax-highlighted + intraline unified diff, refresh action, and 1-click **Merge to Main**, plus direct **View Diff**, **Merge to Main**, and **Merged to Main** controls in the Run detail header.
+- **Lightweight "Run Workflow" Launch Modal (`internal/view/workflow_launch_modal.go`, `workflow_runs.go`)**:
+  - Clicking **Run Template** from the Runs view now opens a focused launch dialog with template selection (showing node count & description), project folder picker/input, optional short requirement title, task prompt, isolated worktree toggle, and an **Edit Template** shortcut — letting users spin up concurrent workflow runs without entering the 2D canvas editor.
+- **Sidebar Active Section Workflow Progress Rows (`internal/view/sidebar_active.go`)**:
+  - Surfaced active and waiting workflow runs directly inside the collapsible top **Active** section of the sidebar, displaying each run's requirement title, `done/total` step count, 2px progress bar, waiting/running status indicator, hover stop button, and 1-click navigation straight to the Run detail view.
+
+### Commits
+- feat(workflow,view): add run worktree diff/merge, launch modal, and sidebar active progress (8af7390)
+
+
 ## v0.7.11 (2026-12-08)
 
 ### Highlights
@@ -11,7 +26,6 @@
 
 ### Commits
 - feat(workflow,view): add smart run titles, inline rename, search, and template filtering for workflow runs (dcd9402)
-
 
 ## v0.7.10 (2026-12-08)
 
