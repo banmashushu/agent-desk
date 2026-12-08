@@ -55,6 +55,7 @@ type WorkspaceControlPlane interface {
 	AgentDiff(callerID, agentID string) (string, error)
 	RunWorkflow(ctx context.Context, callerID, workflowID, task string, worktree bool) (WorkflowRunInfo, error)
 	WorkflowStatus(runID string) (WorkflowRunInfo, error)
+	CancelWorkflow(callerID, runID string) (WorkflowRunInfo, error)
 	ListCIRuns(ctx context.Context, sessionID, branch string, limit int) ([]CIRunSummary, error)
 	FailedCILogs(ctx context.Context, sessionID string, runID int64) (string, error)
 }
@@ -215,7 +216,7 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "run_workflow",
-		Description: "Launch an Agent Desk headless multi-agent workflow (with conditional branches, bounded retry loops, and optional git worktree isolation) in the background.",
+		Description: "Launch an Agent Desk headless multi-agent workflow (with conditional branches, bounded retry loops, human approval gates, and optional git worktree isolation) in the background. Human gate nodes always pause for user approval in the Agent Desk UI.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in runWorkflowInput) (*mcp.CallToolResult, WorkflowRunInfo, error) {
 		if err := s.live(sessionID); err != nil {
 			return nil, WorkflowRunInfo{}, err
@@ -243,6 +244,20 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 		}
 		raw, _ := json.MarshalIndent(info, "", "  ")
 		return textResult(string(raw)), info, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "cancel_workflow",
+		Description: "Stop a running or waiting workflow run that was launched via run_workflow in this session tree.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in workflowStatusInput) (*mcp.CallToolResult, WorkflowRunInfo, error) {
+		if err := s.live(sessionID); err != nil {
+			return nil, WorkflowRunInfo{}, err
+		}
+		info, err := ws.CancelWorkflow(sessionID, in.RunID)
+		if err != nil {
+			return nil, WorkflowRunInfo{}, err
+		}
+		return textResult(fmt.Sprintf("Cancelled workflow %s (%s); status is now %s.", info.WorkflowName, info.RunID, info.Status)), info, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

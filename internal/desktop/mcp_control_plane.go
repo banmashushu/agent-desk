@@ -48,6 +48,8 @@ type workspaceControlPlane struct {
 	boardErr error
 	// boards maps root session ID -> persistent blackboard record for multi-agent state exchange.
 	boards map[string]blackboardRecord
+	// wfRunOwners maps workflow run ID -> root session ID of the MCP caller that started it.
+	wfRunOwners map[string]string
 	// sessions lists the sessions, and gitOverride is the git, in place of
 	// the engine's, in tests.
 	sessions    func() []agent.Snapshot
@@ -56,8 +58,9 @@ type workspaceControlPlane struct {
 
 func newWorkspaceControlPlane(eng *engine) *workspaceControlPlane {
 	return &workspaceControlPlane{
-		eng:    eng,
-		boards: map[string]blackboardRecord{},
+		eng:         eng,
+		boards:      map[string]blackboardRecord{},
+		wfRunOwners: map[string]string{},
 	}
 }
 
@@ -572,16 +575,24 @@ func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workf
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow %q not found", workflowID)
 	}
 	rec, err := w.eng.workflows.Start(ctx, workflow.RunRequest{
-		Graph:            graph,
-		Task:             strings.TrimSpace(task),
-		Cwd:              cwd,
-		Worktree:         worktree || graph.Worktree,
-		Trigger:          "mcp",
-		AutoApproveGates: true,
+		Graph:    graph,
+		Task:     strings.TrimSpace(task),
+		Cwd:      cwd,
+		Worktree: worktree || graph.Worktree,
+		Trigger:  "mcp",
+		// Never auto-approve human gate nodes when triggered by an agent over MCP:
+		// deployment/release gates exist specifically for human review in the UI.
+		AutoApproveGates: false,
 	})
 	if err != nil {
 		return mcpserver.WorkflowRunInfo{}, err
 	}
+	w.mu.Lock()
+	if w.wfRunOwners == nil {
+		w.wfRunOwners = map[string]string{}
+	}
+	w.wfRunOwners[rec.ID] = w.rootSessionID(callerID)
+	w.mu.Unlock()
 	return toMCPWorkflowInfo(rec), nil
 }
 
@@ -592,6 +603,33 @@ func (w *workspaceControlPlane) WorkflowStatus(runID string) (mcpserver.Workflow
 	rec, ok := w.eng.workflows.Get(strings.TrimSpace(runID))
 	if !ok {
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	return toMCPWorkflowInfo(rec), nil
+}
+
+func (w *workspaceControlPlane) CancelWorkflow(callerID, runID string) (mcpserver.WorkflowRunInfo, error) {
+	if w.eng == nil || w.eng.workflows == nil {
+		return mcpserver.WorkflowRunInfo{}, errors.New("workflow engine unavailable")
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return mcpserver.WorkflowRunInfo{}, errors.New("run_id is required")
+	}
+	rec, ok := w.eng.workflows.Get(runID)
+	if !ok {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	w.mu.RLock()
+	owner := w.wfRunOwners[runID]
+	w.mu.RUnlock()
+	if owner == "" || owner != w.rootSessionID(callerID) {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q was not started by this session tree", runID)
+	}
+	if !rec.Status.Terminal() {
+		w.eng.workflows.Stop(runID)
+		if updated, ok := w.eng.workflows.Get(runID); ok {
+			rec = updated
+		}
 	}
 	return toMCPWorkflowInfo(rec), nil
 }

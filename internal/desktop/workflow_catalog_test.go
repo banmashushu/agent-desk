@@ -2,9 +2,11 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
@@ -49,5 +51,102 @@ func TestHeadlessLaunchersResolveTheProjectWorkflowInTheirOwnDirectory(t *testin
 	}
 	if g, err := loadWorkflowByRef(file, data, t.TempDir(), nil); err != nil || g.Name != "Repository check" {
 		t.Fatalf("CLI file reference = %+v, %v", g, err)
+	}
+}
+
+func TestMCPWorkflowHotReloadGatePauseAndCancelOwnership(t *testing.T) {
+	project := t.TempDir()
+	wfPath := filepath.Join(t.TempDir(), "workflows.json")
+	wfStore, err := config.OpenWorkflows(wfPath)
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	initial, err := wfStore.Save(config.WorkflowGraph{
+		Name: "Deploy Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Input"},
+			{ID: "plan", Kind: config.NodeShell, Title: "Plan", Command: "echo plan"},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "plan"}},
+	})
+	if err != nil {
+		t.Fatalf("Save initial: %v", err)
+	}
+
+	// Wire engine + MCP workspace control plane while v1 is in memory.
+	ctx := context.Background()
+	runner := workflow.NewEngine(workflow.EngineOptions{})
+	t.Cleanup(runner.Close)
+	w := newWorkspaceControlPlane(&engine{workflows: runner})
+	w.attachStores(nil, wfStore)
+	w.sessions = func() []agent.Snapshot {
+		return []agent.Snapshot{
+			{ID: "caller", Cwd: project},
+			{ID: "caller-child", ParentID: "caller", Cwd: project},
+			{ID: "intruder", Cwd: project},
+		}
+	}
+
+	// Externally rewrite workflows.json on disk to add a human Gate node + deploy node
+	// WITHOUT restarting or recreating wfStore / workspaceControlPlane.
+	updated := initial.Clone()
+	updated.Nodes = append(updated.Nodes,
+		config.WorkflowNode{ID: "gate", Kind: config.NodeGate, Title: "Confirm Deploy 02"},
+		config.WorkflowNode{ID: "deploy", Kind: config.NodeShell, Title: "Deploy", Command: "echo deployed"},
+	)
+	updated.Edges = append(updated.Edges,
+		config.WorkflowEdge{ID: "e2", From: "plan", To: "gate"},
+		config.WorkflowEdge{ID: "e3", From: "gate", To: "deploy"},
+	)
+	payload, err := json.MarshalIndent(map[string]any{
+		"version":   2,
+		"workflows": []config.WorkflowGraph{updated},
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wfPath, append(payload, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. MCP run_workflow must pick up the new 4-node definition from disk AND pause at the Gate node.
+	info, err := w.RunWorkflow(ctx, "caller", "Deploy Flow", "ship release", false)
+	if err != nil {
+		t.Fatalf("RunWorkflow: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := w.WorkflowStatus(info.RunID)
+		if err != nil {
+			t.Fatalf("WorkflowStatus: %v", err)
+		}
+		if st.Status == string(workflow.RunWaitingGate) {
+			info = st
+			break
+		}
+		if st.Status == string(workflow.RunDone) || st.Status == string(workflow.RunFailed) {
+			t.Fatalf("MCP run_workflow bypassed human gate! status=%+v", st)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if info.Status != string(workflow.RunWaitingGate) || info.NodeStatuses["gate"] != string(workflow.NodeWaitingGate) {
+		t.Fatalf("expected run paused at waiting_gate on new disk graph, got %+v", info)
+	}
+	if info.NodeStatuses["deploy"] != string(workflow.NodeIdle) {
+		t.Fatalf("deploy node must stay idle before gate approval, got %+v", info.NodeStatuses)
+	}
+
+	// 2. Unrelated session cannot cancel caller's workflow run.
+	if _, err := w.CancelWorkflow("intruder", info.RunID); err == nil {
+		t.Fatal("expected intruder CancelWorkflow to be refused")
+	}
+
+	// 3. Session in the same parent/child tree CAN cancel the workflow run cleanly.
+	cancelled, err := w.CancelWorkflow("caller-child", info.RunID)
+	if err != nil {
+		t.Fatalf("CancelWorkflow by caller tree failed: %v", err)
+	}
+	if cancelled.Status != string(workflow.RunStopped) {
+		t.Fatalf("cancelled status = %q, want %q", cancelled.Status, workflow.RunStopped)
 	}
 }

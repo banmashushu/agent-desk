@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
@@ -110,9 +111,28 @@ var (
 	ErrBadWorkflow = errors.New("config: workflow needs a name, valid nodes, and no cycles")
 	// ErrWorkflowsUnreadable is returned when workflows.json was unreadable at startup.
 	ErrWorkflowsUnreadable = errors.New("config: the workflows file could not be read")
+	// ErrWorkflowConflict is returned by SaveChecked when the target workflow was
+	// modified externally on disk after the caller loaded it.
+	ErrWorkflowConflict = errors.New("config: workflow changed on disk since it was loaded")
 )
 
+// WorkflowGraphFingerprint returns a deterministic SHA-256 fingerprint of g's
+// persisted definition (ignoring transient BuiltIn / FromProject flags) so UI
+// editors can detect external changes without false positives.
+func WorkflowGraphFingerprint(g WorkflowGraph) string {
+	norm := g.Clone()
+	norm.BuiltIn = false
+	norm.FromProject = false
+	raw, err := json.Marshal(norm)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // Workflows persists the user's custom visual workflows in a private JSON file.
+// Reads and writes automatically hot-reload external edits to workflows.json.
 type Workflows struct {
 	path string
 
@@ -120,6 +140,10 @@ type Workflows struct {
 	list                  []WorkflowGraph
 	broken                bool
 	legacyTemplatesDigest string
+	fileExists            bool
+	modTime               time.Time
+	size                  int64
+	contentHash           [32]byte
 }
 
 type workflowFile struct {
@@ -131,39 +155,97 @@ type workflowFile struct {
 // OpenWorkflows loads saved workflow graphs from path; a missing file starts empty.
 func OpenWorkflows(path string) (*Workflows, error) {
 	w := &Workflows{path: path}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return w, nil
-	}
-	if err != nil {
+	if err := w.reloadLocked(true); err != nil {
 		w.broken = true
-		return w, fmt.Errorf("config: read %s: %w", path, err)
-	}
-	var f workflowFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		w.broken = true
-		return w, fmt.Errorf("config: %s is unreadable: %w", path, err)
-	}
-	w.legacyTemplatesDigest = f.LegacyTemplatesDigest
-	for _, g := range f.Workflows {
-		if validWorkflowGraph(g) && len(w.list) < maxWorkflowGraphs {
-			if g.ID == "" {
-				g.ID = newWorkflowID()
-			}
-			g.BuiltIn = false
-			w.list = append(w.list, g.Clone())
-		}
+		return w, err
 	}
 	return w, nil
 }
 
-// List returns clones of all saved custom workflows.
+// Reload forces a fresh read of workflows.json from disk.
+func (w *Workflows) Reload() error {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reloadLocked(true)
+}
+
+func (w *Workflows) reloadLocked(force bool) error {
+	if w.path == "" {
+		return nil
+	}
+	fi, err := os.Stat(w.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		w.list = nil
+		w.legacyTemplatesDigest = ""
+		w.broken = false
+		w.fileExists = false
+		w.modTime = time.Time{}
+		w.size = 0
+		w.contentHash = [32]byte{}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("config: read %s: %w", w.path, err)
+	}
+	if !force && w.fileExists && !w.broken && fi.ModTime().Equal(w.modTime) && fi.Size() == w.size {
+		return nil
+	}
+	data, err := os.ReadFile(w.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		w.list = nil
+		w.legacyTemplatesDigest = ""
+		w.broken = false
+		w.fileExists = false
+		w.modTime = time.Time{}
+		w.size = 0
+		w.contentHash = [32]byte{}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("config: read %s: %w", w.path, err)
+	}
+	sum := sha256.Sum256(data)
+	if !force && w.fileExists && !w.broken && sum == w.contentHash {
+		w.modTime = fi.ModTime()
+		w.size = fi.Size()
+		return nil
+	}
+	var f workflowFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return fmt.Errorf("config: %s is unreadable: %w", w.path, err)
+	}
+	loaded := make([]WorkflowGraph, 0, len(f.Workflows))
+	for _, g := range f.Workflows {
+		if validWorkflowGraph(g) && len(loaded) < maxWorkflowGraphs {
+			if g.ID == "" {
+				g.ID = newWorkflowID()
+			}
+			g.BuiltIn = false
+			loaded = append(loaded, g.Clone())
+		}
+	}
+	w.list = loaded
+	w.legacyTemplatesDigest = f.LegacyTemplatesDigest
+	w.fileExists = true
+	w.modTime = fi.ModTime()
+	w.size = fi.Size()
+	w.contentHash = sum
+	w.broken = false
+	return nil
+}
+
+// List returns clones of all saved custom workflows, transparently hot-reloading
+// workflows.json when modified externally on disk.
 func (w *Workflows) List() []WorkflowGraph {
 	if w == nil {
 		return nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	_ = w.reloadLocked(false)
 	out := make([]WorkflowGraph, len(w.list))
 	for i, g := range w.list {
 		out[i] = g.Clone()
@@ -171,8 +253,16 @@ func (w *Workflows) List() []WorkflowGraph {
 	return out
 }
 
-// Save creates or updates a custom workflow graph on disk.
+// Save creates or updates a custom workflow graph on disk after reloading the
+// latest workflows.json so external edits to other workflows are preserved.
 func (w *Workflows) Save(g WorkflowGraph) (WorkflowGraph, error) {
+	return w.SaveChecked(g, "")
+}
+
+// SaveChecked behaves like Save, and when expectedDiskFingerprint is non-empty
+// refuses to overwrite an existing workflow whose on-disk definition changed
+// since the caller loaded it (returning ErrWorkflowConflict).
+func (w *Workflows) SaveChecked(g WorkflowGraph, expectedDiskFingerprint string) (WorkflowGraph, error) {
 	g = g.Clone()
 	g.Name = strings.TrimSpace(g.Name)
 	g.Description = strings.TrimSpace(g.Description)
@@ -182,11 +272,20 @@ func (w *Workflows) Save(g WorkflowGraph) (WorkflowGraph, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.reloadLocked(true); err != nil {
+		return WorkflowGraph{}, ErrWorkflowsUnreadable
+	}
 	if w.broken {
 		return WorkflowGraph{}, ErrWorkflowsUnreadable
 	}
 	if g.FromProject || g.ID == "" || strings.HasPrefix(g.ID, "builtin:") {
 		g.ID = newWorkflowID()
+	} else if expectedDiskFingerprint != "" {
+		if idx := slices.IndexFunc(w.list, func(item WorkflowGraph) bool { return item.ID == g.ID }); idx >= 0 {
+			if WorkflowGraphFingerprint(w.list[idx]) != expectedDiskFingerprint {
+				return WorkflowGraph{}, ErrWorkflowConflict
+			}
+		}
 	}
 	g.FromProject = false
 	next := slices.Clone(w.list)
@@ -205,10 +304,13 @@ func (w *Workflows) Save(g WorkflowGraph) (WorkflowGraph, error) {
 	return g.Clone(), nil
 }
 
-// Delete removes the saved workflow with id.
+// Delete removes the saved workflow with id after reloading the latest file on disk.
 func (w *Workflows) Delete(id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.reloadLocked(true); err != nil {
+		return ErrWorkflowsUnreadable
+	}
 	if w.broken {
 		return ErrWorkflowsUnreadable
 	}
@@ -226,11 +328,19 @@ func (w *Workflows) saveLocked(next []WorkflowGraph, legacyDigest string) error 
 	if err != nil {
 		return err
 	}
-	if err := store.WriteFileAtomic(w.path, append(data, '\n')); err != nil {
+	raw := append(data, '\n')
+	if err := store.WriteFileAtomic(w.path, raw); err != nil {
 		return fmt.Errorf("config: save %s: %w", w.path, err)
 	}
 	w.list = next
 	w.legacyTemplatesDigest = legacyDigest
+	w.fileExists = true
+	w.broken = false
+	w.contentHash = sha256.Sum256(raw)
+	if fi, err := os.Stat(w.path); err == nil {
+		w.modTime = fi.ModTime()
+		w.size = fi.Size()
+	}
 	return nil
 }
 
@@ -407,7 +517,7 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 			Title:      displayName(p) + " 独立提案",
 			Provider:   p,
 			Permission: "plan",
-			Prompt: "请以只读方案模式阅读相关代码（严禁修改任何文件），针对以下议题提出清晰、可落地的技术方案，说明核心架构、涉及文件、边界风险与权衡取舍：\n\n{{task}}",
+			Prompt:     "请以只读方案模式阅读相关代码（严禁修改任何文件），针对以下议题提出清晰、可落地的技术方案，说明核心架构、涉及文件、边界风险与权衡取舍：\n\n{{task}}",
 		})
 		rt.Edges = append(rt.Edges, WorkflowEdge{ID: "e-in-" + nid, From: "start", To: nid})
 		rt.Edges = append(rt.Edges, WorkflowEdge{ID: "e-" + nid + "-synth", From: nid, To: "synth"})
@@ -419,7 +529,7 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 			Title:      "交叉评审 & 汇总定案",
 			Provider:   pAt(0),
 			Permission: "plan",
-			Prompt: "你是本场技术方案圆桌评审主持人（严禁修改文件）。以下是多个引擎针对同一议题的独立方案。\n\n原始议题：\n{{task}}\n\n各方提案：\n{{upstream}}\n\n请完成：\n1. 逐一指出各方案的亮点、盲点与潜在风险；\n2. 综合最优设计收敛出一份《最终共识技术方案》；\n3. 给出清晰的改动文件清单与实施验证步骤。",
+			Prompt:     "你是本场技术方案圆桌评审主持人（严禁修改文件）。以下是多个引擎针对同一议题的独立方案。\n\n原始议题：\n{{task}}\n\n各方提案：\n{{upstream}}\n\n请完成：\n1. 逐一指出各方案的亮点、盲点与潜在风险；\n2. 综合最优设计收敛出一份《最终共识技术方案》；\n3. 给出清晰的改动文件清单与实施验证步骤。",
 		},
 		WorkflowNode{
 			ID:    "gate",
@@ -432,7 +542,7 @@ func BuiltInWorkflowGraphs(providers []string) []WorkflowGraph {
 			Title:      "按定案落地实现",
 			Provider:   pAt(0),
 			Permission: "edit",
-			Prompt: "请严格按照经人工确认的最终技术方案实施代码改动并完成测试验证。\n\n原始议题：\n{{task}}\n\n确认后的方案与补充意见：\n{{upstream}}",
+			Prompt:     "请严格按照经人工确认的最终技术方案实施代码改动并完成测试验证。\n\n原始议题：\n{{task}}\n\n确认后的方案与补充意见：\n{{upstream}}",
 		},
 	)
 	rt.Edges = append(rt.Edges,
@@ -759,7 +869,7 @@ func LoadProjectWorkflows(projectDir string) []WorkflowGraph {
 			break
 		}
 		fi, err := entry.Info()
-		if err != nil || fi.Size() == 0 || fi.Size() > 128*1024 {
+		if err != nil || fi.Size() == 0 || fi.Size() > 512*1024 {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))

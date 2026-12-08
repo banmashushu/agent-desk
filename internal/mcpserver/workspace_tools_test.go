@@ -49,6 +49,13 @@ func (f *fakeWorkspacePlane) RunWorkflow(_ context.Context, _, wfID, _ string, _
 	return f.wfRun, nil
 }
 func (f *fakeWorkspacePlane) WorkflowStatus(_ string) (WorkflowRunInfo, error) { return f.wfRun, nil }
+func (f *fakeWorkspacePlane) CancelWorkflow(_, runID string) (WorkflowRunInfo, error) {
+	if f.wfRun.RunID != runID {
+		return WorkflowRunInfo{}, mcp.ResourceNotFoundError(runID)
+	}
+	f.wfRun.Status = "cancelled"
+	return f.wfRun, nil
+}
 func (f *fakeWorkspacePlane) ListCIRuns(_ context.Context, _, _ string, _ int) ([]CIRunSummary, error) {
 	return f.ciRuns, nil
 }
@@ -135,6 +142,13 @@ func TestWorkspaceControlPlaneTools(t *testing.T) {
 	})
 	if err != nil || wfRes.IsError || !strings.Contains(resultText(wfRes), "run-99") {
 		t.Fatalf("run_workflow = (%+v, %v)", wfRes, err)
+	}
+	cancelRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "cancel_workflow",
+		Arguments: map[string]any{"run_id": "run-99"},
+	})
+	if err != nil || cancelRes.IsError || !strings.Contains(resultText(cancelRes), "cancelled") {
+		t.Fatalf("cancel_workflow = (%+v, %v)", cancelRes, err)
 	}
 	planMode = true
 	blockedRes, err := cs.CallTool(ctx, &mcp.CallToolParams{

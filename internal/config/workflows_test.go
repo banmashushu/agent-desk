@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -288,5 +289,90 @@ func TestMigrateLegacyTemplatesAndLoadProjectWorkflows(t *testing.T) {
 	copy, err := wf.Save(loaded[0])
 	if err != nil || copy.ID == loaded[0].ID || copy.FromProject {
 		t.Fatalf("saving a local copy shadows the repository workflow: %+v, %v", copy, err)
+	}
+}
+
+func TestWorkflowsHotReloadAndSaveCheckedConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workflows.json")
+	wf, err := OpenWorkflows(path)
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	v1, err := wf.Save(WorkflowGraph{
+		Name: "Deploy Pipeline",
+		Nodes: []WorkflowNode{
+			{ID: "in", Kind: NodeInput, Title: "Input"},
+			{ID: "build", Kind: NodeShell, Title: "Build", Command: "go build ./..."},
+		},
+		Edges: []WorkflowEdge{{ID: "e1", From: "in", To: "build"}},
+	})
+	if err != nil {
+		t.Fatalf("Save v1: %v", err)
+	}
+	v1FP := WorkflowGraphFingerprint(v1)
+
+	// Simulate an external editor / agent updating workflows.json directly on disk
+	// (adding a gate + deploy step to v1 AND adding a second workflow).
+	v2 := v1.Clone()
+	v2.Nodes = append(v2.Nodes,
+		WorkflowNode{ID: "gate", Kind: NodeGate, Title: "Confirm Deploy 02"},
+		WorkflowNode{ID: "deploy", Kind: NodeShell, Title: "Deploy", Command: "echo deploy"},
+	)
+	v2.Edges = append(v2.Edges,
+		WorkflowEdge{ID: "e2", From: "build", To: "gate"},
+		WorkflowEdge{ID: "e3", From: "gate", To: "deploy"},
+	)
+	extFile := workflowFile{
+		Version: workflowsVersion,
+		Workflows: []WorkflowGraph{
+			v2,
+			{
+				ID:   "ext-second",
+				Name: "External Second",
+				Nodes: []WorkflowNode{
+					{ID: "in", Kind: NodeInput, Title: "In"},
+				},
+			},
+		},
+	}
+	raw, err := json.MarshalIndent(extFile, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. List() transparently hot-reloads the new 4-node definition and second workflow.
+	listed := wf.List()
+	if len(listed) != 2 {
+		t.Fatalf("hot-reloaded len = %d, want 2", len(listed))
+	}
+	if len(listed[0].Nodes) != 4 || listed[0].Nodes[2].ID != "gate" {
+		t.Fatalf("expected hot-reloaded 4-node graph with gate, got %+v", listed[0].Nodes)
+	}
+
+	// 2. SaveChecked with stale v1 fingerprint refuses to overwrite external edits.
+	staleEdit := v1.Clone()
+	staleEdit.Description = "stale UI edit"
+	if _, err := wf.SaveChecked(staleEdit, v1FP); !errors.Is(err, ErrWorkflowConflict) {
+		t.Fatalf("SaveChecked with stale fingerprint = %v, want ErrWorkflowConflict", err)
+	}
+	// Verify disk definition was NOT clobbered.
+	afterConflict := wf.List()
+	if len(afterConflict[0].Nodes) != 4 {
+		t.Fatalf("external 4-node edit was clobbered after conflict: %+v", afterConflict[0].Nodes)
+	}
+
+	// 3. Saving a different workflow preserves the external edits to v2 & ext-second.
+	if _, err := wf.Save(WorkflowGraph{
+		Name:  "Brand New",
+		Nodes: []WorkflowNode{{ID: "in", Kind: NodeInput, Title: "In"}},
+	}); err != nil {
+		t.Fatalf("Save third workflow: %v", err)
+	}
+	all := wf.List()
+	if len(all) != 3 || len(all[0].Nodes) != 4 {
+		t.Fatalf("expected all 3 workflows with v2 intact, got %+v", all)
 	}
 }

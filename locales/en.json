@@ -1781,5 +1781,16 @@
   "wfLaunchPickProject": "Choose project",
   "wfLaunchTitleField": "Requirement title (optional)",
   "wfLaunchTitlePlaceholder": "Leave blank to auto-extract from task or ticket URL…",
-  "wfLaunchStart": "Start Run"
+  "wfLaunchStart": "Start Run",
+  "wfCanvasDiskConflictBanner": "This workflow changed on disk since you opened it. Reload to view the latest definition or save your edits as a copy.",
+  "wfCanvasDiskConflictToast": "Blocked save: this workflow was modified on disk. Reload or save as a copy.",
+  "wfCanvasReloadDisk": "Reload from disk",
+  "wfCanvasReloadedToast": "Reloaded \"{name}\" from disk",
+  "wfCanvasSaveCopy": "Save as copy",
+  "wfRunsFlowTitle": "Live Flow",
+  "wfRunsFlowFocusActive": "Focus active",
+  "wfRunsFlowResetView": "Reset view",
+  "wfRunsFlowExpand": "Expand",
+  "wfRunsFlowCollapse": "Compact",
+  "wfRunsFlowDragHint": "Drag canvas to pan"
 }

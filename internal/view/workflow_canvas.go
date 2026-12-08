@@ -47,8 +47,29 @@ func (m *Model) workflowCanvasPage(c *ui.Context, tk *theme.Tokens) {
 				return
 			}
 
+			m.syncCanvasGraphFromDisk(m.allWorkflowGraphs(m.wfCanvas.cwd))
 			m.wfToolbar(c, tk)
 			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+			if m.wfCanvas.diskConflict {
+				ui.Row(c).MinHeight(38).Shrink(0).Padding(6, 12).Gap(8).AlignItems(ui.Center).
+					Background(tk.WarningBg).Children(func() {
+					ui.Icon(c, lucide.TriangleAlert()).FontSize(14).TextColor(tk.WarningText).Shrink(0)
+					ui.Text(c, locales.WfCanvasDiskConflictBanner()).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.WarningText)
+					if action.Button(c.Key(wfCanvasKey("disk-reload")), locales.WfCanvasReloadDisk(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Shrink(0).Clicked() {
+						m.reloadCurrentWorkflowFromDisk()
+					}
+					if action.Button(c.Key(wfCanvasKey("disk-copy")), locales.WfCanvasSaveCopy(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.saveCurrentWorkflowAsCopy()
+					}
+				})
+				ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+			}
 
 			if m.wfCanvas.connectingFrom != "" {
 				fromTitle := m.wfCanvas.connectingFrom
@@ -246,11 +267,11 @@ func (m *Model) wfCanvasViewport(c *ui.Context, tk *theme.Tokens) {
 			if !ok1 || !ok2 {
 				continue
 			}
-			mx := (from.X + wfNodeW + to.X)/2 + panX
-			my := (from.Y + to.Y)/2 + wfPortY + panY
+			mx := (from.X+wfNodeW+to.X)/2 + panX
+			my := (from.Y+to.Y)/2 + wfPortY + panY
 			ek := wfEdgeKey(e.From, e.To)
 			edgeSel := m.wfCanvas.selectedEdge == ek
-			pill := ui.ButtonBase(c.Key(wfCanvasKey("emid:"+e.From+":"+e.To))).
+			pill := ui.ButtonBase(c.Key(wfCanvasKey("emid:" + e.From + ":" + e.To))).
 				Label(locales.WfCanvasEdgeRemove() + " " + e.From + " " + e.To).
 				Absolute().Left(mx - 10).Top(my - 10).Width(20).Height(20).
 				Radius(10).Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable()
@@ -526,7 +547,7 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) (deleteID s
 					label, kind := wfStatusTag(st, rt.hasExit, rt.exitCode)
 					display.Tag(c, label, display.TagProps{Size: theme.Small, Color: wfTagColor(kind)}).Shrink(0)
 				} else if n.Kind != config.NodeInput && (selected || cardHovered) {
-					if action.ActionIcon(c, lucide.X(), small(locales.WfCanvasNodeDelete())).Label(locales.WfCanvasNodeDelete()+" "+n.ID).Clicked() {
+					if action.ActionIcon(c, lucide.X(), small(locales.WfCanvasNodeDelete())).Label(locales.WfCanvasNodeDelete() + " " + n.ID).Clicked() {
 						deleteID = n.ID
 					}
 				}
@@ -569,8 +590,8 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) (deleteID s
 				portBg = tk.Primary
 				portBorder = tk.Primary
 			}
-			inPort := ui.ButtonBase(c.Key(wfCanvasKey("in:"+n.ID))).Label("in " + n.ID).
-				Absolute().Left(-7).Top(wfPortY - 7).Width(14).Height(14).
+			inPort := ui.ButtonBase(c.Key(wfCanvasKey("in:"+n.ID))).Label("in "+n.ID).
+				Absolute().Left(-7).Top(wfPortY-7).Width(14).Height(14).
 				Radius(7).Background(portBg).Border(2, portBorder).Cursor(ui.CursorPointer)
 			if inPort.Hovered() {
 				inPort.Background(tk.Primary).Border(2, tk.Primary)
@@ -593,8 +614,8 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) (deleteID s
 			outBg = tk.Primary
 			outBorder = tk.Primary
 		}
-		outPort := ui.ButtonBase(c.Key(wfCanvasKey("out:"+n.ID))).Label("out " + n.ID).
-			Absolute().Right(-7).Top(wfPortY - 7).Width(14).Height(14).
+		outPort := ui.ButtonBase(c.Key(wfCanvasKey("out:"+n.ID))).Label("out "+n.ID).
+			Absolute().Right(-7).Top(wfPortY-7).Width(14).Height(14).
 			Radius(7).Background(outBg).Border(2, outBorder).Cursor(ui.CursorPointer)
 		if outPort.Hovered() {
 			outPort.Background(tk.Primary).Border(2, tk.Primary)
@@ -816,7 +837,7 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 				ui.Row(c.Key(wfCanvasKey("edge:"+e.From+":"+e.To))).Gap(6).Padding(4, 8).Radius(tk.BorderRadiusSM).
 					Background(tk.FillQuaternary).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, fmt.Sprintf("%s → %s", fromName, toName)).Grow(1).MinWidth(0).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
-					if action.ActionIcon(c, lucide.Unlink(), small(locales.WfCanvasEdgeRemove())).Label(locales.WfCanvasEdgeRemove()+" "+e.From+" "+e.To).Clicked() {
+					if action.ActionIcon(c, lucide.Unlink(), small(locales.WfCanvasEdgeRemove())).Label(locales.WfCanvasEdgeRemove() + " " + e.From + " " + e.To).Clicked() {
 						m.disconnectWorkflowEdge(e.From, e.To)
 					}
 				})

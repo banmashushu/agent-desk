@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -78,10 +79,18 @@ type wfCanvasState struct {
 	panY           float32
 	menuOpen       bool
 
-	undoStack     []wfSnapshot
-	redoStack     []wfSnapshot
-	draggingNode  string
-	dragStartSnap *wfSnapshot
+	undoStack         []wfSnapshot
+	redoStack         []wfSnapshot
+	draggingNode      string
+	dragStartSnap     *wfSnapshot
+	loadedFingerprint string
+	diskConflict      bool
+
+	// Live DAG flow viewport state inside the Runs detail view.
+	runPanX      map[string]float32
+	runPanY      map[string]float32
+	runPanManual map[string]bool
+	runGraphTall bool
 
 	// Multi-run state: decoupled from template editing so one template can
 	// spawn many concurrent workflow runs with independent live progress.
@@ -391,6 +400,8 @@ func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {
 		m.stopWorkflowCanvas()
 	}
 	m.wfCanvas.graph = g.Clone()
+	m.wfCanvas.loadedFingerprint = config.WorkflowGraphFingerprint(m.wfCanvas.graph)
+	m.wfCanvas.diskConflict = false
 	m.wfCanvas.loads++
 	m.wfCanvas.connectingFrom = ""
 	m.wfCanvas.selectedEdge = ""
@@ -574,17 +585,87 @@ func (m *Model) disconnectWorkflowEdge(from, to string) {
 	}
 }
 
+func (m *Model) syncCanvasGraphFromDisk(graphs config.WorkflowCatalog) {
+	if m.wfCanvas.graph.BuiltIn || m.wfCanvas.graph.ID == "" || m.wfCanvas.loadedFingerprint == "" {
+		return
+	}
+	diskGraph, ok := graphs.Find(m.wfCanvas.graph.ID)
+	if !ok {
+		return
+	}
+	diskFP := config.WorkflowGraphFingerprint(diskGraph)
+	if diskFP == m.wfCanvas.loadedFingerprint {
+		m.wfCanvas.diskConflict = false
+		return
+	}
+	curFP := config.WorkflowGraphFingerprint(m.wfCanvas.graph)
+	if curFP == m.wfCanvas.loadedFingerprint && m.wfCanvas.draggingNode == "" {
+		m.wfCanvas.graph = diskGraph.Clone()
+		m.wfCanvas.loadedFingerprint = diskFP
+		m.wfCanvas.diskConflict = false
+		m.wfCanvas.loads++
+		if m.wfCanvas.selectedNode != "" {
+			if _, idx := m.wfNodeByID(m.wfCanvas.selectedNode); idx < 0 && len(m.wfCanvas.graph.Nodes) > 0 {
+				m.wfCanvas.selectedNode = m.wfCanvas.graph.Nodes[0].ID
+			}
+		}
+		return
+	}
+	m.wfCanvas.diskConflict = true
+}
+
+func (m *Model) reloadCurrentWorkflowFromDisk() {
+	if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
+		_ = m.settings.hooks.Workflows.Reload()
+	}
+	graphs := m.allWorkflowGraphs(m.wfCanvas.cwd)
+	if g, ok := graphs.Find(m.wfCanvas.graph.ID); ok {
+		m.loadWorkflowGraph(g)
+		m.toast(feedback.ToastProps{Title: locales.WfCanvasReloadedToast(g.Name), Type: feedback.ToastInfo})
+	}
+}
+
+func (m *Model) saveCurrentWorkflowAsCopy() {
+	if m.settings.hooks == nil || m.settings.hooks.Workflows == nil {
+		return
+	}
+	cp := m.wfCanvas.graph.Clone()
+	cp.ID = ""
+	cp.BuiltIn = false
+	cp.FromProject = false
+	if strings.TrimSpace(cp.Name) != "" {
+		cp.Name = strings.TrimSpace(cp.Name) + " (Copy)"
+	}
+	saved, err := m.settings.hooks.Workflows.Save(cp)
+	if err != nil {
+		slog.Warn("saving visual workflow copy failed", "error", err)
+		m.toast(feedback.ToastProps{Title: locales.WorkflowSaveFailed(), Type: feedback.ToastError})
+		return
+	}
+	m.wfCanvas.graph = saved
+	m.wfCanvas.loadedFingerprint = config.WorkflowGraphFingerprint(saved)
+	m.wfCanvas.diskConflict = false
+	m.toast(feedback.ToastProps{Title: locales.WfCanvasSavedToast(saved.Name), Type: feedback.ToastSuccess})
+}
+
 func (m *Model) saveCurrentWorkflow() {
 	if m.settings.hooks == nil || m.settings.hooks.Workflows == nil {
 		return
 	}
-	saved, err := m.settings.hooks.Workflows.Save(m.wfCanvas.graph)
+	saved, err := m.settings.hooks.Workflows.SaveChecked(m.wfCanvas.graph, m.wfCanvas.loadedFingerprint)
 	if err != nil {
+		if errors.Is(err, config.ErrWorkflowConflict) {
+			m.wfCanvas.diskConflict = true
+			m.toast(feedback.ToastProps{Title: locales.WfCanvasDiskConflictToast(), Type: feedback.ToastWarning})
+			return
+		}
 		slog.Warn("saving visual workflow failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.WorkflowSaveFailed(), Type: feedback.ToastError})
 		return
 	}
 	m.wfCanvas.graph = saved
+	m.wfCanvas.loadedFingerprint = config.WorkflowGraphFingerprint(saved)
+	m.wfCanvas.diskConflict = false
 	m.toast(feedback.ToastProps{Title: locales.WfCanvasSavedToast(saved.Name), Type: feedback.ToastSuccess})
 }
 

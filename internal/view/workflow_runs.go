@@ -650,26 +650,19 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 				})
 			}
 
-			// Clickable horizontal pipeline stepper: clicking any node immediately
+			// Surface any human Gate nodes waiting for approval right at the top
+			// so users never have to scroll past earlier steps in large graphs.
+			for _, n := range ordered {
+				if st := r.Nodes[n.ID]; st != nil && st.Status == wfengine.NodeWaitingGate {
+					m.wfWaitingGateCard(c, tk, r, n, st)
+				}
+			}
+
+			// Interactive live 2D DAG flow canvas: clicking any node immediately
 			// opens its underlying execution session / command log right below.
 			inspectedID := m.wfCanvas.inspectedNode[r.ID]
 			if len(ordered) > 0 {
-				ui.Column(c).Gap(6).Children(func() {
-					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-						for i, n := range ordered {
-							st := r.Nodes[n.ID]
-							status := wfengine.NodeIdle
-							if st != nil {
-								status = st.Status
-							}
-							m.wfStepperPill(c, tk, r.ID, i+1, n, status, inspectedID == n.ID)
-							if i < len(ordered)-1 {
-								ui.Icon(c, lucide.ChevronRight()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
-							}
-						}
-					})
-					ui.Text(c, locales.WfRunsClickNodeLogHint()).FontSize(11).TextColor(tk.TextTertiary)
-				})
+				m.wfRunFlowCanvas(c, tk, r, ordered, inspectedID)
 			}
 
 			// Focused live execution log drawer for the node clicked in the pipeline stepper.
@@ -691,47 +684,6 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) wfStepperPill(c *ui.Context, tk *theme.Tokens, runID string, idx int, n config.WorkflowNode, st wfengine.NodeStatus, selected bool) {
-	bg := tk.FillQuaternary
-	border := tk.BorderSecondary
-	txt := tk.TextSecondary
-	switch st {
-	case wfengine.NodeRunning:
-		bg = tk.PrimaryBg
-		border = tk.Primary
-		txt = tk.Primary
-	case wfengine.NodeWaitingGate:
-		bg = tk.WarningBg
-		border = tk.WarningBorder
-		txt = tk.WarningText
-	case wfengine.NodeDone:
-		bg = tk.SuccessBg
-		border = tk.SuccessBorder
-		txt = tk.SuccessText
-	case wfengine.NodeFailed:
-		bg = tk.ErrorBg
-		border = tk.ErrorBorder
-		txt = tk.ErrorText
-	}
-	if selected {
-		border = tk.Primary
-	}
-	label := fmt.Sprintf("%d. %s", idx, n.Title)
-	pill := ui.ButtonBase(c.Key(wfStepKey("pill:"+runID+":"+n.ID))).Label(label).
-		Row().Gap(5).Padding(4, 8).Radius(tk.BorderRadiusSM).
-		Background(bg).Border(1, border).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
-	if !selected && pill.Hovered() {
-		pill.Border(1, tk.Primary)
-	}
-	pill.Children(func() {
-		m.wfNodeStateIcon(c, tk, st, 12)
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(txt).SingleLine()
-	})
-	if pill.Clicked() {
-		m.toggleWorkflowInspectedNode(runID, n.ID)
-	}
-}
-
 func (m *Model) toggleWorkflowInspectedNode(runID, nodeID string) {
 	if m.wfCanvas.inspectedNode == nil {
 		m.wfCanvas.inspectedNode = map[string]string{}
@@ -741,6 +693,36 @@ func (m *Model) toggleWorkflowInspectedNode(runID, nodeID string) {
 	} else {
 		m.wfCanvas.inspectedNode[runID] = nodeID
 	}
+}
+
+func (m *Model) wfWaitingGateCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, n config.WorkflowNode, st *wfengine.NodeState) {
+	ui.Column(c.Key(wfStepKey("gate-banner:"+r.ID+":"+n.ID))).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+		Background(tk.WarningBg).Border(1, tk.WarningBorder).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.ShieldCheck()).FontSize(14).TextColor(tk.WarningText).Shrink(0)
+			ui.Text(c, n.Title).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+			tag, tagColor := wfRunStatusTag(wfengine.RunWaitingGate, false)
+			display.Tag(c, tag, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+		})
+		if st != nil && strings.TrimSpace(st.Output) != "" {
+			ui.Scroll(c.Key(wfStepKey("gate-out:"+r.ID+":"+n.ID))).MaxHeight(120).Padding(8, 10).Radius(tk.BorderRadiusSM).
+				Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Text(c, st.Output).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+			})
+		}
+		notePtr := m.wfGateNotePtr(r.ID, n.ID)
+		field.TextArea(c.Key(wfStepKey("gate-note:"+r.ID+":"+n.ID)), notePtr, field.TextAreaProps{
+			Placeholder: locales.WfCanvasGateNote(),
+		}).Height(54)
+		ui.Row(c).Gap(8).Children(func() {
+			if action.Button(c.Key(wfStepKey("gate-ok:"+r.ID+":"+n.ID)), locales.WfCanvasGateApprove(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Clicked() {
+				m.approveWorkflowRunGate(r.ID, n.ID)
+			}
+		})
+	})
 }
 
 func (m *Model) wfFocusedNodeLogCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, n config.WorkflowNode, st *wfengine.NodeState) {
@@ -1020,25 +1002,12 @@ func (m *Model) wfRunStepCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 			}
 		}
 
-		// Human Gate approval controls right inside the step card.
+		// Human Gate waiting state is actionable in the top approval banner;
+		// keep a concise summary inside the timeline card without duplicating controls.
 		if status == wfengine.NodeWaitingGate {
 			if st != nil && strings.TrimSpace(st.Output) != "" {
-				ui.Scroll(c).MaxHeight(140).Padding(8, 10).Radius(tk.BorderRadiusSM).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
-					ui.Text(c, st.Output).FontSize(12).TextColor(tk.TextSecondary).Selectable()
-				})
+				ui.Text(c, strings.TrimSpace(st.Output)).FontSize(12).TextColor(tk.TextSecondary).MaxLines(3)
 			}
-			notePtr := m.wfGateNotePtr(r.ID, n.ID)
-			field.TextArea(c.Key(wfStepKey("gate-note:"+r.ID+":"+n.ID)), notePtr, field.TextAreaProps{
-				Placeholder: locales.WfCanvasGateNote(),
-			}).Height(58)
-			ui.Row(c).Gap(8).Children(func() {
-				if action.Button(c.Key(wfStepKey("gate-ok:"+r.ID+":"+n.ID)), locales.WfCanvasGateApprove(), action.ButtonProps{
-					Size:    theme.Small,
-					Variant: action.Primary,
-				}).Clicked() {
-					m.approveWorkflowRunGate(r.ID, n.ID)
-				}
-			})
 			return
 		}
 

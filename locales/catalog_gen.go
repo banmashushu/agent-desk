@@ -17711,3 +17711,113 @@ func WfLaunchStart() string { return In(i18n.Locale()).WfLaunchStart() }
 func (msgs Messages) WfLaunchStart() string {
 	return Catalog.Format(msgs.locale, "wfLaunchStart", nil)
 }
+
+// WfCanvasDiskConflictBanner says "This workflow changed on disk since you opened it. Reload to view the latest definition or save your edits as a copy."
+// in the language the app shows.
+func WfCanvasDiskConflictBanner() string { return In(i18n.Locale()).WfCanvasDiskConflictBanner() }
+
+// WfCanvasDiskConflictBanner says "This workflow changed on disk since you opened it. Reload to view the latest definition or save your edits as a copy."
+// in the language of msgs.
+func (msgs Messages) WfCanvasDiskConflictBanner() string {
+	return Catalog.Format(msgs.locale, "wfCanvasDiskConflictBanner", nil)
+}
+
+// WfCanvasDiskConflictToast says "Blocked save: this workflow was modified on disk. Reload or save as a copy."
+// in the language the app shows.
+func WfCanvasDiskConflictToast() string { return In(i18n.Locale()).WfCanvasDiskConflictToast() }
+
+// WfCanvasDiskConflictToast says "Blocked save: this workflow was modified on disk. Reload or save as a copy."
+// in the language of msgs.
+func (msgs Messages) WfCanvasDiskConflictToast() string {
+	return Catalog.Format(msgs.locale, "wfCanvasDiskConflictToast", nil)
+}
+
+// WfCanvasReloadDisk says "Reload from disk"
+// in the language the app shows.
+func WfCanvasReloadDisk() string { return In(i18n.Locale()).WfCanvasReloadDisk() }
+
+// WfCanvasReloadDisk says "Reload from disk"
+// in the language of msgs.
+func (msgs Messages) WfCanvasReloadDisk() string {
+	return Catalog.Format(msgs.locale, "wfCanvasReloadDisk", nil)
+}
+
+// WfCanvasReloadedToast says "Reloaded \"{name}\" from disk"
+// in the language the app shows.
+func WfCanvasReloadedToast(name string) string { return In(i18n.Locale()).WfCanvasReloadedToast(name) }
+
+// WfCanvasReloadedToast says "Reloaded \"{name}\" from disk"
+// in the language of msgs.
+func (msgs Messages) WfCanvasReloadedToast(name string) string {
+	return Catalog.Format(msgs.locale, "wfCanvasReloadedToast", map[string]any{"name": name})
+}
+
+// WfCanvasSaveCopy says "Save as copy"
+// in the language the app shows.
+func WfCanvasSaveCopy() string { return In(i18n.Locale()).WfCanvasSaveCopy() }
+
+// WfCanvasSaveCopy says "Save as copy"
+// in the language of msgs.
+func (msgs Messages) WfCanvasSaveCopy() string {
+	return Catalog.Format(msgs.locale, "wfCanvasSaveCopy", nil)
+}
+
+// WfRunsFlowTitle says "Live Flow"
+// in the language the app shows.
+func WfRunsFlowTitle() string { return In(i18n.Locale()).WfRunsFlowTitle() }
+
+// WfRunsFlowTitle says "Live Flow"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowTitle() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowTitle", nil)
+}
+
+// WfRunsFlowFocusActive says "Focus active"
+// in the language the app shows.
+func WfRunsFlowFocusActive() string { return In(i18n.Locale()).WfRunsFlowFocusActive() }
+
+// WfRunsFlowFocusActive says "Focus active"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowFocusActive() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowFocusActive", nil)
+}
+
+// WfRunsFlowResetView says "Reset view"
+// in the language the app shows.
+func WfRunsFlowResetView() string { return In(i18n.Locale()).WfRunsFlowResetView() }
+
+// WfRunsFlowResetView says "Reset view"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowResetView() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowResetView", nil)
+}
+
+// WfRunsFlowExpand says "Expand"
+// in the language the app shows.
+func WfRunsFlowExpand() string { return In(i18n.Locale()).WfRunsFlowExpand() }
+
+// WfRunsFlowExpand says "Expand"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowExpand() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowExpand", nil)
+}
+
+// WfRunsFlowCollapse says "Compact"
+// in the language the app shows.
+func WfRunsFlowCollapse() string { return In(i18n.Locale()).WfRunsFlowCollapse() }
+
+// WfRunsFlowCollapse says "Compact"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowCollapse() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowCollapse", nil)
+}
+
+// WfRunsFlowDragHint says "Drag canvas to pan"
+// in the language the app shows.
+func WfRunsFlowDragHint() string { return In(i18n.Locale()).WfRunsFlowDragHint() }
+
+// WfRunsFlowDragHint says "Drag canvas to pan"
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowDragHint() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowDragHint", nil)
+}

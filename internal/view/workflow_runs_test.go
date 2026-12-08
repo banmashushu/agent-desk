@@ -2,7 +2,9 @@ package view
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -532,5 +534,117 @@ func TestWorkflowRunDiffMergeLaunchModalAndSidebarStrip(t *testing.T) {
 	}
 	if m.wfCanvas.selectedRunID != "run-launched" || m.wfCanvas.tab != wfTabRuns {
 		t.Fatalf("expected new run selected on Runs tab, got tab=%v sel=%q", m.wfCanvas.tab, m.wfCanvas.selectedRunID)
+	}
+}
+
+func TestWorkflowCanvasDiskHotReloadConflictGuardAndLiveFlowGraph(t *testing.T) {
+	tmp := t.TempDir()
+	wfPath := filepath.Join(tmp, "workflows.json")
+	wfStore, err := config.OpenWorkflows(wfPath)
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	saved, err := wfStore.Save(config.WorkflowGraph{
+		Name: "Release Pipeline",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 60, Y: 100},
+			{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", X: 340, Y: 100},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "plan"}},
+	})
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	store, err := config.Open(filepath.Join(tmp, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.UseSettings(Settings{
+		Store:     store,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord {
+				return []wfengine.RunRecord{{
+					ID:           "run-flow",
+					WorkflowID:   saved.ID,
+					WorkflowName: saved.Name,
+					Title:        "Live Flow Check",
+					Task:         "Verify live DAG flow",
+					Status:       wfengine.RunRunning,
+					StartedAt:    time.Now(),
+					Graph:        saved.Clone(),
+					Nodes: map[string]*wfengine.NodeState{
+						"in":   {NodeID: "in", Status: wfengine.NodeDone},
+						"plan": {NodeID: "plan", Status: wfengine.NodeRunning, StartedAt: time.Now()},
+					},
+				}}
+			},
+		},
+	})
+	m.OpenWorkflowCanvas()
+	m.wfCanvas.tab = wfTabTemplates
+	m.loadWorkflowGraph(saved)
+
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+
+	// 1. External disk update while canvas has NO unsaved edits auto-reloads in-place.
+	extV2 := saved.Clone()
+	extV2.Nodes = append(extV2.Nodes, config.WorkflowNode{ID: "gate", Kind: config.NodeGate, Title: "Confirm Deploy 02", X: 620, Y: 100})
+	extV2.Edges = append(extV2.Edges, config.WorkflowEdge{ID: "e2", From: "plan", To: "gate"})
+	rawV2, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{extV2}}, "", "  ")
+	if err := os.WriteFile(wfPath, append(rawV2, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(m.wfCanvas.graph.Nodes) != 3 || m.wfCanvas.diskConflict {
+		t.Fatalf("expected auto hot-reload to 3 nodes without conflict, got nodes=%d conflict=%v", len(m.wfCanvas.graph.Nodes), m.wfCanvas.diskConflict)
+	}
+
+	// 2. Local edit + external disk update triggers conflict banner and blocks silent overwrite on Save.
+	m.wfCanvas.graph.Description = "unsaved local edit"
+	extV3 := extV2.Clone()
+	extV3.Nodes = append(extV3.Nodes, config.WorkflowNode{ID: "deploy", Kind: config.NodeShell, Title: "Deploy", Command: "echo ok", X: 900, Y: 100})
+	extV3.Edges = append(extV3.Edges, config.WorkflowEdge{ID: "e3", From: "gate", To: "deploy"})
+	rawV3, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{extV3}}, "", "  ")
+	if err := os.WriteFile(wfPath, append(rawV3, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.diskConflict {
+		t.Fatal("expected diskConflict=true when both local canvas and disk changed")
+	}
+	if _, ok := tt.Find(locales.WfCanvasDiskConflictBanner()); !ok {
+		t.Fatal("expected disk conflict banner rendered on canvas")
+	}
+	m.saveCurrentWorkflow()
+	if got := wfStore.List(); len(got) != 1 || len(got[0].Nodes) != 4 {
+		t.Fatalf("saveCurrentWorkflow must not clobber disk v3, got %+v", got)
+	}
+	if err := tt.Click(locales.WfCanvasReloadDisk()); err != nil {
+		t.Fatalf("click Reload from disk: %v", err)
+	}
+	tt.Frame()
+	if len(m.wfCanvas.graph.Nodes) != 4 || m.wfCanvas.diskConflict {
+		t.Fatalf("expected Reload from disk to load 4 nodes and clear conflict, got nodes=%d conflict=%v", len(m.wfCanvas.graph.Nodes), m.wfCanvas.diskConflict)
+	}
+
+	// 3. Runs view renders the embedded Live Flow DAG canvas with Expand/Compact toggle.
+	m.OpenWorkflowRun("run-flow")
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRunsFlowTitle()); !ok {
+		t.Fatal("expected Live Flow header in Run detail view")
+	}
+	if err := tt.Click(locales.WfRunsFlowExpand()); err != nil {
+		t.Fatalf("click Expand live flow: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.runGraphTall {
+		t.Fatal("expected runGraphTall=true after clicking Expand")
 	}
 }

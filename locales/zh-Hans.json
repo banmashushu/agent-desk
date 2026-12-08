@@ -1740,5 +1740,16 @@
   "wfLaunchPickProject": "选择项目",
   "wfLaunchTitleField": "需求短标题（可选）",
   "wfLaunchTitlePlaceholder": "留空则自动从任务正文或工单链接提炼…",
-  "wfLaunchStart": "立即运行"
+  "wfLaunchStart": "立即运行",
+  "wfCanvasDiskConflictBanner": "磁盘上的工作流定义已被外部修改，为避免覆盖较新内容已暂停保存。可重新加载磁盘版本或将本地改动另存为副本。",
+  "wfCanvasDiskConflictToast": "已阻止保存：磁盘上的工作流定义已被外部修改，请先重新加载或另存为副本。",
+  "wfCanvasReloadDisk": "从磁盘重新加载",
+  "wfCanvasReloadedToast": "已从磁盘重新加载「{name}」",
+  "wfCanvasSaveCopy": "另存为副本",
+  "wfRunsFlowTitle": "实时流转图",
+  "wfRunsFlowFocusActive": "定位当前节点",
+  "wfRunsFlowResetView": "重置视角",
+  "wfRunsFlowExpand": "展开画布",
+  "wfRunsFlowCollapse": "收起高度",
+  "wfRunsFlowDragHint": "拖拽空白处可平移"
 }
