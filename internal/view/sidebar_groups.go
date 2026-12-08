@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -36,6 +38,9 @@ type projectGroupStats struct {
 	// archivableIDs are the top-level sessions the group shows that its
 	// "Archive finished" action archives: exactly the ones archivable counts.
 	archivableIDs []string
+	// messyTitleIDs are top-level sessions with raw URLs or overly long titles
+	// eligible for batch AI title tidying.
+	messyTitleIDs []string
 }
 
 // sidebarItem is one virtualized row of the sidebar: a project heading, a
@@ -330,6 +335,9 @@ func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
 				st.archivable++
 				st.archivableIDs = append(st.archivableIDs, r.ID)
 			}
+			if len(r.Items) > 0 && isMessySessionTitle(r.Title) {
+				st.messyTitleIDs = append(st.messyTitleIDs, r.ID)
+			}
 		}
 		if len(r.Approvals) > 0 || r.Status == agent.StatusWaiting {
 			st.waiting++
@@ -622,15 +630,28 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 		{Key: "collapse-others", Label: locales.SidebarCollapseOthers(), Icon: lucide.ChevronsDownUp()},
 		{Key: "collapse-all", Label: locales.SidebarCollapseAll(), Icon: lucide.ChevronsDownUp()},
 		{Key: "expand-all", Label: locales.SidebarExpandAll(), Icon: lucide.ChevronsUpDown()},
-		{Divider: true},
-		{
+	}
+	if m.retitleSession != nil {
+		menuItems = append(menuItems,
+			overlay.MenuItem{Divider: true},
+			overlay.MenuItem{
+				Key:      "retitle-project",
+				Label:    locales.SidebarBatchRetitle(strconv.Itoa(len(stats.messyTitleIDs))),
+				Icon:     lucide.Sparkles(),
+				Disabled: len(stats.messyTitleIDs) == 0 || m.batchRetitling[project],
+			},
+		)
+	}
+	menuItems = append(menuItems,
+		overlay.MenuItem{Divider: true},
+		overlay.MenuItem{
 			Key:      "archive-done",
 			Label:    locales.SidebarArchiveProjectDone(strconv.Itoa(stats.archivable)),
 			Icon:     lucide.Archive(),
 			Danger:   true,
 			Disabled: stats.archivable == 0,
 		},
-	}
+	)
 	switch overlay.ContextMenu(c.Key(menuKey{"project-ctx", project}), row, overlay.DropdownMenuProps{Items: menuItems}) {
 	case "pin":
 		m.toggleProjectPinned(project)
@@ -646,9 +667,133 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 		m.setAllProjectsFolded(true)
 	case "expand-all":
 		m.setAllProjectsFolded(false)
+	case "retitle-project":
+		m.batchRetitleProject(project, stats.messyTitleIDs)
 	case "archive-done":
 		m.archiveCompletedInProject(project, stats.archivableIDs)
 	}
+}
+
+// SetRetitleSession registers the background AI helper that generates a concise
+// topic title for an existing session.
+func (m *Model) SetRetitleSession(fn func(ctx context.Context, sessionID string) (string, error)) {
+	m.retitleSession = fn
+}
+
+// isMessySessionTitle reports whether title looks like a raw URL or an overly
+// long/truncated prompt that benefits from AI title tidying.
+func isMessySessionTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	low := strings.ToLower(t)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.Contains(low, "://") {
+		return true
+	}
+	if strings.HasSuffix(t, "…") || strings.HasSuffix(t, "...") {
+		return true
+	}
+	return len([]rune(t)) > 24
+}
+
+func (m *Model) retitleSessionWithAI(s agent.Snapshot) {
+	if m.retitleSession == nil || s.ID == "" || m.retitling[s.ID] {
+		return
+	}
+	fn := m.retitleSession
+	finish := func(title string, err error) {
+		delete(m.retitling, s.ID)
+		if err != nil {
+			m.toast(feedback.ToastProps{
+				Title:       locales.SidebarRetitleFailed(),
+				Description: err.Error(),
+				Type:        feedback.ToastError,
+			})
+			return
+		}
+		m.Refresh()
+		m.toast(feedback.ToastProps{
+			Title: locales.SidebarRetitleDone(title),
+			Type:  feedback.ToastSuccess,
+		})
+	}
+	if m.retitling == nil {
+		m.retitling = map[string]bool{}
+	}
+	m.retitling[s.ID] = true
+	if m.post == nil || m.background == nil {
+		title, err := fn(context.Background(), s.ID)
+		finish(title, err)
+		return
+	}
+	post := m.post
+	id := s.ID
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		title, err := fn(ctx, id)
+		cancel()
+		m.toMain(post, func() { finish(title, err) })
+	})
+}
+
+func (m *Model) batchRetitleProject(project string, ids []string) {
+	if m.retitleSession == nil || len(ids) == 0 {
+		m.toast(feedback.ToastProps{Title: locales.SidebarBatchRetitleNone(), Type: feedback.ToastInfo})
+		return
+	}
+	if m.batchRetitling[project] {
+		return
+	}
+	if m.batchRetitling == nil {
+		m.batchRetitling = map[string]bool{}
+	}
+	m.batchRetitling[project] = true
+	targets := slices.Clone(ids)
+	fn := m.retitleSession
+	m.toast(feedback.ToastProps{
+		Title: locales.SidebarBatchRetitleRunning(strconv.Itoa(len(targets))),
+		Type:  feedback.ToastInfo,
+	})
+	finish := func(updated int) {
+		delete(m.batchRetitling, project)
+		m.Refresh()
+		if updated > 0 {
+			m.toast(feedback.ToastProps{
+				Title: locales.SidebarBatchRetitleDone(strconv.Itoa(updated)),
+				Type:  feedback.ToastSuccess,
+			})
+		} else {
+			m.toast(feedback.ToastProps{
+				Title: locales.SidebarRetitleFailed(),
+				Type:  feedback.ToastWarning,
+			})
+		}
+	}
+	if m.post == nil || m.background == nil {
+		updated := 0
+		for _, id := range targets {
+			if _, err := fn(context.Background(), id); err == nil {
+				updated++
+			}
+		}
+		finish(updated)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		updated := 0
+		for _, id := range targets {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			_, err := fn(ctx, id)
+			cancel()
+			if err == nil {
+				updated++
+				m.toMain(post, func() { m.Refresh() })
+			}
+		}
+		m.toMain(post, func() { finish(updated) })
+	})
 }
 
 func (m *Model) projectShowMoreRow(c *ui.Context, tk *theme.Tokens, project string, hidden int) {

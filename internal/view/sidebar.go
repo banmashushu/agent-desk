@@ -544,6 +544,14 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		items = append(items, overlay.MenuItem{Key: "pin", Label: pinLabel, Icon: pinIcon})
 	}
 	if len(s.Items) > 0 {
+		if m.retitleSession != nil {
+			items = append(items, overlay.MenuItem{
+				Key:      "retitle-ai",
+				Label:    locales.SidebarRetitleAI(),
+				Icon:     lucide.Sparkles(),
+				Disabled: m.retitling[s.ID],
+			})
+		}
 		items = append(items,
 			overlay.MenuItem{Key: "handoff", Label: locales.HandoffAction(), Icon: lucide.ArrowLeftRight()},
 			overlay.MenuItem{Key: "fork", Label: locales.ForkSession(), Icon: lucide.GitFork()},
@@ -585,6 +593,8 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		m.OpenSplit(s.ID)
 	case "pin":
 		m.togglePin(s)
+	case "retitle-ai":
+		m.retitleSessionWithAI(s)
 	case "handoff":
 		m.openHandoffDialog(s)
 	case "fork":

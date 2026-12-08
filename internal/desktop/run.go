@@ -108,6 +108,10 @@ func Run() {
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.model.SetTasksStore(openTasks(dir, logger))
 	sh.model.SetAccountsStore(openAccounts(dir, logger))
+	sh.model.SetRefineMemoryDraft(eng.refineMemoryDraft)
+	if eng.titler != nil {
+		sh.model.SetRetitleSession(eng.titler.RetitleSession)
+	}
 	sh.install()
 	if err := mygo.App.Run(); err != nil {
 		eng.shutdown()

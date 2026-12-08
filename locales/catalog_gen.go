@@ -16909,3 +16909,149 @@ func ToolCheckedFound(count string) string { return In(i18n.Locale()).ToolChecke
 func (msgs Messages) ToolCheckedFound(count string) string {
 	return Catalog.Format(msgs.locale, "toolCheckedFound", map[string]any{"count": count})
 }
+
+// MemoryDraftPolish says "AI Polish"
+// in the language the app shows.
+func MemoryDraftPolish() string { return In(i18n.Locale()).MemoryDraftPolish() }
+
+// MemoryDraftPolish says "AI Polish"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftPolish() string {
+	return Catalog.Format(msgs.locale, "memoryDraftPolish", nil)
+}
+
+// MemoryDraftPolishing says "Polishing…"
+// in the language the app shows.
+func MemoryDraftPolishing() string { return In(i18n.Locale()).MemoryDraftPolishing() }
+
+// MemoryDraftPolishing says "Polishing…"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftPolishing() string {
+	return Catalog.Format(msgs.locale, "memoryDraftPolishing", nil)
+}
+
+// MemoryDraftPolishedToast says "Polished draft with AI"
+// in the language the app shows.
+func MemoryDraftPolishedToast() string { return In(i18n.Locale()).MemoryDraftPolishedToast() }
+
+// MemoryDraftPolishedToast says "Polished draft with AI"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftPolishedToast() string {
+	return Catalog.Format(msgs.locale, "memoryDraftPolishedToast", nil)
+}
+
+// MemoryDraftPolishFailed says "AI polish failed"
+// in the language the app shows.
+func MemoryDraftPolishFailed() string { return In(i18n.Locale()).MemoryDraftPolishFailed() }
+
+// MemoryDraftPolishFailed says "AI polish failed"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftPolishFailed() string {
+	return Catalog.Format(msgs.locale, "memoryDraftPolishFailed", nil)
+}
+
+// MemoryDraftClearAll says "Clear drafts"
+// in the language the app shows.
+func MemoryDraftClearAll() string { return In(i18n.Locale()).MemoryDraftClearAll() }
+
+// MemoryDraftClearAll says "Clear drafts"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftClearAll() string {
+	return Catalog.Format(msgs.locale, "memoryDraftClearAll", nil)
+}
+
+// MemoryDraftClearedAllToast says "Cleared {count} drafts"
+// in the language the app shows.
+func MemoryDraftClearedAllToast(count string) string {
+	return In(i18n.Locale()).MemoryDraftClearedAllToast(count)
+}
+
+// MemoryDraftClearedAllToast says "Cleared {count} drafts"
+// in the language of msgs.
+func (msgs Messages) MemoryDraftClearedAllToast(count string) string {
+	return Catalog.Format(msgs.locale, "memoryDraftClearedAllToast", map[string]any{"count": count})
+}
+
+// SidebarRetitleAI says "AI generate title"
+// in the language the app shows.
+func SidebarRetitleAI() string { return In(i18n.Locale()).SidebarRetitleAI() }
+
+// SidebarRetitleAI says "AI generate title"
+// in the language of msgs.
+func (msgs Messages) SidebarRetitleAI() string {
+	return Catalog.Format(msgs.locale, "sidebarRetitleAI", nil)
+}
+
+// SidebarRetitleDone says "Updated title: {title}"
+// in the language the app shows.
+func SidebarRetitleDone(title string) string { return In(i18n.Locale()).SidebarRetitleDone(title) }
+
+// SidebarRetitleDone says "Updated title: {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarRetitleDone(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRetitleDone", map[string]any{"title": title})
+}
+
+// SidebarRetitleFailed says "Could not generate title"
+// in the language the app shows.
+func SidebarRetitleFailed() string { return In(i18n.Locale()).SidebarRetitleFailed() }
+
+// SidebarRetitleFailed says "Could not generate title"
+// in the language of msgs.
+func (msgs Messages) SidebarRetitleFailed() string {
+	return Catalog.Format(msgs.locale, "sidebarRetitleFailed", nil)
+}
+
+// SidebarBatchRetitle says "AI tidy long titles ({count})"
+// in the language the app shows.
+func SidebarBatchRetitle(count string) string { return In(i18n.Locale()).SidebarBatchRetitle(count) }
+
+// SidebarBatchRetitle says "AI tidy long titles ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarBatchRetitle(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarBatchRetitle", map[string]any{"count": count})
+}
+
+// SidebarBatchRetitleRunning says "Tidying {count} session titles with AI…"
+// in the language the app shows.
+func SidebarBatchRetitleRunning(count string) string {
+	return In(i18n.Locale()).SidebarBatchRetitleRunning(count)
+}
+
+// SidebarBatchRetitleRunning says "Tidying {count} session titles with AI…"
+// in the language of msgs.
+func (msgs Messages) SidebarBatchRetitleRunning(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarBatchRetitleRunning", map[string]any{"count": count})
+}
+
+// SidebarBatchRetitleDone says "Updated {count} session titles"
+// in the language the app shows.
+func SidebarBatchRetitleDone(count string) string {
+	return In(i18n.Locale()).SidebarBatchRetitleDone(count)
+}
+
+// SidebarBatchRetitleDone says "Updated {count} session titles"
+// in the language of msgs.
+func (msgs Messages) SidebarBatchRetitleDone(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarBatchRetitleDone", map[string]any{"count": count})
+}
+
+// SidebarBatchRetitleNone says "No long or URL titles need tidying"
+// in the language the app shows.
+func SidebarBatchRetitleNone() string { return In(i18n.Locale()).SidebarBatchRetitleNone() }
+
+// SidebarBatchRetitleNone says "No long or URL titles need tidying"
+// in the language of msgs.
+func (msgs Messages) SidebarBatchRetitleNone() string {
+	return Catalog.Format(msgs.locale, "sidebarBatchRetitleNone", nil)
+}
+
+// TasksIsolateWorktree says "Run in isolated Git Worktree (recommended)"
+// in the language the app shows.
+func TasksIsolateWorktree() string { return In(i18n.Locale()).TasksIsolateWorktree() }
+
+// TasksIsolateWorktree says "Run in isolated Git Worktree (recommended)"
+// in the language of msgs.
+func (msgs Messages) TasksIsolateWorktree() string {
+	return Catalog.Format(msgs.locale, "tasksIsolateWorktree", nil)
+}

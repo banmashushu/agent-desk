@@ -38,6 +38,7 @@ type memoryModalState struct {
 	filterCat    config.MemoryCategory // "" = all
 	adding       bool
 	distilling   bool
+	polishingID  string
 	editID       string
 	editingDraft bool
 	// editBaseHash / editBaseSync identify the Markdown file version the form
@@ -58,6 +59,12 @@ type memoryModalState struct {
 	syncClaude   bool
 	syncGemini   bool
 	box          modalBoxSize
+}
+
+// SetRefineMemoryDraft registers the background AI helper that polishes a raw
+// auto-captured knowledge draft into a clean, structured rule.
+func (m *Model) SetRefineMemoryDraft(fn func(ctx context.Context, entry config.MemoryEntry) (config.MemoryEntry, error)) {
+	m.refineMemoryDraft = fn
 }
 
 func (m *Model) memoriesStore() *config.MemoryStore {
@@ -329,6 +336,27 @@ func (m *Model) memoryDraftList(c *ui.Context, tk *theme.Tokens, st *config.Memo
 		})
 		return
 	}
+	ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		if action.Button(c.Key(memoryModalKey("drafts-clear-all")), locales.MemoryDraftClearAll(), action.ButtonProps{
+			Size: theme.Small,
+		}).Shrink(0).Clicked() {
+			cleared := 0
+			for _, d := range visible {
+				if err := st.DismissDraft(d.ID, true); err == nil {
+					cleared++
+				}
+			}
+			if cleared > 0 {
+				if m.memDlg.editingDraft {
+					m.resetMemoryForm()
+				}
+				m.toast(feedback.ToastProps{
+					Title: locales.MemoryDraftClearedAllToast(strconv.Itoa(cleared)),
+					Type:  feedback.ToastInfo,
+				})
+			}
+		}
+	})
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(8).Children(func() {
 		for _, d := range visible {
 			m.memoryDraftCard(c, tk, st, d)
@@ -337,11 +365,23 @@ func (m *Model) memoryDraftList(c *ui.Context, tk *theme.Tokens, st *config.Memo
 }
 
 func (m *Model) memoryDraftCard(c *ui.Context, tk *theme.Tokens, st *config.MemoryStore, e config.MemoryEntry) {
+	polishing := m.memDlg.polishingID == e.ID
+	anyPolishing := m.memDlg.polishingID != ""
 	ui.Column(c.Key(memoryModalKey("draft:"+e.ID))).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
 		Border(1, tk.WarningBorder).Background(tk.BgElevated).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			display.Tag(c, memoryCategoryLabel(e.Category), display.TagProps{Size: theme.Small, Color: memoryCategoryColor(e.Category)}).Shrink(0)
 			ui.Text(c, e.Title).FontSize(13).FontWeight(600).TextColor(tk.Text).Grow(1).MinWidth(0).SingleLine()
+			if m.refineMemoryDraft != nil {
+				polishLbl := locales.MemoryDraftPolish()
+				if polishing {
+					polishLbl = locales.MemoryDraftPolishing()
+				}
+				if action.Button(c.Key(memoryModalKey("polish:"+e.ID)), polishLbl, action.ButtonProps{Size: theme.Small}).
+					Label("polish " + e.ID).Disabled(anyPolishing).Shrink(0).Clicked() {
+					m.polishMemoryDraft(st, e)
+				}
+			}
 			if action.Button(c.Key(memoryModalKey("approve:"+e.ID)), locales.MemoryDraftApprove(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Label("approve " + e.ID).Shrink(0).Clicked() {
 				if _, err := st.ApproveDraft(e.ID); err == nil {
 					m.toast(feedback.ToastProps{Title: locales.MemoryDraftApproved(), Type: feedback.ToastSuccess})
@@ -361,6 +401,48 @@ func (m *Model) memoryDraftCard(c *ui.Context, tk *theme.Tokens, st *config.Memo
 		})
 		ui.Text(c, e.Content).FontSize(12).TextColor(tk.TextSecondary).Selectable()
 		m.memoryMetaRow(c, tk, e)
+	})
+}
+
+func (m *Model) polishMemoryDraft(st *config.MemoryStore, e config.MemoryEntry) {
+	if m.refineMemoryDraft == nil || m.memDlg.polishingID != "" {
+		return
+	}
+	refine := m.refineMemoryDraft
+	finish := func(polished config.MemoryEntry, err error) {
+		m.memDlg.polishingID = ""
+		if err != nil {
+			m.toast(feedback.ToastProps{
+				Title:       locales.MemoryDraftPolishFailed(),
+				Description: err.Error(),
+				Type:        feedback.ToastError,
+			})
+			return
+		}
+		saved := polished
+		if st != nil {
+			if up, uerr := st.Upsert(polished); uerr == nil {
+				saved = up
+			}
+		}
+		m.openEditMemoryForm(saved, true)
+		m.toast(feedback.ToastProps{
+			Title: locales.MemoryDraftPolishedToast(),
+			Type:  feedback.ToastSuccess,
+		})
+	}
+	if m.post == nil || m.background == nil {
+		polished, err := refine(context.Background(), e)
+		finish(polished, err)
+		return
+	}
+	m.memDlg.polishingID = e.ID
+	post := m.post
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		polished, err := refine(ctx, e)
+		cancel()
+		m.toMain(post, func() { finish(polished, err) })
 	})
 }
 

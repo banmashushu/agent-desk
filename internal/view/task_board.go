@@ -252,7 +252,7 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 				if m.taskBoard.dependsOn != "" {
 					choice.Checkbox(c.Key(taskBoardKey("add-auto")), &m.taskBoard.autoStart, locales.TasksAutoStart(), choice.CheckboxProps{})
 				}
-				choice.Checkbox(c.Key(taskBoardKey("add-wt")), &m.taskBoard.worktree, locales.ArenaIsolateWorktree(), choice.CheckboxProps{})
+				choice.Checkbox(c.Key(taskBoardKey("add-wt")), &m.taskBoard.worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{})
 				if action.Button(c.Key(taskBoardKey("add-btn")), locales.TasksAddButton(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Primary,
 				}).Disabled(strings.TrimSpace(m.taskBoard.title) == "").Shrink(0).Clicked() {
@@ -567,7 +567,7 @@ func (m *Model) taskDetailDrawer(c *ui.Context, tk *theme.Tokens, all []tasks.Ta
 
 			// Worktree & AutoStart toggles.
 			ui.Row(c).Gap(16).Wrap().AlignItems(ui.Center).Children(func() {
-				choice.Checkbox(c.Key(taskBoardKey("td-wt")), &d.Worktree, locales.ArenaIsolateWorktree(), choice.CheckboxProps{})
+				choice.Checkbox(c.Key(taskBoardKey("td-wt")), &d.Worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{})
 				choice.Checkbox(c.Key(taskBoardKey("td-auto")), &d.AutoStart, locales.TasksAutoStart(), choice.CheckboxProps{})
 			})
 

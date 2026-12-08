@@ -1702,5 +1702,19 @@
   "toolUpToDateBadge": "Up to date",
   "toolUpgradeAllCount": "Upgrade all ({count})",
   "toolCheckedNone": "All detected CLIs are up to date",
-  "toolCheckedFound": "Found updates for {count} CLI(s)"
+  "toolCheckedFound": "Found updates for {count} CLI(s)",
+  "memoryDraftPolish": "AI Polish",
+  "memoryDraftPolishing": "Polishing…",
+  "memoryDraftPolishedToast": "Polished draft with AI",
+  "memoryDraftPolishFailed": "AI polish failed",
+  "memoryDraftClearAll": "Clear drafts",
+  "memoryDraftClearedAllToast": "Cleared {count} drafts",
+  "sidebarRetitleAI": "AI generate title",
+  "sidebarRetitleDone": "Updated title: {title}",
+  "sidebarRetitleFailed": "Could not generate title",
+  "sidebarBatchRetitle": "AI tidy long titles ({count})",
+  "sidebarBatchRetitleRunning": "Tidying {count} session titles with AI…",
+  "sidebarBatchRetitleDone": "Updated {count} session titles",
+  "sidebarBatchRetitleNone": "No long or URL titles need tidying",
+  "tasksIsolateWorktree": "Run in isolated Git Worktree (recommended)"
 }

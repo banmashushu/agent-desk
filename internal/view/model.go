@@ -257,9 +257,13 @@ type Model struct {
 	childTreeOverride  map[string]bool
 	sidebarProject     string
 	navCollapsed       bool
-	probeCLI       func(ctx context.Context, bin string) string
-	probeCLILatest func(ctx context.Context, key, bin string) string
-	upgradeCLI     func(ctx context.Context, key, bin string) (string, error)
+	probeCLI          func(ctx context.Context, bin string) string
+	probeCLILatest    func(ctx context.Context, key, bin string) string
+	upgradeCLI        func(ctx context.Context, key, bin string) (string, error)
+	refineMemoryDraft func(ctx context.Context, entry config.MemoryEntry) (config.MemoryEntry, error)
+	retitleSession    func(ctx context.Context, sessionID string) (string, error)
+	retitling         map[string]bool
+	batchRetitling    map[string]bool
 	// reveal shows a folder in the Finder; openTerminal opens a terminal
 	// in one, and waits for that to start; openEditor opens a folder or file
 	// in the user's preferred IDE.

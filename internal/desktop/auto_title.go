@@ -128,6 +128,68 @@ func (t *autoTitler) run(sessionID, initialTitle, firstUser, firstReply string) 
 	}
 }
 
+// RetitleSession summarizes an existing session's first turn on demand (used by
+// single-session "AI generate title" and per-project batch long-title cleanup)
+// and renames it in the session store.
+func (t *autoTitler) RetitleSession(ctx context.Context, sessionID string) (string, error) {
+	if t == nil || t.sessions == nil || t.summarize == nil {
+		return "", fmt.Errorf("auto-titler is not configured")
+	}
+	var snap agent.Snapshot
+	found := false
+	for _, s := range t.sessions.Sessions() {
+		if s.ID == sessionID {
+			snap = s
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("session %q not found", sessionID)
+	}
+	firstUser, firstReply, _ := extractFirstTurnTexts(snap.Items)
+	if firstUser == "" {
+		return "", fmt.Errorf("session has no user message to summarize")
+	}
+
+	if ctx == nil {
+		ctx = t.ctx
+	}
+	select {
+	case t.sem <- struct{}{}:
+		defer func() { <-t.sem }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, autoTitleTimeout)
+	defer cancel()
+
+	raw, err := t.summarize(runCtx, firstUser, firstReply)
+	if err != nil {
+		// Fall back cleanly to URL-aware InitialTitle when no CLI is reachable
+		// and the current title is still an ugly raw URL.
+		if fb := session.InitialTitle(firstUser); fb != "" && fb != snap.Title {
+			if rerr := t.sessions.Rename(sessionID, fb); rerr == nil {
+				return fb, nil
+			}
+		}
+		return "", err
+	}
+	nextTitle := cleanAITitle(raw)
+	if nextTitle == "" {
+		if fb := session.InitialTitle(firstUser); fb != "" && fb != snap.Title {
+			nextTitle = fb
+		} else {
+			return "", fmt.Errorf("AI returned an unusable title")
+		}
+	}
+	if err := t.sessions.Rename(sessionID, nextTitle); err != nil {
+		return "", err
+	}
+	return nextTitle, nil
+}
+
 func (t *autoTitler) stillHasTitle(sessionID, want string) bool {
 	for _, s := range t.sessions.Sessions() {
 		if s.ID == sessionID {
@@ -181,14 +243,18 @@ func (t *autoTitler) defaultSummarize(ctx context.Context, userPrompt, agentRepl
 	if t.tools == nil {
 		return "", fmt.Errorf("no CLI tools configured")
 	}
-	tools := t.tools()
-	prompt := buildAutoTitlePrompt(userPrompt, agentReply)
+	return runLightweightAIPrompt(ctx, t.tools(), t.env, buildAutoTitlePrompt(userPrompt, agentReply))
+}
 
+// runLightweightAIPrompt runs a fast, non-persistent, tool-free headless CLI
+// prompt (Claude Haiku -> Claude default -> Codex exec low effort) for utility
+// tasks like session title summarization and knowledge-draft polishing.
+func runLightweightAIPrompt(ctx context.Context, tools config.Tools, env []string, prompt string) (string, error) {
 	if bin := strings.TrimSpace(tools.Claude); bin != "" {
 		out, err := proc.Output(ctx, proc.Spec{
 			Path: bin,
 			Args: []string{"-p", "--no-session-persistence", "--model", "haiku", "--output-format", "text", "--permission-mode", "plan", prompt},
-			Env:  t.env,
+			Env:  env,
 		})
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			return string(out), nil
@@ -197,7 +263,7 @@ func (t *autoTitler) defaultSummarize(ctx context.Context, userPrompt, agentRepl
 		out, err = proc.Output(ctx, proc.Spec{
 			Path: bin,
 			Args: []string{"-p", "--no-session-persistence", "--output-format", "text", "--permission-mode", "plan", prompt},
-			Env:  t.env,
+			Env:  env,
 		})
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			return string(out), nil
@@ -208,14 +274,14 @@ func (t *autoTitler) defaultSummarize(ctx context.Context, userPrompt, agentRepl
 		out, err := proc.Output(ctx, proc.Spec{
 			Path: bin,
 			Args: []string{"exec", "--skip-git-repo-check", "-c", `model_reasoning_effort="low"`, prompt},
-			Env:  t.env,
+			Env:  env,
 		})
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			return string(out), nil
 		}
 	}
 
-	return "", fmt.Errorf("no lightweight CLI available for auto-title")
+	return "", fmt.Errorf("no lightweight CLI available for AI helper")
 }
 
 // cleanAITitle extracts a crisp single-line sidebar title from raw model output

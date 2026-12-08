@@ -1661,5 +1661,19 @@
   "toolUpToDateBadge": "已是最新",
   "toolUpgradeAllCount": "一键升级 ({count})",
   "toolCheckedNone": "当前检测到的 CLI 均已是最新版本",
-  "toolCheckedFound": "检测到 {count} 个 CLI 有新版本可用"
+  "toolCheckedFound": "检测到 {count} 个 CLI 有新版本可用",
+  "memoryDraftPolish": "AI 整理",
+  "memoryDraftPolishing": "整理中…",
+  "memoryDraftPolishedToast": "已用 AI 提炼整理草稿",
+  "memoryDraftPolishFailed": "AI 整理草稿失败",
+  "memoryDraftClearAll": "清空草稿",
+  "memoryDraftClearedAllToast": "已清空 {count} 条待采纳草稿",
+  "sidebarRetitleAI": "AI 重新生成标题",
+  "sidebarRetitleDone": "已更新标题：{title}",
+  "sidebarRetitleFailed": "AI 生成标题失败",
+  "sidebarBatchRetitle": "AI 整理长标题 ({count})",
+  "sidebarBatchRetitleRunning": "正在用 AI 整理 {count} 条会话标题…",
+  "sidebarBatchRetitleDone": "已用 AI 更新 {count} 条会话标题",
+  "sidebarBatchRetitleNone": "没有需要整理的长标题或链接标题",
+  "tasksIsolateWorktree": "在独立 Git Worktree 中运行（推荐）"
 }
