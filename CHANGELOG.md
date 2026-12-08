@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.13 (2026-12-08)
+
+### Highlights
+- **Automatic `workflows.json` Hot-Reload & Canvas Save Conflict Guard (`internal/config/workflows.go`, `internal/view/workflow_canvas*.go`)**:
+  - `config.Workflows` now automatically detects external edits to `~/.agent-desk/workflows.json` (by file `ModTime`, `Size`, and SHA-256 digest) and hot-reloads on `List()`, `Catalog()`, `Save()`, and `Delete()` without restarting Agent Desk — ensuring MCP `run_workflow`, the Launch modal, and template pickers always use the latest definition on disk.
+  - Added deterministic `WorkflowGraphFingerprint` and optimistic concurrency `SaveChecked(g, expectedDiskFingerprint)` returning `ErrWorkflowConflict`: when the 2D canvas has no local edits it auto-syncs external disk updates in-place; when local unsaved edits conflict with an external update, saving is safely blocked with an actionable warning banner (**Reload from disk** / **Save as copy**).
+  - Increased project-tracked workflow file size limit (`LoadProjectWorkflows`) from 128 KB to 512 KB for large multi-stage graphs.
+- **MCP `cancel_workflow` Tool & Human Gate Safety Enforcement (`internal/mcpserver/workspace_tools.go`, `internal/desktop/mcp_control_plane.go`)**:
+  - Added the `cancel_workflow` MCP tool scoped strictly to the calling session tree (`rootSessionID`), allowing agents to cleanly stop workflow runs they launched via `run_workflow` while refusing cross-session cancellation.
+  - Fixed a high-risk safety issue where MCP `run_workflow` hardcoded `AutoApproveGates: true`: MCP-triggered workflows now enforce `AutoApproveGates: false` so human approval gate nodes (e.g. deployment confirmation gates) always pause at `waiting_gate` for human approval in the UI.
+- **Live Animated 2D DAG Flow Canvas in Workflow Runs (`internal/view/workflow_run_graph.go`, `workflow_runs.go`)**:
+  - Replaced the flat horizontal pill strip in the Run detail view with an embedded interactive **Live Flow** 2D DAG viewport featuring animated dashed Bezier edges, glowing traveling energy packets, pulsing auras around active/waiting nodes, drag-to-pan, auto-follow on active steps, **Focus active** / **Reset view** / **Expand** controls, and 1-click node log inspection.
+  - Promoted pending human Gate approval cards to the top action area of the Run detail view so users can immediately review and approve gates in large multi-node graphs without scrolling.
+
+### Commits
+- fix(workflow,mcp,view): hot-reload workflows.json with save conflict guard, add cancel_workflow, enforce MCP gate pauses, and restore live animated DAG flow (7be72c1)
+
+
 ## v0.7.12 (2026-12-08)
 
 ### Highlights
@@ -13,7 +31,6 @@
 
 ### Commits
 - feat(workflow,view): add run worktree diff/merge, launch modal, and sidebar active progress (8af7390)
-
 
 ## v0.7.11 (2026-12-08)
 
