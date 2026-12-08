@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.10 (2026-12-08)
+
+### Highlights
+- **Per-Node Isolated Worktrees Under Run Worktrees & Automatic Downstream Merge (`internal/workflow/engine.go`, `types.go`, `internal/view/workflow_runs.go`)**:
+  - Lifted the `!r.runHasWorktree` restriction so parallel write nodes with `node.Worktree: true` now execute in their own isolated git worktrees even when a workflow-level Worktree is active, inheriting uncommitted upstream edits via `gitx.Worktrees.CarryDirty` while keeping each branch's diff strictly incremental.
+  - Serialized per-node worktree creation and completion merges (`activeRun.wtMu`) so finished parallel branches automatically merge back into the shared run worktree before unlocking downstream nodes, while cleanly surfacing conflict metadata, branch/path details, and conflict diffs into `{{upstream}}` when two parallel branches collide on the same lines.
+  - Added real-time **Merged (N files)** / **Merge conflict** tags on workflow step cards in the Runs progress view.
+- **Dirty Worktree Force Cleanup on Run History Deletion (`internal/gitx/gitx.go`, `worktrees.go`, `internal/workflow/engine.go`)**:
+  - Added `Worktrees.ForceRemove` (strictly scoped to Agent Desk's managed worktree root) so deleting or clearing finished workflow runs reliably removes both per-node and run-level worktrees even when they hold uncommitted edits or untracked files, while preserving shared worktrees still referenced by other runs.
+
+### Commits
+- feat(workflow): support per-node isolated worktrees under run worktrees with auto-merge and force cleanup (9103e52)
+
+
 ## v0.7.9 (2026-12-08)
 
 ### Highlights
@@ -10,7 +24,6 @@
 
 ### Commits
 - fix(workflow): clean up unreferenced git worktrees when deleting or clearing run history (db04534)
-
 
 ## v0.7.8 (2026-12-08)
 
