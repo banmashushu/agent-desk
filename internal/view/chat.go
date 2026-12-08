@@ -108,6 +108,15 @@ func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot)
 					display.Tag(c, locales.SessionChild(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 				}
 			}
+			if s.WorkflowRunID != "" {
+				back := ui.ButtonBase(c).Label(locales.WfRunsBackToRun()).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+				back.Children(func() {
+					display.Tag(c, locales.WfRunsBackToRun(), display.TagProps{Size: theme.Small, Color: display.TagProcessing, Icon: lucide.Workflow()}).Shrink(0)
+				})
+				if back.Clicked() {
+					m.OpenWorkflowRun(s.WorkflowRunID)
+				}
+			}
 			if branch, ahead, behind := m.liveBranchInfo(s); branch != "" {
 				label := branch
 				if ahead > 0 {

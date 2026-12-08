@@ -48,9 +48,25 @@ type wfSnapshot struct {
 	selectedEdge string
 }
 
+type wfPageTab int
+
+const (
+	wfTabTemplates wfPageTab = iota
+	wfTabRuns
+)
+
+type wfRunsFilter int
+
+const (
+	wfFilterAll wfRunsFilter = iota
+	wfFilterActive
+	wfFilterFinished
+)
+
 type wfCanvasState struct {
 	open           bool
 	initialized    bool
+	tab            wfPageTab
 	graph          config.WorkflowGraph
 	cwd            string
 	task           string
@@ -66,12 +82,25 @@ type wfCanvasState struct {
 	draggingNode  string
 	dragStartSnap *wfSnapshot
 
+	// Multi-run state: decoupled from template editing so one template can
+	// spawn many concurrent workflow runs with independent live progress.
+	runs                []wfengine.RunRecord
+	selectedRunID       string
+	runsFilter          wfRunsFilter
+	runsUnsub           func()
+	gateNotes           map[string]*string // keyed by runID + "\x00" + nodeID
+	expandedOutputs     map[string]bool    // keyed by runID + "\x00" + nodeID
+	inspectedNode       map[string]string  // runID -> selected nodeID for live execution log panel
+	expandedStepLogs    map[string]bool    // runID + "\x00" + nodeID -> inline log expanded inside step card
+	confirmClearHistory bool
+
+	// Legacy single-run fallback state (used only when headless engine hook is absent).
 	running   bool
 	advancing bool
 	run       wfRun // what the current run started with
 	// loads counts the graphs loaded: templates share node IDs, so the
 	// inspector's fields are keyed by both to keep each graph's history.
-	loads int
+	loads       int
 	nextSeq     int
 	runtime     map[string]*wfNodeRuntime
 	engineRunID string
@@ -166,15 +195,102 @@ func (m *Model) deleteSelectedWorkflowItem() bool {
 	return false
 }
 
-// OpenWorkflowCanvas opens the 2D multi-agent workflow canvas page, loading the
-// default Multi-Agent Roundtable template on first open.
+func (m *Model) hasHeadlessWorkflowEngine() bool {
+	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Start != nil
+}
+
+// initWorkflowRuns loads persisted workflow runs from the headless engine and
+// attaches a single model-wide subscription so every concurrent run updates live.
+func (m *Model) initWorkflowRuns() {
+	if m.wfCanvas.runsUnsub != nil {
+		m.wfCanvas.runsUnsub()
+		m.wfCanvas.runsUnsub = nil
+	}
+	if m.settings.hooks == nil {
+		return
+	}
+	if m.settings.hooks.WorkflowsRun.List != nil {
+		m.wfCanvas.runs = m.settings.hooks.WorkflowsRun.List(100)
+	}
+	if subFn := m.settings.hooks.WorkflowsRun.Subscribe; subFn != nil {
+		post := m.post
+		m.wfCanvas.runsUnsub = subFn(func(rec wfengine.RunRecord) {
+			apply := func() {
+				m.upsertWorkflowRun(rec)
+				if m.wfCanvas.engineRunID != "" && rec.ID == m.wfCanvas.engineRunID {
+					m.applyEngineWorkflowRun(rec)
+				}
+				m.Refresh()
+			}
+			if post != nil {
+				post(apply)
+			} else {
+				apply()
+			}
+		})
+	}
+}
+
+func (m *Model) syncWorkflowRuns() {
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.List != nil {
+		m.wfCanvas.runs = m.settings.hooks.WorkflowsRun.List(100)
+	}
+	if m.wfCanvas.runsUnsub == nil && m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Subscribe != nil {
+		m.initWorkflowRuns()
+	}
+}
+
+func (m *Model) upsertWorkflowRun(rec wfengine.RunRecord) {
+	if rec.ID == "" {
+		return
+	}
+	snap := rec.Clone()
+	idx := slices.IndexFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool { return r.ID == snap.ID })
+	if idx >= 0 {
+		m.wfCanvas.runs[idx] = snap
+	} else {
+		m.wfCanvas.runs = append([]wfengine.RunRecord{snap}, m.wfCanvas.runs...)
+	}
+}
+
+func (m *Model) workflowRunByID(id string) (wfengine.RunRecord, bool) {
+	for _, r := range m.wfCanvas.runs {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return wfengine.RunRecord{}, false
+}
+
+// activeWorkflowRunCount returns how many workflow runs are currently active
+// (running, waiting at a human gate, or waiting on an underlying tool approval).
+func (m *Model) activeWorkflowRunCount() int {
+	n := 0
+	for _, r := range m.wfCanvas.runs {
+		if !r.Status.Terminal() || len(m.workflowRunApprovals(r)) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// OpenWorkflowRun opens the Workflow hub directly on the Runs progress view
+// with runID selected.
+func (m *Model) OpenWorkflowRun(runID string) {
+	m.OpenWorkflowCanvas()
+	m.syncWorkflowRuns()
+	m.wfCanvas.tab = wfTabRuns
+	if runID != "" {
+		m.wfCanvas.selectedRunID = runID
+	}
+}
+
+// OpenWorkflowCanvas opens the Workflow hub (Templates & Concurrent Runs).
 func (m *Model) OpenWorkflowCanvas() {
 	m.settingsOpen = false
 	m.overviewOpen = false
 	m.wfCanvas.open = true
-	if m.wfCanvas.running {
-		return
-	}
+	m.syncWorkflowRuns()
 	if m.wfCanvas.cwd == "" {
 		if s, ok := m.Selected(); ok && projectOf(s) != "" {
 			m.wfCanvas.cwd = projectOf(s)
@@ -191,14 +307,25 @@ func (m *Model) OpenWorkflowCanvas() {
 		}
 		m.wfCanvas.initialized = true
 	}
+	if m.activeWorkflowRunCount() > 0 && m.hasHeadlessWorkflowEngine() {
+		m.wfCanvas.tab = wfTabRuns
+		if m.wfCanvas.selectedRunID == "" {
+			for _, r := range m.wfCanvas.runs {
+				if !r.Status.Terminal() {
+					m.wfCanvas.selectedRunID = r.ID
+					break
+				}
+			}
+		}
+	}
 }
 
-// OpenWorkflowByID opens the Workflow Canvas pre-loaded with the workflow
+// OpenWorkflowByID opens the Workflow Template Editor pre-loaded with the workflow
 // matching id (by exact ID, stripped builtin: prefix, or name), optionally
 // setting cwd and task (used by agentdesk://workflow/<id> deep links).
 func (m *Model) OpenWorkflowByID(id, pathArg, task string) {
 	m.OpenWorkflowCanvas()
-	if m.wfCanvas.running {
+	if !m.hasHeadlessWorkflowEngine() && m.wfCanvas.running {
 		m.toast(feedback.ToastProps{Title: sendFailureMessage(errWorkflowRunning), Type: feedback.ToastWarning})
 		return
 	}
@@ -218,6 +345,7 @@ func (m *Model) OpenWorkflowByID(id, pathArg, task string) {
 		}
 		m.loadWorkflowGraph(g)
 	}
+	m.wfCanvas.tab = wfTabTemplates
 	m.wfCanvas.cwd = cwd
 	if strings.TrimSpace(task) != "" {
 		m.wfCanvas.task = task
@@ -234,7 +362,9 @@ func (m *Model) builtInWorkflowGraphs() []config.WorkflowGraph {
 }
 
 func (m *Model) loadWorkflowGraph(g config.WorkflowGraph) {
-	m.stopWorkflowCanvas()
+	if !m.hasHeadlessWorkflowEngine() {
+		m.stopWorkflowCanvas()
+	}
 	m.wfCanvas.graph = g.Clone()
 	m.wfCanvas.loads++
 	m.wfCanvas.connectingFrom = ""
@@ -447,8 +577,60 @@ func (m *Model) deleteCurrentWorkflow() {
 	}
 }
 
-// startWorkflowCanvas initializes node runtime states and kicks off all entry
-// nodes in topological order.
+// startWorkflowRun creates a new independent concurrent run from template g on
+// the headless workflow engine without stopping or locking any other runs.
+func (m *Model) startWorkflowRun(g config.WorkflowGraph, cwd, task string, worktree bool, trigger string) (wfengine.RunRecord, error) {
+	task = strings.TrimSpace(task)
+	if task == "" {
+		m.toast(feedback.ToastProps{Title: locales.WfCanvasNeedTask(), Type: feedback.ToastWarning})
+		return wfengine.RunRecord{}, agent.ErrEmptyMessage
+	}
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		cwd = m.home
+	}
+	if m.wfCanvas.runsUnsub == nil {
+		m.initWorkflowRuns()
+	}
+	var envVars []string
+	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
+		envVars = env.EnvList()
+	}
+	req := wfengine.RunRequest{
+		Graph:    g.Clone(),
+		Task:     task,
+		Cwd:      cwd,
+		Worktree: worktree,
+		Env:      envVars,
+		Trigger:  trigger,
+	}
+	rec, err := m.settings.hooks.WorkflowsRun.Start(context.Background(), req)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		return wfengine.RunRecord{}, err
+	}
+	m.upsertWorkflowRun(rec)
+	m.wfCanvas.selectedRunID = rec.ID
+	m.wfCanvas.tab = wfTabRuns
+	m.wfCanvas.engineRunID = rec.ID
+	m.wfCanvas.run = wfRun{graph: g.Clone(), cwd: cwd, task: task}
+	m.wfCanvas.runtime = make(map[string]*wfNodeRuntime, len(g.Nodes))
+	for _, n := range g.Nodes {
+		rt := &wfNodeRuntime{status: wfNodeIdle}
+		if n.Kind == config.NodeInput {
+			rt.status = wfNodeDone
+			rt.output = task
+		}
+		m.wfCanvas.runtime[n.ID] = rt
+	}
+	m.applyEngineWorkflowRun(rec)
+	return rec, nil
+}
+
+// startWorkflowCanvas launches a new run from the current template canvas.
+// When the headless workflow engine is wired, this spawns an independent
+// concurrent run and switches to the Runs progress view without stopping any
+// existing runs.
 func (m *Model) startWorkflowCanvas() error {
 	task := strings.TrimSpace(m.wfCanvas.task)
 	if task == "" {
@@ -462,6 +644,16 @@ func (m *Model) startWorkflowCanvas() error {
 		}
 		return agent.ErrEmptyMessage
 	}
+
+	if m.hasHeadlessWorkflowEngine() {
+		cwd := strings.TrimSpace(m.wfCanvas.cwd)
+		if cwd == "" {
+			cwd = m.home
+		}
+		_, err := m.startWorkflowRun(m.wfCanvas.graph, cwd, task, m.wfCanvas.graph.Worktree, "canvas")
+		return err
+	}
+
 	m.stopWorkflowCanvas()
 	m.wfCanvas.running = true
 	m.wfCanvas.run = m.newWorkflowRun(task)
@@ -475,56 +667,6 @@ func (m *Model) startWorkflowCanvas() error {
 		}
 		m.wfCanvas.runtime[n.ID] = rt
 	}
-
-	// Prefer the headless workflow.Engine when wired so conditional branches,
-	// bounded retry loops, worktree isolation, and persistent history all run
-	// through one unified engine.
-	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Start != nil {
-		var envVars []string
-		if env, ok := m.environmentFor(filepath.Clean(m.wfCanvas.run.cwd)); ok {
-			envVars = env.EnvList()
-		}
-		req := wfengine.RunRequest{
-			Graph:    m.wfCanvas.run.graph.Clone(),
-			Task:     task,
-			Cwd:      m.wfCanvas.run.cwd,
-			Worktree: m.wfCanvas.run.graph.Worktree,
-			Env:      envVars,
-			Trigger:  "canvas",
-		}
-		startFn := m.settings.hooks.WorkflowsRun.Start
-		subFn := m.settings.hooks.WorkflowsRun.Subscribe
-		if subFn != nil {
-			post := m.post
-			m.wfCanvas.engineUnsub = subFn(func(rec wfengine.RunRecord) {
-				apply := func() {
-					if m.wfCanvas.engineRunID == "" || rec.ID != m.wfCanvas.engineRunID {
-						return
-					}
-					m.applyEngineWorkflowRun(rec)
-				}
-				if post != nil {
-					post(apply)
-				} else {
-					apply()
-				}
-			})
-		}
-		rec, err := startFn(context.Background(), req)
-		if err != nil {
-			if m.wfCanvas.engineUnsub != nil {
-				m.wfCanvas.engineUnsub()
-				m.wfCanvas.engineUnsub = nil
-			}
-			m.wfCanvas.running = false
-			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
-			return err
-		}
-		m.wfCanvas.engineRunID = rec.ID
-		m.applyEngineWorkflowRun(rec)
-		return nil
-	}
-
 	m.stepWorkflowCanvas()
 	return nil
 }

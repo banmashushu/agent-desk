@@ -61,10 +61,19 @@ func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) er
 	if task == "" {
 		return agent.ErrEmptyMessage
 	}
+	cwd := m.sessionProjectDir(id)
+	if m.hasHeadlessWorkflowEngine() {
+		if _, err := m.startWorkflowRun(g, cwd, task, g.Worktree, "composer"); err != nil {
+			return err
+		}
+		m.OpenWorkflowRun(m.wfCanvas.selectedRunID)
+		*draft = ""
+		m.dropPastes(id)
+		return nil
+	}
 	if m.wfCanvas.running {
 		return errWorkflowRunning
 	}
-	cwd := m.sessionProjectDir(id)
 
 	m.OpenWorkflowCanvas()
 	m.loadWorkflowGraph(g)

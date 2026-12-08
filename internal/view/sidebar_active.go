@@ -26,6 +26,9 @@ type activeStripKey string
 func (m *Model) sidebarActiveSessions() []agent.Snapshot {
 	var out []agent.Snapshot
 	for _, s := range m.sessions {
+		if isWorkflowWorkerSession(s) {
+			continue
+		}
 		if len(s.Approvals) > 0 || s.AtWork() || m.unread(s) {
 			out = append(out, s)
 		}
@@ -53,6 +56,9 @@ func activePriority(s agent.Snapshot) int {
 
 func (m *Model) sidebarFilterCounts() (attention, running int) {
 	for _, s := range m.sessions {
+		if isWorkflowWorkerSession(s) {
+			continue
+		}
 		if m.needsUser(s) {
 			attention++
 		}

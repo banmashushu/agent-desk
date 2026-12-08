@@ -69,11 +69,15 @@ type RemoteHooks struct {
 // WorkflowsHook connects Workflow Canvas and GitHub CI Auto-Fix UI to the
 // headless internal/workflow Engine.
 type WorkflowsHook struct {
-	Start        func(ctx context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error)
-	ApproveGate  func(runID, nodeID, note string) error
-	Stop         func(runID string)
-	TriggerCIFix func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (wfengine.RunRecord, error)
-	Subscribe    func(fn func(wfengine.RunRecord)) (cancel func())
+	Start         func(ctx context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error)
+	List          func(limit int) []wfengine.RunRecord
+	ApproveGate   func(runID, nodeID, note string) error
+	Stop          func(runID string)
+	Delete        func(runID string) error
+	ClearFinished func() (int, error)
+	RetryFailed   func(ctx context.Context, runID, fromNodeID string, env []string) (wfengine.RunRecord, error)
+	TriggerCIFix  func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (wfengine.RunRecord, error)
+	Subscribe     func(fn func(wfengine.RunRecord)) (cancel func())
 }
 
 // AgentsHooks connects Settings UI and Onboarding to the auto-discovery &
@@ -214,6 +218,7 @@ func (m *Model) UseSettings(s Settings) {
 	m.settings = settingsState{hooks: &s, launched: s.Store.Get().Tools}
 	m.loadSidebarProjects()
 	m.latchSessionEnvs()
+	m.initWorkflowRuns()
 }
 
 // OpenSettings shows the settings page, read afresh.

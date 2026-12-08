@@ -17055,3 +17055,399 @@ func TasksIsolateWorktree() string { return In(i18n.Locale()).TasksIsolateWorktr
 func (msgs Messages) TasksIsolateWorktree() string {
 	return Catalog.Format(msgs.locale, "tasksIsolateWorktree", nil)
 }
+
+// WfTabRuns says "Runs"
+// in the language the app shows.
+func WfTabRuns() string { return In(i18n.Locale()).WfTabRuns() }
+
+// WfTabRuns says "Runs"
+// in the language of msgs.
+func (msgs Messages) WfTabRuns() string {
+	return Catalog.Format(msgs.locale, "wfTabRuns", nil)
+}
+
+// WfTabTemplates says "Templates"
+// in the language the app shows.
+func WfTabTemplates() string { return In(i18n.Locale()).WfTabTemplates() }
+
+// WfTabTemplates says "Templates"
+// in the language of msgs.
+func (msgs Messages) WfTabTemplates() string {
+	return Catalog.Format(msgs.locale, "wfTabTemplates", nil)
+}
+
+// WfRunsActiveCount says "{count} active"
+// in the language the app shows.
+func WfRunsActiveCount(count string) string { return In(i18n.Locale()).WfRunsActiveCount(count) }
+
+// WfRunsActiveCount says "{count} active"
+// in the language of msgs.
+func (msgs Messages) WfRunsActiveCount(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsActiveCount", map[string]any{"count": count})
+}
+
+// WfRunsNewFromTemplate says "Run Template"
+// in the language the app shows.
+func WfRunsNewFromTemplate() string { return In(i18n.Locale()).WfRunsNewFromTemplate() }
+
+// WfRunsNewFromTemplate says "Run Template"
+// in the language of msgs.
+func (msgs Messages) WfRunsNewFromTemplate() string {
+	return Catalog.Format(msgs.locale, "wfRunsNewFromTemplate", nil)
+}
+
+// WfRunsFilterAll says "All"
+// in the language the app shows.
+func WfRunsFilterAll() string { return In(i18n.Locale()).WfRunsFilterAll() }
+
+// WfRunsFilterAll says "All"
+// in the language of msgs.
+func (msgs Messages) WfRunsFilterAll() string {
+	return Catalog.Format(msgs.locale, "wfRunsFilterAll", nil)
+}
+
+// WfRunsFilterActive says "Active"
+// in the language the app shows.
+func WfRunsFilterActive() string { return In(i18n.Locale()).WfRunsFilterActive() }
+
+// WfRunsFilterActive says "Active"
+// in the language of msgs.
+func (msgs Messages) WfRunsFilterActive() string {
+	return Catalog.Format(msgs.locale, "wfRunsFilterActive", nil)
+}
+
+// WfRunsFilterFinished says "Finished"
+// in the language the app shows.
+func WfRunsFilterFinished() string { return In(i18n.Locale()).WfRunsFilterFinished() }
+
+// WfRunsFilterFinished says "Finished"
+// in the language of msgs.
+func (msgs Messages) WfRunsFilterFinished() string {
+	return Catalog.Format(msgs.locale, "wfRunsFilterFinished", nil)
+}
+
+// WfRunsEmpty says "No workflow runs yet. Pick a template to start one or more concurrent runs."
+// in the language the app shows.
+func WfRunsEmpty() string { return In(i18n.Locale()).WfRunsEmpty() }
+
+// WfRunsEmpty says "No workflow runs yet. Pick a template to start one or more concurrent runs."
+// in the language of msgs.
+func (msgs Messages) WfRunsEmpty() string {
+	return Catalog.Format(msgs.locale, "wfRunsEmpty", nil)
+}
+
+// WfRunsSelectHint says "Select a workflow run to inspect its live progress and deliverables."
+// in the language the app shows.
+func WfRunsSelectHint() string { return In(i18n.Locale()).WfRunsSelectHint() }
+
+// WfRunsSelectHint says "Select a workflow run to inspect its live progress and deliverables."
+// in the language of msgs.
+func (msgs Messages) WfRunsSelectHint() string {
+	return Catalog.Format(msgs.locale, "wfRunsSelectHint", nil)
+}
+
+// WfRunsTaskLabel says "Task"
+// in the language the app shows.
+func WfRunsTaskLabel() string { return In(i18n.Locale()).WfRunsTaskLabel() }
+
+// WfRunsTaskLabel says "Task"
+// in the language of msgs.
+func (msgs Messages) WfRunsTaskLabel() string {
+	return Catalog.Format(msgs.locale, "wfRunsTaskLabel", nil)
+}
+
+// WfRunsCurrentStep says "Current: {step}"
+// in the language the app shows.
+func WfRunsCurrentStep(step string) string { return In(i18n.Locale()).WfRunsCurrentStep(step) }
+
+// WfRunsCurrentStep says "Current: {step}"
+// in the language of msgs.
+func (msgs Messages) WfRunsCurrentStep(step string) string {
+	return Catalog.Format(msgs.locale, "wfRunsCurrentStep", map[string]any{"step": step})
+}
+
+// WfRunsRunAgain says "Run Again"
+// in the language the app shows.
+func WfRunsRunAgain() string { return In(i18n.Locale()).WfRunsRunAgain() }
+
+// WfRunsRunAgain says "Run Again"
+// in the language of msgs.
+func (msgs Messages) WfRunsRunAgain() string {
+	return Catalog.Format(msgs.locale, "wfRunsRunAgain", nil)
+}
+
+// WfRunsEditTemplate says "Edit Template"
+// in the language the app shows.
+func WfRunsEditTemplate() string { return In(i18n.Locale()).WfRunsEditTemplate() }
+
+// WfRunsEditTemplate says "Edit Template"
+// in the language of msgs.
+func (msgs Messages) WfRunsEditTemplate() string {
+	return Catalog.Format(msgs.locale, "wfRunsEditTemplate", nil)
+}
+
+// WfRunsDelete says "Delete run"
+// in the language the app shows.
+func WfRunsDelete() string { return In(i18n.Locale()).WfRunsDelete() }
+
+// WfRunsDelete says "Delete run"
+// in the language of msgs.
+func (msgs Messages) WfRunsDelete() string {
+	return Catalog.Format(msgs.locale, "wfRunsDelete", nil)
+}
+
+// WfRunsApprovalForStep says "Step \"{step}\" requires tool approval"
+// in the language the app shows.
+func WfRunsApprovalForStep(step string) string { return In(i18n.Locale()).WfRunsApprovalForStep(step) }
+
+// WfRunsApprovalForStep says "Step \"{step}\" requires tool approval"
+// in the language of msgs.
+func (msgs Messages) WfRunsApprovalForStep(step string) string {
+	return Catalog.Format(msgs.locale, "wfRunsApprovalForStep", map[string]any{"step": step})
+}
+
+// WfRunsAttempt says "Attempt #{count}"
+// in the language the app shows.
+func WfRunsAttempt(count string) string { return In(i18n.Locale()).WfRunsAttempt(count) }
+
+// WfRunsAttempt says "Attempt #{count}"
+// in the language of msgs.
+func (msgs Messages) WfRunsAttempt(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsAttempt", map[string]any{"count": count})
+}
+
+// WfRunsInspectSession says "View session"
+// in the language the app shows.
+func WfRunsInspectSession() string { return In(i18n.Locale()).WfRunsInspectSession() }
+
+// WfRunsInspectSession says "View session"
+// in the language of msgs.
+func (msgs Messages) WfRunsInspectSession() string {
+	return Catalog.Format(msgs.locale, "wfRunsInspectSession", nil)
+}
+
+// WfRunsShowFullOutput says "Show full output"
+// in the language the app shows.
+func WfRunsShowFullOutput() string { return In(i18n.Locale()).WfRunsShowFullOutput() }
+
+// WfRunsShowFullOutput says "Show full output"
+// in the language of msgs.
+func (msgs Messages) WfRunsShowFullOutput() string {
+	return Catalog.Format(msgs.locale, "wfRunsShowFullOutput", nil)
+}
+
+// WfRunsStatusStopped says "Stopped"
+// in the language the app shows.
+func WfRunsStatusStopped() string { return In(i18n.Locale()).WfRunsStatusStopped() }
+
+// WfRunsStatusStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) WfRunsStatusStopped() string {
+	return Catalog.Format(msgs.locale, "wfRunsStatusStopped", nil)
+}
+
+// WfRunsWaitingApproval says "Waiting approval ({count})"
+// in the language the app shows.
+func WfRunsWaitingApproval(count string) string {
+	return In(i18n.Locale()).WfRunsWaitingApproval(count)
+}
+
+// WfRunsWaitingApproval says "Waiting approval ({count})"
+// in the language of msgs.
+func (msgs Messages) WfRunsWaitingApproval(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsWaitingApproval", map[string]any{"count": count})
+}
+
+// WfRunsWaitingGateStep says "Waiting gate: {step}"
+// in the language the app shows.
+func WfRunsWaitingGateStep(step string) string { return In(i18n.Locale()).WfRunsWaitingGateStep(step) }
+
+// WfRunsWaitingGateStep says "Waiting gate: {step}"
+// in the language of msgs.
+func (msgs Messages) WfRunsWaitingGateStep(step string) string {
+	return Catalog.Format(msgs.locale, "wfRunsWaitingGateStep", map[string]any{"step": step})
+}
+
+// WfRunsBackToRun says "Back to workflow run"
+// in the language the app shows.
+func WfRunsBackToRun() string { return In(i18n.Locale()).WfRunsBackToRun() }
+
+// WfRunsBackToRun says "Back to workflow run"
+// in the language of msgs.
+func (msgs Messages) WfRunsBackToRun() string {
+	return Catalog.Format(msgs.locale, "wfRunsBackToRun", nil)
+}
+
+// WfRunsClickNodeLogHint says "Click any pipeline node above to inspect its live underlying execution log."
+// in the language the app shows.
+func WfRunsClickNodeLogHint() string { return In(i18n.Locale()).WfRunsClickNodeLogHint() }
+
+// WfRunsClickNodeLogHint says "Click any pipeline node above to inspect its live underlying execution log."
+// in the language of msgs.
+func (msgs Messages) WfRunsClickNodeLogHint() string {
+	return Catalog.Format(msgs.locale, "wfRunsClickNodeLogHint", nil)
+}
+
+// WfRunsNodeLogTitle says "Execution Log · {step}"
+// in the language the app shows.
+func WfRunsNodeLogTitle(step string) string { return In(i18n.Locale()).WfRunsNodeLogTitle(step) }
+
+// WfRunsNodeLogTitle says "Execution Log · {step}"
+// in the language of msgs.
+func (msgs Messages) WfRunsNodeLogTitle(step string) string {
+	return Catalog.Format(msgs.locale, "wfRunsNodeLogTitle", map[string]any{"step": step})
+}
+
+// WfRunsViewLog says "View log"
+// in the language the app shows.
+func WfRunsViewLog() string { return In(i18n.Locale()).WfRunsViewLog() }
+
+// WfRunsViewLog says "View log"
+// in the language of msgs.
+func (msgs Messages) WfRunsViewLog() string {
+	return Catalog.Format(msgs.locale, "wfRunsViewLog", nil)
+}
+
+// WfRunsHideLog says "Hide log"
+// in the language the app shows.
+func WfRunsHideLog() string { return In(i18n.Locale()).WfRunsHideLog() }
+
+// WfRunsHideLog says "Hide log"
+// in the language of msgs.
+func (msgs Messages) WfRunsHideLog() string {
+	return Catalog.Format(msgs.locale, "wfRunsHideLog", nil)
+}
+
+// WfRunsLogNotStarted says "This step has not started yet."
+// in the language the app shows.
+func WfRunsLogNotStarted() string { return In(i18n.Locale()).WfRunsLogNotStarted() }
+
+// WfRunsLogNotStarted says "This step has not started yet."
+// in the language of msgs.
+func (msgs Messages) WfRunsLogNotStarted() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogNotStarted", nil)
+}
+
+// WfRunsLogEntries says "{count} log entries"
+// in the language the app shows.
+func WfRunsLogEntries(count string) string { return In(i18n.Locale()).WfRunsLogEntries(count) }
+
+// WfRunsLogEntries says "{count} log entries"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogEntries(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsLogEntries", map[string]any{"count": count})
+}
+
+// WfRunsLogWaiting says "Waiting for worker session output…"
+// in the language the app shows.
+func WfRunsLogWaiting() string { return In(i18n.Locale()).WfRunsLogWaiting() }
+
+// WfRunsLogWaiting says "Waiting for worker session output…"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogWaiting() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogWaiting", nil)
+}
+
+// WfRunsLogArchivedFallback says "Underlying session is no longer loaded; showing saved step output."
+// in the language the app shows.
+func WfRunsLogArchivedFallback() string { return In(i18n.Locale()).WfRunsLogArchivedFallback() }
+
+// WfRunsLogArchivedFallback says "Underlying session is no longer loaded; showing saved step output."
+// in the language of msgs.
+func (msgs Messages) WfRunsLogArchivedFallback() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogArchivedFallback", nil)
+}
+
+// WfRunsLogEmpty says "No log output recorded."
+// in the language the app shows.
+func WfRunsLogEmpty() string { return In(i18n.Locale()).WfRunsLogEmpty() }
+
+// WfRunsLogEmpty says "No log output recorded."
+// in the language of msgs.
+func (msgs Messages) WfRunsLogEmpty() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogEmpty", nil)
+}
+
+// WfRunsStoppedToast says "Stopped workflow run"
+// in the language the app shows.
+func WfRunsStoppedToast() string { return In(i18n.Locale()).WfRunsStoppedToast() }
+
+// WfRunsStoppedToast says "Stopped workflow run"
+// in the language of msgs.
+func (msgs Messages) WfRunsStoppedToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsStoppedToast", nil)
+}
+
+// WfRunsRerunToast says "Started a new run of \"{name}\""
+// in the language the app shows.
+func WfRunsRerunToast(name string) string { return In(i18n.Locale()).WfRunsRerunToast(name) }
+
+// WfRunsRerunToast says "Started a new run of \"{name}\""
+// in the language of msgs.
+func (msgs Messages) WfRunsRerunToast(name string) string {
+	return Catalog.Format(msgs.locale, "wfRunsRerunToast", map[string]any{"name": name})
+}
+
+// WfRunsClearHistory says "Clear history"
+// in the language the app shows.
+func WfRunsClearHistory() string { return In(i18n.Locale()).WfRunsClearHistory() }
+
+// WfRunsClearHistory says "Clear history"
+// in the language of msgs.
+func (msgs Messages) WfRunsClearHistory() string {
+	return Catalog.Format(msgs.locale, "wfRunsClearHistory", nil)
+}
+
+// WfRunsClearedHistoryToast says "Cleared {count} finished workflow run(s)"
+// in the language the app shows.
+func WfRunsClearedHistoryToast(count string) string {
+	return In(i18n.Locale()).WfRunsClearedHistoryToast(count)
+}
+
+// WfRunsClearedHistoryToast says "Cleared {count} finished workflow run(s)"
+// in the language of msgs.
+func (msgs Messages) WfRunsClearedHistoryToast(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsClearedHistoryToast", map[string]any{"count": count})
+}
+
+// WfRunsDeletedToast says "Deleted workflow run"
+// in the language the app shows.
+func WfRunsDeletedToast() string { return In(i18n.Locale()).WfRunsDeletedToast() }
+
+// WfRunsDeletedToast says "Deleted workflow run"
+// in the language of msgs.
+func (msgs Messages) WfRunsDeletedToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsDeletedToast", nil)
+}
+
+// WfRunsRetryFailed says "Retry failed"
+// in the language the app shows.
+func WfRunsRetryFailed() string { return In(i18n.Locale()).WfRunsRetryFailed() }
+
+// WfRunsRetryFailed says "Retry failed"
+// in the language of msgs.
+func (msgs Messages) WfRunsRetryFailed() string {
+	return Catalog.Format(msgs.locale, "wfRunsRetryFailed", nil)
+}
+
+// WfRunsRetryFromNode says "Retry from here"
+// in the language the app shows.
+func WfRunsRetryFromNode() string { return In(i18n.Locale()).WfRunsRetryFromNode() }
+
+// WfRunsRetryFromNode says "Retry from here"
+// in the language of msgs.
+func (msgs Messages) WfRunsRetryFromNode() string {
+	return Catalog.Format(msgs.locale, "wfRunsRetryFromNode", nil)
+}
+
+// WfRunsRetryStartedToast says "Retrying \"{name}\" from failed step"
+// in the language the app shows.
+func WfRunsRetryStartedToast(name string) string {
+	return In(i18n.Locale()).WfRunsRetryStartedToast(name)
+}
+
+// WfRunsRetryStartedToast says "Retrying \"{name}\" from failed step"
+// in the language of msgs.
+func (msgs Messages) WfRunsRetryStartedToast(name string) string {
+	return Catalog.Format(msgs.locale, "wfRunsRetryStartedToast", map[string]any{"name": name})
+}

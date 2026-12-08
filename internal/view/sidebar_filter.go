@@ -42,16 +42,34 @@ func (m *Model) needsUser(s agent.Snapshot) bool {
 	return len(s.Approvals) > 0 || s.Status == agent.StatusFailed || m.unread(s)
 }
 
+// isWorkflowWorkerSession reports whether s is an internal execution session
+// owned by a workflow run (hidden from the main sidebar so runs stay clean).
+func isWorkflowWorkerSession(s agent.Snapshot) bool {
+	return s.WorkflowRunID != ""
+}
+
+func (m *Model) visibleSidebarSessions() []agent.Snapshot {
+	out := make([]agent.Snapshot, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		if isWorkflowWorkerSession(s) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // sidebarRows are the sidebar's rows under the filter and search, each
 // with the sessions above it, so a match keeps its place in its tree.
 func (m *Model) sidebarRows() []sessionRow {
-	rows := treeRows(m.sessions)
+	visible := m.visibleSidebarSessions()
+	rows := treeRows(visible)
 	query := strings.ToLower(strings.TrimSpace(m.sidebarQuery))
 	if m.sidebarFilter == filterAll && query == "" {
 		return rows
 	}
-	parent := make(map[string]string, len(m.sessions))
-	for _, s := range m.sessions {
+	parent := make(map[string]string, len(visible))
+	for _, s := range visible {
 		parent[s.ID] = s.ParentID
 	}
 	keep := map[string]bool{}

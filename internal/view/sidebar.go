@@ -153,7 +153,7 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 			},
 		},
 		{
-			icon: lucide.Workflow(), label: locales.WfCanvasOpen(), active: m.wfCanvas.open,
+			icon: lucide.Workflow(), label: locales.WfCanvasOpen(), active: m.wfCanvas.open, badge: m.activeWorkflowRunCount(),
 			click: func() {
 				if m.wfCanvas.open {
 					m.wfCanvas.open = false

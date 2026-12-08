@@ -32,11 +32,21 @@ type wfCanvasKey string
 // workflowCanvasPage renders the full-workspace 2D GPU-accelerated multi-agent
 // workflow editor and live DAG runner.
 func (m *Model) workflowCanvasPage(c *ui.Context, tk *theme.Tokens) {
-	m.handleWorkflowShortcuts(c)
+	if m.wfCanvas.tab == wfTabTemplates {
+		m.handleWorkflowShortcuts(c)
+	}
 
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Padding(0, 8, 8, 0).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadiusLG).
 			Background(tk.BgContainer).Border(1, tk.BorderSecondary).Clip().Children(func() {
+			m.wfHubHeader(c, tk)
+			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+			if m.wfCanvas.tab == wfTabRuns {
+				m.wfRunsView(c, tk)
+				return
+			}
+
 			m.wfToolbar(c, tk)
 			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
 

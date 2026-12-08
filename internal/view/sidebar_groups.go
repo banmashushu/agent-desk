@@ -213,7 +213,7 @@ func (m *Model) allSidebarProjects() []string {
 	var order []string
 	seen := map[string]bool{}
 	compID := m.companionSessionID()
-	for _, r := range treeRows(m.sessions) {
+	for _, r := range treeRows(m.visibleSidebarSessions()) {
 		if r.depth != 0 {
 			continue
 		}

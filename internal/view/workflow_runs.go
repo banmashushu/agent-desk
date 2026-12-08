@@ -1,0 +1,1373 @@
+package view
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/config"
+	wfengine "agent-desk/internal/workflow"
+	"agent-desk/locales"
+)
+
+type (
+	wfRunKey  string
+	wfStepKey string
+)
+
+type wfRunApproval struct {
+	nodeID    string
+	nodeTitle string
+	sessionID string
+	approval  agent.Approval
+}
+
+// wfHubHeader renders the top tab bar separating Workflow Runs (concurrent live
+// instances) from Workflow Templates (2D DAG blueprint editor).
+func (m *Model) wfHubHeader(c *ui.Context, tk *theme.Tokens) {
+	active := m.activeWorkflowRunCount()
+	totalRuns := len(m.wfCanvas.runs)
+
+	ui.Row(c).Height(44).Shrink(0).PaddingX(14).Gap(10).AlignItems(ui.Center).
+		Background(tk.BgContainerSecondary).Children(func() {
+		ui.Icon(c, lucide.Workflow()).FontSize(15).TextColor(tk.Primary).Shrink(0)
+		ui.Text(c, locales.WfCanvasOpen()).FontSize(14).FontWeight(600).TextColor(tk.Text).SingleLine().Shrink(0)
+
+		ui.Row(c).Gap(4).Padding(3).Radius(tk.BorderRadius).Background(tk.FillQuaternary).Shrink(0).Children(func() {
+			runsLabel := locales.WfTabRuns()
+			if totalRuns > 0 {
+				runsLabel = fmt.Sprintf("%s (%d)", runsLabel, totalRuns)
+			}
+			runsActive := m.wfCanvas.tab == wfTabRuns
+			runsBtn := ui.ButtonBase(c.Key(wfRunKey("tab-runs"))).Label(runsLabel).
+				Row().Gap(6).Padding(4, 10).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if runsActive {
+				runsBtn.Background(tk.BgContainer).Border(1, tk.BorderSecondary)
+			} else if runsBtn.Hovered() {
+				runsBtn.Background(tk.FillTertiary)
+			}
+			runsBtn.Children(func() {
+				txtCol := tk.TextSecondary
+				if runsActive {
+					txtCol = tk.Text
+				}
+				ui.Text(c, runsLabel).FontSize(12).FontWeight(500).TextColor(txtCol).SingleLine()
+				if active > 0 {
+					display.Tag(c, locales.WfRunsActiveCount(strconv.Itoa(active)), display.TagProps{
+						Size:  theme.Small,
+						Color: display.TagProcessing,
+					}).Shrink(0)
+				}
+			})
+			if runsBtn.Clicked() {
+				m.syncWorkflowRuns()
+				m.wfCanvas.tab = wfTabRuns
+			}
+
+			tplActive := m.wfCanvas.tab == wfTabTemplates
+			tplBtn := ui.ButtonBase(c.Key(wfRunKey("tab-templates"))).Label(locales.WfTabTemplates()).
+				Row().Gap(5).Padding(4, 10).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if tplActive {
+				tplBtn.Background(tk.BgContainer).Border(1, tk.BorderSecondary)
+			} else if tplBtn.Hovered() {
+				tplBtn.Background(tk.FillTertiary)
+			}
+			tplBtn.Children(func() {
+				txtCol := tk.TextSecondary
+				if tplActive {
+					txtCol = tk.Text
+				}
+				ui.Text(c, locales.WfTabTemplates()).FontSize(12).FontWeight(500).TextColor(txtCol).SingleLine()
+			})
+			if tplBtn.Clicked() {
+				m.wfCanvas.tab = wfTabTemplates
+			}
+		})
+
+		ui.Spacer(c)
+
+		if m.wfCanvas.tab == wfTabRuns {
+			if action.Button(c, locales.WfRunsNewFromTemplate(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Shrink(0).Clicked() {
+				m.wfCanvas.tab = wfTabTemplates
+			}
+		}
+
+		if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
+			m.wfCanvas.open = false
+		}
+	})
+}
+
+func (m *Model) wfRunsView(c *ui.Context, tk *theme.Tokens) {
+	filtered := m.filteredWorkflowRuns()
+	// Keep selection valid; default to the first visible run.
+	if m.wfCanvas.selectedRunID != "" {
+		found := false
+		for _, r := range filtered {
+			if r.ID == m.wfCanvas.selectedRunID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if _, ok := m.workflowRunByID(m.wfCanvas.selectedRunID); !ok {
+				m.wfCanvas.selectedRunID = ""
+			}
+		}
+	}
+	if m.wfCanvas.selectedRunID == "" && len(filtered) > 0 {
+		m.wfCanvas.selectedRunID = filtered[0].ID
+	}
+
+	ui.Row(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		m.wfRunsListPane(c, tk, filtered)
+		ui.Box(c).Width(1).Shrink(0).Background(tk.BorderSecondary)
+		m.wfRunDetailPane(c, tk)
+	})
+}
+
+func (m *Model) filteredWorkflowRuns() []wfengine.RunRecord {
+	out := make([]wfengine.RunRecord, 0, len(m.wfCanvas.runs))
+	for _, r := range m.wfCanvas.runs {
+		switch m.wfCanvas.runsFilter {
+		case wfFilterActive:
+			if r.Status.Terminal() && len(m.workflowRunApprovals(r)) == 0 {
+				continue
+			}
+		case wfFilterFinished:
+			if !r.Status.Terminal() {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (m *Model) wfRunsListPane(c *ui.Context, tk *theme.Tokens, runs []wfengine.RunRecord) {
+	ui.Column(c).Width(316).Shrink(0).MinHeight(0).Background(tk.BgContainerSecondary).Children(func() {
+		// Filter bar + batch Clear History action.
+		finishedCount := 0
+		for _, r := range m.wfCanvas.runs {
+			if r.Status.Terminal() {
+				finishedCount++
+			}
+		}
+		if finishedCount == 0 {
+			m.wfCanvas.confirmClearHistory = false
+		}
+		ui.Row(c).Shrink(0).Padding(10, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			for _, f := range []struct {
+				val   wfRunsFilter
+				label string
+			}{
+				{wfFilterAll, locales.WfRunsFilterAll()},
+				{wfFilterActive, locales.WfRunsFilterActive()},
+				{wfFilterFinished, locales.WfRunsFilterFinished()},
+			} {
+				selected := m.wfCanvas.runsFilter == f.val
+				variant := action.Default
+				if selected {
+					variant = action.Primary
+				}
+				if action.Button(c.Key(wfRunKey("filter:"+strconv.Itoa(int(f.val)))), f.label, action.ButtonProps{
+					Size:    theme.Small,
+					Variant: variant,
+				}).Shrink(0).Clicked() {
+					m.wfCanvas.runsFilter = f.val
+					m.wfCanvas.confirmClearHistory = false
+				}
+			}
+			ui.Spacer(c)
+			if finishedCount > 0 {
+				lbl := locales.WfRunsClearHistory()
+				variant := action.Default
+				if m.wfCanvas.confirmClearHistory {
+					lbl = locales.TasksConfirmDelete()
+					variant = action.Primary
+				}
+				if action.Button(c.Key(wfRunKey("clear-history")), lbl, action.ButtonProps{
+					Size:    theme.Small,
+					Variant: variant,
+				}).Shrink(0).Clicked() {
+					if m.wfCanvas.confirmClearHistory {
+						m.clearFinishedWorkflowRuns()
+					} else {
+						m.wfCanvas.confirmClearHistory = true
+					}
+				}
+			}
+		})
+		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+		if len(runs) == 0 {
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
+				ui.Icon(c, lucide.Workflow()).FontSize(28).TextColor(tk.TextTertiary)
+				ui.Text(c, locales.WfRunsEmpty()).FontSize(13).TextColor(tk.TextSecondary)
+				if action.Button(c, locales.WfRunsNewFromTemplate(), action.ButtonProps{
+					Size:    theme.Small,
+					Variant: action.Primary,
+				}).Clicked() {
+					m.wfCanvas.tab = wfTabTemplates
+				}
+			})
+			return
+		}
+
+		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Padding(8).Gap(6).Children(func() {
+			for _, r := range runs {
+				m.wfRunListCard(c, tk, r)
+			}
+		})
+	})
+}
+
+func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord) {
+	selected := r.ID == m.wfCanvas.selectedRunID
+	done, total, currentTitle := workflowRunProgress(r)
+	approvals := m.workflowRunApprovals(r)
+	needsUser := r.Status == wfengine.RunWaitingGate || len(approvals) > 0
+
+	borderCol := tk.BorderSecondary
+	bgCol := tk.BgContainer
+	if selected {
+		borderCol = tk.Primary
+		bgCol = tk.PrimaryBg
+	} else if needsUser {
+		borderCol = tk.WarningBorder
+	}
+
+	ui.Column(c.Key(wfRunKey("card:"+r.ID))).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
+		Border(1, borderCol).Background(bgCol).Children(func() {
+		// Row 1: clickable title header + inline Stop / Rerun actions (no nested ButtonBase).
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			hdrBtn := ui.ButtonBase(c.Key(wfRunKey("pick:" + r.ID))).Label(r.WorkflowName + " " + r.Task).
+				Row().Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			hdrBtn.Children(func() {
+				m.wfRunStatusIcon(c, tk, r.Status, len(approvals) > 0, 13)
+				name := strings.TrimSpace(r.WorkflowName)
+				if name == "" {
+					name = locales.WfCanvasTitle()
+				}
+				ui.Text(c, name).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+			})
+			if hdrBtn.Clicked() {
+				m.wfCanvas.selectedRunID = r.ID
+			}
+			ui.Text(c, formatWfRunDuration(r)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+			if !r.Status.Terminal() {
+				if action.ActionIcon(c.Key(wfRunKey("list-stop:"+r.ID)), lucide.Square(), small(locales.WfCanvasStop())).Label(locales.WfCanvasStop() + " " + r.ID).Clicked() {
+					m.stopWorkflowRun(r.ID)
+				}
+			} else {
+				if wfRunCanRetryFailed(r) && m.canRetryWorkflowFailed() {
+					if action.ActionIcon(c.Key(wfRunKey("list-retry:"+r.ID)), lucide.RotateCcw(), small(locales.WfRunsRetryFailed())).Label(locales.WfRunsRetryFailed() + " " + r.ID).Clicked() {
+						m.retryWorkflowRunFromFailed(r, "")
+					}
+				}
+				if action.ActionIcon(c.Key(wfRunKey("list-rerun:"+r.ID)), lucide.Play(), small(locales.WfRunsRunAgain())).Label(locales.WfRunsRunAgain() + " " + r.ID).Clicked() {
+					m.rerunWorkflowRun(r)
+				}
+				if action.ActionIcon(c.Key(wfRunKey("list-del:"+r.ID)), lucide.Trash2(), small(locales.WfRunsDelete())).Label(locales.WfRunsDelete() + " " + r.ID).Clicked() {
+					m.deleteWorkflowRun(r.ID)
+				}
+			}
+		})
+
+		// Clickable body for selecting the run.
+		bodyBtn := ui.ButtonBase(c.Key(wfRunKey("body:" + r.ID))).Label(r.Task).
+			Column().Gap(6).Cursor(ui.CursorPointer)
+		bodyBtn.Children(func() {
+			// Row 2: concise task summary.
+			taskLine := strings.TrimSpace(strings.ReplaceAll(r.Task, "\n", " "))
+			if taskLine == "" {
+				taskLine = r.ID
+			}
+			ui.Text(c, taskLine).FontSize(12).TextColor(tk.TextSecondary).MaxLines(2)
+
+			// Row 3: progress bar.
+			barColor := wfRunBarColor(tk, r.Status, len(approvals) > 0)
+			wfProgressBar(c, tk, done, total, 4, barColor)
+
+			// Row 4: step count + current step / folder badge.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				statusText := wfRunProgressLine(r, done, total, currentTitle, len(approvals))
+				textCol := tk.TextDescription
+				if needsUser {
+					textCol = tk.WarningText
+				} else if r.Status == wfengine.RunFailed {
+					textCol = tk.ErrorText
+				} else if r.Status == wfengine.RunDone {
+					textCol = tk.SuccessText
+				}
+				ui.Text(c, statusText).Grow(1).MinWidth(0).FontSize(11).TextColor(textCol).SingleLine()
+				if r.Cwd != "" {
+					ui.Text(c, filepath.Base(r.Cwd)).FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+				}
+			})
+		})
+		if bodyBtn.Clicked() {
+			m.wfCanvas.selectedRunID = r.ID
+		}
+	})
+}
+
+func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
+	r, ok := m.workflowRunByID(m.wfCanvas.selectedRunID)
+	if !ok {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Center().Padding(32).Gap(10).Children(func() {
+			ui.Icon(c, lucide.Workflow()).FontSize(32).TextColor(tk.TextTertiary)
+			ui.Text(c, locales.WfRunsSelectHint()).FontSize(13).TextColor(tk.TextSecondary)
+		})
+		return
+	}
+
+	done, total, currentTitle := workflowRunProgress(r)
+	approvals := m.workflowRunApprovals(r)
+	ordered := workflowRunOrderedNodes(r.Graph)
+
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+		// Header bar: template name, status badge, elapsed, actions.
+		ui.Row(c).Shrink(0).Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					name := strings.TrimSpace(r.WorkflowName)
+					if name == "" {
+						name = locales.WfCanvasTitle()
+					}
+					ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(tk.Text).SingleLine()
+					tagLabel, tagColor := wfRunStatusTag(r.Status, len(approvals) > 0)
+					display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+					display.Tag(c, locales.WfCanvasProgress(strconv.Itoa(done), strconv.Itoa(total)), display.TagProps{
+						Size: theme.Small,
+					}).Shrink(0)
+					ui.Text(c, formatWfRunDuration(r)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				})
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					if r.Cwd != "" {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, lucide.Folder()).FontSize(11).TextColor(tk.TextTertiary)
+							ui.Text(c, filepath.Base(r.Cwd)).FontSize(11).TextColor(tk.TextDescription).SingleLine()
+						})
+					}
+					if r.WorktreeRef != "" {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, lucide.GitBranch()).FontSize(11).TextColor(tk.TextTertiary)
+							ui.Text(c, r.WorktreeRef).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+						})
+					}
+					if currentTitle != "" && !r.Status.Terminal() {
+						ui.Text(c, locales.WfRunsCurrentStep(currentTitle)).FontSize(11).TextColor(tk.Primary).SingleLine()
+					}
+				})
+			})
+
+			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				if !r.Status.Terminal() {
+					if action.Button(c.Key(wfRunKey("stop:"+r.ID)), locales.WfCanvasStop(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.stopWorkflowRun(r.ID)
+					}
+				}
+				canRetry := wfRunCanRetryFailed(r) && m.canRetryWorkflowFailed()
+				if canRetry {
+					if action.Button(c.Key(wfRunKey("retry:"+r.ID)), locales.WfRunsRetryFailed(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Shrink(0).Clicked() {
+						m.retryWorkflowRunFromFailed(r, "")
+					}
+				}
+				rerunVariant := action.Primary
+				if canRetry {
+					rerunVariant = action.Default
+				}
+				if action.Button(c.Key(wfRunKey("rerun:"+r.ID)), locales.WfRunsRunAgain(), action.ButtonProps{
+					Size:    theme.Small,
+					Variant: rerunVariant,
+				}).Shrink(0).Clicked() {
+					m.rerunWorkflowRun(r)
+				}
+				if action.Button(c.Key(wfRunKey("edit:"+r.ID)), locales.WfRunsEditTemplate(), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.loadWorkflowGraph(r.Graph)
+					if r.Cwd != "" {
+						m.wfCanvas.cwd = r.Cwd
+					}
+					m.wfCanvas.task = r.Task
+					m.wfCanvas.tab = wfTabTemplates
+				}
+				if r.Status.Terminal() {
+					if action.ActionIcon(c.Key(wfRunKey("del:"+r.ID)), lucide.Trash2(), small(locales.WfRunsDelete())).Label(locales.WfRunsDelete()).Clicked() {
+						m.deleteWorkflowRun(r.ID)
+					}
+				}
+			})
+		})
+
+		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+		// Scrollable run body: progress overview + pending approvals + pipeline stepper + step cards.
+		ui.Scroll(c.Key(wfRunKey("detail-scroll:"+r.ID))).Grow(1).Basis(0).MinHeight(0).Padding(14, 16).Gap(12).Children(func() {
+			// Task summary & overall progress bar.
+			ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+				Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+				pct := 0
+				if total > 0 {
+					pct = done * 100 / total
+				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.WfRunsTaskLabel()).FontSize(11).FontWeight(600).TextColor(tk.TextDescription)
+					ui.Spacer(c)
+					ui.Text(c, fmt.Sprintf("%d%% (%d/%d)", pct, done, total)).Font("monospace").FontSize(11).TextColor(tk.TextSecondary)
+				})
+				ui.Text(c, r.Task).FontSize(13).TextColor(tk.Text).Selectable()
+				wfProgressBar(c, tk, done, total, 6, wfRunBarColor(tk, r.Status, len(approvals) > 0))
+				if r.Error != "" {
+					ui.Text(c, r.Error).FontSize(12).TextColor(tk.ErrorText).Selectable()
+				}
+			})
+
+			// Surface any pending tool approvals from hidden worker sessions right here.
+			if len(approvals) > 0 {
+				ui.Column(c).Gap(8).Children(func() {
+					for _, ap := range approvals {
+						ui.Column(c.Key(wfStepKey("ap:" + ap.sessionID + ":" + ap.approval.ID))).Gap(4).Children(func() {
+							ui.Text(c, locales.WfRunsApprovalForStep(ap.nodeTitle)).FontSize(12).FontWeight(600).TextColor(tk.WarningText)
+							m.approvalCard(c, tk, ap.sessionID, ap.approval)
+						})
+					}
+				})
+			}
+
+			// Clickable horizontal pipeline stepper: clicking any node immediately
+			// opens its underlying execution session / command log right below.
+			inspectedID := m.wfCanvas.inspectedNode[r.ID]
+			if len(ordered) > 0 {
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+						for i, n := range ordered {
+							st := r.Nodes[n.ID]
+							status := wfengine.NodeIdle
+							if st != nil {
+								status = st.Status
+							}
+							m.wfStepperPill(c, tk, r.ID, i+1, n, status, inspectedID == n.ID)
+							if i < len(ordered)-1 {
+								ui.Icon(c, lucide.ChevronRight()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+							}
+						}
+					})
+					ui.Text(c, locales.WfRunsClickNodeLogHint()).FontSize(11).TextColor(tk.TextTertiary)
+				})
+			}
+
+			// Focused live execution log drawer for the node clicked in the pipeline stepper.
+			if inspectedID != "" {
+				for _, n := range ordered {
+					if n.ID == inspectedID {
+						m.wfFocusedNodeLogCard(c, tk, r, n, r.Nodes[n.ID])
+						break
+					}
+				}
+			}
+
+			// Step timeline cards (workflow progress & deliverables first; logs & raw session on demand).
+			for i, n := range ordered {
+				st := r.Nodes[n.ID]
+				m.wfRunStepCard(c, tk, r, i+1, n, st)
+			}
+		})
+	})
+}
+
+func (m *Model) wfStepperPill(c *ui.Context, tk *theme.Tokens, runID string, idx int, n config.WorkflowNode, st wfengine.NodeStatus, selected bool) {
+	bg := tk.FillQuaternary
+	border := tk.BorderSecondary
+	txt := tk.TextSecondary
+	switch st {
+	case wfengine.NodeRunning:
+		bg = tk.PrimaryBg
+		border = tk.Primary
+		txt = tk.Primary
+	case wfengine.NodeWaitingGate:
+		bg = tk.WarningBg
+		border = tk.WarningBorder
+		txt = tk.WarningText
+	case wfengine.NodeDone:
+		bg = tk.SuccessBg
+		border = tk.SuccessBorder
+		txt = tk.SuccessText
+	case wfengine.NodeFailed:
+		bg = tk.ErrorBg
+		border = tk.ErrorBorder
+		txt = tk.ErrorText
+	}
+	if selected {
+		border = tk.Primary
+	}
+	label := fmt.Sprintf("%d. %s", idx, n.Title)
+	pill := ui.ButtonBase(c.Key(wfStepKey("pill:"+runID+":"+n.ID))).Label(label).
+		Row().Gap(5).Padding(4, 8).Radius(tk.BorderRadiusSM).
+		Background(bg).Border(1, border).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
+	if !selected && pill.Hovered() {
+		pill.Border(1, tk.Primary)
+	}
+	pill.Children(func() {
+		m.wfNodeStateIcon(c, tk, st, 12)
+		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(txt).SingleLine()
+	})
+	if pill.Clicked() {
+		m.toggleWorkflowInspectedNode(runID, n.ID)
+	}
+}
+
+func (m *Model) toggleWorkflowInspectedNode(runID, nodeID string) {
+	if m.wfCanvas.inspectedNode == nil {
+		m.wfCanvas.inspectedNode = map[string]string{}
+	}
+	if m.wfCanvas.inspectedNode[runID] == nodeID {
+		delete(m.wfCanvas.inspectedNode, runID)
+	} else {
+		m.wfCanvas.inspectedNode[runID] = nodeID
+	}
+}
+
+func (m *Model) wfFocusedNodeLogCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, n config.WorkflowNode, st *wfengine.NodeState) {
+	ui.Column(c.Key(wfStepKey("focus-log:"+r.ID+":"+n.ID))).Padding(12, 14).Gap(8).Radius(tk.BorderRadius).
+		Background(tk.BgContainerSecondary).Border(1, tk.Primary).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.SquareTerminal()).FontSize(14).TextColor(tk.Primary).Shrink(0)
+			ui.Text(c, locales.WfRunsNodeLogTitle(n.Title)).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+			if r.Status.Terminal() && st != nil && (st.Status == wfengine.NodeFailed || st.Status == wfengine.NodeSkipped) && m.canRetryWorkflowFailed() {
+				if action.Button(c.Key(wfStepKey("focus-retry:"+r.ID+":"+n.ID)), locales.WfRunsRetryFromNode(), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.retryWorkflowRunFromFailed(r, n.ID)
+				}
+			}
+			if st != nil && st.SessionID != "" {
+				if action.Button(c.Key(wfStepKey("focus-open:"+r.ID+":"+n.ID)), locales.WfRunsInspectSession(), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.OpenSession(st.SessionID)
+				}
+			}
+			if action.ActionIcon(c.Key(wfStepKey("focus-close:"+r.ID+":"+n.ID)), lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
+				delete(m.wfCanvas.inspectedNode, r.ID)
+			}
+		})
+		m.wfRenderNodeLogBody(c, tk, r, n, st, "focus")
+	})
+}
+
+func (m *Model) wfRenderNodeLogBody(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, n config.WorkflowNode, st *wfengine.NodeState, scope string) {
+	if st == nil || st.Status == wfengine.NodeIdle {
+		ui.Text(c, locales.WfRunsLogNotStarted()).FontSize(12).TextColor(tk.TextDescription)
+		return
+	}
+
+	// Agent node: stream live entries directly from the underlying hidden worker session.
+	if n.Kind == config.NodeAgent {
+		if st.SessionID != "" {
+			if s, ok := m.session(st.SessionID); ok {
+				ui.Column(c).Gap(6).Children(func() {
+					// Compact session metadata strip.
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						providerAvatar(c, tk, s.Provider, s.Status, 15)
+						ui.Text(c, providerName(s.Provider)).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary)
+						if s.Model != "" {
+							ui.Text(c, s.Model).Font("monospace").FontSize(11).TextColor(tk.TextTertiary)
+						}
+						ui.Text(c, locales.WfRunsLogEntries(strconv.Itoa(len(s.Items)))).FontSize(11).TextColor(tk.TextTertiary)
+					})
+					if len(s.Items) == 0 && s.Live == nil {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(8, 10).Radius(tk.BorderRadiusSM).
+							Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+							spinningStepIcon(c, lucide.LoaderCircle(), 12, tk.Primary)
+							ui.Text(c, locales.WfRunsLogWaiting()).FontSize(12).TextColor(tk.TextDescription)
+						})
+						return
+					}
+					ui.Scroll(c.Key(wfStepKey("log-scroll:"+scope+":"+r.ID+":"+n.ID))).MaxHeight(260).
+						Padding(8, 10).Gap(6).Radius(tk.BorderRadiusSM).
+						Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+						for idx, it := range s.Items {
+							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:%d", scope, r.ID, n.ID, idx), it, false)
+						}
+						if s.Live != nil {
+							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:live", scope, r.ID, n.ID), *s.Live, true)
+						}
+					})
+				})
+				return
+			}
+		}
+		// Fallback when the worker session is no longer loaded in memory (e.g. historical run).
+		ui.Column(c).Gap(4).Children(func() {
+			ui.Text(c, locales.WfRunsLogArchivedFallback()).FontSize(11).TextColor(tk.TextTertiary)
+			txt := strings.TrimSpace(st.Output)
+			if txt == "" {
+				txt = strings.TrimSpace(st.ErrText)
+			}
+			if txt == "" {
+				txt = locales.WfRunsLogEmpty()
+			}
+			ui.Scroll(c).MaxHeight(220).Padding(8, 10).Radius(tk.BorderRadiusSM).
+				Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Text(c, txt).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+			})
+		})
+		return
+	}
+
+	// Shell node: command + stdout/stderr + exit code.
+	if n.Kind == config.NodeShell {
+		ui.Column(c).Gap(6).Children(func() {
+			if cmd := strings.TrimSpace(n.Command); cmd != "" {
+				ui.Text(c, "$ "+cmd).Font("monospace").FontSize(11).TextColor(tk.Text).Selectable()
+			}
+			out := strings.TrimSpace(st.Output)
+			if errTxt := strings.TrimSpace(st.ErrText); errTxt != "" && !strings.Contains(out, errTxt) {
+				if out != "" {
+					out += "\n" + errTxt
+				} else {
+					out = errTxt
+				}
+			}
+			if out == "" {
+				out = locales.WfRunsLogEmpty()
+			}
+			ui.Scroll(c).MaxHeight(220).Padding(8, 10).Radius(tk.BorderRadiusSM).
+				Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Text(c, out).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).Selectable()
+			})
+		})
+		return
+	}
+
+	// Input / Gate node fallback.
+	out := strings.TrimSpace(st.Output)
+	if out == "" {
+		out = locales.WfRunsLogEmpty()
+	}
+	ui.Scroll(c).MaxHeight(200).Padding(8, 10).Radius(tk.BorderRadiusSM).
+		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		ui.Text(c, out).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+	})
+}
+
+func (m *Model) wfLogItemRow(c *ui.Context, tk *theme.Tokens, key string, it agent.Item, live bool) {
+	var badge string
+	badgeCol := display.TagColor("")
+	switch it.Kind {
+	case agent.ItemUser:
+		badge = "Prompt"
+	case agent.ItemThinking:
+		badge = "Thinking"
+	case agent.ItemTool:
+		badge = "Tool"
+		if it.Failed {
+			badgeCol = display.TagError
+		} else {
+			badgeCol = display.TagProcessing
+		}
+	case agent.ItemAgent:
+		badge = "Reply"
+		badgeCol = display.TagSuccess
+	case agent.ItemNote:
+		badge = "Note"
+		badgeCol = display.TagWarning
+	}
+	if live {
+		badgeCol = display.TagProcessing
+	}
+
+	ui.Column(c.Key(wfStepKey("log-item:"+key))).Gap(3).Padding(6, 8).Radius(tk.BorderRadiusSM).
+		Background(tk.BgContainerSecondary).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			display.Tag(c, badge, display.TagProps{Size: theme.Small, Color: badgeCol}).Shrink(0)
+			if live {
+				spinningStepIcon(c, lucide.LoaderCircle(), 11, tk.Primary)
+			}
+			if title := strings.TrimSpace(it.Title); title != "" {
+				ui.Text(c, title).Font("monospace").FontSize(11).FontWeight(500).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+			}
+		})
+		if body := strings.TrimSpace(it.Text); body != "" {
+			limit := 360
+			if it.Kind == agent.ItemUser || it.Kind == agent.ItemThinking {
+				limit = 180
+			}
+			runes := []rune(body)
+			if len(runes) > limit {
+				body = strings.TrimSpace(string(runes[:limit])) + "…"
+			}
+			txtCol := tk.TextSecondary
+			if it.Failed {
+				txtCol = tk.ErrorText
+			}
+			if it.Kind == agent.ItemTool {
+				ui.Text(c, body).Font("monospace").FontSize(11).TextColor(txtCol).Selectable()
+			} else {
+				ui.Text(c, body).FontSize(11).TextColor(txtCol).Selectable()
+			}
+		}
+	})
+}
+
+func (m *Model) wfRunStepCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, idx int, n config.WorkflowNode, st *wfengine.NodeState) {
+	status := wfengine.NodeIdle
+	if st != nil {
+		status = st.Status
+	}
+	borderCol := tk.BorderSecondary
+	bgCol := tk.BgContainer
+	switch status {
+	case wfengine.NodeRunning:
+		borderCol = tk.Primary
+	case wfengine.NodeWaitingGate:
+		borderCol = tk.WarningBorder
+		bgCol = tk.WarningBg
+	case wfengine.NodeFailed:
+		borderCol = tk.ErrorBorder
+	}
+
+	ui.Column(c.Key(wfStepKey(r.ID+":"+n.ID))).Padding(12, 14).Gap(8).Radius(tk.BorderRadius).
+		Border(1, borderCol).Background(bgCol).Children(func() {
+		// Step header.
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			m.wfNodeStateIcon(c, tk, status, 14)
+			ui.Text(c, fmt.Sprintf("#%d  %s", idx, n.Title)).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine().Shrink(1).MinWidth(0)
+			display.Tag(c, wfNodeKindBadge(n), display.TagProps{Size: theme.Small}).Shrink(0)
+			if st != nil && st.Attempts > 1 {
+				display.Tag(c, locales.WfRunsAttempt(strconv.Itoa(st.Attempts)), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+			}
+			tagLabel, tagColor := wfNodeStatusTag(status)
+			display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
+			ui.Spacer(c)
+			if st != nil && !st.StartedAt.IsZero() {
+				ui.Text(c, formatWfNodeDuration(st)).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+			}
+			logKey := r.ID + "\x00" + n.ID
+			logOpen := m.wfCanvas.expandedStepLogs[logKey]
+			if st != nil && st.Status != wfengine.NodeIdle {
+				logBtnLbl := locales.WfRunsViewLog()
+				if logOpen {
+					logBtnLbl = locales.WfRunsHideLog()
+				}
+				if action.Button(c.Key(wfStepKey("log-btn:"+r.ID+":"+n.ID)), logBtnLbl, action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					if m.wfCanvas.expandedStepLogs == nil {
+						m.wfCanvas.expandedStepLogs = map[string]bool{}
+					}
+					m.wfCanvas.expandedStepLogs[logKey] = !logOpen
+				}
+			}
+			if r.Status.Terminal() && st != nil && (st.Status == wfengine.NodeFailed || st.Status == wfengine.NodeSkipped) && m.canRetryWorkflowFailed() {
+				if action.Button(c.Key(wfStepKey("card-retry:"+r.ID+":"+n.ID)), locales.WfRunsRetryFromNode(), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.retryWorkflowRunFromFailed(r, n.ID)
+				}
+			}
+			if st != nil && st.SessionID != "" {
+				if action.Button(c.Key(wfStepKey("sess:"+r.ID+":"+n.ID)), locales.WfRunsInspectSession(), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					m.OpenSession(st.SessionID)
+				}
+			}
+		})
+
+		// Inline live execution session / command log when expanded on this step card.
+		if m.wfCanvas.expandedStepLogs[r.ID+"\x00"+n.ID] {
+			m.wfRenderNodeLogBody(c, tk, r, n, st, "card")
+		}
+
+		// Live running hint for hidden agent sessions (no noisy full transcript).
+		if status == wfengine.NodeRunning && st != nil && st.SessionID != "" {
+			if s, ok := m.session(st.SessionID); ok {
+				if hint := wfSessionLiveHint(s); hint != "" {
+					ui.Text(c, hint).FontSize(12).TextColor(tk.TextSecondary).MaxLines(2)
+				}
+			}
+		}
+
+		// Human Gate approval controls right inside the step card.
+		if status == wfengine.NodeWaitingGate {
+			if st != nil && strings.TrimSpace(st.Output) != "" {
+				ui.Scroll(c).MaxHeight(140).Padding(8, 10).Radius(tk.BorderRadiusSM).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Text(c, st.Output).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+				})
+			}
+			notePtr := m.wfGateNotePtr(r.ID, n.ID)
+			field.TextArea(c.Key(wfStepKey("gate-note:"+r.ID+":"+n.ID)), notePtr, field.TextAreaProps{
+				Placeholder: locales.WfCanvasGateNote(),
+			}).Height(58)
+			ui.Row(c).Gap(8).Children(func() {
+				if action.Button(c.Key(wfStepKey("gate-ok:"+r.ID+":"+n.ID)), locales.WfCanvasGateApprove(), action.ButtonProps{
+					Size:    theme.Small,
+					Variant: action.Primary,
+				}).Clicked() {
+					m.approveWorkflowRunGate(r.ID, n.ID)
+				}
+			})
+			return
+		}
+
+		// Shell exit code / error text.
+		if st != nil && st.HasExit && st.ExitCode != 0 {
+			ui.Text(c, fmt.Sprintf("exit %d", st.ExitCode)).Font("monospace").FontSize(11).TextColor(tk.ErrorText)
+		}
+		if st != nil && strings.TrimSpace(st.ErrText) != "" {
+			ui.Text(c, st.ErrText).FontSize(12).TextColor(tk.ErrorText).Selectable()
+		}
+
+		// Step deliverable output (collapsible when long).
+		if st != nil && strings.TrimSpace(st.Output) != "" && status != wfengine.NodeIdle {
+			out := strings.TrimSpace(st.Output)
+			key := r.ID + "\x00" + n.ID
+			expanded := m.wfCanvas.expandedOutputs[key]
+			runes := []rune(out)
+			truncated := len(runes) > 420 && !expanded
+			shown := out
+			if truncated {
+				shown = strings.TrimSpace(string(runes[:420])) + "…"
+			}
+			ui.Column(c).Padding(8, 10).Gap(6).Radius(tk.BorderRadiusSM).
+				Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+				if expanded {
+					ui.Scroll(c).MaxHeight(260).Children(func() {
+						ui.Text(c, shown).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+					})
+				} else {
+					ui.Text(c, shown).FontSize(12).TextColor(tk.TextSecondary).Selectable()
+				}
+				if len(runes) > 420 {
+					lbl := locales.WfRunsShowFullOutput()
+					if expanded {
+						lbl = locales.ToolCollapse()
+					}
+					if action.Button(c.Key(wfStepKey("toggle:"+key)), lbl, action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						if m.wfCanvas.expandedOutputs == nil {
+							m.wfCanvas.expandedOutputs = map[string]bool{}
+						}
+						m.wfCanvas.expandedOutputs[key] = !expanded
+					}
+				}
+			})
+		}
+	})
+}
+
+func (m *Model) wfGateNotePtr(runID, nodeID string) *string {
+	if m.wfCanvas.gateNotes == nil {
+		m.wfCanvas.gateNotes = map[string]*string{}
+	}
+	key := runID + "\x00" + nodeID
+	ptr := m.wfCanvas.gateNotes[key]
+	if ptr == nil {
+		s := ""
+		ptr = &s
+		m.wfCanvas.gateNotes[key] = ptr
+	}
+	return ptr
+}
+
+func (m *Model) approveWorkflowRunGate(runID, nodeID string) {
+	if m.settings.hooks == nil || m.settings.hooks.WorkflowsRun.ApproveGate == nil {
+		return
+	}
+	note := strings.TrimSpace(*m.wfGateNotePtr(runID, nodeID))
+	if err := m.settings.hooks.WorkflowsRun.ApproveGate(runID, nodeID, note); err != nil {
+		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	*m.wfGateNotePtr(runID, nodeID) = ""
+	m.syncWorkflowRuns()
+}
+
+func (m *Model) stopWorkflowRun(runID string) {
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Stop != nil {
+		m.settings.hooks.WorkflowsRun.Stop(runID)
+		// Reflect stopped state immediately even if List is not wired or engine
+		// publishes asynchronously.
+		for i := range m.wfCanvas.runs {
+			if m.wfCanvas.runs[i].ID == runID && !m.wfCanvas.runs[i].Status.Terminal() {
+				m.wfCanvas.runs[i].Status = wfengine.RunStopped
+				if m.wfCanvas.runs[i].FinishedAt.IsZero() {
+					m.wfCanvas.runs[i].FinishedAt = time.Now()
+				}
+				break
+			}
+		}
+		m.syncWorkflowRuns()
+		m.toast(feedback.ToastProps{Title: locales.WfRunsStoppedToast(), Type: feedback.ToastInfo})
+	}
+}
+
+func (m *Model) deleteWorkflowRun(runID string) {
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Delete != nil {
+		if err := m.settings.hooks.WorkflowsRun.Delete(runID); err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+	}
+	m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
+		return r.ID == runID
+	})
+	delete(m.wfCanvas.inspectedNode, runID)
+	m.wfCanvas.confirmClearHistory = false
+	if m.wfCanvas.selectedRunID == runID {
+		m.wfCanvas.selectedRunID = ""
+	}
+	m.toast(feedback.ToastProps{Title: locales.WfRunsDeletedToast(), Type: feedback.ToastInfo})
+}
+
+func (m *Model) clearFinishedWorkflowRuns() {
+	m.wfCanvas.confirmClearHistory = false
+	removed := 0
+	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.ClearFinished != nil {
+		n, err := m.settings.hooks.WorkflowsRun.ClearFinished()
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		removed = n
+	} else {
+		for _, r := range m.wfCanvas.runs {
+			if !r.Status.Terminal() {
+				continue
+			}
+			if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Delete != nil {
+				if err := m.settings.hooks.WorkflowsRun.Delete(r.ID); err != nil {
+					m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+					return
+				}
+			}
+			removed++
+		}
+	}
+	m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
+		if r.Status.Terminal() {
+			delete(m.wfCanvas.inspectedNode, r.ID)
+			if m.wfCanvas.selectedRunID == r.ID {
+				m.wfCanvas.selectedRunID = ""
+			}
+			return true
+		}
+		return false
+	})
+	if removed > 0 {
+		m.toast(feedback.ToastProps{Title: locales.WfRunsClearedHistoryToast(strconv.Itoa(removed)), Type: feedback.ToastSuccess})
+	}
+}
+
+func (m *Model) canRetryWorkflowFailed() bool {
+	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.RetryFailed != nil
+}
+
+func wfRunCanRetryFailed(r wfengine.RunRecord) bool {
+	if r.Status != wfengine.RunFailed && r.Status != wfengine.RunStopped {
+		return false
+	}
+	for _, n := range r.Graph.Nodes {
+		st := r.Nodes[n.ID]
+		if st == nil || st.Status != wfengine.NodeDone {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) retryWorkflowRunFromFailed(r wfengine.RunRecord, fromNodeID string) {
+	if !m.canRetryWorkflowFailed() {
+		return
+	}
+	if m.wfCanvas.runsUnsub == nil {
+		m.initWorkflowRuns()
+	}
+	var envVars []string
+	if r.Cwd != "" {
+		if env, ok := m.environmentFor(filepath.Clean(r.Cwd)); ok {
+			envVars = env.EnvList()
+		}
+	}
+	rec, err := m.settings.hooks.WorkflowsRun.RetryFailed(context.Background(), r.ID, fromNodeID, envVars)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	m.upsertWorkflowRun(rec)
+	m.wfCanvas.selectedRunID = rec.ID
+	m.wfCanvas.tab = wfTabRuns
+	m.wfCanvas.confirmClearHistory = false
+	name := strings.TrimSpace(rec.WorkflowName)
+	if name == "" {
+		name = locales.WfCanvasTitle()
+	}
+	m.toast(feedback.ToastProps{Title: locales.WfRunsRetryStartedToast(name), Type: feedback.ToastSuccess})
+}
+
+func (m *Model) rerunWorkflowRun(r wfengine.RunRecord) {
+	if !m.hasHeadlessWorkflowEngine() {
+		return
+	}
+	rec, err := m.startWorkflowRun(r.Graph, r.Cwd, r.Task, r.Graph.Worktree || r.WorktreeDir != "", "rerun")
+	if err == nil {
+		name := strings.TrimSpace(rec.WorkflowName)
+		if name == "" {
+			name = locales.WfCanvasTitle()
+		}
+		m.toast(feedback.ToastProps{Title: locales.WfRunsRerunToast(name), Type: feedback.ToastSuccess})
+	}
+}
+
+func (m *Model) workflowRunApprovals(r wfengine.RunRecord) []wfRunApproval {
+	nodeTitles := make(map[string]string, len(r.Graph.Nodes))
+	for _, n := range r.Graph.Nodes {
+		nodeTitles[n.ID] = n.Title
+	}
+	sessionNode := map[string]string{}
+	for nid, st := range r.Nodes {
+		if st != nil && st.SessionID != "" {
+			sessionNode[st.SessionID] = nid
+		}
+	}
+	var out []wfRunApproval
+	for _, s := range m.sessions {
+		if len(s.Approvals) == 0 {
+			continue
+		}
+		nid, linked := sessionNode[s.ID]
+		if !linked && s.WorkflowRunID != r.ID {
+			continue
+		}
+		if nid == "" {
+			nid = s.WorkflowNodeID
+		}
+		title := nodeTitles[nid]
+		if title == "" {
+			title = sessionTitle(s)
+		}
+		for _, ap := range s.Approvals {
+			out = append(out, wfRunApproval{
+				nodeID:    nid,
+				nodeTitle: title,
+				sessionID: s.ID,
+				approval:  ap,
+			})
+		}
+	}
+	return out
+}
+
+func workflowRunProgress(r wfengine.RunRecord) (done, total int, currentTitle string) {
+	ordered := workflowRunOrderedNodes(r.Graph)
+	total = len(ordered)
+	var runningTitle, failedTitle string
+	for _, n := range ordered {
+		st := r.Nodes[n.ID]
+		if st == nil {
+			continue
+		}
+		switch st.Status {
+		case wfengine.NodeDone:
+			done++
+		case wfengine.NodeWaitingGate:
+			if currentTitle == "" {
+				currentTitle = n.Title
+			}
+		case wfengine.NodeRunning:
+			if runningTitle == "" {
+				runningTitle = n.Title
+			}
+		case wfengine.NodeFailed:
+			if failedTitle == "" {
+				failedTitle = n.Title
+			}
+		}
+	}
+	if currentTitle == "" {
+		currentTitle = runningTitle
+	}
+	if currentTitle == "" && r.Status == wfengine.RunFailed {
+		currentTitle = failedTitle
+	}
+	return done, total, currentTitle
+}
+
+func workflowRunOrderedNodes(g config.WorkflowGraph) []config.WorkflowNode {
+	if len(g.Nodes) <= 1 {
+		return slices.Clone(g.Nodes)
+	}
+	byID := make(map[string]config.WorkflowNode, len(g.Nodes))
+	idxOf := make(map[string]int, len(g.Nodes))
+	inDeg := make(map[string]int, len(g.Nodes))
+	adj := make(map[string][]string, len(g.Nodes))
+	for i, n := range g.Nodes {
+		byID[n.ID] = n
+		idxOf[n.ID] = i
+		inDeg[n.ID] = 0
+	}
+	for _, e := range g.Edges {
+		if e.Loop {
+			continue
+		}
+		if _, ok := byID[e.From]; !ok {
+			continue
+		}
+		if _, ok := byID[e.To]; !ok {
+			continue
+		}
+		adj[e.From] = append(adj[e.From], e.To)
+		inDeg[e.To]++
+	}
+	var ready []string
+	for _, n := range g.Nodes {
+		if inDeg[n.ID] == 0 {
+			ready = append(ready, n.ID)
+		}
+	}
+	out := make([]config.WorkflowNode, 0, len(g.Nodes))
+	visited := make(map[string]bool, len(g.Nodes))
+	for len(ready) > 0 {
+		id := ready[0]
+		ready = ready[1:]
+		if visited[id] {
+			continue
+		}
+		visited[id] = true
+		out = append(out, byID[id])
+		for _, nxt := range adj[id] {
+			inDeg[nxt]--
+			if inDeg[nxt] == 0 {
+				ready = append(ready, nxt)
+			}
+		}
+		slices.SortFunc(ready, func(a, b string) int { return idxOf[a] - idxOf[b] })
+	}
+	for _, n := range g.Nodes {
+		if !visited[n.ID] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func wfSessionLiveHint(s agent.Snapshot) string {
+	if len(s.Approvals) > 0 {
+		return locales.StatusWaiting() + ": " + s.Approvals[0].Title
+	}
+	if s.Live != nil {
+		if title := strings.TrimSpace(s.Live.Title); title != "" {
+			return title
+		}
+		if txt := strings.TrimSpace(s.Live.Text); txt != "" {
+			runes := []rune(strings.ReplaceAll(txt, "\n", " "))
+			if len(runes) > 120 {
+				return string(runes[:120]) + "…"
+			}
+			return string(runes)
+		}
+	}
+	if len(s.Items) > 0 {
+		last := s.Items[len(s.Items)-1]
+		if title := strings.TrimSpace(last.Title); title != "" {
+			return title
+		}
+	}
+	return locales.WfCanvasStatusRunning()
+}
+
+func wfNodeKindBadge(n config.WorkflowNode) string {
+	switch n.Kind {
+	case config.NodeInput:
+		return locales.WfCanvasNodeInput()
+	case config.NodeShell:
+		return locales.WfCanvasNodeShell()
+	case config.NodeGate:
+		return locales.WfCanvasNodeGate()
+	case config.NodeAgent:
+		if n.Provider != "" {
+			return providerName(agent.Provider(n.Provider))
+		}
+		return locales.WfCanvasNodeAgent()
+	default:
+		return n.Kind
+	}
+}
+
+func wfNodeStatusTag(st wfengine.NodeStatus) (string, display.TagColor) {
+	switch st {
+	case wfengine.NodeRunning:
+		return locales.WfCanvasStatusRunning(), display.TagProcessing
+	case wfengine.NodeWaitingGate:
+		return locales.WfCanvasStatusWaiting(), display.TagWarning
+	case wfengine.NodeDone:
+		return locales.WfCanvasStatusDone(), display.TagSuccess
+	case wfengine.NodeFailed:
+		return locales.WfCanvasStatusFailed(), display.TagError
+	case wfengine.NodeSkipped:
+		return locales.WfCanvasStatusSkipped(), ""
+	default:
+		return locales.WfCanvasStatusIdle(), ""
+	}
+}
+
+func wfRunStatusTag(st wfengine.RunStatus, hasApprovals bool) (string, display.TagColor) {
+	if hasApprovals {
+		return locales.StatusWaiting(), display.TagWarning
+	}
+	switch st {
+	case wfengine.RunRunning, wfengine.RunPending:
+		return locales.WfCanvasStatusRunning(), display.TagProcessing
+	case wfengine.RunWaitingGate:
+		return locales.WfCanvasStatusWaiting(), display.TagWarning
+	case wfengine.RunDone:
+		return locales.WfCanvasStatusDone(), display.TagSuccess
+	case wfengine.RunFailed:
+		return locales.WfCanvasStatusFailed(), display.TagError
+	case wfengine.RunStopped:
+		return locales.WfRunsStatusStopped(), ""
+	default:
+		return locales.WfCanvasStatusIdle(), ""
+	}
+}
+
+func wfProgressBar(c *ui.Context, tk *theme.Tokens, done, total int, height float32, fill ui.Color) {
+	radius := height / 2
+	ui.Row(c).Height(height).Radius(radius).Background(tk.FillTertiary).Clip().Children(func() {
+		if total <= 0 || done <= 0 {
+			return
+		}
+		if done >= total {
+			ui.Box(c).Grow(1).Basis(0).Height(height).Radius(radius).Background(fill)
+			return
+		}
+		ui.Box(c).Grow(float32(done)).Basis(0).Height(height).Radius(radius).Background(fill)
+		ui.Box(c).Grow(float32(total - done)).Basis(0).Height(height)
+	})
+}
+
+func wfRunBarColor(tk *theme.Tokens, st wfengine.RunStatus, hasApprovals bool) ui.Color {
+	if hasApprovals || st == wfengine.RunWaitingGate {
+		return tk.WarningText
+	}
+	switch st {
+	case wfengine.RunDone:
+		return tk.SuccessText
+	case wfengine.RunFailed:
+		return tk.ErrorText
+	case wfengine.RunStopped:
+		return tk.TextTertiary
+	default:
+		return tk.Primary
+	}
+}
+
+func wfRunProgressLine(r wfengine.RunRecord, done, total int, currentTitle string, approvalCount int) string {
+	if approvalCount > 0 {
+		return locales.WfRunsWaitingApproval(strconv.Itoa(approvalCount))
+	}
+	if r.Status == wfengine.RunWaitingGate && currentTitle != "" {
+		return locales.WfRunsWaitingGateStep(currentTitle)
+	}
+	if !r.Status.Terminal() && currentTitle != "" {
+		return fmt.Sprintf("%d/%d · %s", done, total, currentTitle)
+	}
+	tag, _ := wfRunStatusTag(r.Status, false)
+	return fmt.Sprintf("%s · %d/%d", tag, done, total)
+}
+
+func (m *Model) wfRunStatusIcon(c *ui.Context, tk *theme.Tokens, st wfengine.RunStatus, hasApprovals bool, size float32) {
+	if hasApprovals || st == wfengine.RunWaitingGate {
+		ui.Icon(c, lucide.ShieldCheck()).FontSize(size).TextColor(tk.WarningText).Shrink(0)
+		return
+	}
+	switch st {
+	case wfengine.RunRunning, wfengine.RunPending:
+		spinningStepIcon(c, lucide.LoaderCircle(), size, tk.Primary)
+	case wfengine.RunDone:
+		ui.Icon(c, lucide.CircleCheck()).FontSize(size).TextColor(tk.SuccessText).Shrink(0)
+	case wfengine.RunFailed:
+		ui.Icon(c, lucide.CircleX()).FontSize(size).TextColor(tk.ErrorText).Shrink(0)
+	case wfengine.RunStopped:
+		ui.Icon(c, lucide.Square()).FontSize(size).TextColor(tk.TextTertiary).Shrink(0)
+	default:
+		ui.Icon(c, lucide.Circle()).FontSize(size).TextColor(tk.TextTertiary).Shrink(0)
+	}
+}
+
+func (m *Model) wfNodeStateIcon(c *ui.Context, tk *theme.Tokens, st wfengine.NodeStatus, size float32) {
+	switch st {
+	case wfengine.NodeRunning:
+		spinningStepIcon(c, lucide.LoaderCircle(), size, tk.Primary)
+	case wfengine.NodeWaitingGate:
+		ui.Icon(c, lucide.ShieldCheck()).FontSize(size).TextColor(tk.WarningText).Shrink(0)
+	case wfengine.NodeDone:
+		ui.Icon(c, lucide.CircleCheck()).FontSize(size).TextColor(tk.SuccessText).Shrink(0)
+	case wfengine.NodeFailed:
+		ui.Icon(c, lucide.CircleX()).FontSize(size).TextColor(tk.ErrorText).Shrink(0)
+	default:
+		ui.Icon(c, lucide.Circle()).FontSize(size).TextColor(tk.TextTertiary).Shrink(0)
+	}
+}
+
+func formatWfRunDuration(r wfengine.RunRecord) string {
+	if r.StartedAt.IsZero() {
+		return ""
+	}
+	end := r.FinishedAt
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return formatShortDuration(end.Sub(r.StartedAt))
+}
+
+func formatWfNodeDuration(st *wfengine.NodeState) string {
+	if st == nil || st.StartedAt.IsZero() {
+		return ""
+	}
+	end := st.FinishedAt
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return formatShortDuration(end.Sub(st.StartedAt))
+}
+
+func formatShortDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	sec := int(d.Seconds())
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	m := sec / 60
+	s := sec % 60
+	if m < 60 {
+		return fmt.Sprintf("%dm%02ds", m, s)
+	}
+	return fmt.Sprintf("%dh%02dm", m/60, m%60)
+}
