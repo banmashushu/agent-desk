@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.8 (2026-12-08)
+
+### Highlights
+- **Decoupled Workflow Templates & Concurrent Multi-Run Hub (`internal/view/workflow_runs.go`, `workflow_canvas*.go`, `internal/workflow/`)**:
+  - Separated reusable **Templates** (`wfTabTemplates`) from live **Runs** (`wfTabRuns`) so any workflow template can spawn multiple independent concurrent runs (from the canvas, Composer `/workflow`, or **Run Again**) without locking or cancelling active runs.
+  - Added a 2-pane **Runs Progress View** featuring `All / Active / Finished` filters, per-run progress bars, `done/total` step counters, active step labels, elapsed durations, and a clickable horizontal pipeline stepper.
+- **Hidden Workflow Worker Sessions & Aggregated Approvals (`internal/store/sessions.go`, `internal/session/`, `internal/view/sidebar_*.go`, `chat.go`)**:
+  - Tagged workflow-spawned agent sessions with `WorkflowRunID` and `WorkflowNodeID` and hid them from the main sidebar & active-agent strip so multi-step runs never clutter your regular chat list, while surfacing active run counts as a badge on the Workflows nav entry.
+  - Surfaced pending tool approvals from hidden worker sessions directly inside the owning Run detail view, and added a 1-click **Back to workflow run** pill in the session header when drilling into a node's full chat.
+- **Inline Node Execution Logs, Manual Stop / Rerun, Retry from Failed Node & History Cleanup (`internal/workflow/engine.go`, `store.go`, `internal/view/workflow_runs.go`)**:
+  - Clicking any pipeline stepper node (or **View log** on a step card) opens an inline live execution log showing underlying Agent session entries (`Prompt` / `Thinking` / `Tool` / `Reply` / streaming `Live`) or Shell command output without leaving the Runs view.
+  - Added **Stop** & **Run Again** controls on both Run list cards and the Run detail header, **Retry from Failed Node** (`Engine.RetryFromFailed`) preserving completed upstream step outputs & worktrees without re-running finished steps, single-run **Delete** + 2-click **Clear History** for finished runs, and automatic recovery of stale non-terminal persisted runs on app restart.
+
+### Commits
+- feat(view): decouple workflow templates from concurrent runs with live progress, node logs, stop/rerun, retry, and history deletion (4638b29)
+- feat(workflow): tag worker sessions, recover stale runs, and support retry-from-failed and history cleanup (2f6c35b)
+
+
 ## v0.7.7 (2026-12-08)
 
 ### Highlights
@@ -17,7 +35,6 @@
 - feat(memory,sidebar): add AI draft polish, clear-all drafts, and single/batch long-title rewrite (26f77a8)
 - feat(codex): auto-approve readable MCP tool calls in auto mode and support allow-for-session (6c69bd5)
 - fix(session): clear stale background tasks before publishing next turn after eviction (89467d1)
-
 
 ## v0.7.6 (2026-12-07)
 
