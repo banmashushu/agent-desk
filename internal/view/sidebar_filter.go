@@ -11,6 +11,7 @@ const (
 	filterAll = iota
 	filterAttention
 	filterRunning
+	filterRecent
 )
 
 // unread reports whether a session changed since the user last looked at
@@ -65,7 +66,7 @@ func (m *Model) sidebarRows() []sessionRow {
 	visible := m.visibleSidebarSessions()
 	rows := treeRows(visible)
 	query := strings.ToLower(strings.TrimSpace(m.sidebarQuery))
-	if m.sidebarFilter == filterAll && query == "" {
+	if (m.sidebarFilter == filterAll || m.sidebarFilter == filterRecent) && query == "" {
 		return rows
 	}
 	parent := make(map[string]string, len(visible))

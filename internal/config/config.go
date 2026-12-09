@@ -58,6 +58,8 @@ type Settings struct {
 	SidebarFoldedProjects []string `json:"sidebarFoldedProjects,omitempty"`
 	// SidebarPinnedProjects persists pinned sidebar project folder paths sorted to the top.
 	SidebarPinnedProjects []string `json:"sidebarPinnedProjects,omitempty"`
+	// SidebarViewMode persists the sidebar session layout ("projects" or "recent").
+	SidebarViewMode string `json:"sidebarViewMode,omitempty"`
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.

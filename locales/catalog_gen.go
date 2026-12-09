@@ -2442,6 +2442,16 @@ func (msgs Messages) SidebarFilterAll() string {
 	return Catalog.Format(msgs.locale, "sidebarFilterAll", nil)
 }
 
+// SidebarFilterRecent says "Recent"
+// in the language the app shows.
+func SidebarFilterRecent() string { return In(i18n.Locale()).SidebarFilterRecent() }
+
+// SidebarFilterRecent says "Recent"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterRecent() string {
+	return Catalog.Format(msgs.locale, "sidebarFilterRecent", nil)
+}
+
 // SidebarFilterAttention says "For me"
 // in the language the app shows.
 func SidebarFilterAttention() string { return In(i18n.Locale()).SidebarFilterAttention() }
@@ -2460,6 +2470,66 @@ func SidebarFilterRunning() string { return In(i18n.Locale()).SidebarFilterRunni
 // in the language of msgs.
 func (msgs Messages) SidebarFilterRunning() string {
 	return Catalog.Format(msgs.locale, "sidebarFilterRunning", nil)
+}
+
+// SidebarRecentActive says "Active now"
+// in the language the app shows.
+func SidebarRecentActive() string { return In(i18n.Locale()).SidebarRecentActive() }
+
+// SidebarRecentActive says "Active now"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentActive() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentActive", nil)
+}
+
+// SidebarRecentJustRan says "Just ran"
+// in the language the app shows.
+func SidebarRecentJustRan() string { return In(i18n.Locale()).SidebarRecentJustRan() }
+
+// SidebarRecentJustRan says "Just ran"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentJustRan() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentJustRan", nil)
+}
+
+// SidebarRecentToday says "Today"
+// in the language the app shows.
+func SidebarRecentToday() string { return In(i18n.Locale()).SidebarRecentToday() }
+
+// SidebarRecentToday says "Today"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentToday() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentToday", nil)
+}
+
+// SidebarRecentYesterday says "Yesterday"
+// in the language the app shows.
+func SidebarRecentYesterday() string { return In(i18n.Locale()).SidebarRecentYesterday() }
+
+// SidebarRecentYesterday says "Yesterday"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentYesterday() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentYesterday", nil)
+}
+
+// SidebarRecentEarlier says "Earlier"
+// in the language the app shows.
+func SidebarRecentEarlier() string { return In(i18n.Locale()).SidebarRecentEarlier() }
+
+// SidebarRecentEarlier says "Earlier"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentEarlier() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentEarlier", nil)
+}
+
+// SidebarRecentNeverRun says "Not started"
+// in the language the app shows.
+func SidebarRecentNeverRun() string { return In(i18n.Locale()).SidebarRecentNeverRun() }
+
+// SidebarRecentNeverRun says "Not started"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentNeverRun() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentNeverRun", nil)
 }
 
 // SidebarSearch says "Search sessions"
@@ -8088,6 +8158,88 @@ func ConnectorsOAuthFor(agent string) string { return In(i18n.Locale()).Connecto
 // in the language of msgs.
 func (msgs Messages) ConnectorsOAuthFor(agent string) string {
 	return Catalog.Format(msgs.locale, "connectorsOAuthFor", map[string]any{"agent": agent})
+}
+
+// ConnectorsOAuthReauthFor says "{agent} Re-auth"
+// in the language the app shows.
+func ConnectorsOAuthReauthFor(agent string) string {
+	return In(i18n.Locale()).ConnectorsOAuthReauthFor(agent)
+}
+
+// ConnectorsOAuthReauthFor says "{agent} Re-auth"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthReauthFor(agent string) string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthReauthFor", map[string]any{"agent": agent})
+}
+
+// ConnectorsOAuthOpenBrowser says "Open browser"
+// in the language the app shows.
+func ConnectorsOAuthOpenBrowser() string { return In(i18n.Locale()).ConnectorsOAuthOpenBrowser() }
+
+// ConnectorsOAuthOpenBrowser says "Open browser"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthOpenBrowser() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthOpenBrowser", nil)
+}
+
+// ConnectorsOAuthCopyURL says "Copy link"
+// in the language the app shows.
+func ConnectorsOAuthCopyURL() string { return In(i18n.Locale()).ConnectorsOAuthCopyURL() }
+
+// ConnectorsOAuthCopyURL says "Copy link"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthCopyURL() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthCopyURL", nil)
+}
+
+// ConnectorsOAuthCopied says "Authorization link copied"
+// in the language the app shows.
+func ConnectorsOAuthCopied() string { return In(i18n.Locale()).ConnectorsOAuthCopied() }
+
+// ConnectorsOAuthCopied says "Authorization link copied"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthCopied() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthCopied", nil)
+}
+
+// ConnectorsOAuthChecking says "Checking OAuth status…"
+// in the language the app shows.
+func ConnectorsOAuthChecking() string { return In(i18n.Locale()).ConnectorsOAuthChecking() }
+
+// ConnectorsOAuthChecking says "Checking OAuth status…"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthChecking() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthChecking", nil)
+}
+
+// ConnectorsOAuthConnected says "OAuth ✓"
+// in the language the app shows.
+func ConnectorsOAuthConnected() string { return In(i18n.Locale()).ConnectorsOAuthConnected() }
+
+// ConnectorsOAuthConnected says "OAuth ✓"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthConnected() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthConnected", nil)
+}
+
+// ConnectorsOAuthNeedsAuth says "Needs OAuth"
+// in the language the app shows.
+func ConnectorsOAuthNeedsAuth() string { return In(i18n.Locale()).ConnectorsOAuthNeedsAuth() }
+
+// ConnectorsOAuthNeedsAuth says "Needs OAuth"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthNeedsAuth() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthNeedsAuth", nil)
+}
+
+// ConnectorsOAuthStatusFailed says "Conn failed"
+// in the language the app shows.
+func ConnectorsOAuthStatusFailed() string { return In(i18n.Locale()).ConnectorsOAuthStatusFailed() }
+
+// ConnectorsOAuthStatusFailed says "Conn failed"
+// in the language of msgs.
+func (msgs Messages) ConnectorsOAuthStatusFailed() string {
+	return Catalog.Format(msgs.locale, "connectorsOAuthStatusFailed", nil)
 }
 
 // ConnectorsSearchPlaceholder says "Search connectors…"

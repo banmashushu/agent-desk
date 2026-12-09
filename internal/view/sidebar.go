@@ -35,7 +35,7 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			ui.Row(c).Padding(4, 8, 4, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.SidebarSessions()).Grow(1).FontSize(tk.FontSizeSM).
 					FontWeight(500).TextColor(tk.TextDescription)
-				if projects := m.allSidebarProjects(); len(projects) >= 2 && m.sidebarProject == "" {
+				if projects := m.allSidebarProjects(); len(projects) >= 2 && m.sidebarProject == "" && m.sidebarFilter != filterRecent {
 					anyExpanded := false
 					for _, p := range projects {
 						if !m.foldedProjects[p] {
@@ -79,6 +79,10 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			ui.List(c, &m.sessionList, len(items), func(i int) {
 				if items[i].showMoreProject != "" {
 					m.projectShowMoreRow(c, tk, items[i].showMoreProject, items[i].hiddenCount)
+					return
+				}
+				if items[i].timeBucket != "" {
+					m.recentBucketHeading(c, tk, items[i])
 					return
 				}
 				if items[i].row.ID == "" {
@@ -419,6 +423,8 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 	}
 	titleSize, subSize := sidebarRowText(tk)
 	rowH := sidebarRowHeight(tk)
+	now := m.now()
+	tier := sessionFreshness(s, now)
 	outer := ui.Row(c).Height(rowH).Padding(0, 4, 0, 6+float32(r.depth)*14).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius)
 	if active {
@@ -431,6 +437,12 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 	outer.Children(func() {
 		if active {
 			ui.Box(c).Size(2.5, 18).Radius(2).Background(tk.Primary).Shrink(0)
+		} else if tier == freshJustRan {
+			barColor := tk.SuccessText
+			if s.Status == agent.StatusFailed {
+				barColor = tk.ErrorText
+			}
+			ui.Box(c).Size(2, 14).Radius(1).Background(barColor).Shrink(0)
 		}
 		row := ui.ButtonBase(c).Label(name).Row().Grow(1).MinWidth(0).Height(rowH).Gap(8).
 			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
@@ -438,22 +450,82 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 			providerAvatar(c, tk, s.Provider, avatarStatus(s), 22)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				text := tk.TextSecondary
-				if active {
+				switch {
+				case active || tier == freshJustRan:
 					text = tk.Text
+				case tier == freshYesterday || tier == freshStale || tier == freshNeverRun:
+					text = tk.TextDescription
 				}
-				label := ui.Text(c, title).FontSize(titleSize).TextColor(text).SingleLine()
-				if active {
-					label.FontWeight(500)
+				projBadge := ""
+				if it.showProjectBadge {
+					projBadge = projectOf(s)
 				}
-				if m.unread(s) {
-					label.FontWeight(600).TextColor(tk.Text)
+				renderTitle := func(grow bool) {
+					label := ui.Text(c, title).FontSize(titleSize).TextColor(text).SingleLine()
+					if active || tier == freshJustRan {
+						label.FontWeight(500)
+					}
+					if m.unread(s) {
+						label.FontWeight(600).TextColor(tk.Text)
+					}
+					if grow {
+						label.Grow(1).MinWidth(0)
+					}
 				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if projBadge != "" {
+					colorName := ""
+					if env, ok := m.environmentFor(projBadge); ok {
+						colorName = env.Color
+					}
+					dotColor := projectTagColor(colorName, projBadge)
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						renderTitle(true)
+						ui.Row(c).Gap(4).Padding(1, 5).Radius(4).Background(tk.FillTertiary).
+							Border(1, tk.BorderSecondary).AlignItems(ui.Center).MaxWidth(96).Shrink(0).Children(func() {
+							ui.Box(c).Size(5, 5).Radius(3).Background(dotColor).Shrink(0)
+							ui.Text(c, m.projectDisplayName(projBadge)).FontSize(10).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+						})
+					})
+				} else {
+					renderTitle(false)
+				}
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					subColor := tk.TextDescription
+					if tier == freshYesterday || tier == freshStale || tier == freshNeverRun {
+						subColor = tk.TextTertiary
+					}
 					ui.Text(c, providerName(s.Provider)+" · "+sessionStatus(s)).
-						Grow(1).MinWidth(0).FontSize(subSize).TextColor(tk.TextDescription).SingleLine()
-					if !s.UpdatedAt.IsZero() {
-						if age := formatRelativeAge(m.now().Sub(s.UpdatedAt)); age != "" {
-							ui.Text(c, age).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+						Grow(1).MinWidth(0).FontSize(subSize).TextColor(subColor).SingleLine()
+					switch tier {
+					case freshNeverRun:
+						ui.Text(c, locales.SidebarRecentNeverRun()).FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+					case freshJustRan:
+						if !s.UpdatedAt.IsZero() {
+							if age := formatRelativeAge(now.Sub(s.UpdatedAt)); age != "" {
+								pillBg, pillText := tk.SuccessBg, tk.SuccessText
+								if s.Status == agent.StatusFailed {
+									pillBg, pillText = tk.ErrorBg, tk.ErrorText
+								}
+								ui.Row(c).Padding(0, 5).Radius(6).Background(pillBg).AlignItems(ui.Center).Shrink(0).Children(func() {
+									ui.Text(c, age).Font("monospace").FontSize(10).FontWeight(600).TextColor(pillText).SingleLine()
+								})
+							}
+						}
+					default:
+						if !s.UpdatedAt.IsZero() {
+							if age := formatRelativeAge(now.Sub(s.UpdatedAt)); age != "" {
+								ageColor := tk.TextTertiary
+								switch tier {
+								case freshActive:
+									ageColor = tk.Primary
+									if len(s.Approvals) > 0 || s.Status == agent.StatusWaiting {
+										ageColor = tk.WarningText
+									}
+								case freshToday:
+									ageColor = tk.TextDescription
+								}
+								ui.Text(c, age).Font("monospace").FontSize(10).TextColor(ageColor).SingleLine().Shrink(0)
+							}
 						}
 					}
 				})
@@ -479,12 +551,12 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		}
 		if outer.Hovered() {
 			if !active {
-				if action.ActionIcon(c.Key(menuKey{"split", s.ID}), lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere()+" "+s.ID).Clicked() {
+				if action.ActionIcon(c.Key(menuKey{"split", s.ID}), lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere() + " " + s.ID).Clicked() {
 					m.OpenSplit(s.ID)
 				}
 			}
 			if !treeBusy(m.sessions, s.ID) {
-				if action.ActionIcon(c.Key(menuKey{"archive", s.ID}), lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession()+" "+s.ID).Clicked() {
+				if action.ActionIcon(c.Key(menuKey{"archive", s.ID}), lucide.Archive(), small(locales.ArchiveSession())).Label(locales.ArchiveSession() + " " + s.ID).Clicked() {
 					m.archive(s)
 				}
 			}
@@ -630,6 +702,7 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 		return
 	}
 	attention, running := m.sidebarFilterCounts()
+	recent := m.sidebarRecentCount()
 	ui.Column(c).Shrink(0).Padding(0, 8, 6, 8).Gap(6).Children(func() {
 		field.Input(c, &m.sidebarQuery, field.InputProps{
 			Placeholder: locales.SidebarSearch(), Size: theme.Small, Variant: field.InputFilled, Prefix: lucide.Search(),
@@ -667,13 +740,14 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 				count int
 			}{
 				{filterAll, locales.SidebarFilterAll(), 0},
+				{filterRecent, locales.SidebarFilterRecent(), recent},
 				{filterAttention, locales.SidebarFilterAttention(), attention},
 				{filterRunning, locales.SidebarFilterRunning(), running},
 			}
 			for _, tb := range tabs {
 				active := m.sidebarFilter == tb.idx
-				btn := ui.ButtonBase(c.Key(activeStripKey("flt:"+strconv.Itoa(tb.idx)))).Label(tb.label).
-					Row().Grow(1).Basis(0).Height(24).Gap(4).Justify(ui.Center).AlignItems(ui.Center).
+				btn := ui.ButtonBase(c.Key(activeStripKey("flt:" + strconv.Itoa(tb.idx)))).Label(tb.label).
+					Row().Grow(1).Basis(0).Height(24).Gap(3).Justify(ui.Center).AlignItems(ui.Center).
 					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 				if active {
 					btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
@@ -685,20 +759,23 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 					if active {
 						col = tk.Text
 					}
-					txt := ui.Text(c, tb.label).FontSize(12).TextColor(col).SingleLine()
+					txt := ui.Text(c, tb.label).FontSize(11.5).TextColor(col).SingleLine()
 					if active {
 						txt.FontWeight(500)
 					}
 					if tb.count > 0 {
 						badgeCol := tk.TextDescription
-						if tb.idx == filterRunning {
+						switch tb.idx {
+						case filterRunning:
 							badgeCol = tk.Primary
+						case filterRecent:
+							badgeCol = tk.SuccessText
 						}
 						ui.Text(c, strconv.Itoa(tb.count)).FontSize(10).FontWeight(600).TextColor(badgeCol).SingleLine().Shrink(0)
 					}
 				})
 				if btn.Clicked() {
-					m.sidebarFilter = tb.idx
+					m.setSidebarFilter(tb.idx)
 				}
 			}
 		})

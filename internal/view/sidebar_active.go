@@ -72,6 +72,24 @@ func (m *Model) sidebarFilterCounts() (attention, running int) {
 	return attention, running
 }
 
+func (m *Model) sidebarRecentCount() int {
+	now := m.now()
+	compID := m.companionSessionID()
+	n := 0
+	for _, s := range m.sessions {
+		if isWorkflowWorkerSession(s) || s.ParentID != "" {
+			continue
+		}
+		if compID != "" && s.ID == compID {
+			continue
+		}
+		if sessionFreshness(s, now) == freshJustRan {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *Model) sidebarActiveWorkflowRuns() []wfengine.RunRecord {
 	var out []wfengine.RunRecord
 	for _, r := range m.wfCanvas.runs {
@@ -97,7 +115,7 @@ func (m *Model) sidebarActiveWorkflowRuns() []wfengine.RunRecord {
 // finished agents (plus active workflow runs) above the scrollable project tree.
 // It hides completely when empty, while searching, or when the Running filter tab is already selected.
 func (m *Model) sidebarActiveSection(c *ui.Context, tk *theme.Tokens) {
-	if m.sidebarFilter == filterRunning || strings.TrimSpace(m.sidebarQuery) != "" {
+	if m.sidebarFilter == filterRunning || m.sidebarFilter == filterRecent || strings.TrimSpace(m.sidebarQuery) != "" {
 		return
 	}
 	active := m.sidebarActiveSessions()

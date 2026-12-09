@@ -20,10 +20,29 @@ import (
 	"agent-desk/locales"
 )
 
-const defaultProjectVisibleTrees = 5
+const (
+	defaultProjectVisibleTrees = 5
+	recentActivityWindow       = 30 * time.Minute
+)
+
+// freshnessTier classifies how recently a session actually ran, powering both
+// the cross-project "Recent" timeline buckets and per-row visual contrast.
+type freshnessTier int
+
+const (
+	freshActive freshnessTier = iota
+	freshJustRan
+	freshToday
+	freshYesterday
+	freshStale
+	freshNeverRun
+)
 
 // projectKey keys a project's heading in the sidebar.
 type projectKey string
+
+// timeBucketKey keys a chronological section heading in the Recent view.
+type timeBucketKey string
 
 // projectMoreKey keys a project's "Show N more…" row in the sidebar.
 type projectMoreKey string
@@ -34,6 +53,7 @@ type projectGroupStats struct {
 	roots      int
 	working    int
 	waiting    int
+	recent     int
 	archivable int
 	// archivableIDs are the top-level sessions the group shows that its
 	// "Archive finished" action archives: exactly the ones archivable counts.
@@ -44,16 +64,22 @@ type projectGroupStats struct {
 }
 
 // sidebarItem is one virtualized row of the sidebar: a project heading, a
-// session row (with optional sub-agent fold badge), or a "Show N more…" row.
+// time-bucket heading (in Recent view), a session row (with optional sub-agent
+// fold badge and project pill), or a "Show N more…" row.
 type sidebarItem struct {
-	project         string
-	projectStats    projectGroupStats
-	showMoreProject string
-	hiddenCount     int
-	row             sessionRow
-	childTotal      int
-	childBusy       int
-	childExpanded   bool
+	project          string
+	projectStats     projectGroupStats
+	timeBucket       string
+	timeBucketLabel  string
+	timeBucketCount  int
+	timeBucketTier   freshnessTier
+	showMoreProject  string
+	hiddenCount      int
+	row              sessionRow
+	showProjectBadge bool
+	childTotal       int
+	childBusy        int
+	childExpanded    bool
 }
 
 type projectTree struct {
@@ -96,6 +122,30 @@ func (m *Model) loadSidebarProjects() {
 			m.pinnedProjects[filepath.Clean(p)] = true
 		}
 	}
+	if cur.SidebarViewMode == "recent" {
+		m.sidebarFilter = filterRecent
+	}
+}
+
+func (m *Model) setSidebarFilter(idx int) {
+	m.sidebarFilter = idx
+	if idx != filterAll && idx != filterRecent {
+		return
+	}
+	if m.settings.hooks == nil || m.settings.hooks.Store == nil {
+		return
+	}
+	mode := ""
+	if idx == filterRecent {
+		mode = "recent"
+	}
+	cur := m.settings.hooks.Store.Get()
+	if cur.SidebarViewMode == mode {
+		return
+	}
+	next := cur.Clone()
+	next.SidebarViewMode = mode
+	m.saveChoices(next)
 }
 
 // saveSidebarProjects persists folded and pinned project paths to settings.json.
@@ -323,14 +373,80 @@ func (m *Model) treeMustStayVisible(t projectTree) bool {
 	return false
 }
 
+func hasSessionRun(s agent.Snapshot) bool {
+	return s.Status != agent.StatusIdle || len(s.Items) > 0 || s.Usage.Input > 0 || s.Usage.Output > 0 || s.Usage.Work > 0 || s.BackgroundRunning() > 0
+}
+
+func isSameLocalDay(a, b time.Time) bool {
+	ay, am, ad := a.In(b.Location()).Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+func sessionFreshness(s agent.Snapshot, now time.Time) freshnessTier {
+	if s.AtWork() || len(s.Approvals) > 0 {
+		return freshActive
+	}
+	if !hasSessionRun(s) {
+		return freshNeverRun
+	}
+	if s.UpdatedAt.IsZero() {
+		return freshStale
+	}
+	if now.Sub(s.UpdatedAt) <= recentActivityWindow {
+		return freshJustRan
+	}
+	if isSameLocalDay(s.UpdatedAt, now) {
+		return freshToday
+	}
+	if isSameLocalDay(s.UpdatedAt, now.AddDate(0, 0, -1)) {
+		return freshYesterday
+	}
+	return freshStale
+}
+
+func treeLastActiveAt(t projectTree) time.Time {
+	best := t.root.UpdatedAt
+	for _, ch := range t.children {
+		if ch.UpdatedAt.After(best) {
+			best = ch.UpdatedAt
+		}
+	}
+	return best
+}
+
+func treeFreshness(t projectTree, now time.Time) freshnessTier {
+	best := sessionFreshness(t.root.Snapshot, now)
+	for _, ch := range t.children {
+		if tier := sessionFreshness(ch.Snapshot, now); tier < best {
+			best = tier
+		}
+	}
+	return best
+}
+
+func treeActivePriority(t projectTree) int {
+	best := activePriority(t.root.Snapshot)
+	for _, ch := range t.children {
+		if p := activePriority(ch.Snapshot); p < best {
+			best = p
+		}
+	}
+	return best
+}
+
 func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
 	var st projectGroupStats
+	now := m.now()
 	for _, r := range rows {
 		if isDraftSession(r.ID) {
 			continue
 		}
 		if r.depth == 0 {
 			st.roots++
+			if sessionFreshness(r.Snapshot, now) == freshJustRan {
+				st.recent++
+			}
 			if m.archivableRoot(r.Snapshot) {
 				st.archivable++
 				st.archivableIDs = append(st.archivableIDs, r.ID)
@@ -349,12 +465,14 @@ func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
 }
 
 // sidebarItems groups the sidebar's rows by project (pinned projects first,
-// then activity order), collapses sub-agent subtrees by default unless active
-// or explicitly expanded, and caps idle trees per project with a "Show more"
-// row so large multi-project workspaces stay scannable.
+// then activity order), or flattens them into chronological activity buckets
+// across all projects when filterRecent is active.
 func (m *Model) sidebarItems() []sidebarItem {
 	rows := m.sidebarRows()
 	searching := strings.TrimSpace(m.sidebarQuery) != ""
+	if m.sidebarFilter == filterRecent {
+		return m.recentSidebarItems(rows, searching)
+	}
 	compID := ""
 	if !searching && m.sidebarFilter == filterAll {
 		compID = m.companionSessionID()
@@ -483,9 +601,108 @@ func sortPinnedTrees(rows []sessionRow) []sessionRow {
 	return append(pinned, rest...)
 }
 
+// recentSidebarItems returns a cross-project flat chronological timeline
+// bucketed by activity recency (Active now, Just ran, Today, Yesterday,
+// Earlier, Not started), showing each session's project badge inline.
+func (m *Model) recentSidebarItems(rows []sessionRow, searching bool) []sidebarItem {
+	compID := ""
+	if !searching {
+		compID = m.companionSessionID()
+	}
+	trees := partitionTrees(rows)
+	filterProject := ""
+	if m.sidebarProject != "" && !searching {
+		if slices.Contains(m.allSidebarProjects(), m.sidebarProject) {
+			filterProject = m.sidebarProject
+		} else {
+			m.sidebarProject = ""
+		}
+	}
+
+	now := m.now()
+	var buckets [6][]projectTree
+	for _, t := range trees {
+		if compID != "" && t.root.ID == compID {
+			continue
+		}
+		if filterProject != "" && projectOf(t.root.Snapshot) != filterProject {
+			continue
+		}
+		tier := treeFreshness(t, now)
+		buckets[tier] = append(buckets[tier], t)
+	}
+
+	slices.SortStableFunc(buckets[freshActive], func(a, b projectTree) int {
+		if pa, pb := treeActivePriority(a), treeActivePriority(b); pa != pb {
+			return pa - pb
+		}
+		return treeLastActiveAt(b).Compare(treeLastActiveAt(a))
+	})
+	for tier := freshJustRan; tier <= freshNeverRun; tier++ {
+		slices.SortStableFunc(buckets[tier], func(a, b projectTree) int {
+			return treeLastActiveAt(b).Compare(treeLastActiveAt(a))
+		})
+	}
+
+	meta := []struct {
+		tier  freshnessTier
+		key   string
+		label string
+	}{
+		{freshActive, "active", locales.SidebarRecentActive()},
+		{freshJustRan, "just-ran", locales.SidebarRecentJustRan()},
+		{freshToday, "today", locales.SidebarRecentToday()},
+		{freshYesterday, "yesterday", locales.SidebarRecentYesterday()},
+		{freshStale, "earlier", locales.SidebarRecentEarlier()},
+		{freshNeverRun, "never-run", locales.SidebarRecentNeverRun()},
+	}
+
+	out := make([]sidebarItem, 0, len(rows)+len(meta)+1)
+	if !searching && m.newSession.open && m.selected == draftSessionID {
+		out = append(out, sidebarItem{row: sessionRow{Snapshot: m.draftSnapshot()}})
+	}
+	for _, b := range meta {
+		list := buckets[b.tier]
+		if len(list) == 0 {
+			continue
+		}
+		out = append(out, sidebarItem{
+			timeBucket:      b.key,
+			timeBucketLabel: b.label,
+			timeBucketCount: len(list),
+			timeBucketTier:  b.tier,
+		})
+		for _, t := range list {
+			childBusy := 0
+			for _, ch := range t.children {
+				if ch.Status.Busy() {
+					childBusy++
+				}
+			}
+			expanded := m.treeExpanded(t.root.ID, t.children, searching)
+			out = append(out, sidebarItem{
+				row:              t.root,
+				showProjectBadge: true,
+				childTotal:       len(t.children),
+				childBusy:        childBusy,
+				childExpanded:    expanded,
+			})
+			if expanded {
+				for _, ch := range t.children {
+					out = append(out, sidebarItem{row: ch, showProjectBadge: true})
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (it sidebarItem) key() any {
 	if it.showMoreProject != "" {
 		return projectMoreKey(it.showMoreProject)
+	}
+	if it.timeBucket != "" {
+		return timeBucketKey(it.timeBucket)
 	}
 	if it.row.ID == "" {
 		return projectKey(it.project)
@@ -582,6 +799,11 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 				ui.Row(c).Gap(3).Padding(1, 5).Radius(8).Background(tk.PrimaryBg).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Primary).Shrink(0)
 					ui.Text(c, strconv.Itoa(stats.working)).FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine()
+				})
+			} else if stats.recent > 0 {
+				ui.Row(c).Gap(3).Padding(1, 5).Radius(8).Background(tk.SuccessBg).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Box(c).Size(5, 5).Radius(3).Background(tk.SuccessText).Shrink(0)
+					ui.Text(c, strconv.Itoa(stats.recent)).FontSize(10).FontWeight(600).TextColor(tk.SuccessText).SingleLine()
 				})
 			} else if folded && stats.roots > 0 {
 				ui.Text(c, strconv.Itoa(stats.roots)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
@@ -793,6 +1015,24 @@ func (m *Model) batchRetitleProject(project string, ids []string) {
 			}
 		}
 		m.toMain(post, func() { finish(updated) })
+	})
+}
+
+func (m *Model) recentBucketHeading(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
+	dotColor := tk.TextTertiary
+	labelColor := tk.TextDescription
+	switch it.timeBucketTier {
+	case freshActive:
+		dotColor = tk.Primary
+		labelColor = tk.Primary
+	case freshJustRan:
+		dotColor = tk.SuccessText
+		labelColor = tk.SuccessText
+	}
+	ui.Row(c).Padding(8, 8, 2, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+		ui.Text(c, it.timeBucketLabel).FontSize(11).FontWeight(600).TextColor(labelColor).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, strconv.Itoa(it.timeBucketCount)).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
 	})
 }
 
