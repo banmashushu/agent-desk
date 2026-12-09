@@ -56,6 +56,36 @@ func TestRefineMemoryDraftRejectsBadJSON(t *testing.T) {
 	}
 }
 
+func TestRefineMemoryDraftNormalizesTagsPathsAndPromptRules(t *testing.T) {
+	rawDraft := config.MemoryEntry{
+		ID:       "draft-2",
+		Project:  "/repo/gode",
+		Status:   config.MemoryStatusDraft,
+		Category: config.MemoryCategoryPitfall,
+		Title:    "Fix keymap test",
+		Content:  "Failed on commit a1e1f93",
+		Tags:     []string{"go"},
+		Paths:    []string{"internal/keymap/**"},
+	}
+	polished, err := refineMemoryDraftWith(context.Background(), rawDraft, func(_ context.Context, prompt string) (string, error) {
+		for _, want := range []string{"Do NOT run any tools", "commit SHAs", "Current Tags: go"} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("polish prompt missing %q:\n%s", want, prompt)
+			}
+		}
+		return `{"title":"平台修饰键需统一归一化","category":"pitfall","content":"场景：编写快捷键匹配时。\n根因：未归一平台修饰键导致冲突。\n规范：统一经 NormalizeMod 映射。","tags":["#Keymap","keymap","ui"],"paths":["/etc/passwd","../escape","./internal/keymap/**","internal/ui/**"]}`, nil
+	})
+	if err != nil {
+		t.Fatalf("refineMemoryDraftWith: %v", err)
+	}
+	if len(polished.Tags) != 2 || polished.Tags[0] != "keymap" || polished.Tags[1] != "ui" {
+		t.Fatalf("polished.Tags = %v, want [keymap ui]", polished.Tags)
+	}
+	if len(polished.Paths) != 2 || polished.Paths[0] != "internal/keymap/**" || polished.Paths[1] != "internal/ui/**" {
+		t.Fatalf("polished.Paths = %v, want [internal/keymap/** internal/ui/**]", polished.Paths)
+	}
+}
+
 func TestAutoTitlerRetitleSessionOnDemandAndFallback(t *testing.T) {
 	fs := &fakeTitleSessions{
 		snaps: []agent.Snapshot{

@@ -504,3 +504,98 @@ func TestFailFixUnwrapsShellAndEnvAndCompactsDisplay(t *testing.T) {
 		t.Fatalf("extractKeyErrorLine = %q, want real failure detail here", errLine)
 	}
 }
+
+func TestFailFixFiltersMCPPollingTransientAndCleansResolution(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "gode")
+	edit := agent.Item{Kind: agent.ItemTool, Title: "edit_file internal/keymap/keymap.go", Text: "Updated"}
+
+	// 1. MCP CI polling, gh CLI, git push, and transient infra/sandbox/lock errors must produce 0 drafts.
+	noiseCases := map[string][]agent.Item{
+		"mcp ci logs still in progress": {
+			{Kind: agent.ItemTool, Title: "Run mcp_agent_desk_a94bea64_github_ci_logs", Failed: true, Text: "gitx: gh run: run 47793040968 is still in progress; logs will be available when it is complete"},
+			edit,
+			{Kind: agent.ItemTool, Title: "Run mcp_agent_desk_a94bea64_github_ci_logs", Failed: false, Text: "ok"},
+		},
+		"git push transient network error": {
+			{Kind: agent.ItemTool, Title: "git push origin main", Failed: true, Text: "fatal: dial tcp 140.82.114.4:22: i/o timeout"},
+			edit,
+			{Kind: agent.ItemTool, Title: "git push origin main", Failed: false, Text: "Everything up-to-date"},
+		},
+		"git index.lock contention": {
+			{Kind: agent.ItemTool, Title: "git commit -m fix", Failed: true, Text: "fatal: Unable to create '.git/index.lock': File exists"},
+			edit,
+			{Kind: agent.ItemTool, Title: "git commit -m fix", Failed: false, Text: "[main abc123] fix"},
+		},
+		"sandbox operation not permitted": {
+			{Kind: agent.ItemTool, Title: "go tool mygo build -skip-dmg", Failed: true, Text: "unable to open output file '/var/folders/.../ModuleCache/...': Operation not permitted"},
+			edit,
+			{Kind: agent.ItemTool, Title: "go tool mygo build -skip-dmg", Failed: false, Text: "Built ok"},
+		},
+	}
+	for name, tools := range noiseCases {
+		t.Run(name, func(t *testing.T) {
+			if got := detectSessionPitfalls(failFixSnap(proj, tools...)); len(got) != 0 {
+				t.Fatalf("expected 0 drafts for %s, got %+v", name, got)
+			}
+		})
+	}
+
+	// 2. Real test failure extracts specific test name in title, skips status noise,
+	// strips markdown emphasis cleanly without dangling **, and prefers causal explanation.
+	snap := agent.Snapshot{
+		ID:   "sess-clean",
+		Repo: proj,
+		Items: []agent.Item{
+			{Kind: agent.ItemUser, Text: "Fix keymap binding"},
+			{Kind: agent.ItemTool, Title: "go test ./internal/keymap/...", Failed: true, Text: "--- FAIL: TestKeymapConflict (0.01s)\ninternal/keymap/keymap_test.go:22: duplicate binding"},
+			edit,
+			{Kind: agent.ItemTool, Title: "go test ./internal/keymap/...", Failed: false, Text: "ok  gode/internal/keymap 0.05s"},
+			{Kind: agent.ItemAgent, Text: "- **CI (`main @ a1e1f93`)**: Run `#47795180627` — **completed/success**\n- **根因**：`keymap.go` 未对平台修饰键做归一化，改为统一通过 `NormalizeMod` 映射后修复。"},
+		},
+	}
+	got := detectSessionPitfalls(snap)
+	if len(got) != 1 {
+		t.Fatalf("got %d drafts, want 1: %+v", len(got), got)
+	}
+	if got[0].Title != "go test: TestKeymapConflict (internal/keymap)" {
+		t.Fatalf("Title = %q", got[0].Title)
+	}
+	if strings.Contains(got[0].Content, "**") || strings.Contains(got[0].Content, "completed/success") {
+		t.Fatalf("expected clean causal Fix line without status noise or **:\n%s", got[0].Content)
+	}
+	if !strings.Contains(got[0].Content, "NormalizeMod") {
+		t.Fatalf("expected causal explanation in Fix line:\n%s", got[0].Content)
+	}
+}
+
+func TestUserCorrectionFiltersEphemeralAndOneOffEdits(t *testing.T) {
+	proj := "/tmp/repo"
+	ignored := []string{
+		"这次先不要跑测试，直接帮我改代码",
+		"暂时别用新组件，先保留原样",
+		"Use slice instead of map in this helper",
+		"这个弹窗别用太宽的边距",
+		"不要用 https://example.com/old 这个链接",
+		"不要用这种写法：\n```go\nfmt.Println(1)\n```",
+	}
+	for _, msg := range ignored {
+		snap := agent.Snapshot{
+			ID:    "sess-ignore",
+			Repo:  proj,
+			Items: []agent.Item{{Kind: agent.ItemUser, Text: msg}},
+		}
+		if got := detectSessionPitfalls(snap); len(got) != 0 {
+			t.Fatalf("expected 0 drafts for ephemeral/one-off message %q, got %+v", msg, got)
+		}
+	}
+
+	// Durable preference with weak cue + durable scope cue is still captured.
+	kept := agent.Snapshot{
+		ID:    "sess-keep",
+		Repo:  proj,
+		Items: []agent.Item{{Kind: agent.ItemUser, Text: "In this project always use slices.Clone instead of manual loops."}},
+	}
+	if got := detectSessionPitfalls(kept); len(got) != 1 || got[0].Category != config.MemoryCategoryConvention {
+		t.Fatalf("expected 1 convention draft for durable rule, got %+v", got)
+	}
+}

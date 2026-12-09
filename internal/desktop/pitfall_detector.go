@@ -207,8 +207,25 @@ var (
 		"don't use", "do not use", "never run", "never use", "stop using", "don't run", "do not run",
 	}
 	preferenceCues = []string{
-		"以后都", "以后优先", "以后直接", "记住", "统一用", "统一使用", "一律用", "不对，应该", "不对,应该",
-		"always use", "always prefer", "remember to", "from now on", "instead of",
+		"以后都", "以后优先", "以后直接", "记住", "统一用", "统一使用", "一律用",
+		"always use", "always prefer", "remember to", "from now on",
+	}
+	// weakPreferenceCues often appear in one-off edit requests ("use X instead of Y here");
+	// they only capture a draft when paired with a durable scope cue.
+	weakPreferenceCues = []string{
+		"不对，应该", "不对,应该", "instead of",
+	}
+	durableScopeCues = []string{
+		"以后", "统一", "一律", "永远", "默认", "规范", "记住", "项目里", "全局", "始终", "每次",
+		"always", "never", "prefer", "avoid", "in this repo", "this project", "by default", "convention", "from now on", "every time",
+	}
+	ephemeralQualifiers = []string{
+		"这次", "本次", "先别", "先不要", "先不用", "暂时别", "暂时不要", "临时",
+		"for now", "this time", "temporarily", "just this once",
+	}
+	oneOffTargetPrefixes = []string{
+		"把这里", "把这个", "把这行", "这一行", "这个按钮", "这个弹窗", "这块", "这处",
+		"change this", "update this", "fix this", "for this button", "for this line",
 	}
 )
 
@@ -224,12 +241,36 @@ func detectUserCorrection(project, sessionLabel string, turn []agent.Item) (conf
 	if len(runes) < 6 || len(runes) > maxCorrectionRunes {
 		return config.MemoryEntry{}, false
 	}
-	// Skip questions — durable rules are imperatives/corrections, not questions.
-	if strings.HasSuffix(text, "?") || strings.HasSuffix(text, "？") {
+	// Skip questions, pasted code blocks, URLs, and multi-line logs — durable
+	// rules are concise imperatives/corrections.
+	if strings.HasSuffix(text, "?") || strings.HasSuffix(text, "？") ||
+		strings.Contains(text, "```") ||
+		strings.Contains(text, "http://") || strings.Contains(text, "https://") ||
+		strings.Count(text, "\n") >= 4 {
 		return config.MemoryEntry{}, false
 	}
 
 	lower := strings.ToLower(text)
+	for _, q := range ephemeralQualifiers {
+		if strings.Contains(lower, q) {
+			return config.MemoryEntry{}, false
+		}
+	}
+	hasDurableScope := false
+	for _, cue := range durableScopeCues {
+		if strings.Contains(lower, cue) {
+			hasDurableScope = true
+			break
+		}
+	}
+	if !hasDurableScope {
+		for _, prefix := range oneOffTargetPrefixes {
+			if strings.HasPrefix(lower, prefix) {
+				return config.MemoryEntry{}, false
+			}
+		}
+	}
+
 	cat := config.MemoryCategory("")
 	for _, cue := range prohibitionCues {
 		if strings.Contains(lower, cue) {
@@ -239,6 +280,14 @@ func detectUserCorrection(project, sessionLabel string, turn []agent.Item) (conf
 	}
 	if cat == "" {
 		for _, cue := range preferenceCues {
+			if strings.Contains(lower, cue) {
+				cat = config.MemoryCategoryConvention
+				break
+			}
+		}
+	}
+	if cat == "" && hasDurableScope {
+		for _, cue := range weakPreferenceCues {
 			if strings.Contains(lower, cue) {
 				cat = config.MemoryCategoryConvention
 				break
@@ -291,6 +340,10 @@ var noisyCommandBins = map[string]bool{
 	"lsof": true, "du": true, "df": true, "mkdir": true, "rm": true, "mv": true, "cp": true,
 	"touch": true, "chmod": true, "chown": true, "ln": true, "cd": true, "true": true,
 	"false": true, "test": true, "[": true, "sleep": true,
+	// Network / remote / host utilities whose failures are transient or unrelated to repo code.
+	"gh": true, "curl": true, "wget": true, "ssh": true, "scp": true, "rsync": true,
+	"open": true, "pbcopy": true, "pbpaste": true, "osascript": true, "pkill": true, "kill": true, "killall": true,
+	"run": true,
 	// File/editor tool names that represent tool-invocation retries rather than project pitfalls.
 	"read_file": true, "read": true, "view_file": true, "list_dir": true, "list_files": true,
 	"edit_file": true, "write_file": true, "apply_patch": true, "patch_file": true,
@@ -304,6 +357,7 @@ var noisyGitSubcommands = map[string]bool{
 	"merge-base": true, "cat-file": true, "symbolic-ref": true, "shortlog": true,
 	"reflog": true, "check-ignore": true, "for-each-ref": true, "show-ref": true,
 	"name-rev": true, "whatchanged": true, "ls-remote": true, "version": true, "help": true,
+	"push": true, "pull": true, "fetch": true, "clone": true,
 }
 
 var noisyToolOutputCues = []string{
@@ -312,6 +366,36 @@ var noisyToolOutputCues = []string{
 	"old_string not found",
 	"target string not found",
 	"failed to match target",
+	// Transient polling, network, rate-limit, lock, and sandbox infrastructure errors.
+	"is still in progress",
+	"logs will be available when it is complete",
+	"connection refused",
+	"connection reset by peer",
+	"dial tcp",
+	"no such host",
+	"context deadline exceeded",
+	"context canceled",
+	"i/o timeout",
+	"tls handshake timeout",
+	"rate limit",
+	"429 too many requests",
+	"502 bad gateway",
+	"503 service unavailable",
+	"index.lock",
+	"could not lock",
+	"no space left on device",
+	"broken pipe",
+	"operation not permitted",
+}
+
+// noisyNonBuildToolCues match MCP, browser, desktop-automation, CI-polling, and
+// agent-orchestration tools that should never become code pitfall drafts.
+var noisyNonBuildToolCues = []string{
+	"mcp_", "mcp__", "agent_desk.", "github_ci_", "chrome_", "computer_",
+	"shared_kv_", "memory_search", "memory_save",
+	"create_agent", "send_agent_prompt", "get_agent_", "list_agents", "cancel_agent",
+	"run_workflow", "get_workflow_", "cancel_workflow",
+	"search_web", "web_search", "web_fetch", "fetch_url",
 }
 
 func isNoisyExplorationTool(title, output string) bool {
@@ -320,6 +404,11 @@ func isNoisyExplorationTool(title, output string) bool {
 	lowOut := strings.ToLower(output)
 	if lowTitle == "" {
 		return true
+	}
+	for _, cue := range noisyNonBuildToolCues {
+		if strings.Contains(lowTitle, cue) {
+			return true
+		}
 	}
 	for _, cue := range noisyToolOutputCues {
 		if strings.Contains(lowOut, cue) {
@@ -528,7 +617,7 @@ func correctedInvocation(fail, pass string) bool {
 
 func stripToolPrefix(s string) string {
 	s = strings.TrimSpace(s)
-	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:"} {
+	for _, p := range []string{"Bash:", "bash:", "Shell:", "shell:", "Command:", "command:", "Run:", "run:", "Run ", "run "} {
 		if strings.HasPrefix(s, p) {
 			s = strings.TrimSpace(strings.TrimPrefix(s, p))
 		}
@@ -633,7 +722,14 @@ func compactDisplayCommand(title string) string {
 	return strings.Join(append(keptEnv, fields[i:]...), " ")
 }
 
+var (
+	markdownLinkRE        = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+	resolutionCausalCues  = []string{"fixed", "fix", "because", "caused by", "root cause", "instead", "avoid", "must", "need", "require", "prevent", "ensure", "修复", "原因", "因为", "改为", "改用", "避免", "必须", "需要", "缺少", "解决", "导致", "防止"}
+	resolutionStatusNoise = []string{"completed/success", "all tests pass", "all tests passed", "tests pass", "build succeeded", "全部全绿", "已推送", "已发布", "已完成发布"}
+)
+
 func extractResolutionSummary(tail []agent.Item) string {
+	fallback := ""
 	for i := len(tail) - 1; i >= 0; i-- {
 		if tail[i].Kind != agent.ItemAgent {
 			continue
@@ -642,23 +738,47 @@ func extractResolutionSummary(tail []agent.Item) string {
 		if text == "" {
 			continue
 		}
-		// Take first non-heading sentence/line, stripping markdown emphasis noise.
-		for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		for _, rawLine := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+			// Strip inline markdown emphasis and links BEFORE trimming leading
+			// bullets so "**Bold**: ..." never leaves a dangling "**".
+			line := cleanMarkdownInline(rawLine)
 			line = strings.TrimSpace(strings.TrimLeft(line, "#*-•> "))
-			line = cleanMarkdownInline(line)
-			if len([]rune(line)) >= 10 {
-				return smartTruncate(line, maxResolutionRunes)
+			line = strings.TrimSpace(line)
+			if len([]rune(line)) < 10 {
+				continue
+			}
+			low := strings.ToLower(line)
+			noisy := false
+			for _, n := range resolutionStatusNoise {
+				if strings.Contains(low, n) {
+					noisy = true
+					break
+				}
+			}
+			if noisy {
+				continue
+			}
+			for _, cue := range resolutionCausalCues {
+				if strings.Contains(low, cue) {
+					return smartTruncate(line, maxResolutionRunes)
+				}
+			}
+			if fallback == "" {
+				fallback = smartTruncate(line, maxResolutionRunes)
 			}
 		}
 	}
-	return ""
+	return fallback
 }
 
 func cleanMarkdownInline(s string) string {
+	s = markdownLinkRE.ReplaceAllString(s, "$1")
 	s = strings.ReplaceAll(s, "**", "")
 	s = strings.ReplaceAll(s, "__", "")
 	return strings.TrimSpace(s)
 }
+
+var failTestNameRE = regexp.MustCompile(`---\s*FAIL:\s*([A-Za-z0-9_./-]+)`)
 
 func buildFailFixTitle(stem string, touched []string, errLine string) string {
 	scope := ""
@@ -669,6 +789,9 @@ func buildFailFixTitle(stem string, touched []string, errLine string) string {
 		} else {
 			scope = " (" + touched[0] + ")"
 		}
+	}
+	if m := failTestNameRE.FindStringSubmatch(errLine); len(m) == 2 && m[1] != "" {
+		return smartTruncate(stem+": "+m[1]+scope, maxDraftTitleRunes)
 	}
 	if scope != "" {
 		return smartTruncate("Fix "+stem+" failure"+scope, maxDraftTitleRunes)

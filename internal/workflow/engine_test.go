@@ -580,12 +580,18 @@ func TestEngineRetryFromFailedPreservesCompletedNodesAndClearFinished(t *testing
 	if err != nil {
 		t.Fatalf("RetryFromFailed: %v", err)
 	}
+	if r2.ID != r1.ID {
+		t.Fatalf("expected in-place retry to keep run ID %q, got %q", r1.ID, r2.ID)
+	}
 	f2, err := eng.Wait(ctx, r2.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f2.Status != RunDone || f2.Nodes["s1"].Status != NodeDone || f2.Nodes["s2"].Status != NodeDone || f2.Nodes["s3"].Status != NodeDone {
 		t.Fatalf("unexpected retry run: status=%s nodes=%+v", f2.Status, formatNodes(f2.Nodes))
+	}
+	if len(eng.List(10)) != 1 {
+		t.Fatalf("expected 1 run in history after in-place retry, got %d", len(eng.List(10)))
 	}
 	if f2.Nodes["s2"].Attempts != 2 {
 		t.Fatalf("expected s2 Attempts=2 after retry, got %d", f2.Nodes["s2"].Attempts)
@@ -600,13 +606,13 @@ func TestEngineRetryFromFailedPreservesCompletedNodesAndClearFinished(t *testing
 		t.Fatalf("call counts = (s1:%d, s2:%d, s3:%d), want (1, 2, 1)", c1, c2, c3)
 	}
 
-	// ClearFinishedRuns clears both terminal runs (r1 and r2).
+	// ClearFinishedRuns clears the single terminal resumed run.
 	cleared, err := eng.ClearFinishedRuns()
 	if err != nil {
 		t.Fatalf("ClearFinishedRuns: %v", err)
 	}
-	if cleared != 2 || len(eng.List(10)) != 0 {
-		t.Fatalf("cleared=%d remaining=%d, want 2 and 0", cleared, len(eng.List(10)))
+	if cleared != 1 || len(eng.List(10)) != 0 {
+		t.Fatalf("cleared=%d remaining=%d, want 1 and 0", cleared, len(eng.List(10)))
 	}
 }
 
@@ -685,7 +691,7 @@ func TestEngineDeleteAndClearRemovesUnreferencedWorktrees(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// 1. Run 1 fails inside worktree run-1; RetryFromFailed reuses that same worktree.
+	// 1. Run 1 fails inside worktree run-1; RetryFromFailed resumes in-place and reuses that same worktree.
 	r1, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "t1", Cwd: repoDir, Worktree: true})
 	if err != nil {
 		t.Fatal(err)
@@ -698,6 +704,9 @@ func TestEngineDeleteAndClearRemovesUnreferencedWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r2.ID != r1.ID {
+		t.Fatalf("expected in-place retry run ID %q, got %q", r1.ID, r2.ID)
+	}
 	f2, err := eng.Wait(ctx, r2.ID)
 	if err != nil || f2.Status != RunDone {
 		t.Fatalf("r2 = %s, err = %v", f2.Status, err)
@@ -706,8 +715,14 @@ func TestEngineDeleteAndClearRemovesUnreferencedWorktrees(t *testing.T) {
 		t.Fatalf("expected retry to reuse worktree %q, got %q", f1.WorktreePath, f2.WorktreePath)
 	}
 
-	// Deleting r1 MUST NOT remove the shared worktree while r2 still references it.
-	if err := eng.DeleteRun(r1.ID); err != nil {
+	// Persist a legacy sibling record referencing the same worktree to verify
+	// reference-counted cleanup still protects shared worktrees.
+	sibling := f2.Clone()
+	sibling.ID = "run-shared-sibling"
+	if err := st.Save(sibling); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.DeleteRun(sibling.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := wts.removedList(); len(got) != 0 {
