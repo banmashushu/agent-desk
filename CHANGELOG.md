@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.16 (2026-12-09)
+
+### Highlights
+- **Built-In Rich File Preview for Markdown, SVG, Images, and CSV/TSV (#1 by @zhuiyiccc)**:
+  - Upgraded the in-app file previewer (`internal/view/code_preview*.go`, `file_links.go`, `file_tree.go`, `rules_modal.go`, `skills_modal.go`) with native rich rendering for Markdown documents, SVG graphics, raster images, and tabular CSV/TSV files, alongside full source toggle and localized UI labels.
+- **Public-Repo-Compatible PR Merge Auto-Release Workflow (`.github/workflows/auto-release-pr.yml`)**:
+  - Switched `Auto Release on PR Merge` from `pull_request_target` (which GitHub restricts by default on public repositories) to `push` on `main`, resolving the merged PR via the GitHub API and keeping owner-merge verification, `skip-release`/`no-release` label checks, and idempotent tag reuse intact.
+
+### Commits
+- ci(release): trigger auto-release-pr on push to main instead of pull_request_target (1a6c35c)
+- fix(view): address PR review feedback on file preview (63feb8b)
+- feat(view,locales): add built-in preview for Markdown, SVG, image, and CSV/TSV files (68cf333)
+
+
 ## v0.7.15 (2026-12-09)
 
 ### Highlights
@@ -16,7 +30,6 @@
 
 ### Commits
 - feat(memory,workflow,view): refine KB auto-capture & AI polish, add specific-session & reply distillation, and resume workflows in-place (ed817aa)
-
 
 ## v0.7.14 (2026-12-08)
 
