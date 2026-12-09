@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -30,17 +32,18 @@ const (
 )
 
 type memoryModalState struct {
-	open         bool
-	project      string
-	tab          string // "" = active KB, "drafts" = candidate draft inbox
-	scope        config.MemoryScope
-	query        string
-	filterCat    config.MemoryCategory // "" = all
-	adding       bool
-	distilling   bool
-	polishingID  string
-	editID       string
-	editingDraft bool
+	open            bool
+	project         string
+	tab             string // "" = active KB, "drafts" = candidate draft inbox
+	scope           config.MemoryScope
+	query           string
+	filterCat       config.MemoryCategory // "" = all
+	adding          bool
+	distilling      bool
+	distillMenuOpen bool
+	polishingID     string
+	editID          string
+	editingDraft    bool
 	// editBaseHash / editBaseSync identify the Markdown file version the form
 	// was opened from (only for Markdown-backed entries). They are sent with
 	// the save so a teammate's change made while the form was open surfaces
@@ -140,39 +143,10 @@ func (m *Model) memoryModal(c *ui.Context, tk *theme.Tokens) {
 				st := m.memoriesStore()
 				drafts := st.ListDraftsForProject(m.memDlg.project)
 
-				// Row 1: Description + Export .md KB + Distill + New Note.
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, locales.MemoryDesc()).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextDescription)
-					if m.memDlg.project != "" && m.memDlg.scope != config.MemoryScopeGlobal {
-						if action.Button(c.Key(memoryModalKey("export-kb")), locales.MemoryExportKB(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-							m.exportProjectKB()
-						}
-					}
-					if _, hasSel := m.Selected(); hasSel {
-						distillLabel := locales.MemoryDistill()
-						if m.memDlg.distilling {
-							distillLabel = locales.MemoryDistilling()
-						}
-						if action.Button(c, distillLabel, action.ButtonProps{Size: theme.Small}).Disabled(m.memDlg.distilling).Shrink(0).Clicked() {
-							m.distillCurrentSessionMemory()
-						}
-					}
-					addLabel := locales.MemoryAdd()
-					addVar := action.Primary
-					if m.memDlg.adding {
-						addLabel = locales.McpFormCollapse()
-						addVar = 0
-					}
-					if action.Button(c, addLabel, action.ButtonProps{Size: theme.Small, Variant: addVar}).Shrink(0).Clicked() {
-						if m.memDlg.adding {
-							m.resetMemoryForm()
-						} else {
-							m.openNewMemoryForm()
-						}
-					}
-				})
+				// Description subtitle (full width so action buttons never clip on the right).
+				ui.Text(c, locales.MemoryDesc()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
 
-				// Row 2: Active KB vs Draft Inbox tabs + Project/Global scope + Search.
+				// Row 1: Primary actions — Export .md KB + Distill (current or pick specific session) + New Note.
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					activeVar := action.ButtonVariant(0)
 					if m.memDlg.tab == memoryTabActive {
@@ -207,6 +181,31 @@ func (m *Model) memoryModal(c *ui.Context, tk *theme.Tokens) {
 						}
 					}
 
+					ui.Spacer(c)
+
+					if m.memDlg.project != "" && m.memDlg.scope != config.MemoryScopeGlobal {
+						if action.Button(c.Key(memoryModalKey("export-kb")), locales.MemoryExportKB(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+							m.exportProjectKB()
+						}
+					}
+					m.memoryDistillControls(c, tk)
+					addLabel := locales.MemoryAdd()
+					addVar := action.Primary
+					if m.memDlg.adding {
+						addLabel = locales.McpFormCollapse()
+						addVar = 0
+					}
+					if action.Button(c, addLabel, action.ButtonProps{Size: theme.Small, Variant: addVar}).Shrink(0).Clicked() {
+						if m.memDlg.adding {
+							m.resetMemoryForm()
+						} else {
+							m.openNewMemoryForm()
+						}
+					}
+				})
+
+				// Row 2: Search input + Category filters + 3-engine rule sync bar.
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					field.Input(c.Key(memoryModalKey("search")), &m.memDlg.query, field.InputProps{
 						Size:        theme.Small,
 						Placeholder: locales.MemorySearchPlaceholder(),
@@ -215,34 +214,37 @@ func (m *Model) memoryModal(c *ui.Context, tk *theme.Tokens) {
 
 				// Row 3: Category filters + 3-engine rule sync bar (Active tab only).
 				if m.memDlg.tab == memoryTabActive {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
-						cats := []struct {
-							cat   config.MemoryCategory
-							label string
-						}{
-							{"", locales.SidebarFilterAll()},
-							{config.MemoryCategoryPitfall, locales.MemoryCatPitfall()},
-							{config.MemoryCategoryArchitecture, locales.MemoryCatArch()},
-							{config.MemoryCategoryBuildTest, locales.MemoryCatBuild()},
-							{config.MemoryCategoryConvention, locales.MemoryCatConvention()},
-						}
-						for _, ct := range cats {
-							v := action.ButtonVariant(0)
-							if m.memDlg.filterCat == ct.cat {
-								v = action.Primary
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Shrink(0).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							cats := []struct {
+								cat   config.MemoryCategory
+								label string
+							}{
+								{"", locales.SidebarFilterAll()},
+								{config.MemoryCategoryPitfall, locales.MemoryCatPitfall()},
+								{config.MemoryCategoryArchitecture, locales.MemoryCatArch()},
+								{config.MemoryCategoryBuildTest, locales.MemoryCatBuild()},
+								{config.MemoryCategoryConvention, locales.MemoryCatConvention()},
 							}
-							if action.Button(c.Key(memoryModalKey("cat:"+ct.label)), ct.label, action.ButtonProps{Size: theme.Small, Variant: v}).Shrink(0).Clicked() {
-								m.memDlg.filterCat = ct.cat
+							for _, ct := range cats {
+								v := action.ButtonVariant(0)
+								if m.memDlg.filterCat == ct.cat {
+									v = action.Primary
+								}
+								if action.Button(c.Key(memoryModalKey("cat:"+ct.label)), ct.label, action.ButtonProps{Size: theme.Small, Variant: v}).Shrink(0).Clicked() {
+									m.memDlg.filterCat = ct.cat
+								}
 							}
-						}
-						ui.Spacer(c)
+						})
 						if m.memDlg.scope != config.MemoryScopeGlobal {
-							choice.Checkbox(c, &m.memDlg.syncAgents, "AGENTS.md", choice.CheckboxProps{})
-							choice.Checkbox(c, &m.memDlg.syncClaude, "CLAUDE.md", choice.CheckboxProps{})
-							choice.Checkbox(c, &m.memDlg.syncGemini, "GEMINI.md", choice.CheckboxProps{})
-							if action.Button(c, locales.MemorySyncRules(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
-								m.syncMemoriesToRuleFiles()
-							}
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+								choice.Checkbox(c, &m.memDlg.syncAgents, "AGENTS.md", choice.CheckboxProps{})
+								choice.Checkbox(c, &m.memDlg.syncClaude, "CLAUDE.md", choice.CheckboxProps{})
+								choice.Checkbox(c, &m.memDlg.syncGemini, "GEMINI.md", choice.CheckboxProps{})
+								if action.Button(c, locales.MemorySyncRules(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+									m.syncMemoriesToRuleFiles()
+								}
+							})
 						}
 					})
 				}
@@ -754,15 +756,174 @@ func memoryCategoryColor(cat config.MemoryCategory) display.TagColor {
 	}
 }
 
-// distillCurrentSessionMemory extracts reusable pitfalls, build commands, and
-// conventions from the active session into the memory form (using the session's
-// AI predictor when available, with a deterministic local fallback).
-func (m *Model) distillCurrentSessionMemory() {
-	s, ok := m.Selected()
-	if !ok {
+// memoryDistillControls renders a split distill control: 1-click distill from
+// the active session, plus a dropdown picker to distill from any specific
+// conversation in the current project (or other recent sessions).
+func (m *Model) memoryDistillControls(c *ui.Context, tk *theme.Tokens) {
+	sel, hasSel := m.Selected()
+	projSessions, otherSessions := m.distillableSessions()
+	if !hasSel && len(projSessions) == 0 && len(otherSessions) == 0 {
 		return
 	}
-	fallbackTitle, fallbackBody := heuristicDistillSession(s)
+	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if hasSel {
+			distillLabel := locales.MemoryDistill()
+			if m.memDlg.distilling {
+				distillLabel = locales.MemoryDistilling()
+			}
+			if action.Button(c.Key(memoryModalKey("distill-now")), distillLabel, action.ButtonProps{Size: theme.Small}).
+				Disabled(m.memDlg.distilling).Shrink(0).Clicked() {
+				m.distillSessionToMemory(sel, sel.Items)
+			}
+		}
+		if len(projSessions) > 0 || len(otherSessions) > 0 {
+			items := make([]overlay.MenuItem, 0, len(projSessions)+len(otherSessions)+1)
+			byID := make(map[string]agent.Snapshot, len(projSessions)+len(otherSessions))
+			addGroup := func(list []agent.Snapshot) {
+				for _, s := range list {
+					byID[s.ID] = s
+					title := strings.TrimSpace(sessionTitle(s))
+					if title == "" {
+						title = s.ID
+					}
+					label := truncateRunes(title, 34) + " · " + string(s.Provider)
+					if hasSel && s.ID == sel.ID {
+						label += " (" + locales.MemoryDistillCurrentTag() + ")"
+					}
+					items = append(items, overlay.MenuItem{
+						Key:   s.ID,
+						Label: label,
+						Icon:  lucide.MessageSquare(),
+					})
+				}
+			}
+			addGroup(projSessions)
+			if len(projSessions) > 0 && len(otherSessions) > 0 {
+				items = append(items, overlay.MenuItem{Divider: true})
+			}
+			addGroup(otherSessions)
+
+			open := m.memDlg.distillMenuOpen
+			chosen := overlay.DropdownMenu(c.Key(memoryModalKey("distill-pick")), &open, overlay.DropdownMenuProps{Items: items}, func(t ui.Element) {
+				t.Row().Height(24).Padding(0, 6).Gap(3).Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).
+					Background(tk.BgContainer).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+					Label(locales.MemoryDistillPick()).Children(func() {
+					if !hasSel {
+						lbl := locales.MemoryDistillPick()
+						if m.memDlg.distilling {
+							lbl = locales.MemoryDistilling()
+						}
+						ui.Text(c, lbl).FontSize(12).TextColor(tk.Text).SingleLine()
+					}
+					ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextSecondary)
+				})
+			})
+			m.memDlg.distillMenuOpen = open
+			if !m.memDlg.distilling && chosen != "" {
+				if target, ok := byID[chosen]; ok {
+					m.distillSessionToMemory(target, target.Items)
+				}
+			}
+		}
+	})
+}
+
+func (m *Model) distillableSessions() (projectList, otherList []agent.Snapshot) {
+	proj := filepath.Clean(strings.TrimSpace(m.memDlg.project))
+	selID := ""
+	if s, ok := m.Selected(); ok {
+		selID = s.ID
+	}
+	for _, s := range m.sessions {
+		if isDraftSession(s.ID) || s.WorkflowRunID != "" {
+			continue
+		}
+		if len(s.Items) == 0 && s.ID != selID {
+			continue
+		}
+		sp := projectOf(s)
+		if proj != "" && proj != "." && sp != "" && filepath.Clean(sp) == proj {
+			if s.ID == selID {
+				projectList = append([]agent.Snapshot{s}, projectList...)
+			} else {
+				projectList = append(projectList, s)
+			}
+		} else {
+			otherList = append(otherList, s)
+		}
+	}
+	if len(projectList) > 15 {
+		projectList = projectList[:15]
+	}
+	if len(otherList) > 8 {
+		otherList = otherList[:8]
+	}
+	return projectList, otherList
+}
+
+// distillReplyToMemory opens the Knowledge Base modal for s's project and
+// distills a reusable knowledge entry specifically from the turn containing it.
+func (m *Model) distillReplyToMemory(s agent.Snapshot, it agent.Item) {
+	m.memDlg.open = true
+	m.memDlg.tab = memoryTabActive
+	m.memDlg.scope = config.MemoryScopeProject
+	m.memDlg.editingDraft = false
+	m.memDlg.problem = ""
+	if !m.memDlg.syncAgents && !m.memDlg.syncClaude && !m.memDlg.syncGemini {
+		m.memDlg.syncAgents = true
+		m.memDlg.syncClaude = true
+		m.memDlg.syncGemini = true
+	}
+	if p := projectOf(s); p != "" {
+		m.memDlg.project = p
+	} else if s.Cwd != "" {
+		m.memDlg.project = s.Cwd
+	} else if m.memDlg.project == "" {
+		m.memDlg.project = m.home
+	}
+	turnItems := turnItemsForReply(s.Items, it)
+	m.distillSessionToMemory(s, turnItems)
+}
+
+// turnItemsForReply extracts the user prompt, tool calls, and assistant reply
+// belonging to the turn that produced target.
+func turnItemsForReply(items []agent.Item, target agent.Item) []agent.Item {
+	endIdx := -1
+	for i := len(items) - 1; i >= 0; i-- {
+		if target.ID != "" && items[i].ID == target.ID {
+			endIdx = i
+			break
+		}
+	}
+	if endIdx < 0 {
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Kind == agent.ItemAgent && items[i].Text == target.Text {
+				endIdx = i
+				break
+			}
+		}
+	}
+	if endIdx < 0 {
+		return []agent.Item{target}
+	}
+	startIdx := endIdx
+	for i := endIdx - 1; i >= 0; i-- {
+		startIdx = i
+		if items[i].Kind == agent.ItemUser {
+			break
+		}
+	}
+	return items[startIdx : endIdx+1]
+}
+
+// distillSessionToMemory extracts a structured, reusable knowledge base entry
+// from items of session s into the memory form (using s's own AI predictor
+// when available, with a deterministic local fallback).
+func (m *Model) distillSessionToMemory(s agent.Snapshot, items []agent.Item) {
+	if len(items) == 0 {
+		items = s.Items
+	}
+	fallbackTitle, fallbackBody := heuristicDistillItems(s, items)
 	pred := m.predictors[s.Provider]
 	if pred == nil {
 		m.openNewMemoryForm()
@@ -771,7 +932,8 @@ func (m *Model) distillCurrentSessionMemory() {
 		m.memDlg.content = fallbackBody
 		return
 	}
-	prompt := buildDistillPrompt(s)
+	prompt := buildDistillPrompt(s, items)
+	env := m.predictorEnv(s)
 	m.memDlg.distilling = true
 	finish := func(raw string, err error) {
 		m.memDlg.distilling = false
@@ -782,76 +944,192 @@ func (m *Model) distillCurrentSessionMemory() {
 			m.memDlg.content = fallbackBody
 			return
 		}
-		lines := strings.Split(strings.TrimSpace(raw), "\n")
-		title := strings.TrimSpace(strings.TrimLeft(lines[0], "#*- "))
-		body := strings.TrimSpace(strings.Join(lines[1:], "\n"))
-		if body == "" {
-			body = title
-			title = fallbackTitle
-		}
-		m.memDlg.title = title
-		m.memDlg.content = body
+		applyDistilledResponse(&m.memDlg, raw, fallbackTitle, fallbackBody)
 	}
 	if m.post == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		out, err := pred(ctx, prompt, nil)
+		out, err := pred(ctx, prompt, env)
 		finish(out, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		out, err := pred(ctx, prompt, nil)
+		out, err := pred(ctx, prompt, env)
 		post(func() { finish(out, err) })
 	})
 }
 
-func buildDistillPrompt(s agent.Snapshot) string {
-	var b strings.Builder
-	b.WriteString("Distill ONE reusable engineering lesson, pitfall, or project convention from this coding session so future AI agents avoid repeating mistakes.\n")
-	b.WriteString("Output format: Line 1 = short title (max 10 words). Remaining lines = concise actionable rule (2-4 sentences).\n\n")
-	start := max(0, len(s.Items)-8)
-	for _, it := range s.Items[start:] {
-		if strings.TrimSpace(it.Text) == "" {
+func applyDistilledResponse(dlg *memoryModalState, raw, fallbackTitle, fallbackBody string) {
+	if parsed, ok := parseDistilledMemoryJSON(raw); ok {
+		dlg.title = parsed.Title
+		dlg.content = parsed.Content
+		if parsed.Category != "" {
+			dlg.category = parsed.Category
+		}
+		if len(parsed.Paths) > 0 {
+			dlg.pathsText = strings.Join(parsed.Paths, ", ")
+		}
+		if len(parsed.Tags) > 0 {
+			dlg.tagsText = strings.Join(parsed.Tags, ", ")
+		}
+		return
+	}
+	// Graceful plain-text fallback when a predictor ignores JSON format.
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	title := strings.TrimSpace(strings.TrimLeft(lines[0], "#*- "))
+	body := strings.TrimSpace(strings.Join(lines[1:], "\n"))
+	if body == "" {
+		body = title
+		title = fallbackTitle
+	}
+	if title == "" {
+		title = fallbackTitle
+	}
+	if body == "" {
+		body = fallbackBody
+	}
+	dlg.title = title
+	dlg.content = body
+}
+
+type distilledMemory struct {
+	Title    string
+	Category config.MemoryCategory
+	Content  string
+	Tags     []string
+	Paths    []string
+}
+
+func parseDistilledMemoryJSON(raw string) (distilledMemory, bool) {
+	s := strings.TrimSpace(raw)
+	start := strings.IndexByte(s, '{')
+	end := strings.LastIndexByte(s, '}')
+	if start < 0 || end <= start {
+		return distilledMemory{}, false
+	}
+	var payload struct {
+		Title    string   `json:"title"`
+		Category string   `json:"category"`
+		Content  string   `json:"content"`
+		Tags     []string `json:"tags"`
+		Paths    []string `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(s[start:end+1]), &payload); err != nil {
+		return distilledMemory{}, false
+	}
+	title := strings.TrimSpace(strings.ReplaceAll(payload.Title, "**", ""))
+	content := strings.TrimSpace(payload.Content)
+	if title == "" || content == "" {
+		return distilledMemory{}, false
+	}
+	out := distilledMemory{
+		Title:   truncateRunes(title, 80),
+		Content: content,
+	}
+	if cat, ok := config.NormalizeMemoryCategory(payload.Category); ok {
+		out.Category = cat
+	}
+	seenTag := map[string]struct{}{}
+	for _, t := range payload.Tags {
+		t = strings.TrimLeft(strings.ToLower(strings.TrimSpace(t)), "#")
+		if t == "" || len([]rune(t)) > 28 || strings.ContainsAny(t, "\n\r\t") {
 			continue
 		}
-		text := it.Text
-		if len(text) > 400 {
-			text = text[:400] + "…"
+		if _, dup := seenTag[t]; dup {
+			continue
 		}
-		role := "event"
+		seenTag[t] = struct{}{}
+		out.Tags = append(out.Tags, t)
+		if len(out.Tags) >= 5 {
+			break
+		}
+	}
+	seenPath := map[string]struct{}{}
+	for _, p := range payload.Paths {
+		p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
+		p = strings.TrimPrefix(p, "./")
+		if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "..") || strings.ContainsAny(p, " \t\n\r") {
+			continue
+		}
+		if _, dup := seenPath[p]; dup {
+			continue
+		}
+		seenPath[p] = struct{}{}
+		out.Paths = append(out.Paths, p)
+		if len(out.Paths) >= 4 {
+			break
+		}
+	}
+	return out, true
+}
+
+func buildDistillPrompt(s agent.Snapshot, items []agent.Item) string {
+	var b strings.Builder
+	b.WriteString("Distill ONE high-signal, reusable engineering rule, pitfall, build/test command, or architecture convention from this conversation excerpt for the project knowledge base.\n")
+	b.WriteString("Future AI coding agents receive this entry under a tight L0/L1 prompt budget.\n\n")
+	b.WriteString("Strict requirements:\n")
+	b.WriteString("- Do NOT run any tools, shell commands, or file reads.\n")
+	b.WriteString("- Respond with ONLY a single valid JSON object (no markdown fences, no prose) matching:\n")
+	b.WriteString(`  {"title":"<= 40 chars specific actionable title","category":"pitfall|build|architecture|convention","content":"2-4 short lines (<= 320 chars) covering Trigger/Scenario, Root Cause, and Concrete Rule/Command","tags":["2-4 short lowercase keywords"],"paths":["optional repo-relative globs like internal/view/**"]}` + "\n")
+	b.WriteString("- Strip ephemeral session chatter: commit SHAs, CI run IDs, timestamps, temp paths (/tmp, /var/folders), and status lines.\n")
+	b.WriteString("- Preserve exact project commands, flags, env vars, symbol/API names, and repo-relative file paths.\n")
+	b.WriteString("- Language: match the primary language of the conversation (Simplified Chinese if Chinese, otherwise English).\n\n")
+	if title := strings.TrimSpace(sessionTitle(s)); title != "" {
+		fmt.Fprintf(&b, "Session: %s\n", truncateRunes(title, 80))
+	}
+	if proj := projectOf(s); proj != "" {
+		fmt.Fprintf(&b, "Project: %s\n", filepath.Base(proj))
+	}
+	b.WriteString("\nConversation excerpt:\n")
+
+	start := max(0, len(items)-18)
+	for _, it := range items[start:] {
 		switch it.Kind {
 		case agent.ItemUser:
-			role = "user"
+			if t := strings.TrimSpace(it.Text); t != "" {
+				fmt.Fprintf(&b, "[user] %s\n", truncateRunes(t, 360))
+			}
 		case agent.ItemAgent:
-			role = "agent"
+			if t := strings.TrimSpace(it.Text); t != "" {
+				fmt.Fprintf(&b, "[agent] %s\n", truncateRunes(t, 480))
+			}
 		case agent.ItemTool:
-			role = "tool"
+			title := strings.TrimSpace(it.Title)
+			text := strings.TrimSpace(it.Text)
+			if title == "" && text == "" {
+				continue
+			}
+			tag := "tool"
+			if it.Failed {
+				tag = "tool:failed"
+			}
+			line := title
+			if it.Failed && text != "" {
+				line += " -> " + truncateRunes(text, 220)
+			}
+			fmt.Fprintf(&b, "[%s] %s\n", tag, truncateRunes(line, 300))
 		}
-		fmt.Fprintf(&b, "[%s] %s\n", role, text)
 	}
 	return b.String()
 }
 
-func heuristicDistillSession(s agent.Snapshot) (title, body string) {
+func heuristicDistillItems(s agent.Snapshot, items []agent.Item) (title, body string) {
 	title = sessionTitle(s)
 	if title == "" {
 		title = "Session takeaway"
 	}
 	var lastAgent string
-	for i := len(s.Items) - 1; i >= 0; i-- {
-		if s.Items[i].Kind == agent.ItemAgent && strings.TrimSpace(s.Items[i].Text) != "" {
-			lastAgent = strings.TrimSpace(s.Items[i].Text)
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == agent.ItemAgent && strings.TrimSpace(items[i].Text) != "" {
+			lastAgent = strings.TrimSpace(items[i].Text)
 			break
 		}
 	}
-	if len(lastAgent) > 280 {
-		lastAgent = string([]rune(lastAgent)[:280]) + "…"
+	if lastAgent != "" {
+		return title, truncateRunes(lastAgent, 280)
 	}
-	if lastAgent == "" {
-		lastAgent = "Key conventions and fixes learned during " + title
-	}
-	return title, lastAgent
+	return title, "Key conventions and fixes learned during " + title
 }

@@ -130,14 +130,12 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 			},
 			RetryFailed: func(_ context.Context, runID, fromNodeID string, _ []string) (wfengine.RunRecord, error) {
 				retryRunID, retryFromNode = runID, fromNodeID
-				runSeq++
-				id := fmt.Sprintf("run-%d", runSeq)
 				prev := runsByID[runID]
 				rec := prev.Clone()
-				rec.ID = id
 				rec.Status = wfengine.RunRunning
-				rec.Trigger = "retry"
-				runsByID[id] = rec
+				rec.Error = ""
+				rec.FinishedAt = time.Time{}
+				runsByID[runID] = rec
 				return rec, nil
 			},
 		},
@@ -333,15 +331,21 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 		subFn(rec1)
 	}
 	tt.Frame()
+	runsBeforeRetry := len(m.wfCanvas.runs)
 	if err := tt.Click(locales.WfRunsRetryFailed()); err != nil {
 		t.Fatalf("click Retry failed: %v", err)
 	}
 	tt.Frame()
-	if retryRunID != "run-1" || retryFromNode != "" || m.wfCanvas.selectedRunID != "run-4" {
-		t.Fatalf("retry = (%q, %q) selected=%q, want (run-1, \"\") and run-4", retryRunID, retryFromNode, m.wfCanvas.selectedRunID)
+	if retryRunID != "run-1" || retryFromNode != "" || m.wfCanvas.selectedRunID != "run-1" || len(m.wfCanvas.runs) != runsBeforeRetry {
+		t.Fatalf("retry = (%q, %q) selected=%q runs=%d, want (run-1, \"\") selected=run-1 runs=%d", retryRunID, retryFromNode, m.wfCanvas.selectedRunID, len(m.wfCanvas.runs), runsBeforeRetry)
 	}
 
-	// Switch back to failed run-1 and test deleting single run.
+	// Mark run-1 terminal again and test deleting single run.
+	rec1.Status = wfengine.RunFailed
+	runsByID["run-1"] = rec1
+	if subFn != nil {
+		subFn(rec1)
+	}
 	m.OpenWorkflowRun("run-1")
 	tt.Frame()
 	if err := tt.Click(locales.WfRunsDelete()); err != nil {
@@ -648,3 +652,107 @@ func TestWorkflowCanvasDiskHotReloadConflictGuardAndLiveFlowGraph(t *testing.T) 
 		t.Fatal("expected runGraphTall=true after clicking Expand")
 	}
 }
+
+func TestInPlaceRetrySameRunIDRefreshesFilterSelectionStateAndLiveLogs(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	core.sessions = []agent.Snapshot{
+		{
+			ID: "wf-attempt-1", Provider: agent.Codex, Cwd: "/repo",
+			WorkflowRunID: "run-same", WorkflowNodeID: "impl", Status: agent.StatusFailed,
+			Items: []agent.Item{{ID: "old-1", Kind: agent.ItemAgent, Text: "attempt-1 old failure log"}},
+		},
+		{
+			ID: "wf-attempt-2", Provider: agent.Codex, Cwd: "/repo",
+			WorkflowRunID: "run-same", WorkflowNodeID: "impl", Status: agent.StatusWorking,
+			Items: []agent.Item{{ID: "new-1", Kind: agent.ItemAgent, Text: "attempt-2 fresh live log"}},
+		},
+	}
+
+	graph := config.WorkflowGraph{
+		ID:   "tpl-inplace",
+		Name: "In-Place Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", X: 300, Y: 80},
+		},
+		Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "impl"}},
+	}
+	runRec := wfengine.RunRecord{
+		ID: "run-same", WorkflowID: graph.ID, WorkflowName: graph.Name,
+		Title: "In-Place Retry Check", Task: "Fix bug", Cwd: "/repo",
+		Status: wfengine.RunFailed, Error: "impl failed", StartedAt: time.Now(),
+		Graph: graph,
+		Nodes: map[string]*wfengine.NodeState{
+			"in":   {NodeID: "in", Status: wfengine.NodeDone, Output: "Fix bug"},
+			"impl": {NodeID: "impl", Status: wfengine.NodeFailed, Attempts: 1, SessionID: "wf-attempt-1", ErrText: "boom"},
+		},
+	}
+
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(core)
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return []wfengine.RunRecord{runRec} },
+			RetryFailed: func(_ context.Context, runID, _ string, _ []string) (wfengine.RunRecord, error) {
+				runRec.Status = wfengine.RunRunning
+				runRec.Error = ""
+				runRec.Nodes["impl"] = &wfengine.NodeState{
+					NodeID: "impl", Status: wfengine.NodeRunning, Attempts: 2, SessionID: "wf-attempt-2",
+				}
+				return runRec.Clone(), nil
+			},
+		},
+	})
+	m.OpenWorkflowRun("run-same")
+	// Simulate user viewing the "Finished" filter, inspecting the failed node, having
+	// manual pan & stale per-node UI state, and open diff modal before clicking Retry.
+	m.wfCanvas.runsFilter = wfFilterFinished
+	m.wfCanvas.inspectedNode = map[string]string{"run-same": "impl"}
+	m.wfCanvas.expandedOutputs = map[string]bool{"run-same\x00in": true, "run-same\x00impl": true}
+	m.wfCanvas.gateNotes = map[string]*string{"run-same\x00impl": ptrString("stale note")}
+	m.wfCanvas.runPanManual = map[string]bool{"run-same": true}
+	m.wfCanvas.diffOpen = true
+	m.wfCanvas.diffRunID = "run-same"
+
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+	if _, ok := tt.Find("attempt-1 old failure log"); !ok {
+		t.Fatal("expected attempt-1 log visible before retry")
+	}
+
+	m.wfCanvas.diffOpen = false
+	tt.Frame()
+	m.wfCanvas.diffOpen = true
+	m.retryWorkflowRunFromFailed(runRec, "")
+	tt.Frame()
+
+	// 1. Filter switched away from Finished so resumed run stays visible & selected.
+	if m.wfCanvas.runsFilter != wfFilterAll || m.wfCanvas.selectedRunID != "run-same" || len(m.wfCanvas.runs) != 1 {
+		t.Fatalf("after in-place retry: filter=%v sel=%q runs=%d", m.wfCanvas.runsFilter, m.wfCanvas.selectedRunID, len(m.wfCanvas.runs))
+	}
+	// 2. Stale UI state cleared for reset node & runPanManual & diff modal, preserved for NodeDone node.
+	if !m.wfCanvas.expandedOutputs["run-same\x00in"] || m.wfCanvas.expandedOutputs["run-same\x00impl"] {
+		t.Fatalf("expandedOutputs = %+v", m.wfCanvas.expandedOutputs)
+	}
+	if _, hasNote := m.wfCanvas.gateNotes["run-same\x00impl"]; hasNote {
+		t.Fatal("expected stale gate note cleared on reset node")
+	}
+	if m.wfCanvas.runPanManual["run-same"] || m.wfCanvas.diffOpen {
+		t.Fatalf("expected pan manual & diff modal reset: panManual=%v diffOpen=%v", m.wfCanvas.runPanManual["run-same"], m.wfCanvas.diffOpen)
+	}
+	// 3. Focused live log drawer immediately displays attempt-2 worker session log instead of attempt-1.
+	if _, ok := tt.Find("attempt-2 fresh live log"); !ok {
+		t.Fatal("expected attempt-2 live log visible after in-place retry")
+	}
+	if _, ok := tt.Find("attempt-1 old failure log"); ok {
+		t.Fatal("stale attempt-1 log should no longer be displayed after in-place retry")
+	}
+}
+
+func ptrString(s string) *string { return &s }

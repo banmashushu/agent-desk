@@ -1751,5 +1751,8 @@
   "wfRunsFlowResetView": "重置视角",
   "wfRunsFlowExpand": "展开画布",
   "wfRunsFlowCollapse": "收起高度",
-  "wfRunsFlowDragHint": "拖拽空白处可平移"
+  "wfRunsFlowDragHint": "拖拽空白处可平移",
+  "memoryDistillPick": "选择特定会话提炼",
+  "memoryDistillCurrentTag": "当前",
+  "replySaveToKB": "提炼到知识库"
 }

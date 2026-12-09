@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -357,5 +358,116 @@ func TestMemoryModalEditApproveKeepsDraftIdentity(t *testing.T) {
 	other.Content, other.Fingerprint = "Error: index out of range", "fp-detected-b"
 	if _, added, err := mem.AddDraft(other); err != nil || !added {
 		t.Fatalf("different failure with the same title = (%v, %v), want a new draft", added, err)
+	}
+}
+
+func TestMemoryDistillSpecificSessionDropdownAndReplyActionBar(t *testing.T) {
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mem, err := config.OpenMemories(filepath.Join(dir, "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := newSettingsRig(t)
+	m := r.m
+	m.settings.hooks.Memories = mem
+
+	// Two sessions in the same project: active s1 and historical s2.
+	s1 := agent.Snapshot{
+		ID:       "s-active",
+		Provider: agent.Claude,
+		Cwd:      proj,
+		Title:    "Current Chat",
+		Status:   agent.StatusDone,
+		Items: []agent.Item{
+			{ID: "u1", Kind: agent.ItemUser, Text: "Unrelated question"},
+			{ID: "a1", Kind: agent.ItemAgent, Text: "Unrelated answer"},
+			{ID: "u2", Kind: agent.ItemUser, Text: "Why did keymap tests fail on macOS?"},
+			{ID: "t2", Kind: agent.ItemTool, Title: "go test ./internal/keymap/...", Failed: true, Text: "--- FAIL: TestModKey"},
+			{ID: "a2", Kind: agent.ItemAgent, Text: "Always normalize modifier keys via NormalizeMod before matching."},
+		},
+	}
+	s2 := agent.Snapshot{
+		ID:       "s-history",
+		Provider: agent.Codex,
+		Cwd:      proj,
+		Title:    "Historical Release Fix",
+		Status:   agent.StatusDone,
+		Items: []agent.Item{
+			{ID: "hu1", Kind: agent.ItemUser, Text: "Why did swift build fail in sandbox?"},
+			{ID: "ha1", Kind: agent.ItemAgent, Text: "Run go tool mygo build -skip-dmg outside sandbox so clang ModuleCache is writable."},
+		},
+	}
+	r.core.replace([]agent.Snapshot{s1, s2})
+	m.Refresh()
+	m.Select("s-active")
+
+	var prompts []string
+	m.predictors = map[agent.Provider]Predictor{
+		agent.Codex: func(_ context.Context, prompt string, _ []string) (string, error) {
+			if !strings.Contains(prompt, "Distill ONE") {
+				return "", nil
+			}
+			prompts = append(prompts, prompt)
+			return `{"title":"mygo build 需绕开沙箱","category":"build","content":"场景：本地构建 macOS 包时。\n根因：沙箱阻止写入 clang ModuleCache。\n规范：使用 go tool mygo build -skip-dmg 并放行沙箱。","tags":["#Build","mygo","build"],"paths":["/etc/passwd","internal/desktop/**"]}`, nil
+		},
+		agent.Claude: func(_ context.Context, prompt string, _ []string) (string, error) {
+			if !strings.Contains(prompt, "Distill ONE") {
+				return "", nil
+			}
+			prompts = append(prompts, prompt)
+			return `{"title":"快捷键需经 NormalizeMod 归一","category":"convention","content":"场景：处理跨平台快捷键。\n根因：macOS/Linux 修饰键不一致。\n规范：统一调用 NormalizeMod。","tags":["keymap"],"paths":["internal/keymap/**"]}`, nil
+		},
+	}
+
+	tt := newTester(t, m)
+
+	// 1. Open Knowledge Base modal and pick the NON-active historical session from the dropdown.
+	m.OpenMemoryHub()
+	tt.Frame()
+	if err := tt.Click(locales.MemoryDistillPick()); err != nil {
+		t.Fatalf("open distill session picker: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Historical Release Fix · codex"); err != nil {
+		t.Fatalf("pick historical session from dropdown: %v", err)
+	}
+	tt.Frame()
+
+	if !m.memDlg.adding {
+		t.Fatal("expected structured distill to open add form")
+	}
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "clang ModuleCache") {
+		t.Fatalf("expected prompt from Historical Release Fix, got %+v", prompts)
+	}
+	if m.memDlg.title != "mygo build 需绕开沙箱" || m.memDlg.category != config.MemoryCategoryBuildTest {
+		t.Fatalf("unexpected distilled title/category: %q / %q", m.memDlg.title, m.memDlg.category)
+	}
+	if m.memDlg.tagsText != "build, mygo" || m.memDlg.pathsText != "internal/desktop/**" {
+		t.Fatalf("unexpected normalized tags/paths: tags=%q paths=%q", m.memDlg.tagsText, m.memDlg.pathsText)
+	}
+
+	// Close modal, then click the 1-click "Distill to Knowledge Base" icon on reply a2 in the transcript.
+	m.memDlg.open = false
+	m.resetMemoryForm()
+	tt.Frame()
+
+	if err := tt.Click(locales.ReplySaveToKB() + " a2"); err != nil {
+		t.Fatalf("click reply save-to-KB icon: %v", err)
+	}
+	tt.Frame()
+
+	if !m.memDlg.open || !m.memDlg.adding {
+		t.Fatalf("expected reply distill to open KB modal & prefilled form: open=%v adding=%v", m.memDlg.open, m.memDlg.adding)
+	}
+	if len(prompts) != 2 || !strings.Contains(prompts[1], "NormalizeMod") || strings.Contains(prompts[1], "Unrelated question") {
+		t.Fatalf("expected reply distill prompt scoped to turn a2 only, got:\n%s", prompts[1])
+	}
+	if m.memDlg.title != "快捷键需经 NormalizeMod 归一" || m.memDlg.category != config.MemoryCategoryConvention || m.memDlg.pathsText != "internal/keymap/**" {
+		t.Fatalf("unexpected reply distilled form: %+v", m.memDlg)
 	}
 }

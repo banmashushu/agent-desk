@@ -17821,3 +17821,33 @@ func WfRunsFlowDragHint() string { return In(i18n.Locale()).WfRunsFlowDragHint()
 func (msgs Messages) WfRunsFlowDragHint() string {
 	return Catalog.Format(msgs.locale, "wfRunsFlowDragHint", nil)
 }
+
+// MemoryDistillPick says "Distill from specific session"
+// in the language the app shows.
+func MemoryDistillPick() string { return In(i18n.Locale()).MemoryDistillPick() }
+
+// MemoryDistillPick says "Distill from specific session"
+// in the language of msgs.
+func (msgs Messages) MemoryDistillPick() string {
+	return Catalog.Format(msgs.locale, "memoryDistillPick", nil)
+}
+
+// MemoryDistillCurrentTag says "current"
+// in the language the app shows.
+func MemoryDistillCurrentTag() string { return In(i18n.Locale()).MemoryDistillCurrentTag() }
+
+// MemoryDistillCurrentTag says "current"
+// in the language of msgs.
+func (msgs Messages) MemoryDistillCurrentTag() string {
+	return Catalog.Format(msgs.locale, "memoryDistillCurrentTag", nil)
+}
+
+// ReplySaveToKB says "Distill to Knowledge Base"
+// in the language the app shows.
+func ReplySaveToKB() string { return In(i18n.Locale()).ReplySaveToKB() }
+
+// ReplySaveToKB says "Distill to Knowledge Base"
+// in the language of msgs.
+func (msgs Messages) ReplySaveToKB() string {
+	return Catalog.Format(msgs.locale, "replySaveToKB", nil)
+}

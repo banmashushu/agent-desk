@@ -1792,5 +1792,8 @@
   "wfRunsFlowResetView": "Reset view",
   "wfRunsFlowExpand": "Expand",
   "wfRunsFlowCollapse": "Compact",
-  "wfRunsFlowDragHint": "Drag canvas to pan"
+  "wfRunsFlowDragHint": "Drag canvas to pan",
+  "memoryDistillPick": "Distill from specific session",
+  "memoryDistillCurrentTag": "current",
+  "replySaveToKB": "Distill to Knowledge Base"
 }

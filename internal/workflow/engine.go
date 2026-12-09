@@ -603,7 +603,8 @@ func (e *Engine) cleanupRunWorktrees(removed []RunRecord) {
 	}
 }
 
-// RetryFromFailed starts a new resumed run based on a failed or stopped run:
+// RetryFromFailed resumes a failed or stopped run in-place on the same
+// RunRecord ID (without creating a duplicate entry in the Runs list):
 // all already-completed (NodeDone) steps keep their outputs and timestamps,
 // while failed/skipped/incomplete steps (and optionally fromNodeID plus its
 // downstream descendants) are reset to NodeIdle and re-dispatched.
@@ -726,8 +727,15 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		workCwd = wtDir
 	}
 
-	runID := newRunID()
-	now := e.now().UTC()
+	runID := prev.ID
+	startedAt := prev.StartedAt
+	if startedAt.IsZero() {
+		startedAt = e.now().UTC()
+	}
+	trigger := prev.Trigger
+	if trigger == "" {
+		trigger = "retry"
+	}
 	nodes := make(map[string]*NodeState, len(graph.Nodes))
 	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
 	for _, n := range graph.Nodes {
@@ -761,9 +769,13 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		WorktreeRef:          wtRef,
 		WorktreeBase:         wtBase,
 		WorktreeCarriedDirty: wtCarriedDirty,
-		Trigger:              "retry",
+		WorktreeMerged:       false,
+		WorktreeMergeFiles:   0,
+		Trigger:              trigger,
 		Status:               RunRunning,
-		StartedAt:            now,
+		StartedAt:            startedAt,
+		FinishedAt:           time.Time{},
+		Error:                "",
 		Nodes:                nodes,
 		LoopCounts:           map[string]int{},
 		Graph:                graph,
@@ -786,9 +798,14 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 	}
 
 	e.mu.Lock()
+	if existing := e.runs[runID]; existing != nil && !existing.snapshot().Status.Terminal() {
+		e.mu.Unlock()
+		return RunRecord{}, fmt.Errorf("workflow: run %q is still active", runID)
+	}
 	e.runs[runID] = ar
 	e.mu.Unlock()
 
+	e.publish(rec)
 	ar.step()
 	return ar.snapshot(), nil
 }

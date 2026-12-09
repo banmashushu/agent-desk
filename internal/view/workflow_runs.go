@@ -781,14 +781,14 @@ func (m *Model) wfRenderNodeLogBody(c *ui.Context, tk *theme.Tokens, r wfengine.
 						})
 						return
 					}
-					ui.Scroll(c.Key(wfStepKey("log-scroll:"+scope+":"+r.ID+":"+n.ID))).MaxHeight(260).
+					ui.Scroll(c.Key(wfStepKey(fmt.Sprintf("log-scroll:%s:%s:%s:%s", scope, r.ID, n.ID, st.SessionID)))).MaxHeight(260).
 						Padding(8, 10).Gap(6).Radius(tk.BorderRadiusSM).
 						Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
 						for idx, it := range s.Items {
-							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:%d", scope, r.ID, n.ID, idx), it, false)
+							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:%s:%d", scope, r.ID, n.ID, st.SessionID, idx), it, false)
 						}
 						if s.Live != nil {
-							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:live", scope, r.ID, n.ID), *s.Live, true)
+							m.wfLogItemRow(c, tk, fmt.Sprintf("%s:%s:%s:%s:live", scope, r.ID, n.ID, st.SessionID), *s.Live, true)
 						}
 					})
 				})
@@ -830,7 +830,7 @@ func (m *Model) wfRenderNodeLogBody(c *ui.Context, tk *theme.Tokens, r wfengine.
 			if out == "" {
 				out = locales.WfRunsLogEmpty()
 			}
-			ui.Scroll(c).MaxHeight(220).Padding(8, 10).Radius(tk.BorderRadiusSM).
+			ui.Scroll(c.Key(wfStepKey(fmt.Sprintf("log-shell:%s:%s:%s:%d", scope, r.ID, n.ID, st.Attempts)))).MaxHeight(220).Padding(8, 10).Radius(tk.BorderRadiusSM).
 				Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
 				ui.Text(c, out).Font("monospace").FontSize(11).TextColor(tk.TextSecondary).Selectable()
 			})
@@ -1232,6 +1232,26 @@ func (m *Model) retryWorkflowRunFromFailed(r wfengine.RunRecord, fromNodeID stri
 	m.wfCanvas.selectedRunID = rec.ID
 	m.wfCanvas.tab = wfTabRuns
 	m.wfCanvas.confirmClearHistory = false
+	// If the user retried from the "Finished" filter, switch back to "All" so
+	// the in-place resumed run stays visible in the left Runs list.
+	if m.wfCanvas.runsFilter == wfFilterFinished {
+		m.wfCanvas.runsFilter = wfFilterAll
+	}
+	// Clear stale per-node UI state for reset nodes and re-enable live flow
+	// auto-follow on the resumed run.
+	for _, n := range rec.Graph.Nodes {
+		st := rec.Nodes[n.ID]
+		if st == nil || st.Status != wfengine.NodeDone {
+			key := rec.ID + "\x00" + n.ID
+			delete(m.wfCanvas.gateNotes, key)
+			delete(m.wfCanvas.expandedOutputs, key)
+		}
+	}
+	delete(m.wfCanvas.runPanManual, rec.ID)
+	if m.wfCanvas.diffOpen && m.wfCanvas.diffRunID == rec.ID {
+		m.wfCanvas.diffOpen = false
+	}
+	m.Refresh()
 	name := strings.TrimSpace(rec.WorkflowName)
 	if name == "" {
 		name = locales.WfCanvasTitle()

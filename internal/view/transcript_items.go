@@ -73,6 +73,12 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 						}
 						m.replyAnnotateOpen[key] = !m.replyAnnotateOpen[key]
 					}
+					if m.memoriesStore() != nil {
+						if action.ActionIcon(c.Key(itemKey("save-kb:"+key)), lucide.Brain(), small(locales.ReplySaveToKB())).
+							Label(locales.ReplySaveToKB() + " " + it.ID).Clicked() {
+							m.distillReplyToMemory(s, it)
+						}
+					}
 				}
 				if htmlSnippet != "" {
 					btn := ui.ButtonBase(c.Key(itemKey("html-preview:"+key))).Label(locales.WebPreviewHTML()).
