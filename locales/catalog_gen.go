@@ -17604,6 +17604,198 @@ func (msgs Messages) WfRunsRetryStartedToast(name string) string {
 	return Catalog.Format(msgs.locale, "wfRunsRetryStartedToast", map[string]any{"name": name})
 }
 
+// WfRunsRerunFromStage says "Rerun from stage"
+// in the language the app shows.
+func WfRunsRerunFromStage() string { return In(i18n.Locale()).WfRunsRerunFromStage() }
+
+// WfRunsRerunFromStage says "Rerun from stage"
+// in the language of msgs.
+func (msgs Messages) WfRunsRerunFromStage() string {
+	return Catalog.Format(msgs.locale, "wfRunsRerunFromStage", nil)
+}
+
+// WfRunsRerunFromNode says "Rerun from here"
+// in the language the app shows.
+func WfRunsRerunFromNode() string { return In(i18n.Locale()).WfRunsRerunFromNode() }
+
+// WfRunsRerunFromNode says "Rerun from here"
+// in the language of msgs.
+func (msgs Messages) WfRunsRerunFromNode() string {
+	return Catalog.Format(msgs.locale, "wfRunsRerunFromNode", nil)
+}
+
+// WfRunsRerunFromStageToast says "Rerunning \"{name}\" from \"{step}\""
+// in the language the app shows.
+func WfRunsRerunFromStageToast(name string, step string) string {
+	return In(i18n.Locale()).WfRunsRerunFromStageToast(name, step)
+}
+
+// WfRunsRerunFromStageToast says "Rerunning \"{name}\" from \"{step}\""
+// in the language of msgs.
+func (msgs Messages) WfRunsRerunFromStageToast(name string, step string) string {
+	return Catalog.Format(msgs.locale, "wfRunsRerunFromStageToast", map[string]any{"name": name, "step": step})
+}
+
+// WfRerunModalTitle says "Rerun from Stage · {title}"
+// in the language the app shows.
+func WfRerunModalTitle(title string) string { return In(i18n.Locale()).WfRerunModalTitle(title) }
+
+// WfRerunModalTitle says "Rerun from Stage · {title}"
+// in the language of msgs.
+func (msgs Messages) WfRerunModalTitle(title string) string {
+	return Catalog.Format(msgs.locale, "wfRerunModalTitle", map[string]any{"title": title})
+}
+
+// WfRerunSameRunHint says "Continues in-place within the same workflow run and worktree without creating a duplicate run."
+// in the language the app shows.
+func WfRerunSameRunHint() string { return In(i18n.Locale()).WfRerunSameRunHint() }
+
+// WfRerunSameRunHint says "Continues in-place within the same workflow run and worktree without creating a duplicate run."
+// in the language of msgs.
+func (msgs Messages) WfRerunSameRunHint() string {
+	return Catalog.Format(msgs.locale, "wfRerunSameRunHint", nil)
+}
+
+// WfRerunStartStageLabel says "Starting stage"
+// in the language the app shows.
+func WfRerunStartStageLabel() string { return In(i18n.Locale()).WfRerunStartStageLabel() }
+
+// WfRerunStartStageLabel says "Starting stage"
+// in the language of msgs.
+func (msgs Messages) WfRerunStartStageLabel() string {
+	return Catalog.Format(msgs.locale, "wfRerunStartStageLabel", nil)
+}
+
+// WfRerunActiveWarning says "This run is currently active. Starting the rerun will stop in-flight steps before resuming from the selected stage."
+// in the language the app shows.
+func WfRerunActiveWarning() string { return In(i18n.Locale()).WfRerunActiveWarning() }
+
+// WfRerunActiveWarning says "This run is currently active. Starting the rerun will stop in-flight steps before resuming from the selected stage."
+// in the language of msgs.
+func (msgs Messages) WfRerunActiveWarning() string {
+	return Catalog.Format(msgs.locale, "wfRerunActiveWarning", nil)
+}
+
+// WfRerunPreservedLabel says "Preserved stages (keep existing output)"
+// in the language the app shows.
+func WfRerunPreservedLabel() string { return In(i18n.Locale()).WfRerunPreservedLabel() }
+
+// WfRerunPreservedLabel says "Preserved stages (keep existing output)"
+// in the language of msgs.
+func (msgs Messages) WfRerunPreservedLabel() string {
+	return Catalog.Format(msgs.locale, "wfRerunPreservedLabel", nil)
+}
+
+// WfRerunPreservedEmpty says "None — all stages will run fresh in this run."
+// in the language the app shows.
+func WfRerunPreservedEmpty() string { return In(i18n.Locale()).WfRerunPreservedEmpty() }
+
+// WfRerunPreservedEmpty says "None — all stages will run fresh in this run."
+// in the language of msgs.
+func (msgs Messages) WfRerunPreservedEmpty() string {
+	return Catalog.Format(msgs.locale, "wfRerunPreservedEmpty", nil)
+}
+
+// WfRerunResetLabel says "Stages that will re-run"
+// in the language the app shows.
+func WfRerunResetLabel() string { return In(i18n.Locale()).WfRerunResetLabel() }
+
+// WfRerunResetLabel says "Stages that will re-run"
+// in the language of msgs.
+func (msgs Messages) WfRerunResetLabel() string {
+	return Catalog.Format(msgs.locale, "wfRerunResetLabel", nil)
+}
+
+// WfRerunStartBadge says "Start"
+// in the language the app shows.
+func WfRerunStartBadge() string { return In(i18n.Locale()).WfRerunStartBadge() }
+
+// WfRerunStartBadge says "Start"
+// in the language of msgs.
+func (msgs Messages) WfRerunStartBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunStartBadge", nil)
+}
+
+// WfRerunPrereqBadge says "Incomplete prerequisite"
+// in the language the app shows.
+func WfRerunPrereqBadge() string { return In(i18n.Locale()).WfRerunPrereqBadge() }
+
+// WfRerunPrereqBadge says "Incomplete prerequisite"
+// in the language of msgs.
+func (msgs Messages) WfRerunPrereqBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunPrereqBadge", nil)
+}
+
+// WfRerunInterruptedBadge says "Stopped & re-run"
+// in the language the app shows.
+func WfRerunInterruptedBadge() string { return In(i18n.Locale()).WfRerunInterruptedBadge() }
+
+// WfRerunInterruptedBadge says "Stopped & re-run"
+// in the language of msgs.
+func (msgs Messages) WfRerunInterruptedBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunInterruptedBadge", nil)
+}
+
+// WfRerunLoopBadge says "Loop re-run"
+// in the language the app shows.
+func WfRerunLoopBadge() string { return In(i18n.Locale()).WfRerunLoopBadge() }
+
+// WfRerunLoopBadge says "Loop re-run"
+// in the language of msgs.
+func (msgs Messages) WfRerunLoopBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunLoopBadge", nil)
+}
+
+// WfRerunPrereqHint says "Incomplete upstream prerequisite stages are automatically included so the selected stage can run."
+// in the language the app shows.
+func WfRerunPrereqHint() string { return In(i18n.Locale()).WfRerunPrereqHint() }
+
+// WfRerunPrereqHint says "Incomplete upstream prerequisite stages are automatically included so the selected stage can run."
+// in the language of msgs.
+func (msgs Messages) WfRerunPrereqHint() string {
+	return Catalog.Format(msgs.locale, "wfRerunPrereqHint", nil)
+}
+
+// WfRerunNoteLabel says "Additional guidance for this stage (optional)"
+// in the language the app shows.
+func WfRerunNoteLabel() string { return In(i18n.Locale()).WfRerunNoteLabel() }
+
+// WfRerunNoteLabel says "Additional guidance for this stage (optional)"
+// in the language of msgs.
+func (msgs Messages) WfRerunNoteLabel() string {
+	return Catalog.Format(msgs.locale, "wfRerunNoteLabel", nil)
+}
+
+// WfRerunNotePlaceholder says "Optional instructions for the agent (e.g. focus on edge cases, try another approach)…"
+// in the language the app shows.
+func WfRerunNotePlaceholder() string { return In(i18n.Locale()).WfRerunNotePlaceholder() }
+
+// WfRerunNotePlaceholder says "Optional instructions for the agent (e.g. focus on edge cases, try another approach)…"
+// in the language of msgs.
+func (msgs Messages) WfRerunNotePlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfRerunNotePlaceholder", nil)
+}
+
+// WfRerunConfirm says "Start Rerun"
+// in the language the app shows.
+func WfRerunConfirm() string { return In(i18n.Locale()).WfRerunConfirm() }
+
+// WfRerunConfirm says "Start Rerun"
+// in the language of msgs.
+func (msgs Messages) WfRerunConfirm() string {
+	return Catalog.Format(msgs.locale, "wfRerunConfirm", nil)
+}
+
+// WfRerunRunning says "Starting…"
+// in the language the app shows.
+func WfRerunRunning() string { return In(i18n.Locale()).WfRerunRunning() }
+
+// WfRerunRunning says "Starting…"
+// in the language of msgs.
+func (msgs Messages) WfRerunRunning() string {
+	return Catalog.Format(msgs.locale, "wfRerunRunning", nil)
+}
+
 // WfRunsNodeMerged says "Merged ({count} files)"
 // in the language the app shows.
 func WfRunsNodeMerged(count string) string { return In(i18n.Locale()).WfRunsNodeMerged(count) }

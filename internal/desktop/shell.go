@@ -217,6 +217,12 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 				}
 				return eng.workflows.RetryFromFailed(ctx, runID, fromNodeID, env)
 			},
+			RerunFromNode: func(ctx context.Context, req workflow.RerunRequest) (workflow.RunRecord, error) {
+				if eng.workflows == nil {
+					return workflow.RunRecord{}, errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.RerunFromNode(ctx, req)
+			},
 			Changes: func(ctx context.Context, runID string) (gitx.Changes, error) {
 				if eng.workflows == nil {
 					return gitx.Changes{}, errors.New("workflow engine unavailable")

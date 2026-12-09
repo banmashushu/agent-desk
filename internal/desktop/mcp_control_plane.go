@@ -596,6 +596,36 @@ func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workf
 	return toMCPWorkflowInfo(rec), nil
 }
 
+func (w *workspaceControlPlane) RerunWorkflow(ctx context.Context, callerID, runID, fromNodeID, note string) (mcpserver.WorkflowRunInfo, error) {
+	if w.eng == nil || w.eng.workflows == nil {
+		return mcpserver.WorkflowRunInfo{}, errors.New("workflow engine unavailable")
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return mcpserver.WorkflowRunInfo{}, errors.New("run_id is required")
+	}
+	if _, ok := w.eng.workflows.Get(runID); !ok {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	w.mu.RLock()
+	owner := w.wfRunOwners[runID]
+	w.mu.RUnlock()
+	if owner == "" || owner != w.rootSessionID(callerID) {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q was not started by this session tree", runID)
+	}
+	rec, err := w.eng.workflows.RerunFromNode(ctx, workflow.RerunRequest{
+		RunID:      runID,
+		FromNodeID: strings.TrimSpace(fromNodeID),
+		Note:       strings.TrimSpace(note),
+		// Never auto-approve human gate nodes when triggered by an agent over MCP.
+		AutoApproveGates: false,
+	})
+	if err != nil {
+		return mcpserver.WorkflowRunInfo{}, err
+	}
+	return toMCPWorkflowInfo(rec), nil
+}
+
 func (w *workspaceControlPlane) WorkflowStatus(runID string) (mcpserver.WorkflowRunInfo, error) {
 	if w.eng == nil || w.eng.workflows == nil {
 		return mcpserver.WorkflowRunInfo{}, errors.New("workflow engine unavailable")

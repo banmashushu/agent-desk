@@ -54,6 +54,7 @@ type WorkspaceControlPlane interface {
 	KVList(sessionID string) (map[string]string, error)
 	AgentDiff(callerID, agentID string) (string, error)
 	RunWorkflow(ctx context.Context, callerID, workflowID, task string, worktree bool) (WorkflowRunInfo, error)
+	RerunWorkflow(ctx context.Context, callerID, runID, fromNodeID, note string) (WorkflowRunInfo, error)
 	WorkflowStatus(runID string) (WorkflowRunInfo, error)
 	CancelWorkflow(callerID, runID string) (WorkflowRunInfo, error)
 	ListCIRuns(ctx context.Context, sessionID, branch string, limit int) ([]CIRunSummary, error)
@@ -93,6 +94,12 @@ type runWorkflowInput struct {
 
 type workflowStatusInput struct {
 	RunID string `json:"run_id" jsonschema:"workflow run ID returned by run_workflow"`
+}
+
+type rerunWorkflowInput struct {
+	RunID      string `json:"run_id" jsonschema:"existing workflow run ID to rerun in-place (keeps the same run_id and git worktree)"`
+	FromNodeID string `json:"from_node_id,omitempty" jsonschema:"optional stage/node ID to start re-running from (preserves completed upstream stages; omit to retry failed/incomplete stages)"`
+	Note       string `json:"note,omitempty" jsonschema:"optional extra guidance injected into an agent starting stage prompt (or surfaced as review context on a human gate stage; ignored for shell/input stages)"`
 }
 
 type ciRunsInput struct {
@@ -229,6 +236,26 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 			return nil, WorkflowRunInfo{}, err
 		}
 		return textResult(fmt.Sprintf("Started workflow %s (%s) with status %s.", info.WorkflowName, info.RunID, info.Status)), info, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "rerun_workflow",
+		Description: "Rerun an existing workflow run in-place (preserving the same run_id, completed upstream stages, and git worktree) starting from a specific stage node_id (or from failed/incomplete nodes when from_node_id is omitted). Incomplete upstream prerequisites are automatically included. Human gate nodes still pause for user approval in the Agent Desk UI.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in rerunWorkflowInput) (*mcp.CallToolResult, WorkflowRunInfo, error) {
+		if err := s.live(sessionID); err != nil {
+			return nil, WorkflowRunInfo{}, err
+		}
+		if policy.PlanMode {
+			return nil, WorkflowRunInfo{}, errors.New("rerun_workflow is disabled while Plan mode is active")
+		}
+		info, err := ws.RerunWorkflow(ctx, sessionID, in.RunID, in.FromNodeID, in.Note)
+		if err != nil {
+			return nil, WorkflowRunInfo{}, err
+		}
+		if from := strings.TrimSpace(in.FromNodeID); from != "" {
+			return textResult(fmt.Sprintf("Rerunning workflow %s (%s) from node %q; status is now %s.", info.WorkflowName, info.RunID, from, info.Status)), info, nil
+		}
+		return textResult(fmt.Sprintf("Retrying workflow %s (%s) in-place; status is now %s.", info.WorkflowName, info.RunID, info.Status)), info, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

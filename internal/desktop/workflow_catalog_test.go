@@ -149,4 +149,32 @@ func TestMCPWorkflowHotReloadGatePauseAndCancelOwnership(t *testing.T) {
 	if cancelled.Status != string(workflow.RunStopped) {
 		t.Fatalf("cancelled status = %q, want %q", cancelled.Status, workflow.RunStopped)
 	}
+
+	// 4. RerunWorkflow enforces ownership, keeps the same RunID, preserves completed upstream
+	//    stages, and still pauses at human gate nodes (AutoApproveGates=false).
+	if _, err := w.RerunWorkflow(ctx, "intruder", info.RunID, "plan", ""); err == nil {
+		t.Fatal("expected intruder RerunWorkflow to be refused")
+	}
+	restarted, err := w.RerunWorkflow(ctx, "caller-child", info.RunID, "plan", "double check plan")
+	if err != nil {
+		t.Fatalf("RerunWorkflow by caller tree failed: %v", err)
+	}
+	if restarted.RunID != info.RunID {
+		t.Fatalf("RerunWorkflow changed run ID: got %q want %q", restarted.RunID, info.RunID)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := w.WorkflowStatus(info.RunID)
+		if err != nil {
+			t.Fatalf("WorkflowStatus after rerun: %v", err)
+		}
+		if st.Status == string(workflow.RunWaitingGate) {
+			restarted = st
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if restarted.Status != string(workflow.RunWaitingGate) || restarted.NodeStatuses["gate"] != string(workflow.NodeWaitingGate) {
+		t.Fatalf("expected rerun to pause at human gate again, got %+v", restarted)
+	}
 }

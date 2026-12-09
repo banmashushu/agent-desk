@@ -9,12 +9,14 @@ import (
 )
 
 type fakeWorkspacePlane struct {
-	memories []MemoryHit
-	kv       map[string]string
-	diff     string
-	wfRun    WorkflowRunInfo
-	ciRuns   []CIRunSummary
-	ciLogs   string
+	memories      []MemoryHit
+	kv            map[string]string
+	diff          string
+	wfRun         WorkflowRunInfo
+	rerunFromNode string
+	rerunNote     string
+	ciRuns        []CIRunSummary
+	ciLogs        string
 }
 
 func (f *fakeWorkspacePlane) SearchMemory(_, q string) ([]MemoryHit, error) {
@@ -46,6 +48,15 @@ func (f *fakeWorkspacePlane) KVList(_ string) (map[string]string, error) { retur
 func (f *fakeWorkspacePlane) AgentDiff(_, _ string) (string, error)      { return f.diff, nil }
 func (f *fakeWorkspacePlane) RunWorkflow(_ context.Context, _, wfID, _ string, _ bool) (WorkflowRunInfo, error) {
 	f.wfRun = WorkflowRunInfo{RunID: "run-99", WorkflowID: wfID, WorkflowName: "CI Auto-Fix", Status: "running"}
+	return f.wfRun, nil
+}
+func (f *fakeWorkspacePlane) RerunWorkflow(_ context.Context, _, runID, fromNodeID, note string) (WorkflowRunInfo, error) {
+	if f.wfRun.RunID != runID {
+		return WorkflowRunInfo{}, mcp.ResourceNotFoundError(runID)
+	}
+	f.rerunFromNode = fromNodeID
+	f.rerunNote = note
+	f.wfRun.Status = "running"
 	return f.wfRun, nil
 }
 func (f *fakeWorkspacePlane) WorkflowStatus(_ string) (WorkflowRunInfo, error) { return f.wfRun, nil }
@@ -150,6 +161,20 @@ func TestWorkspaceControlPlaneTools(t *testing.T) {
 	if err != nil || cancelRes.IsError || !strings.Contains(resultText(cancelRes), "cancelled") {
 		t.Fatalf("cancel_workflow = (%+v, %v)", cancelRes, err)
 	}
+	rerunRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerun_workflow",
+		Arguments: map[string]any{
+			"run_id":       "run-99",
+			"from_node_id": "verify",
+			"note":         "re-check race detector",
+		},
+	})
+	if err != nil || rerunRes.IsError || !strings.Contains(resultText(rerunRes), "verify") {
+		t.Fatalf("rerun_workflow = (%+v, %v)", rerunRes, err)
+	}
+	if ws.rerunFromNode != "verify" || ws.rerunNote != "re-check race detector" {
+		t.Fatalf("rerun args = (%q, %q)", ws.rerunFromNode, ws.rerunNote)
+	}
 	planMode = true
 	blockedRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "run_workflow",
@@ -157,6 +182,13 @@ func TestWorkspaceControlPlaneTools(t *testing.T) {
 	})
 	if err == nil && !blockedRes.IsError {
 		t.Fatalf("expected run_workflow to be blocked in Plan mode, got %+v", blockedRes)
+	}
+	blockedRerun, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "rerun_workflow",
+		Arguments: map[string]any{"run_id": "run-99", "from_node_id": "verify"},
+	})
+	if err == nil && !blockedRerun.IsError {
+		t.Fatalf("expected rerun_workflow to be blocked in Plan mode, got %+v", blockedRerun)
 	}
 }
 

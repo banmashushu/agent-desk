@@ -78,6 +78,7 @@ type WorkflowsHook struct {
 	Delete        func(runID string) error
 	ClearFinished func() (int, error)
 	RetryFailed   func(ctx context.Context, runID, fromNodeID string, env []string) (wfengine.RunRecord, error)
+	RerunFromNode func(ctx context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error)
 	Changes       func(ctx context.Context, runID string) (gitx.Changes, error)
 	Merge         func(ctx context.Context, runID string) (int, error)
 	TriggerCIFix  func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (wfengine.RunRecord, error)
