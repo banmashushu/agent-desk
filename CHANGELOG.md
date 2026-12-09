@@ -1,9 +1,13 @@
 # Changelog
 
+## v0.7.20 (2026-12-09)
+
+- fix(sidebar): compact footer into single row and remove duplicate settings icon (ed3715e)
+
+
 ## v0.7.19 (2026-12-09)
 
 - fix(buildinfo): fall back to github.com web redirect and SHA256SUMS on API 403/429 (6ff54df)
-
 
 ## v0.7.18 (2026-12-09)
 
