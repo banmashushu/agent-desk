@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.15 (2026-12-09)
+
+### Highlights
+- **Sharper Knowledge Base Auto-Capture & Upgraded AI Polish (`internal/desktop/pitfall_detector.go`, `memory_polish.go`)**:
+  - Filtered out MCP control-plane/CI-polling/browser/agent-orchestration tools (`mcp_*`, `github_ci_*`, `chrome_*`, `computer_*`, `gh`, `curl`, `git push|pull|fetch`) and transient infrastructure errors (`still in progress`, `dial tcp`, `i/o timeout`, `rate limit`, `index.lock`, `operation not permitted`) so non-code noise no longer creates false `auto:fail-fix` drafts.
+  - Tightened `detectUserCorrection` to ignore ephemeral/one-off requests, pasted code blocks, and URLs, and fixed `extractResolutionSummary` / `buildFailFixTitle` to strip markdown bold/links cleanly without dangling `**`, prefer causal root-cause lines over status chatter, and include failing test names in titles.
+  - Upgraded `memory_polish.go` with a high-signal L0/L1 prompt-budgeted distillation prompt (forbidding tool calls, stripping commit SHAs / CI run IDs / temp paths) and structured JSON parsing with normalized `tags` and safe repo-relative `paths`.
+- **Specific-Session & Single-Reply Knowledge Base Distillation (`internal/view/memory_modal.go`, `transcript_items.go`)**:
+  - Upgraded the Knowledge Base modal's distill button into a split control with a **Distill from specific session (`▾`)** dropdown listing project and recent sessions, powered by structured JSON distillation (prefilling title, category, content, `paths`, and `tags` with rune-safe truncation and project env forwarding), and fixed right-edge button clipping in the modal toolbar.
+  - Added a 1-click **Distill to Knowledge Base** (`Brain`) icon to every assistant reply's action bar to distill the exact turn into the KB form.
+- **In-Place Workflow Retry Without Duplicate Runs (`internal/workflow/engine.go`, `internal/view/workflow_runs.go`)**:
+  - Changed `Engine.RetryFromFailed` to resume failed/stopped workflow runs **in-place on the original `RunRecord` ID** (preserving completed `NodeDone` steps, `StartedAt`, custom title, and worktree without spawning duplicate rows in the Runs list).
+  - Updated `internal/view/workflow_runs.go` to auto-switch out of the `Finished` filter on retry, key live node log scroll/items by `SessionID` / `Attempts` so new attempt logs stream cleanly, clear stale per-node UI caches on reset nodes, and re-engage Live Flow auto-follow.
+
+### Commits
+- feat(memory,workflow,view): refine KB auto-capture & AI polish, add specific-session & reply distillation, and resume workflows in-place (ed817aa)
+
+
 ## v0.7.14 (2026-12-08)
 
 ### Highlights
@@ -12,7 +30,6 @@
 
 ### Commits
 - feat(codex,view,desktop): render Codex v2 async questions as clickable cards and enable context-aware Codex prompt prediction (a2ad5c6)
-
 
 ## v0.7.13 (2026-12-08)
 
