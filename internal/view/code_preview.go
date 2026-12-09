@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
@@ -21,14 +23,63 @@ const (
 	maxCodePreviewBytes = 512 * 1024 // 512 KB cap for instant syntax preview
 )
 
+type filePreviewKind int
+
+const (
+	previewKindCode filePreviewKind = iota
+	previewKindMarkdown
+	previewKindSVG
+	previewKindImage
+	previewKindCSV
+)
+
+type previewMode int
+
+const (
+	previewModeSource previewMode = iota
+	previewModeRendered
+	previewModeSplit
+)
+
+type previewCanvasBg int
+
+const (
+	previewBgGrid previewCanvasBg = iota
+	previewBgLight
+	previewBgDark
+)
+
+type previewNavEntry struct {
+	cwd     string
+	relPath string
+	anchor  string
+	line    int
+}
+
+type frontmatterField struct {
+	key   string
+	value string
+}
+
+type mdHeading struct {
+	level int
+	text  string
+	slug  string
+}
+
 type codePreviewState struct {
-	open      bool
-	sessionID string
-	cwd       string
-	relPath   string
-	fullPath  string
-	fileMode  os.FileMode
-	problem   string
+	open             bool
+	sessionID        string
+	cwd              string
+	relPath          string
+	fullPath         string
+	fileMode         os.FileMode
+	fileSize         int64
+	problem          string
+	kind             filePreviewKind
+	mode             previewMode
+	modeSeg          int
+	splitPct         float32
 	wrap             bool
 	editing          bool
 	commenting       bool
@@ -37,35 +88,278 @@ type codePreviewState struct {
 	commentEndLine   int
 	commentSnippet   string
 	raw              string // the file's text as loaded or last saved
-	base      string // the file's text the edits started from; saving checks the disk still holds it
-	conflict  bool   // a save found the file changed on disk; the user chooses what to do
-	buf       *editor.Buffer
-	ed        *editor.State
-	box       modalBoxSize
+	base             string // the file's text the edits started from; saving checks the disk still holds it
+	conflict         bool   // a save found the file changed on disk; the user chooses what to do
+	buf              *editor.Buffer
+	ed               *editor.State
+	textCacheVer     uint64
+	textCache        string
+	textCacheValid   bool
+	box              modalBoxSize
+
+	// In-modal link navigation history (for relative Markdown/file links).
+	navBack    []previewNavEntry
+	navForward []previewNavEntry
+
+	// Markdown preview state & parsed cache.
+	mdAnchor        string
+	mdAnchorVer     uint64
+	mdOutlineOpen   bool
+	mdScroll        ui.ScrollState
+	mdOutlineScroll ui.ScrollState
+	mdCacheSrc      string
+	mdCacheValid    bool
+	mdFrontmatter   []frontmatterField
+	mdBody          string
+	mdHeadings      []mdHeading
+
+	// Raster image & SVG visual preview state.
+	imgSrc       ui.ImageSource
+	imgW, imgH   float32
+	imgFormat    string
+	visualZoom   float32 // 0 = auto-fit, >0 = explicit zoom factor (e.g. 1.0 = 100%)
+	visualBg     previewCanvasBg
+	visualScroll ui.ScrollState
+	svgCacheSrc  string
+	svgCacheDone bool
+	svgCache     *ui.SVG
+	svgCacheErr  string
+
+	// CSV/TSV tabular preview state & caches.
+	csvCacheSrc     string
+	csvCacheDone    bool
+	csvParseSeq     uint64
+	csvHeaders      []string
+	csvRows         [][]string
+	csvErr          string
+	csvFilter       string
+	csvSort         ui.SortOrder
+	csvViewCacheKey string
+	csvViewRows     []int
+	csvTable        ui.ListState
 }
 
-// OpenCodePreview loads a workspace file into the syntax-highlighted code
-// preview/editor modal. Paths whose real place is outside cwd, binary files,
-// and files over 512 KB are safely rejected with a clear message. Unsaved
-// edits of the file shown before are kept, and the file's own come back.
+func previewKindForPath(p string) filePreviewKind {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(p))) {
+	case ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdx":
+		return previewKindMarkdown
+	case ".svg":
+		return previewKindSVG
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return previewKindImage
+	case ".csv", ".tsv":
+		return previewKindCSV
+	default:
+		return previewKindCode
+	}
+}
+
+func isMarkdownFile(p string) bool    { return previewKindForPath(p) == previewKindMarkdown }
+func isSVGFile(p string) bool         { return previewKindForPath(p) == previewKindSVG }
+func isRasterImageFile(p string) bool { return previewKindForPath(p) == previewKindImage }
+func isTableFile(p string) bool       { return previewKindForPath(p) == previewKindCSV }
+
+func (st *codePreviewState) hasRichPreview() bool  { return st.kind != previewKindCode }
+func (st *codePreviewState) hasSourceEditor() bool { return st.buf != nil && st.ed != nil }
+func (st *codePreviewState) supportsSplit() bool {
+	return st.kind == previewKindMarkdown || st.kind == previewKindSVG
+}
+func (st *codePreviewState) showsEditor() bool {
+	return st.hasSourceEditor() && (st.mode == previewModeSource || st.mode == previewModeSplit)
+}
+func (st *codePreviewState) showsPreview() bool {
+	return st.hasRichPreview() && (st.mode == previewModeRendered || st.mode == previewModeSplit)
+}
+
+func (st *codePreviewState) setMode(mode previewMode) {
+	if !st.hasRichPreview() {
+		st.mode = previewModeSource
+		st.modeSeg = 0
+		return
+	}
+	if !st.hasSourceEditor() {
+		st.mode = previewModeRendered
+		st.modeSeg = 0
+		return
+	}
+	if mode == previewModeSplit && !st.supportsSplit() {
+		mode = previewModeSource
+	}
+	st.mode = mode
+	switch mode {
+	case previewModeRendered:
+		st.modeSeg = 0
+	case previewModeSplit:
+		st.modeSeg = 1
+	case previewModeSource:
+		if st.supportsSplit() {
+			st.modeSeg = 2
+		} else {
+			st.modeSeg = 1
+		}
+	}
+}
+
+func (st *codePreviewState) syncModeFromSegment() {
+	if !st.hasRichPreview() || !st.hasSourceEditor() {
+		return
+	}
+	if st.supportsSplit() {
+		switch st.modeSeg {
+		case 0:
+			st.mode = previewModeRendered
+		case 1:
+			st.mode = previewModeSplit
+		default:
+			st.mode = previewModeSource
+		}
+		return
+	}
+	if st.modeSeg == 0 {
+		st.mode = previewModeRendered
+	} else {
+		st.mode = previewModeSource
+	}
+}
+
+func (st *codePreviewState) currentText() string {
+	if st.buf == nil {
+		return st.raw
+	}
+	ver := st.buf.Version()
+	if st.textCacheValid && st.textCacheVer == ver {
+		return st.textCache
+	}
+	st.textCache = st.buf.String()
+	st.textCacheVer = ver
+	st.textCacheValid = true
+	return st.textCache
+}
+
+// OpenCodePreview loads a workspace file into the file preview/editor modal.
+// Markdown, SVG, image, and CSV/TSV files open in rendered preview by default
+// (with Source / Split toggles where applicable). Paths whose real place is
+// outside cwd, unsupported binary files, and oversized files are safely
+// rejected with a clear message. Unsaved edits of the file shown before are
+// kept, and the file's own come back.
 func (m *Model) OpenCodePreview(sessionID, cwd, relPath string) {
+	m.openCodePreviewInternal(sessionID, cwd, relPath, 0, "", false)
+}
+
+// OpenCodePreviewAtAnchor opens a workspace file in preview mode and, for
+// Markdown documents, scrolls to the named heading anchor.
+func (m *Model) OpenCodePreviewAtAnchor(sessionID, cwd, relPath, anchor string) {
+	m.openCodePreviewInternal(sessionID, cwd, relPath, 0, anchor, false)
+}
+
+func (m *Model) openCodePreviewInternal(sessionID, cwd, relPath string, line int, anchor string, keepHistory bool) {
 	m.keepCodePreviewDraft()
+	splitPct := m.codePreview.splitPct
+	if splitPct <= 0 {
+		splitPct = 50
+	}
+	var navBack, navForward []previewNavEntry
+	if keepHistory {
+		navBack = m.codePreview.navBack
+		navForward = m.codePreview.navForward
+	}
 	st := codePreviewState{
-		open:      true,
-		sessionID: sessionID,
-		cwd:       cwd,
-		relPath:   filepath.ToSlash(relPath),
-		wrap:      m.codePreview.wrap,
-		box:       m.codePreview.box,
+		open:          true,
+		sessionID:     sessionID,
+		cwd:           cwd,
+		relPath:       filepath.ToSlash(relPath),
+		wrap:          m.codePreview.wrap,
+		box:           m.codePreview.box,
+		splitPct:      splitPct,
+		visualBg:      m.codePreview.visualBg,
+		mdOutlineOpen: m.codePreview.mdOutlineOpen,
+		navBack:       navBack,
+		navForward:    navForward,
 	}
 	st.problem = st.load()
 	if st.problem == "" {
 		m.restoreCodePreviewDraft(&st)
+		if line > 0 && st.ed != nil && st.buf != nil {
+			st.setMode(previewModeSource)
+			selectAndScrollLine(st.buf, st.ed, line)
+		} else if anchor != "" && st.kind == previewKindMarkdown {
+			if !st.editing {
+				st.setMode(previewModeRendered)
+			}
+			st.mdAnchor = strings.TrimPrefix(anchor, "#")
+			st.mdAnchorVer = 1
+		}
 	}
 	m.codePreview = st
 }
 
-// load reads the file into the editor, or returns the problem to show
+func selectAndScrollLine(buf *editor.Buffer, ed *editor.State, line int) {
+	if buf == nil || ed == nil || line <= 0 {
+		return
+	}
+	zeroLine := line - 1
+	if maxLine := buf.LineCount() - 1; maxLine >= 0 && zeroLine > maxLine {
+		zeroLine = maxLine
+	}
+	start := buf.Offset(editor.Pos{Line: zeroLine, Col: 0})
+	end := start + len(buf.Line(zeroLine))
+	ed.Select(start, end)
+	ed.ScrollTo(zeroLine)
+}
+
+func (m *Model) navigateCodePreviewTo(relPath, anchor string, line int) {
+	if m.codePreview.cwd == "" || relPath == "" {
+		return
+	}
+	if m.codePreview.relPath != "" {
+		m.codePreview.navBack = append(m.codePreview.navBack, previewNavEntry{
+			cwd:     m.codePreview.cwd,
+			relPath: m.codePreview.relPath,
+			anchor:  m.codePreview.mdAnchor,
+		})
+		if len(m.codePreview.navBack) > 32 {
+			m.codePreview.navBack = m.codePreview.navBack[len(m.codePreview.navBack)-32:]
+		}
+		m.codePreview.navForward = nil
+	}
+	m.openCodePreviewInternal(m.codePreview.sessionID, m.codePreview.cwd, relPath, line, anchor, true)
+}
+
+func (m *Model) codePreviewGoBack() {
+	n := len(m.codePreview.navBack)
+	if n == 0 {
+		return
+	}
+	target := m.codePreview.navBack[n-1]
+	m.codePreview.navBack = m.codePreview.navBack[:n-1]
+	if m.codePreview.relPath != "" {
+		m.codePreview.navForward = append(m.codePreview.navForward, previewNavEntry{
+			cwd:     m.codePreview.cwd,
+			relPath: m.codePreview.relPath,
+			anchor:  m.codePreview.mdAnchor,
+		})
+	}
+	m.openCodePreviewInternal(m.codePreview.sessionID, target.cwd, target.relPath, target.line, target.anchor, true)
+}
+
+func (m *Model) codePreviewGoForward() {
+	n := len(m.codePreview.navForward)
+	if n == 0 {
+		return
+	}
+	target := m.codePreview.navForward[n-1]
+	m.codePreview.navForward = m.codePreview.navForward[:n-1]
+	if m.codePreview.relPath != "" {
+		m.codePreview.navBack = append(m.codePreview.navBack, previewNavEntry{
+			cwd:     m.codePreview.cwd,
+			relPath: m.codePreview.relPath,
+			anchor:  m.codePreview.mdAnchor,
+		})
+	}
+	m.openCodePreviewInternal(m.codePreview.sessionID, target.cwd, target.relPath, target.line, target.anchor, true)
+}
+
+// load reads the file into the preview/editor, or returns the problem to show
 // instead. The user sees no path or error detail; the log has them.
 func (st *codePreviewState) load() string {
 	if st.cwd == "" || strings.TrimSpace(st.relPath) == "" {
@@ -77,6 +371,12 @@ func (st *codePreviewState) load() string {
 		return locales.CodePreviewFailed()
 	}
 	st.fullPath, st.relPath = full, rel
+	st.kind = previewKindForPath(rel)
+
+	if st.kind == previewKindImage {
+		return st.loadImage(full)
+	}
+
 	data, mode, err := readPreviewFile(full, maxCodePreviewBytes)
 	switch {
 	case errors.Is(err, errPreviewTooLarge):
@@ -87,6 +387,7 @@ func (st *codePreviewState) load() string {
 	case looksBinary(data):
 		return locales.CodePreviewBinary()
 	}
+	st.fileSize = int64(len(data))
 	st.fileMode = mode
 	if st.fileMode == 0 {
 		st.fileMode = 0o644
@@ -105,7 +406,66 @@ func (st *codePreviewState) load() string {
 		NoScrollPastEnd: true,
 		Label:           st.relPath,
 	}
+	if st.hasRichPreview() {
+		st.setMode(previewModeRendered)
+	} else {
+		st.setMode(previewModeSource)
+	}
 	return ""
+}
+
+func (st *codePreviewState) loadImage(full string) string {
+	data, mode, err := readPreviewFile(full, maxPreviewImageBytes)
+	switch {
+	case errors.Is(err, errPreviewTooLarge):
+		return locales.CodePreviewTooLarge()
+	case err != nil:
+		slog.Warn("image file preview could not read file", "path", st.relPath, "error", err)
+		return locales.CodePreviewFailed()
+	}
+	st.fileSize = int64(len(data))
+	st.fileMode = mode
+	if st.fileMode == 0 {
+		st.fileMode = 0o644
+	}
+	src, w, h, format, err := decodePreviewBitmap(data, st.relPath)
+	if err != nil {
+		slog.Warn("image file preview could not decode image", "path", st.relPath, "error", err)
+		return locales.CodePreviewImageFailed()
+	}
+	st.imgSrc = src
+	st.imgW = w
+	st.imgH = h
+	st.imgFormat = format
+	st.setMode(previewModeRendered)
+	return ""
+}
+
+func decodePreviewBitmap(data []byte, path string) (ui.ImageSource, float32, float32, string, error) {
+	if len(data) == 0 {
+		return nil, 0, 0, "", errors.New("empty image")
+	}
+	bmp, err := ui.DecodeBitmapScaled(data, previewMaxSide)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	bw, bh := bmp.Size()
+	w, h := float32(bw), float32(bh)
+	format := strings.ToUpper(strings.TrimPrefix(filepath.Ext(path), "."))
+	if format == "JPG" {
+		format = "JPEG"
+	}
+	if cfg, fmtName, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		cw, ch := cfg.Width, cfg.Height
+		if bw != bh && (bw > bh) != (cw > ch) {
+			cw, ch = ch, cw
+		}
+		w, h = float32(cw), float32(ch)
+		if fmtName != "" {
+			format = strings.ToUpper(fmtName)
+		}
+	}
+	return bmp, w, h, format, nil
 }
 
 // write saves data to the file. Unless force, it refuses with
@@ -147,18 +507,7 @@ func (st *codePreviewState) checkPath() error {
 // OpenCodePreviewAtLine opens a workspace file in the syntax-highlighted
 // editor and jumps straight to the 1-based line number.
 func (m *Model) OpenCodePreviewAtLine(sessionID, cwd, relPath string, line int) {
-	m.OpenCodePreview(sessionID, cwd, relPath)
-	if m.codePreview.ed == nil || m.codePreview.buf == nil || line <= 0 {
-		return
-	}
-	zeroLine := line - 1
-	if maxLine := m.codePreview.buf.LineCount() - 1; maxLine >= 0 && zeroLine > maxLine {
-		zeroLine = maxLine
-	}
-	start := m.codePreview.buf.Offset(editor.Pos{Line: zeroLine, Col: 0})
-	end := start + len(m.codePreview.buf.Line(zeroLine))
-	m.codePreview.ed.Select(start, end)
-	m.codePreview.ed.ScrollTo(zeroLine)
+	m.openCodePreviewInternal(sessionID, cwd, relPath, line, "", false)
 }
 
 // saveCodePreview writes the edited buffer back to disk preserving original

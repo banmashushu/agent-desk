@@ -129,7 +129,7 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 	if rawURL == "" {
 		return
 	}
-	if absPath, relPath, line, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
+	if absPath, relPath, line, anchor, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
 		if isHTMLFile(absPath) && line == 0 {
 			m.HandleWebFileClick(absPath, external)
 			return
@@ -138,9 +138,12 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 			m.launchEditorAt(absPath, line)
 			return
 		}
-		if line > 0 {
+		switch {
+		case line > 0:
 			m.OpenCodePreviewAtLine(s.ID, s.Cwd, relPath, line)
-		} else {
+		case anchor != "" && isMarkdownFile(absPath):
+			m.OpenCodePreviewAtAnchor(s.ID, s.Cwd, relPath, anchor)
+		default:
 			m.OpenCodePreview(s.ID, s.Cwd, relPath)
 		}
 		return
@@ -156,14 +159,14 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 	m.HandleWebTargetClick(rawURL, external)
 }
 
-func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line int, ok bool) {
+func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line int, anchor string, ok bool) {
 	if cwd == "" || raw == "" {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	lower := strings.ToLower(raw)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
 		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 
 	var candidate string
@@ -181,7 +184,7 @@ func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line i
 	case strings.HasPrefix(lower, "file://"):
 		u, err := url.Parse(raw)
 		if err != nil {
-			return "", "", 0, false
+			return "", "", 0, "", false
 		}
 		candidate = u.Path
 		if u.Fragment != "" {
@@ -191,15 +194,15 @@ func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line i
 		candidate = raw
 	}
 
-	pathPart, parsedLine, valid := parseFileRef(candidate)
+	pathPart, parsedLine, parsedAnchor, valid := parseFileRefWithAnchor(candidate)
 	if !valid {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	abs, rel, exists := resolveWorkspaceFile(cwd, pathPart)
 	if !exists {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
-	return abs, rel, parsedLine, true
+	return abs, rel, parsedLine, parsedAnchor, true
 }
 
 var (
@@ -213,18 +216,28 @@ var (
 // "internal/view/chat.go:45-60", "internal/view/chat.go:45:12", or
 // "internal/view/chat.go#L45-L50" into its clean file path and starting line.
 func parseFileRef(raw string) (filePath string, line int, ok bool) {
+	p, ln, _, valid := parseFileRefWithAnchor(raw)
+	return p, ln, valid
+}
+
+func parseFileRefWithAnchor(raw string) (filePath string, line int, anchor string, ok bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.ContainsAny(s, " \t\r\n<>\"'") {
-		return "", 0, false
+		return "", 0, "", false
 	}
 	if strings.Contains(s, "://") {
-		return "", 0, false
+		return "", 0, "", false
 	}
 	if idx := strings.IndexByte(s, '#'); idx >= 0 {
 		frag := s[idx:]
 		s = s[:idx]
 		if m := reLineFrag.FindStringSubmatch(frag); len(m) == 2 {
 			line, _ = strconv.Atoi(m[1])
+		} else {
+			anchor = strings.TrimPrefix(frag, "#")
+			if decoded, err := url.PathUnescape(anchor); err == nil {
+				anchor = decoded
+			}
 		}
 	}
 	if line == 0 {
@@ -235,13 +248,13 @@ func parseFileRef(raw string) (filePath string, line int, ok bool) {
 	}
 	s = strings.TrimSpace(s)
 	if s == "" || strings.HasSuffix(s, "/") {
-		return "", 0, false
+		return "", 0, "", false
 	}
 	// Require a file extension or path separator so plain words never match.
 	if !strings.Contains(s, "/") && filepath.Ext(s) == "" {
-		return "", 0, false
+		return "", 0, "", false
 	}
-	return s, line, true
+	return s, line, anchor, true
 }
 
 func resolveWorkspaceFile(cwd, candidate string) (absPath, relPath string, ok bool) {

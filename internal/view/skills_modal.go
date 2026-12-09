@@ -45,6 +45,14 @@ type skillsModalState struct {
 	newName      string
 	newDesc      string
 	newUserScope bool
+	viewMode     int // 0 = rendered Markdown preview, 1 = raw source editor
+	mdAnchor     string
+	mdAnchorVer  uint64
+	mdScroll     ui.ScrollState
+	mdCacheSrc   string
+	mdCacheValid bool
+	mdCacheFM    []frontmatterField
+	mdCacheBody  string
 }
 
 // OpenSkillsHub opens the unified Skills Hub modal for the active session's workspace.
@@ -83,6 +91,11 @@ func (m *Model) reloadSkillsHub() {
 func (m *Model) selectManagedSkill(path string) {
 	m.skillsDlg.creating = false
 	m.skillsDlg.selectedPath = path
+	m.skillsDlg.viewMode = 0
+	m.skillsDlg.mdAnchor = ""
+	m.skillsDlg.mdAnchorVer = 0
+	m.skillsDlg.mdScroll = ui.ScrollState{}
+	m.skillsDlg.mdCacheValid = false
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		m.skillsDlg.content = ""
@@ -333,6 +346,10 @@ func (m *Model) skillsDetailColumn(c *ui.Context, tk *theme.Tokens) {
 				display.Tag(c, eng, display.TagProps{Size: theme.Small}).Shrink(0)
 			}
 			ui.Spacer(c).MinWidth(8)
+			action.Segmented(c.Key(itemKey("skill-mode:"+sel.Path)), &m.skillsDlg.viewMode, []string{
+				locales.CodePreviewModePreview(),
+				locales.CodePreviewModeSource(),
+			}, action.SegmentedProps{Size: theme.Small}).Shrink(0)
 			ed := m.activeEditor()
 			if action.Button(c, locales.OpenInEditor(ed.Name), action.ButtonProps{Size: theme.Small}).Clicked() {
 				m.launchEditor(sel.Path)
@@ -352,9 +369,41 @@ func (m *Model) skillsDetailColumn(c *ui.Context, tk *theme.Tokens) {
 			}
 		})
 		ui.Text(c, sel.Path).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
-		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-			field.TextArea(c, &m.skillsDlg.content, field.TextAreaProps{MinRows: 18, MaxRows: 30})
-		})
+		if m.skillsDlg.viewMode == 0 {
+			if !m.skillsDlg.mdCacheValid || m.skillsDlg.mdCacheSrc != m.skillsDlg.content {
+				m.skillsDlg.mdCacheFM, m.skillsDlg.mdCacheBody = parseYAMLFrontmatter(m.skillsDlg.content)
+				m.skillsDlg.mdCacheSrc = m.skillsDlg.content
+				m.skillsDlg.mdCacheValid = true
+			}
+			ui.Scroll(c.Key(itemKey("skill-preview:"+sel.Path))).TrackScroll(&m.skillsDlg.mdScroll).Grow(1).Basis(0).MinHeight(0).
+				Padding(14, 18).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
+				renderFrontmatterCard(c, tk, m.skillsDlg.mdCacheFM)
+				renderMarkdownDocument(c, tk, m.skillsDlg.mdCacheBody, mdDocProps{
+					Key:           "skill:" + sel.Path,
+					Cwd:           filepath.Dir(sel.Path),
+					RelPath:       filepath.Base(sel.Path),
+					Anchor:        m.skillsDlg.mdAnchor,
+					AnchorVersion: m.skillsDlg.mdAnchorVer,
+					OnLink: func(href string) {
+						href = strings.TrimSpace(href)
+						if strings.HasPrefix(href, "#") {
+							m.skillsDlg.mdAnchor = strings.TrimPrefix(href, "#")
+							m.skillsDlg.mdAnchorVer++
+							return
+						}
+						lower := strings.ToLower(href)
+						if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+							strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+							m.HandleWebTargetClick(href, c.Modifiers()&ui.Super != 0)
+						}
+					},
+				})
+			})
+		} else {
+			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+				field.TextArea(c, &m.skillsDlg.content, field.TextAreaProps{MinRows: 18, MaxRows: 30})
+			})
+		}
 	})
 }
 

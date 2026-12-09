@@ -72,6 +72,13 @@ func (m *Model) restoreCodePreviewDraft(st *codePreviewState) {
 	st.base = d.base
 	st.editing = true
 	st.ed.ReadOnly = false
+	if st.mode == previewModeRendered {
+		if st.supportsSplit() {
+			st.setMode(previewModeSplit)
+		} else {
+			st.setMode(previewModeSource)
+		}
+	}
 	if d.base != st.raw {
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewDraftStale(), Type: feedback.ToastWarning})
 	}

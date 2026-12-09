@@ -299,10 +299,7 @@ func (m *Model) fileTreeFileRow(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 		btn := ui.ButtonBase(c).Label("tree " + rel).Row().Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		btn.Children(func() {
 			nameCol := tk.Text
-			icon := lucide.FileText()
-			if isCodeExt(name) {
-				icon = lucide.FileCode()
-			}
+			icon := fileTreeIcon(name)
 			if hasGit {
 				nameCol = statusColor(tk, fc)
 			}
@@ -452,6 +449,22 @@ func (m *Model) gitTreeOverlay(s agent.Snapshot) (map[string]gitx.FileChange, ma
 		}
 	}
 	return files, dirs
+}
+
+func fileTreeIcon(name string) *ui.SVG {
+	switch previewKindForPath(name) {
+	case previewKindMarkdown:
+		return lucide.BookOpen()
+	case previewKindSVG, previewKindImage:
+		return lucide.FileImage()
+	case previewKindCSV:
+		return lucide.FileSpreadsheet()
+	default:
+		if isCodeExt(name) {
+			return lucide.FileCode()
+		}
+		return lucide.FileText()
+	}
 }
 
 func isCodeExt(name string) bool {
