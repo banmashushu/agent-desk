@@ -120,6 +120,9 @@ jobs:
     name: Build macOS (arm64)
     needs: resolve
     runs-on: macos-15
+    outputs:
+      sign_mode: ${{ steps.sign.outputs.mode }}
+      notarized: ${{ steps.notarize.outputs.notarized }}
     # A tag push and a manual run of the same version do not run this job
     # at the same time.
     concurrency:
@@ -175,8 +178,187 @@ jobs:
           go list "${PKGS[@]}" > /dev/null
           go test -race -count=1 "${PKGS[@]}"
 
-      - name: Build macOS app & DMG
-        run: go tool mygo build -platform darwin/arm64
+      - name: Import macOS signing certificate (optional)
+        id: sign
+        env:
+          MACOS_SIGN_P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MACOS_SIGN_P12_BASE64:-}" ]]; then
+            echo "release: MACOS_SIGN_P12_BASE64 not set; building ad-hoc signed macOS bundle"
+            {
+              echo "mode=adhoc"
+              echo "hash=-"
+              echo "name=ad-hoc"
+              echo "keychain="
+              echo "trusted_system_cert=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN="$RUNNER_TEMP/build-signing.keychain-db"
+          P12_FILE="$RUNNER_TEMP/cert.p12"
+          CERT_PEM="$RUNNER_TEMP/cert.pem"
+          KC_PASS="$(openssl rand -hex 24)"
+
+          printf '%s' "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$P12_FILE"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$P12_FILE" -k "$KEYCHAIN" -P "${MACOS_SIGN_P12_PASSWORD:-}" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+
+          # Prepend ephemeral keychain to user search list so codesign and mygo find it.
+          EXISTING_KC=()
+          while IFS= read -r kc; do
+            kc="${kc//\"/}"
+            kc="$(printf '%s' "$kc" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
+            [[ -n "$kc" ]] && EXISTING_KC+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN" ${EXISTING_KC[@]+"${EXISTING_KC[@]}"}
+
+          # Self-signed certificates are rejected by codesign with CSSMERR_TP_NOT_TRUSTED
+          # until marked trusted for Code Signing on this ephemeral runner.
+          TRUSTED_SYSTEM_CERT="false"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -Eq '^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"'; then
+            PKCS12_EXTRA=()
+            if openssl version 2>/dev/null | grep -q '^OpenSSL 3\.'; then
+              PKCS12_EXTRA=(-legacy)
+            fi
+            openssl pkcs12 ${PKCS12_EXTRA[@]+"${PKCS12_EXTRA[@]}"} -in "$P12_FILE" -clcerts -nokeys \
+              -passin "pass:${MACOS_SIGN_P12_PASSWORD:-}" -out "$CERT_PEM" 2>/dev/null
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$CERT_PEM"
+            rm -f "$CERT_PEM"
+            TRUSTED_SYSTEM_CERT="true"
+          fi
+          rm -f "$P12_FILE"
+
+          VALID_LINES="$(security find-identity -v -p codesigning "$KEYCHAIN" || true)"
+          if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+            LINE="$(printf '%s\n' "$VALID_LINES" | grep -F "$MACOS_SIGN_IDENTITY" | head -n 1 || true)"
+          else
+            LINE="$(printf '%s\n' "$VALID_LINES" | grep -E '^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"Developer ID Application:' | head -n 1 || true)"
+            if [[ -z "$LINE" ]]; then
+              LINE="$(printf '%s\n' "$VALID_LINES" | grep -E '^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]{40}[[:space:]]+"' | head -n 1 || true)"
+            fi
+          fi
+          SIGN_HASH="$(printf '%s\n' "$LINE" | sed -E 's/^[[:space:]]*[0-9]+\)[[:space:]]+([0-9A-Fa-f]{40})[[:space:]]+"(.*)".*/\1/')"
+          SIGN_NAME="$(printf '%s\n' "$LINE" | sed -E 's/^[[:space:]]*[0-9]+\)[[:space:]]+([0-9A-Fa-f]{40})[[:space:]]+"(.*)".*/\2/')"
+          if [[ -z "${SIGN_HASH:-}" || "$SIGN_HASH" == "$LINE" ]]; then
+            echo "::error::MACOS_SIGN_P12_BASE64 was provided, but no valid code-signing identity was found in the imported certificate" >&2
+            exit 1
+          fi
+
+          if [[ "$SIGN_NAME" == "Developer ID Application:"* ]]; then
+            SIGN_KIND="developer-id"
+          elif [[ "$SIGN_NAME" == "Apple Development:"* || "$SIGN_NAME" == "Mac Developer:"* ]]; then
+            SIGN_KIND="apple-dev"
+          else
+            SIGN_KIND="self-signed"
+          fi
+
+          echo "release: imported macOS signing identity [$SIGN_KIND] \"$SIGN_NAME\" ($SIGN_HASH)"
+          {
+            echo "mode=$SIGN_KIND"
+            echo "hash=$SIGN_HASH"
+            echo "name=$SIGN_NAME"
+            echo "keychain=$KEYCHAIN"
+            echo "trusted_system_cert=$TRUSTED_SYSTEM_CERT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build & sign macOS app & DMG
+        env:
+          SIGN_MODE: ${{ steps.sign.outputs.mode }}
+          SIGN_HASH: ${{ steps.sign.outputs.hash }}
+          SIGN_KEYCHAIN: ${{ steps.sign.outputs.keychain }}
+        run: |
+          set -euo pipefail
+          case "$SIGN_MODE" in
+            developer-id)
+              go tool mygo build -platform darwin/arm64 -sign "$SIGN_HASH"
+              codesign --verify --deep --strict --verbose=2 build/darwin-arm64/agent-desk.app
+              ;;
+            apple-dev|self-signed)
+              # Non-Developer-ID certificates cannot use Apple's timestamp server.
+              # Build the app bundle first, sign nested dylibs + bundle with our fixed cert,
+              # then build & sign the DMG from the already-signed app.
+              go tool mygo build -platform darwin/arm64 -skip-dmg -sign -
+              for dir in build/darwin-arm64/agent-desk.app/Contents/Frameworks build/darwin-arm64/agent-desk.app/Contents/Resources; do
+                [[ -d "$dir" ]] || continue
+                while IFS= read -r -d '' bin; do
+                  codesign --force --sign "$SIGN_HASH" --keychain "$SIGN_KEYCHAIN" --timestamp=none "$bin"
+                done < <(find "$dir" -maxdepth 2 -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
+              done
+              ENT_ARGS=()
+              if [[ -f macos/entitlements.plist ]]; then
+                ENT_ARGS=(--entitlements macos/entitlements.plist)
+              fi
+              codesign --force --sign "$SIGN_HASH" --keychain "$SIGN_KEYCHAIN" --timestamp=none ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} build/darwin-arm64/agent-desk.app
+              codesign --verify --deep --strict --verbose=2 build/darwin-arm64/agent-desk.app
+              codesign -dv --verbose=2 build/darwin-arm64/agent-desk.app 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
+              codesign -dr - build/darwin-arm64/agent-desk.app 2>&1 | grep -E '^designated =>' || true
+
+              DMG_OUT="build/darwin-arm64/agent-desk-${RELEASE_VERSION}-arm64.dmg"
+              STAGING="$(mktemp -d)"
+              cp -R build/darwin-arm64/agent-desk.app "$STAGING/"
+              ln -s /Applications "$STAGING/Applications"
+              rm -f "$DMG_OUT"
+              hdiutil create -volname "Agent Desk" -srcfolder "$STAGING" -ov -format UDZO "$DMG_OUT"
+              rm -rf "$STAGING"
+              codesign --force --sign "$SIGN_HASH" --keychain "$SIGN_KEYCHAIN" --timestamp=none "$DMG_OUT"
+              codesign --verify --verbose=2 "$DMG_OUT"
+              ;;
+            *)
+              go tool mygo build -platform darwin/arm64
+              ;;
+          esac
+
+      - name: Notarize macOS app & DMG (optional)
+        id: notarize
+        env:
+          SIGN_MODE: ${{ steps.sign.outputs.mode }}
+          SIGN_HASH: ${{ steps.sign.outputs.hash }}
+          SIGN_KEYCHAIN: ${{ steps.sign.outputs.keychain }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$SIGN_MODE" != "developer-id" || -z "${APPLE_ID:-}" || -z "${APPLE_APP_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          APP_ZIP="$RUNNER_TEMP/agent-desk-notarize.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/darwin-arm64/agent-desk.app "$APP_ZIP"
+          xcrun notarytool submit "$APP_ZIP" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          rm -f "$APP_ZIP"
+          xcrun stapler staple build/darwin-arm64/agent-desk.app
+
+          shopt -s nullglob
+          for dmg in build/darwin-arm64/*.dmg; do
+            # Rebuild DMG from the stapled .app so users dragging from DMG also get the stapled bundle.
+            STAGING="$(mktemp -d)"
+            cp -R build/darwin-arm64/agent-desk.app "$STAGING/"
+            ln -s /Applications "$STAGING/Applications"
+            rm -f "$dmg"
+            hdiutil create -volname "Agent Desk" -srcfolder "$STAGING" -ov -format UDZO "$dmg"
+            rm -rf "$STAGING"
+            codesign --force --sign "$SIGN_HASH" --keychain "$SIGN_KEYCHAIN" --timestamp "$dmg"
+            xcrun notarytool submit "$dmg" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$dmg"
+            break
+          done
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
 
       - name: Package macOS artifacts
         run: |
@@ -191,6 +373,20 @@ jobs:
             build/darwin-arm64/agent-desk.app \
             "dist/agent-desk-${VERSION}-darwin-arm64.zip"
           ls -lh dist/
+
+      - name: Cleanup macOS signing keychain
+        if: always()
+        env:
+          SIGN_HASH: ${{ steps.sign.outputs.hash }}
+          TRUSTED_SYSTEM_CERT: ${{ steps.sign.outputs.trusted_system_cert }}
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem"
+          if [[ "${TRUSTED_SYSTEM_CERT:-false}" == "true" && -n "${SIGN_HASH:-}" && "$SIGN_HASH" != "-" ]]; then
+            sudo security delete-certificate -Z "$SIGN_HASH" /Library/Keychains/System.keychain || true
+          fi
+          if [[ -f "$RUNNER_TEMP/build-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/build-signing.keychain-db" || rm -f "$RUNNER_TEMP/build-signing.keychain-db"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -376,11 +572,16 @@ jobs:
           ls -lh artifacts/
 
       - name: Extract release notes from CHANGELOG.md
+        env:
+          MACOS_SIGN_MODE: ${{ needs.build-macos.outputs.sign_mode }}
+          MACOS_NOTARIZED: ${{ needs.build-macos.outputs.notarized }}
         run: |
           python3 - "$RELEASE_TAG" <<'PY' > release-notes.md
-          import pathlib, re, sys
+          import os, pathlib, re, sys
           tag = sys.argv[1]
           ver = tag.lstrip("v")
+          sign_mode = os.environ.get("MACOS_SIGN_MODE", "adhoc")
+          notarized = os.environ.get("MACOS_NOTARIZED", "false") == "true"
           cl = pathlib.Path("CHANGELOG.md")
           notes = ""
           if cl.exists():
@@ -393,10 +594,12 @@ jobs:
               print()
           print("### Downloads & Installation")
           print(f"- **macOS (Apple Silicon)**: Download `agent-desk-{ver}-darwin-arm64.dmg` (or `.zip`) and drag `agent-desk.app` to `/Applications`.")
-          print("  - If macOS Gatekeeper blocks first launch on this ad-hoc signed build, run:")
-          print("    ```bash")
-          print("    xattr -cr /Applications/agent-desk.app")
-          print("    ```")
+          if not notarized:
+              label = "self-signed build" if sign_mode == "self-signed" else "ad-hoc signed build"
+              print(f"  - If macOS Gatekeeper blocks first launch on this {label}, run:")
+              print("    ```bash")
+              print("    xattr -cr /Applications/agent-desk.app")
+              print("    ```")
           print(f"- **Windows (x64)**: Run `agent-desk-setup-{ver}-windows-amd64.exe` installer, or unzip `agent-desk-{ver}-windows-amd64.zip`.")
           print(f"- **Linux (x64)**: Install `agent-desk_{ver}_amd64.deb` / `agent-desk-{ver}-1.x86_64.rpm`, or unpack `agent-desk-{ver}-linux-amd64.tar.gz`.")
           PY

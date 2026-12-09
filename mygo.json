@@ -19,6 +19,7 @@
   "copyright": "Copyright (c) 2026 banmashushu (MIT License)",
   "macos": {
     "minimumSystemVersion": "13.0",
+    "entitlements": "macos/entitlements.plist",
     "infoPlist": {
       "LSApplicationCategoryType": "public.app-category.developer-tools",
       "NSMicrophoneUsageDescription": "Agent Desk uses the microphone for voice dictation into the prompt composer.",
