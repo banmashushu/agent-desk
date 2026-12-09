@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.17 (2026-12-09)
+
+- feat(mcp): auto-open OAuth browser from CLI stream and display live OAuth status (2952c15)
+- feat(sidebar): add cross-project Recent view with project tags and freshness cues (6834dd9)
+- fix(antigravity): parse ACP Title/RawInput for MCP auto-allow and session scoping (7ec106a)
+- ci(macos): add fixed code signing scripts and release workflow support (09d49df)
+
+
 ## v0.7.16 (2026-12-09)
 
 ### Highlights
@@ -12,7 +20,6 @@
 - ci(release): trigger auto-release-pr on push to main instead of pull_request_target (1a6c35c)
 - fix(view): address PR review feedback on file preview (63feb8b)
 - feat(view,locales): add built-in preview for Markdown, SVG, image, and CSV/TSV files (68cf333)
-
 
 ## v0.7.15 (2026-12-09)
 
