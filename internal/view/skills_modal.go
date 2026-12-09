@@ -346,10 +346,14 @@ func (m *Model) skillsDetailColumn(c *ui.Context, tk *theme.Tokens) {
 				display.Tag(c, eng, display.TagProps{Size: theme.Small}).Shrink(0)
 			}
 			ui.Spacer(c).MinWidth(8)
+			prevSkillMode := m.skillsDlg.viewMode
 			action.Segmented(c.Key(itemKey("skill-mode:"+sel.Path)), &m.skillsDlg.viewMode, []string{
 				locales.CodePreviewModePreview(),
 				locales.CodePreviewModeSource(),
 			}, action.SegmentedProps{Size: theme.Small}).Shrink(0)
+			if m.skillsDlg.viewMode != prevSkillMode {
+				m.skillsDlg.mdAnchor = ""
+			}
 			ed := m.activeEditor()
 			if action.Button(c, locales.OpenInEditor(ed.Name), action.ButtonProps{Size: theme.Small}).Clicked() {
 				m.launchEditor(sel.Path)
@@ -370,41 +374,90 @@ func (m *Model) skillsDetailColumn(c *ui.Context, tk *theme.Tokens) {
 		})
 		ui.Text(c, sel.Path).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
 		if m.skillsDlg.viewMode == 0 {
-			if !m.skillsDlg.mdCacheValid || m.skillsDlg.mdCacheSrc != m.skillsDlg.content {
-				m.skillsDlg.mdCacheFM, m.skillsDlg.mdCacheBody = parseYAMLFrontmatter(m.skillsDlg.content)
-				m.skillsDlg.mdCacheSrc = m.skillsDlg.content
-				m.skillsDlg.mdCacheValid = true
-			}
-			ui.Scroll(c.Key(itemKey("skill-preview:"+sel.Path))).TrackScroll(&m.skillsDlg.mdScroll).Grow(1).Basis(0).MinHeight(0).
-				Padding(14, 18).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
-				renderFrontmatterCard(c, tk, m.skillsDlg.mdCacheFM)
-				renderMarkdownDocument(c, tk, m.skillsDlg.mdCacheBody, mdDocProps{
-					Key:           "skill:" + sel.Path,
-					Cwd:           filepath.Dir(sel.Path),
-					RelPath:       filepath.Base(sel.Path),
-					Anchor:        m.skillsDlg.mdAnchor,
-					AnchorVersion: m.skillsDlg.mdAnchorVer,
-					OnLink: func(href string) {
-						href = strings.TrimSpace(href)
-						if strings.HasPrefix(href, "#") {
-							m.skillsDlg.mdAnchor = strings.TrimPrefix(href, "#")
-							m.skillsDlg.mdAnchorVer++
-							return
-						}
-						lower := strings.ToLower(href)
-						if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-							strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
-							m.HandleWebTargetClick(href, c.Modifiers()&ui.Super != 0)
-						}
-					},
+			if strings.TrimSpace(m.skillsDlg.content) == "" {
+				ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Radius(tk.BorderRadius).
+					Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
+					ui.Text(c, locales.CodePreviewEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 				})
-			})
+			} else {
+				if !m.skillsDlg.mdCacheValid || m.skillsDlg.mdCacheSrc != m.skillsDlg.content {
+					m.skillsDlg.mdCacheFM, m.skillsDlg.mdCacheBody = parseYAMLFrontmatter(m.skillsDlg.content)
+					m.skillsDlg.mdCacheSrc = m.skillsDlg.content
+					m.skillsDlg.mdCacheValid = true
+				}
+				skillDir := filepath.Dir(sel.Path)
+				skillBase := filepath.Base(sel.Path)
+				ui.Scroll(c.Key(itemKey("skill-preview:"+sel.Path))).TrackScroll(&m.skillsDlg.mdScroll).Grow(1).Basis(0).MinHeight(0).
+					Padding(14, 18).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
+					renderFrontmatterCard(c, tk, m.skillsDlg.mdCacheFM)
+					renderMarkdownDocument(c, tk, m.skillsDlg.mdCacheBody, mdDocProps{
+						Key:           "skill:" + sel.Path,
+						Cwd:           skillDir,
+						RelPath:       skillBase,
+						Anchor:        m.skillsDlg.mdAnchor,
+						AnchorVersion: m.skillsDlg.mdAnchorVer,
+						OnLink: func(href string) {
+							m.handleSkillMarkdownLink(skillDir, skillBase, href, c.Modifiers()&ui.Super != 0)
+						},
+					})
+				})
+			}
 		} else {
 			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 				field.TextArea(c, &m.skillsDlg.content, field.TextAreaProps{MinRows: 18, MaxRows: 30})
 			})
 		}
 	})
+}
+
+func (m *Model) handleSkillMarkdownLink(skillDir, skillBase, href string, external bool) {
+	href = strings.TrimSpace(href)
+	if href == "" {
+		return
+	}
+	if strings.HasPrefix(href, "#") {
+		if slug := decodeAnchorFragment(href, false); slug != "" {
+			m.skillsDlg.mdAnchor = slug
+			m.skillsDlg.mdAnchorVer++
+		}
+		return
+	}
+	lower := strings.ToLower(href)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if !external {
+			m.skillsDlg.open = false
+		}
+		m.HandleWebTargetClick(href, external)
+		return
+	}
+	if strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+		m.HandleWebTargetClick(href, external)
+		return
+	}
+	pathPart, line, anchor, anchorEscaped := splitLinkTargetAndFragment(href)
+	if targetFull, targetRel, ok := resolvePreviewRelativeFile(skillDir, skillBase, pathPart); ok {
+		if isHTMLFile(targetFull) && line == 0 {
+			if !external {
+				m.skillsDlg.open = false
+			}
+			m.HandleWebFileClick(targetFull, external)
+			return
+		}
+		if external {
+			m.launchEditorAt(targetFull, line)
+			return
+		}
+		sid := ""
+		if s, ok := m.Selected(); ok {
+			sid = s.ID
+		}
+		m.skillsDlg.open = false
+		if line > 0 {
+			m.OpenCodePreviewAtLine(sid, skillDir, targetRel, line)
+		} else {
+			m.OpenCodePreviewAtAnchor(sid, skillDir, targetRel, decodeAnchorFragment(anchor, !anchorEscaped))
+		}
+	}
 }
 
 func (m *Model) skillsCreateForm(c *ui.Context, tk *theme.Tokens) {

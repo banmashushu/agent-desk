@@ -262,17 +262,17 @@ func TestMarkdownRelativeLinksNavigationAndImageSecurity(t *testing.T) {
 	m.OpenCodePreview("s1", root, "docs/guide.md")
 	tt.Frame()
 
-	// Same-doc heading anchor updates anchor & version.
+	// Same-doc heading anchor updates scroll anchor & version.
 	m.handlePreviewMarkdownLink("#install", false)
-	if m.codePreview.mdAnchor != "install" || m.codePreview.mdAnchorVer == 0 {
-		t.Fatalf("anchor = %q ver = %d", m.codePreview.mdAnchor, m.codePreview.mdAnchorVer)
+	if m.codePreview.mdScrollAnchor != "install" || m.codePreview.mdScrollAnchorVer == 0 {
+		t.Fatalf("anchor = %q ver = %d", m.codePreview.mdScrollAnchor, m.codePreview.mdScrollAnchorVer)
 	}
 
 	// Relative link to another markdown file with anchor navigates and pushes Back history.
 	m.handlePreviewMarkdownLink("./api.md#endpoints", false)
 	tt.Frame()
-	if m.codePreview.relPath != "docs/api.md" || m.codePreview.mode != previewModeRendered || m.codePreview.mdAnchor != "endpoints" {
-		t.Fatalf("after relative md link: rel=%q mode=%v anchor=%q", m.codePreview.relPath, m.codePreview.mode, m.codePreview.mdAnchor)
+	if m.codePreview.relPath != "docs/api.md" || m.codePreview.mode != previewModeRendered || m.codePreview.mdScrollAnchor != "endpoints" {
+		t.Fatalf("after relative md link: rel=%q mode=%v anchor=%q", m.codePreview.relPath, m.codePreview.mode, m.codePreview.mdScrollAnchor)
 	}
 	if len(m.codePreview.navBack) != 1 || m.codePreview.navBack[0].relPath != "docs/guide.md" {
 		t.Fatalf("navBack = %+v", m.codePreview.navBack)
@@ -305,8 +305,8 @@ func TestMarkdownRelativeLinksNavigationAndImageSecurity(t *testing.T) {
 	sess, _ := m.Selected()
 	m.HandleMarkdownLink(sess, "docs/api.md#endpoints", false)
 	tt.Frame()
-	if m.codePreview.relPath != "docs/api.md" || m.codePreview.mode != previewModeRendered || m.codePreview.mdAnchor != "endpoints" {
-		t.Fatalf("chat anchor link: rel=%q mode=%v anchor=%q", m.codePreview.relPath, m.codePreview.mode, m.codePreview.mdAnchor)
+	if m.codePreview.relPath != "docs/api.md" || m.codePreview.mode != previewModeRendered || m.codePreview.mdScrollAnchor != "endpoints" {
+		t.Fatalf("chat anchor link: rel=%q mode=%v anchor=%q", m.codePreview.relPath, m.codePreview.mode, m.codePreview.mdScrollAnchor)
 	}
 }
 
@@ -329,12 +329,13 @@ func TestSVGPreviewLiveEditAndInvalidMarkup(t *testing.T) {
 	}
 
 	// Exercise zoom and background switcher buttons.
+	// 32x32 SVG auto-fits to 240px (fitScale = 7.5); ZoomIn must enlarge (> 7.5), not shrink.
 	if err := tt.Click(locales.CodePreviewZoomIn()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if m.codePreview.visualZoom <= 0 {
-		t.Fatalf("expected explicit zoom after ZoomIn, got %v", m.codePreview.visualZoom)
+	if m.codePreview.visualZoom <= 7.5 {
+		t.Fatalf("expected ZoomIn on 32x32 SVG to enlarge beyond fitScale 7.5, got %v", m.codePreview.visualZoom)
 	}
 	if err := tt.Click(locales.CodePreviewBgDark()); err != nil {
 		t.Fatal(err)
@@ -629,5 +630,291 @@ func TestMarkdownPreviewScrollsLongDocument(t *testing.T) {
 	if m.rulesDlg.mdScroll.MaxY <= 0 {
 		t.Fatalf("rules modal markdown preview not scrollable: MaxY=%v", m.rulesDlg.mdScroll.MaxY)
 	}
+}
+
+func TestPRReviewRegressions(t *testing.T) {
+	t.Run("link confinement, missing relative links, and modal close on http", func(t *testing.T) {
+		root, outside := t.TempDir(), t.TempDir()
+		writeTestFile(t, filepath.Join(root, "README.md"), "# Doc\n")
+		evilHTML := filepath.Join(outside, "evil.html")
+		writeTestFile(t, evilHTML, "<h1>evil</h1>")
+
+		m := newPreviewModel(root)
+		fakeWeb := &fakeWebPreviewBrowser{}
+		m.SetWebPreviewFactory(func() (WebPreviewBrowser, error) { return fakeWeb, nil })
+		var extOpened []string
+		m.openExternal = func(u string) error { extOpened = append(extOpened, u); return nil }
+
+		m.OpenCodePreview("s1", root, "README.md")
+		// Out-of-workspace file:// and traversal HTML links must not fall through to Web Preview or external opener.
+		m.handlePreviewMarkdownLink("file:///etc/passwd", false)
+		m.handlePreviewMarkdownLink("file://"+filepath.ToSlash(evilHTML), false)
+		m.handlePreviewMarkdownLink("../../outside/evil.html", false)
+		m.handlePreviewMarkdownLink("./not-found.md", false)
+		if m.webPreview.active || len(fakeWeb.navigated) != 0 || len(extOpened) != 0 {
+			t.Fatalf("rejected/missing links leaked to web preview: active=%v nav=%v ext=%v", m.webPreview.active, fakeWeb.navigated, extOpened)
+		}
+		if !m.codePreview.open {
+			t.Fatal("rejected/missing link should leave modal open")
+		}
+
+		// Normal click on https:// closes modal and opens embedded Web Preview.
+		m.handlePreviewMarkdownLink("https://example.com/docs", false)
+		if m.codePreview.open || !m.webPreview.active {
+			t.Fatalf("https link should close modal and open web preview: open=%v webActive=%v", m.codePreview.open, m.webPreview.active)
+		}
+	})
+
+	t.Run("one-shot anchor does not jump back on split edits or duplicate headings", func(t *testing.T) {
+		root := t.TempDir()
+		var b strings.Builder
+		b.WriteString("# Intro\n\n## Example\n\n")
+		b.WriteString(strings.Repeat("Middle paragraph text to fill the viewport height.\n\n", 25))
+		b.WriteString("## Example\n\nSecond example body.\n\n")
+		b.WriteString(strings.Repeat("Bottom paragraph text for editing at the end.\n\n", 25))
+		b.WriteString("## Tail\n\nEnd line.\n")
+		writeTestFile(t, filepath.Join(root, "DUP.md"), b.String())
+
+		m := newPreviewModel(root)
+		m.OpenCodePreview("s1", root, "DUP.md")
+		tt := newTester(t, m)
+		tt.Frame()
+
+		_, _, headings := m.codePreview.ensureMarkdownParsed()
+		var exampleIdxs []int
+		for i, h := range headings {
+			if h.text == "Example" {
+				exampleIdxs = append(exampleIdxs, i)
+			}
+		}
+		if len(exampleIdxs) != 2 || headings[exampleIdxs[0]].blockIdx == headings[exampleIdxs[1]].blockIdx {
+			t.Fatalf("expected 2 distinct Example headings, got %+v", headings)
+		}
+
+		// Jump to the 2nd duplicate "Example" heading; scroll should advance well past top.
+		m.codePreview.requestMarkdownHeading(exampleIdxs[1], headings[exampleIdxs[1]])
+		tt.Frame()
+		if m.codePreview.mdActiveHeadingIdx != exampleIdxs[1] || m.codePreview.mdScroll.Y <= 0 {
+			t.Fatalf("2nd duplicate heading jump failed: active=%d Y=%v", m.codePreview.mdActiveHeadingIdx, m.codePreview.mdScroll.Y)
+		}
+
+		// Jump back to Intro, switch to Split, scroll near bottom, then edit near start (non-append).
+		m.codePreview.requestMarkdownHeading(0, headings[0])
+		tt.Frame()
+		if err := tt.Click(locales.CodePreviewModeSplit()); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		m.codePreview.mdScroll.Y = m.codePreview.mdScroll.MaxY
+		tt.Frame()
+		nearBottom := m.codePreview.mdScroll.Y
+		if nearBottom <= 200 {
+			t.Fatalf("expected scroll near bottom in split mode, got Y=%v MaxY=%v", nearBottom, m.codePreview.mdScroll.MaxY)
+		}
+		// Simulate non-append edit (changing the beginning of the buffer triggers documentChanged in mmd.View).
+		m.codePreview.buf.Set(strings.Replace(b.String(), "# Intro", "# Intro Edited", 1))
+		tt.Frame()
+		if m.codePreview.mdScroll.Y < nearBottom-100 {
+			t.Fatalf("split edit snapped scroll back to old anchor: Y=%v, was %v", m.codePreview.mdScroll.Y, nearBottom)
+		}
+	})
+
+	t.Run("small SVG zoom steps never shrink on ZoomIn", func(t *testing.T) {
+		if z := stepVisualZoom(0, 10.0, 1); z <= 10.0 {
+			t.Fatalf("24x24 SVG ZoomIn shrunk: fitScale=10.0 -> %v", z)
+		}
+		if z := stepVisualZoom(0, 30.0, 1); z <= 30.0 {
+			t.Fatalf("8x8 SVG ZoomIn shrunk: fitScale=30.0 -> %v", z)
+		}
+	})
+
+	t.Run("CSV mixed-type sorting satisfies strict weak ordering and keeps empties last", func(t *testing.T) {
+		vals := []string{"2", "10", "10a", "NaN", "Inf", "-Inf", "alpha", "Beta", ""}
+		for _, a := range vals {
+			if compareTableCell(a, a) != 0 {
+				t.Fatalf("reflexivity violated for %q", a)
+			}
+			for _, b := range vals {
+				ab := compareTableCell(a, b)
+				ba := compareTableCell(b, a)
+				if ab != -ba {
+					t.Fatalf("antisymmetry violated for (%q, %q): %d vs %d", a, b, ab, ba)
+				}
+				for _, c := range vals {
+					if ab < 0 && compareTableCell(b, c) < 0 && compareTableCell(a, c) >= 0 {
+						t.Fatalf("transitivity violated for (%q, %q, %q)", a, b, c)
+					}
+				}
+			}
+		}
+
+		root := t.TempDir()
+		writeTestFile(t, filepath.Join(root, "mix.csv"), "Name,Val\na,10a\nb,\nc,10\nd,NaN\ne,2\nf,Inf\n")
+		m := newPreviewModel(root)
+		m.OpenCodePreview("s1", root, "mix.csv")
+		_, rows, errStr := m.codePreview.ensureCSVParsed()
+		if errStr != "" {
+			t.Fatal(errStr)
+		}
+		m.codePreview.csvSort = ui.SortOrder{Column: "col-1", Descending: false}
+		asc := m.codePreview.ensureCSVViewRows(rows)
+		gotAsc := make([]string, len(asc))
+		for i, idx := range asc {
+			gotAsc[i] = rows[idx][1]
+		}
+		if strings.Join(gotAsc, "|") != "2|10|10a|Inf|NaN|" {
+			t.Fatalf("asc order = %q, want %q", strings.Join(gotAsc, "|"), "2|10|10a|Inf|NaN|")
+		}
+		m.codePreview.csvSort = ui.SortOrder{Column: "col-1", Descending: true}
+		desc := m.codePreview.ensureCSVViewRows(rows)
+		gotDesc := make([]string, len(desc))
+		for i, idx := range desc {
+			gotDesc[i] = rows[idx][1]
+		}
+		if strings.Join(gotDesc, "|") != "NaN|Inf|10a|10|2|" {
+			t.Fatalf("desc order = %q, want %q", strings.Join(gotDesc, "|"), "NaN|Inf|10a|10|2|")
+		}
+	})
+
+	t.Run("closing preview modal releases decoded image and buffers while keeping prefs", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "pic.png"), makeTestPNG(t, 32, 32), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m := newPreviewModel(root)
+		m.OpenCodePreview("s1", root, "pic.png")
+		m.codePreview.wrap = true
+		m.codePreview.visualBg = previewBgDark
+		m.codePreview.open = false
+		m.codePreviewClosed()
+		if m.codePreview.imgSrc != nil || m.codePreview.fullPath != "" {
+			t.Fatalf("expected imgSrc and path released on close: imgSrc=%v path=%q", m.codePreview.imgSrc, m.codePreview.fullPath)
+		}
+		if !m.codePreview.wrap || m.codePreview.visualBg != previewBgDark {
+			t.Fatalf("expected preferences retained on close: wrap=%v bg=%v", m.codePreview.wrap, m.codePreview.visualBg)
+		}
+	})
+
+	t.Run("frontmatter unindented lists & block scalars, AST headings with inline triple backticks and _italic_", func(t *testing.T) {
+		src := strings.Join([]string{
+			"---",
+			"tags:",
+			"- go",
+			"- mygo",
+			"summary: |",
+			"  line one",
+			"  line two",
+			"desc: >",
+			"  part a",
+			"  part b",
+			"---",
+			"",
+			"```inline code on one line```",
+			"",
+			"## Hello _world_",
+			"### After Inline Fence",
+		}, "\n")
+		fm, body := parseYAMLFrontmatter(src)
+		if len(fm) != 3 {
+			t.Fatalf("frontmatter = %+v, want 3 fields", fm)
+		}
+		if fm[0].value != "go, mygo" {
+			t.Fatalf("unindented YAML list = %q, want %q", fm[0].value, "go, mygo")
+		}
+		if fm[1].value != "line one\nline two" {
+			t.Fatalf("literal block scalar = %q", fm[1].value)
+		}
+		if fm[2].value != "part a part b" {
+			t.Fatalf("folded block scalar = %q", fm[2].value)
+		}
+		headings := extractMarkdownHeadings(body)
+		if len(headings) != 2 {
+			t.Fatalf("headings = %+v, want 2", headings)
+		}
+		if headings[0].text != "Hello world" || headings[0].slug != "hello-world" {
+			t.Fatalf("_italic_ heading = %+v", headings[0])
+		}
+		if headings[1].text != "After Inline Fence" {
+			t.Fatalf("heading after inline triple backticks = %+v", headings[1])
+		}
+	})
+
+	t.Run("TSV unescaped quote fallback, embedded SVG size cap, nav line restoration, percent-encoding & symlinks", func(t *testing.T) {
+		// TSV unescaped quote fallback.
+		headers, rows, err := parseDelimitedTable("Key\tValue\nfoo\t\"unclosed quote\nbar\tok\n", '\t')
+		if err != nil || len(headers) != 2 || len(rows) != 2 || rows[0][1] != "\"unclosed quote" {
+			t.Fatalf("TSV fallback failed: headers=%v rows=%v err=%v", headers, rows, err)
+		}
+
+		// Symlinked cwd + no double PathUnescape on file:// + embedded SVG >512KB cap.
+		realRoot := t.TempDir()
+		linkParent := t.TempDir()
+		symRoot := filepath.Join(linkParent, "ws")
+		if err := os.Symlink(realRoot, symRoot); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(realRoot, "a%20b.md"), "# Percent Name\n")
+		writeTestFile(t, filepath.Join(realRoot, "huge.svg"), "<svg>"+strings.Repeat("a", maxCodePreviewBytes+32)+"</svg>")
+		writeTestFile(t, filepath.Join(realRoot, "code.go"), "package p\n// line 2\n// line 3\n// line 4\n")
+		writeTestFile(t, filepath.Join(realRoot, "guide.md"), "# Guide\n")
+
+		// file:// with %2520 must decode once to a%20b.md and match across symlinked cwd.
+		realFile := filepath.Join(realRoot, "a%20b.md")
+		fileURL := "file://" + strings.ReplaceAll(filepath.ToSlash(realFile), "%", "%25")
+		if _, rel, ok := resolvePreviewRelativeFile(symRoot, "guide.md", fileURL); !ok || rel != "a%20b.md" {
+			t.Fatalf("symlink/file:// resolve failed: rel=%q ok=%v (url=%q)", rel, ok, fileURL)
+		}
+
+		// Embedded SVG > 512 KB is rejected by markdownWorkspaceImageLoader.
+		loader := markdownWorkspaceImageLoader(symRoot, "guide.md")
+		if src, err := loader("huge.svg"); err == nil || src != nil {
+			t.Fatalf("expected oversized embedded SVG to fail, got src=%v err=%v", src, err)
+		}
+
+		// Nav history restores line number when navigating back to a code file.
+		m := newPreviewModel(symRoot)
+		m.OpenCodePreviewAtLine("s1", symRoot, "code.go", 3)
+		m.navigateCodePreviewTo("guide.md", "", 0)
+		m.codePreviewGoBack()
+		if m.codePreview.relPath != "code.go" || m.codePreview.mode != previewModeSource {
+			t.Fatalf("back to code.go: rel=%q mode=%v", m.codePreview.relPath, m.codePreview.mode)
+		}
+		if gotLine := m.codePreview.buf.Pos(m.codePreview.ed.Selection().Start()).Line + 1; gotLine != 3 {
+			t.Fatalf("restored line = %d, want 3", gotLine)
+		}
+
+		// Backtick anchor linkification in chat replies preserves #endpoints.
+		writeTestFile(t, filepath.Join(realRoot, "api.md"), "# API\n\n## Endpoints\n")
+		linked := linkifyFileRefs(symRoot, "See `api.md#endpoints` for details.")
+		if !strings.Contains(linked, "agentdesk-file://api.md#endpoints") {
+			t.Fatalf("backtick anchor not preserved in linkifyFileRefs: %q", linked)
+		}
+
+		// Skills & Rules percent-encoded anchors + relative file link in SKILL.md + empty skill notice.
+		skillDir := filepath.Join(realRoot, ".agents", "skills", "nav-skill")
+		refDir := filepath.Join(skillDir, "references")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(skillDir, "SKILL.md"), "# Skill\n\n## 安装\n")
+		writeTestFile(t, filepath.Join(refDir, "ref.md"), "# Ref\n\n## Details\n")
+		m.home = t.TempDir()
+		m.OpenSkillsHub()
+		m.handleSkillMarkdownLink(skillDir, "SKILL.md", "#%E5%AE%89%E8%A3%85", false)
+		if m.skillsDlg.mdAnchor != "安装" {
+			t.Fatalf("skills anchor = %q, want 安装", m.skillsDlg.mdAnchor)
+		}
+		m.handleSkillMarkdownLink(skillDir, "SKILL.md", "./references/ref.md#details", false)
+		if m.skillsDlg.open || !m.codePreview.open || m.codePreview.relPath != "references/ref.md" || m.codePreview.mdScrollAnchor != "details" {
+			t.Fatalf("skills relative link failed: skillsOpen=%v cpOpen=%v rel=%q anchor=%q",
+				m.skillsDlg.open, m.codePreview.open, m.codePreview.relPath, m.codePreview.mdScrollAnchor)
+		}
+
+		m.openProjectRules(symRoot)
+		m.handleRulesMarkdownLink("AGENTS.md", "#%E5%AE%89%E8%A3%85", false)
+		if m.rulesDlg.mdAnchor != "安装" {
+			t.Fatalf("rules anchor = %q, want 安装", m.rulesDlg.mdAnchor)
+		}
+	})
 }
 

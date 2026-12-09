@@ -2,8 +2,11 @@ package view
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"math"
 	"strconv"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -14,7 +17,44 @@ import (
 	"agent-desk/locales"
 )
 
-var visualZoomSteps = []float32{0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0}
+var visualZoomSteps = []float32{0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0}
+
+var (
+	checkerLightOnce sync.Once
+	checkerLightBM   *ui.Bitmap
+	checkerDarkOnce  sync.Once
+	checkerDarkBM    *ui.Bitmap
+)
+
+func checkerboardBitmap(dark bool) *ui.Bitmap {
+	const (
+		size = 256
+		tile = 16
+	)
+	build := func(c1, c2 color.RGBA) *ui.Bitmap {
+		img := image.NewRGBA(image.Rect(0, 0, size, size))
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				col := c1
+				if ((x/tile)+(y/tile))%2 == 1 {
+					col = c2
+				}
+				img.SetRGBA(x, y, col)
+			}
+		}
+		return ui.NewBitmap(img).Pixelated()
+	}
+	if dark {
+		checkerDarkOnce.Do(func() {
+			checkerDarkBM = build(color.RGBA{R: 30, G: 33, B: 40, A: 255}, color.RGBA{R: 39, G: 43, B: 52, A: 255})
+		})
+		return checkerDarkBM
+	}
+	checkerLightOnce.Do(func() {
+		checkerLightBM = build(color.RGBA{R: 244, G: 246, B: 249, A: 255}, color.RGBA{R: 230, G: 234, B: 240, A: 255})
+	})
+	return checkerLightBM
+}
 
 func (st *codePreviewState) ensureSVGParsed() (*ui.SVG, string) {
 	src := st.currentText()
@@ -42,13 +82,26 @@ func stepVisualZoom(cur, fitScale float32, dir int) float32 {
 			base = 1
 		}
 	}
+	maxStep := visualZoomSteps[len(visualZoomSteps)-1]
+	maxZoom := max(float32(32.0), fitScale*4.0)
 	if dir > 0 {
 		for _, s := range visualZoomSteps {
 			if s > base+0.01 {
 				return s
 			}
 		}
-		return visualZoomSteps[len(visualZoomSteps)-1]
+		next := float32(math.Round(float64(base*1.5)*4) / 4)
+		if next <= base {
+			next = base + 1
+		}
+		return min(next, maxZoom)
+	}
+	if base > maxStep*1.25 {
+		next := float32(math.Round(float64(base/1.5)*4) / 4)
+		if next < maxStep {
+			return maxStep
+		}
+		return next
 	}
 	for i := len(visualZoomSteps) - 1; i >= 0; i-- {
 		if visualZoomSteps[i] < base-0.01 {
@@ -201,12 +254,9 @@ func (m *Model) codePreviewVisualPane(c *ui.Context, tk *theme.Tokens, paneW, pa
 		case previewBgDark:
 			canvas.Background(ui.RGB(22, 24, 29))
 		default:
-			c1, c2 := ui.RGB(244, 246, 249), ui.RGB(230, 234, 240)
-			if tk.Dark {
-				c1, c2 = ui.RGB(30, 33, 40), ui.RGB(39, 43, 52)
-			}
+			dark := tk.Dark
 			canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-				drawCheckerboard(p, r, 12, c1, c2)
+				drawCheckerboard(p, r, dark)
 			})
 		}
 		canvas.Children(func() {
@@ -239,23 +289,21 @@ func (m *Model) visualBgButton(c *ui.Context, tk *theme.Tokens, bg previewCanvas
 	}
 }
 
-func drawCheckerboard(p *ui.Painter, r ui.Rect, tile float32, c1, c2 ui.Color) {
-	if r.W <= 0 || r.H <= 0 || tile <= 0 {
+func drawCheckerboard(p *ui.Painter, r ui.Rect, dark bool) {
+	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	p.Fill(r, c1, 0)
-	cols := int(math.Ceil(float64(r.W / tile)))
-	rows := int(math.Ceil(float64(r.H / tile)))
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			if (x+y)%2 == 0 {
-				continue
-			}
-			cx := r.X + float32(x)*tile
-			cy := r.Y + float32(y)*tile
-			cw := min(tile, r.X+r.W-cx)
-			ch := min(tile, r.Y+r.H-cy)
-			p.Fill(ui.Rect{X: cx, Y: cy, W: cw, H: ch}, c2, 0)
+	bm := checkerboardBitmap(dark)
+	bw, bh := bm.Size()
+	if bw <= 0 || bh <= 0 {
+		return
+	}
+	tw, th := float32(bw), float32(bh)
+	for y := r.Y; y < r.Y+r.H; y += th {
+		ch := min(th, r.Y+r.H-y)
+		for x := r.X; x < r.X+r.W; x += tw {
+			cw := min(tw, r.X+r.W-x)
+			p.ImageRegion(bm, ui.Rect{W: cw, H: ch}, ui.Rect{X: x, Y: y, W: cw, H: ch}, ui.ImageOptions{})
 		}
 	}
 }

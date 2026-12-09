@@ -5,13 +5,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	mmd "github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/lobehub/lobe-mygo/pkg/code"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -21,10 +21,13 @@ import (
 
 type codePreviewKey string
 
+const mdBlockAnchorPrefix = "__block:"
+
 type mdDocLocalState struct {
-	opts mmd.Options
-	dark bool
-	set  bool
+	opts          mmd.Options
+	dark          bool
+	set           bool
+	appliedAnchor uint64
 }
 
 type mdDocProps struct {
@@ -36,10 +39,33 @@ type mdDocProps struct {
 	OnLink        func(href string)
 }
 
-var (
-	reMDInlineLink = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
-	reMDHeadingATX = regexp.MustCompile(`^(#{1,4})\s+(.+?)\s*$`)
-)
+func (st *codePreviewState) requestMarkdownAnchor(anchor string) {
+	slug := strings.TrimPrefix(strings.TrimSpace(anchor), "#")
+	if slug == "" {
+		return
+	}
+	st.mdScrollAnchor = slug
+	st.mdScrollAnchorVer++
+	// Highlight the first matching heading in the outline (if parsed).
+	_, _, headings := st.ensureMarkdownParsed()
+	st.mdActiveHeadingIdx = -1
+	for i, h := range headings {
+		if strings.EqualFold(h.slug, slug) {
+			st.mdActiveHeadingIdx = i
+			break
+		}
+	}
+}
+
+func (st *codePreviewState) requestMarkdownHeading(idx int, h mdHeading) {
+	st.mdActiveHeadingIdx = idx
+	if h.blockIdx > 0 {
+		st.mdScrollAnchor = mdBlockAnchorPrefix + strconv.Itoa(h.blockIdx)
+	} else {
+		st.mdScrollAnchor = h.slug
+	}
+	st.mdScrollAnchorVer++
+}
 
 func (st *codePreviewState) ensureMarkdownParsed() ([]frontmatterField, string, []mdHeading) {
 	src := st.currentText()
@@ -53,14 +79,17 @@ func (st *codePreviewState) ensureMarkdownParsed() ([]frontmatterField, string, 
 	st.mdFrontmatter = fm
 	st.mdBody = body
 	st.mdHeadings = headings
+	if st.mdActiveHeadingIdx >= len(headings) {
+		st.mdActiveHeadingIdx = -1
+	}
 	return fm, body, headings
 }
 
 // parseYAMLFrontmatter splits a leading YAML frontmatter block (delimited by
 // "---" on line 1 and "---" or "..." on a closing line) into displayable key /
-// value rows plus the remaining Markdown body. If the block is not valid
-// frontmatter (e.g. a document starting with a thematic break), it returns
-// (nil, src) unchanged.
+// value rows plus the remaining Markdown body. Supports inline values, inline
+// arrays, indented or unindented YAML lists, and block scalars (| / >). If the
+// block is not valid frontmatter, it returns (nil, src) unchanged.
 func parseYAMLFrontmatter(src string) ([]frontmatterField, string) {
 	trimmed := strings.TrimPrefix(src, "\uFEFF")
 	var firstLine, rest string
@@ -88,27 +117,70 @@ func parseYAMLFrontmatter(src string) ([]frontmatterField, string) {
 		return nil, src
 	}
 
+	type fieldMode uint8
+	const (
+		modeScalar fieldMode = iota
+		modeList
+		modeBlockFolded  // > / >- / >+
+		modeBlockLiteral // | / |- / |+
+	)
+
 	var fields []frontmatterField
+	curMode := modeScalar
+
 	for _, rawLine := range lines[:closeIdx] {
 		line := strings.TrimRight(rawLine, "\r")
 		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "#") {
+		indented := strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
+		if trim == "" {
 			continue
 		}
-		// Indented list item or continuation value belonging to the previous key.
-		if (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) && len(fields) > 0 {
-			item := strings.TrimSpace(strings.TrimPrefix(trim, "- "))
-			item = unquoteFrontmatterValue(item)
-			if item != "" {
-				prev := &fields[len(fields)-1]
-				if prev.value == "" {
-					prev.value = item
-				} else {
-					prev.value += ", " + item
-				}
+		if strings.HasPrefix(trim, "#") && curMode != modeBlockLiteral && curMode != modeBlockFolded {
+			continue
+		}
+
+		// Block scalar continuation lines (indented under `key: |` or `key: >`).
+		if indented && (curMode == modeBlockLiteral || curMode == modeBlockFolded) && len(fields) > 0 {
+			prev := &fields[len(fields)-1]
+			sep := " "
+			if curMode == modeBlockLiteral {
+				sep = "\n"
+			}
+			if prev.value == "" {
+				prev.value = trim
+			} else {
+				prev.value += sep + trim
 			}
 			continue
 		}
+
+		// List item belonging to the previous key (either indented or unindented `- item`).
+		if (indented || (curMode == modeList && isYAMLListItem(trim))) && len(fields) > 0 {
+			if isYAMLListItem(trim) {
+				item := unquoteFrontmatterValue(strings.TrimSpace(trim[1:]))
+				if item != "" {
+					prev := &fields[len(fields)-1]
+					if prev.value == "" {
+						prev.value = item
+					} else {
+						prev.value += ", " + item
+					}
+				}
+				curMode = modeList
+				continue
+			}
+			if indented {
+				// Indented continuation of a plain scalar value.
+				prev := &fields[len(fields)-1]
+				if prev.value == "" {
+					prev.value = unquoteFrontmatterValue(trim)
+				} else {
+					prev.value += " " + unquoteFrontmatterValue(trim)
+				}
+				continue
+			}
+		}
+
 		colon := strings.IndexByte(line, ':')
 		if colon <= 0 {
 			return nil, src
@@ -117,8 +189,17 @@ func parseYAMLFrontmatter(src string) ([]frontmatterField, string) {
 		if !isValidFrontmatterKey(key) {
 			return nil, src
 		}
-		val := strings.TrimSpace(line[colon+1:])
-		val = formatFrontmatterValue(val)
+		rawVal := strings.TrimSpace(line[colon+1:])
+		curMode = modeScalar
+		switch rawVal {
+		case "":
+			curMode = modeList
+		case "|", "|-", "|+":
+			curMode = modeBlockLiteral
+		case ">", ">-", ">+":
+			curMode = modeBlockFolded
+		}
+		val := formatFrontmatterValue(rawVal)
 		fields = append(fields, frontmatterField{key: key, value: val})
 	}
 	if len(fields) == 0 {
@@ -127,6 +208,10 @@ func parseYAMLFrontmatter(src string) ([]frontmatterField, string) {
 	body := strings.Join(lines[closeIdx+1:], "\n")
 	body = strings.TrimLeft(body, "\r\n")
 	return fields, body
+}
+
+func isYAMLListItem(trim string) bool {
+	return trim == "-" || strings.HasPrefix(trim, "- ") || strings.HasPrefix(trim, "-\t")
 }
 
 func isValidFrontmatterKey(k string) bool {
@@ -144,7 +229,7 @@ func isValidFrontmatterKey(k string) bool {
 
 func formatFrontmatterValue(v string) string {
 	v = strings.TrimSpace(v)
-	if v == "" || v == "|" || v == ">" || v == "|-" || v == ">-" {
+	if v == "" || v == "|" || v == ">" || v == "|-" || v == ">-" || v == "|+" || v == ">+" {
 		return ""
 	}
 	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
@@ -173,73 +258,33 @@ func unquoteFrontmatterValue(v string) string {
 	return v
 }
 
-// extractMarkdownHeadings collects ATX headings (H1-H4) outside fenced code
-// blocks, generating slugs compatible with mygo/ui/markdown's Anchor lookup.
+// extractMarkdownHeadings collects H1-H4 headings using mygo's CommonMark/GFM
+// parser AST so fenced/indented code blocks, Setext headings, inline formatting
+// (such as _italic_), and duplicate headings match mmd.View's block indices
+// and slugs identically.
 func extractMarkdownHeadings(body string) []mdHeading {
 	if body == "" {
 		return nil
 	}
-	lines := strings.Split(body, "\n")
+	doc := parser.Parse(body)
 	var out []mdHeading
-	var fenceChar byte
-	fenceLen := 0
-
-	for _, rawLine := range lines {
-		ln := strings.TrimRight(rawLine, "\r")
-		trimmed := strings.TrimSpace(ln)
-		if ch, n := markdownFenceMarker(trimmed); n >= 3 {
-			if fenceLen == 0 {
-				fenceChar, fenceLen = ch, n
-			} else if ch == fenceChar && n >= fenceLen {
-				fenceChar, fenceLen = 0, 0
-			}
+	for i := 1; i < doc.Len(); i++ {
+		b := doc.Block(i)
+		if b.Kind != parser.Heading || b.Level < 1 || b.Level > 4 {
 			continue
 		}
-		if fenceLen > 0 {
-			continue
-		}
-		m := reMDHeadingATX.FindStringSubmatch(trimmed)
-		if len(m) != 3 {
-			continue
-		}
-		level := len(m[1])
-		text := strings.TrimSpace(m[2])
-		// Strip optional closing ATX hashes (e.g. "## Title ##").
-		if idx := strings.LastIndex(text, " #"); idx > 0 && strings.Trim(text[idx+1:], "# ") == "" {
-			text = strings.TrimSpace(text[:idx])
-		}
-		plain := stripInlineMarkdown(text)
+		plain := strings.TrimSpace(parser.PlainText(doc.Inlines(i)))
 		if plain == "" {
 			continue
 		}
-		slug := mmd.Slug(plain)
-		if slug == "" {
-			continue
-		}
-		out = append(out, mdHeading{level: level, text: plain, slug: slug})
+		out = append(out, mdHeading{
+			level:    b.Level,
+			text:     plain,
+			slug:     mmd.Slug(plain),
+			blockIdx: i,
+		})
 	}
 	return out
-}
-
-func markdownFenceMarker(trimmed string) (byte, int) {
-	if len(trimmed) < 3 {
-		return 0, 0
-	}
-	ch := trimmed[0]
-	if ch != '`' && ch != '~' {
-		return 0, 0
-	}
-	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
-		n++
-	}
-	return ch, n
-}
-
-func stripInlineMarkdown(s string) string {
-	s = reMDInlineLink.ReplaceAllString(s, "$1")
-	repl := strings.NewReplacer("**", "", "__", "", "~~", "", "`", "", "*", "")
-	return strings.TrimSpace(repl.Replace(s))
 }
 
 func markdownDocTheme(tk *theme.Tokens) *mmd.Theme {
@@ -286,6 +331,35 @@ func isSingleLineShortCode(src string) bool {
 	return !strings.Contains(src, "\n") && utf8.RuneCountInString(src) <= 36
 }
 
+func decodeAnchorFragment(raw string, alreadyUnescaped bool) string {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	if s == "" || alreadyUnescaped {
+		return s
+	}
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	return s
+}
+
+func relCandidateForAbs(cwd, absTarget string) string {
+	cleanCwd := filepath.Clean(cwd)
+	cleanTarget := filepath.Clean(absTarget)
+	if rel, ok := relWithin(cleanCwd, cleanTarget); ok && rel != "." {
+		return filepath.ToSlash(rel)
+	}
+	// Resolve symlinks on both sides so macOS /var/folders vs /private/var/folders
+	// matches when one path is symlinked and the other is canonical.
+	realCwd, err1 := filepath.EvalSymlinks(cleanCwd)
+	realTarget, err2 := filepath.EvalSymlinks(cleanTarget)
+	if err1 == nil && err2 == nil {
+		if rel, ok := relWithin(realCwd, realTarget); ok && rel != "." {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return ""
+}
+
 // resolvePreviewRelativeFile resolves a link or image destination found inside
 // a Markdown document at relPath under cwd. It tries resolving relative to the
 // document's directory first, then relative to cwd, and enforces workspace
@@ -305,6 +379,7 @@ func resolvePreviewRelativeFile(cwd, currentRel, rawTarget string) (fullPath, re
 		return "", "", false
 	}
 
+	alreadyUnescaped := false
 	if strings.HasPrefix(lower, "file://") {
 		u, err := url.Parse(target)
 		if err != nil {
@@ -316,12 +391,16 @@ func resolvePreviewRelativeFile(cwd, currentRel, rawTarget string) (fullPath, re
 		} else if len(target) >= 3 && target[0] == '/' && target[2] == ':' {
 			target = target[1:]
 		}
+		alreadyUnescaped = true
+	} else {
+		if i := strings.IndexAny(target, "?#"); i >= 0 {
+			target = target[:i]
+		}
 	}
-	if i := strings.IndexAny(target, "?#"); i >= 0 {
-		target = target[:i]
-	}
-	if decoded, err := url.PathUnescape(target); err == nil {
-		target = decoded
+	if !alreadyUnescaped {
+		if decoded, err := url.PathUnescape(target); err == nil {
+			target = decoded
+		}
 	}
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -330,8 +409,8 @@ func resolvePreviewRelativeFile(cwd, currentRel, rawTarget string) (fullPath, re
 
 	candidates := make([]string, 0, 3)
 	if filepath.IsAbs(target) {
-		if rel, err := filepath.Rel(filepath.Clean(cwd), filepath.Clean(target)); err == nil {
-			candidates = append(candidates, filepath.ToSlash(rel))
+		if cand := relCandidateForAbs(cwd, target); cand != "" {
+			candidates = append(candidates, cand)
 		}
 	} else {
 		slashed := filepath.ToSlash(target)
@@ -372,11 +451,16 @@ func markdownWorkspaceImageLoader(cwd, relPath string) func(rawURL string) (ui.I
 		if !ok {
 			return nil, os.ErrNotExist
 		}
-		data, _, err := readPreviewFile(full, maxPreviewImageBytes)
+		isSVG := strings.EqualFold(filepath.Ext(full), ".svg")
+		limit := int64(maxPreviewImageBytes)
+		if isSVG {
+			limit = maxCodePreviewBytes
+		}
+		data, _, err := readPreviewFile(full, limit)
 		if err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(filepath.Ext(full), ".svg") {
+		if isSVG {
 			return ui.ParseSVG(data)
 		}
 		src, _, _, _, err := decodePreviewBitmap(data, full)
@@ -387,8 +471,26 @@ func markdownWorkspaceImageLoader(cwd, relPath string) func(rawURL string) (ui.I
 	}
 }
 
-func splitLinkTargetAndFragment(raw string) (pathPart string, line int, anchor string) {
+func splitLinkTargetAndFragment(raw string) (pathPart string, line int, anchor string, anchorEscaped bool) {
 	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(s), "file://") {
+		if u, err := url.Parse(s); err == nil {
+			// Preserve file:// path cleanly; url.Parse already decoded u.Fragment.
+			frag := u.Fragment
+			u.Fragment = ""
+			u.RawQuery = ""
+			pathPart = u.String()
+			if frag != "" {
+				if m := reLineFrag.FindStringSubmatch("#" + frag); len(m) == 2 {
+					line, _ = strconv.Atoi(m[1])
+				} else {
+					anchor = frag
+					anchorEscaped = false
+				}
+			}
+			return pathPart, line, anchor, anchorEscaped
+		}
+	}
 	if i := strings.IndexByte(s, '#'); i >= 0 {
 		frag := s[i:]
 		s = s[:i]
@@ -396,6 +498,7 @@ func splitLinkTargetAndFragment(raw string) (pathPart string, line int, anchor s
 			line, _ = strconv.Atoi(m[1])
 		} else {
 			anchor = strings.TrimPrefix(frag, "#")
+			anchorEscaped = true
 		}
 	}
 	if i := strings.IndexByte(s, '?'); i >= 0 {
@@ -407,7 +510,7 @@ func splitLinkTargetAndFragment(raw string) (pathPart string, line int, anchor s
 			s = s[:m[0]]
 		}
 	}
-	return strings.TrimSpace(s), line, anchor
+	return strings.TrimSpace(s), line, anchor, anchorEscaped
 }
 
 func (m *Model) handlePreviewMarkdownLink(href string, external bool) {
@@ -417,26 +520,27 @@ func (m *Model) handlePreviewMarkdownLink(href string, external bool) {
 	}
 	// Same-document heading anchor link (#section).
 	if strings.HasPrefix(href, "#") {
-		slug := strings.TrimPrefix(href, "#")
-		if decoded, err := url.PathUnescape(slug); err == nil {
-			slug = decoded
-		}
-		if slug != "" {
-			m.codePreview.mdAnchor = slug
-			m.codePreview.mdAnchorVer++
+		if slug := decodeAnchorFragment(href, false); slug != "" {
+			m.codePreview.requestMarkdownAnchor(slug)
 		}
 		return
 	}
 
 	lower := strings.ToLower(href)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if !external {
+			m.codePreview.open = false
+		}
+		m.HandleWebTargetClick(href, external)
+		return
+	}
+	if strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
 		m.HandleWebTargetClick(href, external)
 		return
 	}
 
 	// Workspace file link (resolved relative to current doc, then workspace root).
-	pathPart, line, anchor := splitLinkTargetAndFragment(href)
+	pathPart, line, anchor, anchorEscaped := splitLinkTargetAndFragment(href)
 	if full, rel, ok := resolvePreviewRelativeFile(m.codePreview.cwd, m.codePreview.relPath, pathPart); ok {
 		if isHTMLFile(full) && line == 0 {
 			if !external {
@@ -449,9 +553,7 @@ func (m *Model) handlePreviewMarkdownLink(href string, external bool) {
 			m.launchEditorAt(full, line)
 			return
 		}
-		if decoded, err := url.PathUnescape(anchor); err == nil {
-			anchor = decoded
-		}
+		anchor = decodeAnchorFragment(anchor, !anchorEscaped)
 		m.navigateCodePreviewTo(rel, anchor, line)
 		return
 	}
@@ -466,13 +568,8 @@ func (m *Model) handlePreviewMarkdownLink(href string, external bool) {
 		m.OpenArtifactPreview(m.codePreview.sessionID, artPath)
 		return
 	}
-
-	// Fallback to session link handler if available.
-	if sess, ok := m.session(m.codePreview.sessionID); ok {
-		m.HandleMarkdownLink(sess, href, external)
-		return
-	}
-	m.HandleWebTargetClick(href, external)
+	// Intentionally ignore out-of-workspace file:// links and missing relative
+	// links rather than falling through to Web Preview.
 }
 
 func renderMarkdownDocument(c *ui.Context, tk *theme.Tokens, body string, props mdDocProps) {
@@ -484,8 +581,24 @@ func renderMarkdownDocument(c *ui.Context, tk *theme.Tokens, body string, props 
 		(*st).set = true
 	}
 	o := &(*st).opts
-	o.Anchor = props.Anchor
-	o.AnchorVersion = props.AnchorVersion
+	// Apply each anchor jump at most once per AnchorVersion so subsequent
+	// document edits in Split mode do not jump the scroll position back to an
+	// old heading.
+	if props.Anchor != "" && props.AnchorVersion != (*st).appliedAnchor {
+		o.Anchor = props.Anchor
+		o.AnchorVersion = props.AnchorVersion
+		(*st).appliedAnchor = props.AnchorVersion
+	} else {
+		o.Anchor = ""
+	}
+	o.AnchorBlock = func(d *parser.Document, name string) int {
+		if rest, ok := strings.CutPrefix(name, mdBlockAnchorPrefix); ok {
+			if idx, err := strconv.Atoi(rest); err == nil && idx > 0 && idx < d.Len() {
+				return idx
+			}
+		}
+		return -1
+	}
 	o.OnLink = props.OnLink
 	if props.Cwd != "" {
 		o.LoadImage = markdownWorkspaceImageLoader(props.Cwd, props.RelPath)
@@ -553,8 +666,8 @@ func (m *Model) codePreviewMarkdownPane(c *ui.Context, tk *theme.Tokens) {
 					Key:           m.codePreview.fullPath,
 					Cwd:           m.codePreview.cwd,
 					RelPath:       m.codePreview.relPath,
-					Anchor:        m.codePreview.mdAnchor,
-					AnchorVersion: m.codePreview.mdAnchorVer,
+					Anchor:        m.codePreview.mdScrollAnchor,
+					AnchorVersion: m.codePreview.mdScrollAnchorVer,
 					OnLink: func(href string) {
 						m.handlePreviewMarkdownLink(href, c.Modifiers()&ui.Super != 0)
 					},
@@ -574,8 +687,8 @@ func (m *Model) codePreviewMarkdownOutline(c *ui.Context, tk *theme.Tokens, head
 		ui.Scroll(c).TrackScroll(&m.codePreview.mdOutlineScroll).Grow(1).Basis(0).MinHeight(0).Padding(6).Gap(2).Children(func() {
 			for i, h := range headings {
 				indent := float32(6 + max(h.level-1, 0)*12)
-				active := m.codePreview.mdAnchor != "" && strings.EqualFold(m.codePreview.mdAnchor, h.slug)
-				row := ui.ButtonBase(c.Key(codePreviewKey("toc:"+strconv.Itoa(i)+":"+h.slug))).
+				active := m.codePreview.mdActiveHeadingIdx == i
+				row := ui.ButtonBase(c.Key(codePreviewKey("toc:"+strconv.Itoa(i)+":"+strconv.Itoa(h.blockIdx)))).
 					Label(h.text).Row().FillWidth().Padding(4, 8, 4, indent).
 					Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if active {
@@ -597,11 +710,9 @@ func (m *Model) codePreviewMarkdownOutline(c *ui.Context, tk *theme.Tokens, head
 					ui.Text(c, h.text).Grow(1).MinWidth(0).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
 				})
 				if row.Clicked() {
-					m.codePreview.mdAnchor = h.slug
-					m.codePreview.mdAnchorVer++
+					m.codePreview.requestMarkdownHeading(i, h)
 				}
 			}
 		})
 	})
 }
-

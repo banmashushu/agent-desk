@@ -62,9 +62,10 @@ type frontmatterField struct {
 }
 
 type mdHeading struct {
-	level int
-	text  string
-	slug  string
+	level    int
+	text     string
+	slug     string
+	blockIdx int
 }
 
 type codePreviewState struct {
@@ -102,16 +103,17 @@ type codePreviewState struct {
 	navForward []previewNavEntry
 
 	// Markdown preview state & parsed cache.
-	mdAnchor        string
-	mdAnchorVer     uint64
-	mdOutlineOpen   bool
-	mdScroll        ui.ScrollState
-	mdOutlineScroll ui.ScrollState
-	mdCacheSrc      string
-	mdCacheValid    bool
-	mdFrontmatter   []frontmatterField
-	mdBody          string
-	mdHeadings      []mdHeading
+	mdScrollAnchor     string
+	mdScrollAnchorVer  uint64
+	mdActiveHeadingIdx int
+	mdOutlineOpen      bool
+	mdScroll           ui.ScrollState
+	mdOutlineScroll    ui.ScrollState
+	mdCacheSrc         string
+	mdCacheValid       bool
+	mdFrontmatter      []frontmatterField
+	mdBody             string
+	mdHeadings         []mdHeading
 
 	// Raster image & SVG visual preview state.
 	imgSrc       ui.ImageSource
@@ -172,6 +174,7 @@ func (st *codePreviewState) showsPreview() bool {
 }
 
 func (st *codePreviewState) setMode(mode previewMode) {
+	prev := st.mode
 	if !st.hasRichPreview() {
 		st.mode = previewModeSource
 		st.modeSeg = 0
@@ -186,6 +189,11 @@ func (st *codePreviewState) setMode(mode previewMode) {
 		mode = previewModeSource
 	}
 	st.mode = mode
+	if st.mode != prev {
+		// Switching modes must not replay an old one-shot anchor jump when the
+		// Markdown view remounts or enters Split editing.
+		st.mdScrollAnchor = ""
+	}
 	switch mode {
 	case previewModeRendered:
 		st.modeSeg = 0
@@ -204,6 +212,7 @@ func (st *codePreviewState) syncModeFromSegment() {
 	if !st.hasRichPreview() || !st.hasSourceEditor() {
 		return
 	}
+	prev := st.mode
 	if st.supportsSplit() {
 		switch st.modeSeg {
 		case 0:
@@ -213,13 +222,31 @@ func (st *codePreviewState) syncModeFromSegment() {
 		default:
 			st.mode = previewModeSource
 		}
-		return
-	}
-	if st.modeSeg == 0 {
+	} else if st.modeSeg == 0 {
 		st.mode = previewModeRendered
 	} else {
 		st.mode = previewModeSource
 	}
+	if st.mode != prev {
+		st.mdScrollAnchor = ""
+	}
+}
+
+func (st *codePreviewState) currentNavEntry() previewNavEntry {
+	entry := previewNavEntry{
+		cwd:     st.cwd,
+		relPath: st.relPath,
+	}
+	if st.kind == previewKindMarkdown && st.mdActiveHeadingIdx >= 0 && st.mdActiveHeadingIdx < len(st.mdHeadings) {
+		entry.anchor = st.mdHeadings[st.mdActiveHeadingIdx].slug
+	}
+	if st.ed != nil && st.buf != nil && st.mode == previewModeSource {
+		line := st.buf.Pos(st.ed.Selection().Start()).Line + 1
+		if line > 0 {
+			entry.line = line
+		}
+	}
+	return entry
 }
 
 func (st *codePreviewState) currentText() string {
@@ -264,17 +291,18 @@ func (m *Model) openCodePreviewInternal(sessionID, cwd, relPath string, line int
 		navForward = m.codePreview.navForward
 	}
 	st := codePreviewState{
-		open:          true,
-		sessionID:     sessionID,
-		cwd:           cwd,
-		relPath:       filepath.ToSlash(relPath),
-		wrap:          m.codePreview.wrap,
-		box:           m.codePreview.box,
-		splitPct:      splitPct,
-		visualBg:      m.codePreview.visualBg,
-		mdOutlineOpen: m.codePreview.mdOutlineOpen,
-		navBack:       navBack,
-		navForward:    navForward,
+		open:               true,
+		sessionID:          sessionID,
+		cwd:                cwd,
+		relPath:            filepath.ToSlash(relPath),
+		wrap:               m.codePreview.wrap,
+		box:                m.codePreview.box,
+		splitPct:           splitPct,
+		visualBg:           m.codePreview.visualBg,
+		mdOutlineOpen:      m.codePreview.mdOutlineOpen,
+		mdActiveHeadingIdx: -1,
+		navBack:            navBack,
+		navForward:         navForward,
 	}
 	st.problem = st.load()
 	if st.problem == "" {
@@ -286,8 +314,7 @@ func (m *Model) openCodePreviewInternal(sessionID, cwd, relPath string, line int
 			if !st.editing {
 				st.setMode(previewModeRendered)
 			}
-			st.mdAnchor = strings.TrimPrefix(anchor, "#")
-			st.mdAnchorVer = 1
+			st.requestMarkdownAnchor(anchor)
 		}
 	}
 	m.codePreview = st
@@ -312,11 +339,7 @@ func (m *Model) navigateCodePreviewTo(relPath, anchor string, line int) {
 		return
 	}
 	if m.codePreview.relPath != "" {
-		m.codePreview.navBack = append(m.codePreview.navBack, previewNavEntry{
-			cwd:     m.codePreview.cwd,
-			relPath: m.codePreview.relPath,
-			anchor:  m.codePreview.mdAnchor,
-		})
+		m.codePreview.navBack = append(m.codePreview.navBack, m.codePreview.currentNavEntry())
 		if len(m.codePreview.navBack) > 32 {
 			m.codePreview.navBack = m.codePreview.navBack[len(m.codePreview.navBack)-32:]
 		}
@@ -333,11 +356,7 @@ func (m *Model) codePreviewGoBack() {
 	target := m.codePreview.navBack[n-1]
 	m.codePreview.navBack = m.codePreview.navBack[:n-1]
 	if m.codePreview.relPath != "" {
-		m.codePreview.navForward = append(m.codePreview.navForward, previewNavEntry{
-			cwd:     m.codePreview.cwd,
-			relPath: m.codePreview.relPath,
-			anchor:  m.codePreview.mdAnchor,
-		})
+		m.codePreview.navForward = append(m.codePreview.navForward, m.codePreview.currentNavEntry())
 	}
 	m.openCodePreviewInternal(m.codePreview.sessionID, target.cwd, target.relPath, target.line, target.anchor, true)
 }
@@ -350,11 +369,7 @@ func (m *Model) codePreviewGoForward() {
 	target := m.codePreview.navForward[n-1]
 	m.codePreview.navForward = m.codePreview.navForward[:n-1]
 	if m.codePreview.relPath != "" {
-		m.codePreview.navBack = append(m.codePreview.navBack, previewNavEntry{
-			cwd:     m.codePreview.cwd,
-			relPath: m.codePreview.relPath,
-			anchor:  m.codePreview.mdAnchor,
-		})
+		m.codePreview.navBack = append(m.codePreview.navBack, m.codePreview.currentNavEntry())
 	}
 	m.openCodePreviewInternal(m.codePreview.sessionID, target.cwd, target.relPath, target.line, target.anchor, true)
 }

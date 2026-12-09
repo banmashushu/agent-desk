@@ -122,10 +122,14 @@ func (m *Model) rulesModal(c *ui.Context, tk *theme.Tokens) {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				action.Segmented(c, &m.rulesDlg.tab, tabs, action.SegmentedProps{Size: theme.Small})
 				ui.Spacer(c)
+				prevRulesMode := m.rulesDlg.viewMode
 				action.Segmented(c.Key(codePreviewKey("rules-mode")), &m.rulesDlg.viewMode, []string{
 					locales.CodePreviewModePreview(),
 					locales.CodePreviewModeSource(),
 				}, action.SegmentedProps{Size: theme.Small}).Shrink(0)
+				if m.rulesDlg.viewMode != prevRulesMode {
+					m.rulesDlg.mdAnchor = ""
+				}
 			})
 			status := locales.RulesMissing()
 			if m.rulesDlg.exists {
@@ -144,45 +148,18 @@ func (m *Model) rulesModal(c *ui.Context, tk *theme.Tokens) {
 						m.rulesDlg.mdCacheSrc = m.rulesDlg.content
 						m.rulesDlg.mdCacheValid = true
 					}
+					relRulePath := filepath.ToSlash(projectRuleFiles[idx].relPath)
 					ui.Scroll(c.Key(codePreviewKey("rules-preview:"+full))).TrackScroll(&m.rulesDlg.mdScroll).Height(320).Padding(14, 18).
 						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.BgContainer).Children(func() {
 						renderFrontmatterCard(c, tk, m.rulesDlg.mdCacheFM)
 						renderMarkdownDocument(c, tk, m.rulesDlg.mdCacheBody, mdDocProps{
 							Key:           "rule:" + full,
 							Cwd:           m.rulesDlg.dir,
-							RelPath:       filepath.ToSlash(projectRuleFiles[idx].relPath),
+							RelPath:       relRulePath,
 							Anchor:        m.rulesDlg.mdAnchor,
 							AnchorVersion: m.rulesDlg.mdAnchorVer,
 							OnLink: func(href string) {
-								href = strings.TrimSpace(href)
-								if strings.HasPrefix(href, "#") {
-									m.rulesDlg.mdAnchor = strings.TrimPrefix(href, "#")
-									m.rulesDlg.mdAnchorVer++
-									return
-								}
-								lower := strings.ToLower(href)
-								if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-									strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
-									m.HandleWebTargetClick(href, c.Modifiers()&ui.Super != 0)
-									return
-								}
-								pathPart, line, anchor := splitLinkTargetAndFragment(href)
-								if targetFull, targetRel, ok := resolvePreviewRelativeFile(m.rulesDlg.dir, projectRuleFiles[idx].relPath, pathPart); ok {
-									if c.Modifiers()&ui.Super != 0 {
-										m.launchEditorAt(targetFull, line)
-										return
-									}
-									sid := ""
-									if s, ok := m.Selected(); ok {
-										sid = s.ID
-									}
-									m.rulesDlg.open = false
-									if line > 0 {
-										m.OpenCodePreviewAtLine(sid, m.rulesDlg.dir, targetRel, line)
-									} else {
-										m.OpenCodePreviewAtAnchor(sid, m.rulesDlg.dir, targetRel, anchor)
-									}
-								}
+								m.handleRulesMarkdownLink(relRulePath, href, c.Modifiers()&ui.Super != 0)
 							},
 						})
 					})
@@ -207,4 +184,54 @@ func (m *Model) rulesModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+}
+
+func (m *Model) handleRulesMarkdownLink(relRulePath, href string, external bool) {
+	href = strings.TrimSpace(href)
+	if href == "" {
+		return
+	}
+	if strings.HasPrefix(href, "#") {
+		if slug := decodeAnchorFragment(href, false); slug != "" {
+			m.rulesDlg.mdAnchor = slug
+			m.rulesDlg.mdAnchorVer++
+		}
+		return
+	}
+	lower := strings.ToLower(href)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if !external {
+			m.rulesDlg.open = false
+		}
+		m.HandleWebTargetClick(href, external)
+		return
+	}
+	if strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+		m.HandleWebTargetClick(href, external)
+		return
+	}
+	pathPart, line, anchor, anchorEscaped := splitLinkTargetAndFragment(href)
+	if targetFull, targetRel, ok := resolvePreviewRelativeFile(m.rulesDlg.dir, relRulePath, pathPart); ok {
+		if isHTMLFile(targetFull) && line == 0 {
+			if !external {
+				m.rulesDlg.open = false
+			}
+			m.HandleWebFileClick(targetFull, external)
+			return
+		}
+		if external {
+			m.launchEditorAt(targetFull, line)
+			return
+		}
+		sid := ""
+		if s, ok := m.Selected(); ok {
+			sid = s.ID
+		}
+		m.rulesDlg.open = false
+		if line > 0 {
+			m.OpenCodePreviewAtLine(sid, m.rulesDlg.dir, targetRel, line)
+		} else {
+			m.OpenCodePreviewAtAnchor(sid, m.rulesDlg.dir, targetRel, decodeAnchorFragment(anchor, !anchorEscaped))
+		}
+	}
 }

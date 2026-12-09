@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/csv"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -52,13 +53,21 @@ func parseDelimitedTable(src string, delim rune) ([]string, [][]string, error) {
 	if strings.TrimSpace(clean) == "" {
 		return nil, nil, nil
 	}
-	r := csv.NewReader(strings.NewReader(clean))
-	r.Comma = delim
-	r.LazyQuotes = true
-	r.FieldsPerRecord = -1
-	records, err := r.ReadAll()
-	if err != nil {
-		return nil, nil, err
+	var records [][]string
+	if delim == '\t' {
+		// In TSV (text/tab-separated-values), quotes are ordinary characters
+		// rather than field delimiters, so split directly by line and tab.
+		records = parseRawTSV(clean)
+	} else {
+		r := csv.NewReader(strings.NewReader(clean))
+		r.Comma = delim
+		r.LazyQuotes = true
+		r.FieldsPerRecord = -1
+		var err error
+		records, err = r.ReadAll()
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if len(records) == 0 {
 		return nil, nil, nil
@@ -90,6 +99,19 @@ func parseDelimitedTable(src string, delim rune) ([]string, [][]string, error) {
 	return headers, rows, nil
 }
 
+func parseRawTSV(clean string) [][]string {
+	trimmed := strings.TrimRight(clean, "\r\n")
+	if trimmed == "" {
+		return nil
+	}
+	lines := strings.Split(trimmed, "\n")
+	records := make([][]string, 0, len(lines))
+	for _, ln := range lines {
+		records = append(records, strings.Split(strings.TrimRight(ln, "\r"), "\t"))
+	}
+	return records
+}
+
 func (st *codePreviewState) ensureCSVViewRows(rows [][]string) []int {
 	key := fmt.Sprintf("%d\x00%s\x00%s\x00%v", st.csvParseSeq, st.csvFilter, st.csvSort.Column, st.csvSort.Descending)
 	if st.csvViewCacheKey == key && st.csvViewRows != nil {
@@ -111,6 +133,16 @@ func (st *codePreviewState) ensureCSVViewRows(rows [][]string) []int {
 			}
 			if sortCol < len(rows[b]) {
 				vb = strings.TrimSpace(rows[b][sortCol])
+			}
+			// Keep empty cells at the bottom regardless of sort direction.
+			if va == "" && vb == "" {
+				return 0
+			}
+			if va == "" {
+				return 1
+			}
+			if vb == "" {
+				return -1
 			}
 			c := compareTableCell(va, vb)
 			if desc {
@@ -144,6 +176,17 @@ func parseCSVColID(id string) (int, bool) {
 	return n, true
 }
 
+func parseFiniteFloat(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+// compareTableCell defines a strict weak ordering over non-empty table cells:
+// all finite numbers sort before non-numeric strings, finite numbers sort
+// numerically, and strings sort case-insensitively with an exact tie-breaker.
 func compareTableCell(a, b string) int {
 	if a == b {
 		return 0
@@ -154,12 +197,25 @@ func compareTableCell(a, b string) int {
 	if b == "" {
 		return -1
 	}
-	fa, errA := strconv.ParseFloat(a, 64)
-	fb, errB := strconv.ParseFloat(b, 64)
-	if errA == nil && errB == nil {
-		return cmp.Compare(fa, fb)
+	fa, okA := parseFiniteFloat(a)
+	fb, okB := parseFiniteFloat(b)
+	switch {
+	case okA && okB:
+		if c := cmp.Compare(fa, fb); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	case okA != okB:
+		if okA {
+			return -1
+		}
+		return 1
+	default:
+		if c := cmp.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
 	}
-	return cmp.Compare(strings.ToLower(a), strings.ToLower(b))
 }
 
 func estimateCSVColWidth(header string, rows [][]string, col int) float32 {
