@@ -1,16 +1,17 @@
 name: Auto Release on PR Merge
 
-# Uses pull_request_target so PRs from forks merged by the repository owner
-# still receive write permission to tag main and publish the Release. Safe
-# because the job only runs after the PR is merged into main by the owner and
-# strictly checks out ref: main (never untrusted PR head code).
+# Triggers on `push` to `main` instead of `pull_request_target`, which GitHub
+# restricts by default on public repositories. Only runs on commits already
+# merged into `main`, resolves the associated merged PR via the GitHub API, and
+# releases only when the PR was merged into `main` by the repository owner
+# without `skip-release`/`no-release` labels.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
   contents: write
+  pull-requests: read
 
 concurrency:
   group: auto-release-main
@@ -21,16 +22,84 @@ jobs:
     name: Bump Patch Version & Tag
     runs-on: ubuntu-latest
     if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.merged_by.login == github.repository_owner &&
-      !contains(github.event.pull_request.labels.*.name, 'skip-release') &&
-      !contains(github.event.pull_request.labels.*.name, 'no-release')
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      !startsWith(github.event.head_commit.message, 'chore(release):')
     outputs:
-      released: ${{ steps.bump.outputs.released }}
+      released: ${{ steps.bump.outputs.released || 'false' }}
       tag: ${{ steps.bump.outputs.tag }}
     steps:
+      - name: Resolve merged PR for pushed commit
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PUSH_SHA: ${{ github.sha }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          PULLS_JSON="$(gh api "repos/${GH_REPO}/commits/${PUSH_SHA}/pulls")"
+          PR_NUM="$(PULLS_JSON="$PULLS_JSON" python3 - <<'PY'
+          import json, os
+          pulls = json.loads(os.environ["PULLS_JSON"])
+          merged = [p for p in pulls if p.get("merged_at") and (p.get("base") or {}).get("ref") == "main"]
+          merged.sort(key=lambda p: p["merged_at"], reverse=True)
+          print(merged[0]["number"] if merged else "")
+          PY
+          )"
+          if [[ -z "$PR_NUM" ]]; then
+            echo "Commit ${PUSH_SHA} is not a merged PR into main; skipping auto-release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PR_DETAIL="$(gh api "repos/${GH_REPO}/pulls/${PR_NUM}")"
+          PR_DETAIL="$PR_DETAIL" PUSH_SHA="$PUSH_SHA" REPO_OWNER="$REPO_OWNER" GITHUB_OUTPUT="$GITHUB_OUTPUT" python3 - <<'PY'
+          import json, os
+          pr = json.loads(os.environ["PR_DETAIL"])
+          push_sha = os.environ["PUSH_SHA"]
+          owner = os.environ["REPO_OWNER"]
+          out_path = os.environ["GITHUB_OUTPUT"]
+
+          def write_out(kv):
+              with open(out_path, "a", encoding="utf-8") as f:
+                  for k, v in kv.items():
+                      val = str(v)
+                      if "\n" in val or "\r" in val:
+                          delim = "EOF_AUTO_RELEASE_PR"
+                          f.write(f"{k}<<{delim}\n{val}\n{delim}\n")
+                      else:
+                          f.write(f"{k}={val}\n")
+
+          labels = {l.get("name", "") for l in (pr.get("labels") or [])}
+          merged_by = (pr.get("merged_by") or {}).get("login", "")
+          base_ref = (pr.get("base") or {}).get("ref", "")
+          merge_sha = pr.get("merge_commit_sha") or ""
+
+          if not pr.get("merged") or base_ref != "main":
+              print(f"PR #{pr.get('number')} is not merged into main; skipping.")
+              write_out({"should_release": "false"})
+          elif merge_sha != push_sha:
+              print(f"PR #{pr.get('number')} merge_commit_sha ({merge_sha}) != pushed SHA ({push_sha}); skipping.")
+              write_out({"should_release": "false"})
+          elif merged_by != owner:
+              print(f"PR #{pr.get('number')} was merged by {merged_by!r}, not owner {owner!r}; skipping.")
+              write_out({"should_release": "false"})
+          elif "skip-release" in labels or "no-release" in labels:
+              print(f"PR #{pr.get('number')} has skip/no-release label; skipping.")
+              write_out({"should_release": "false"})
+          else:
+              print(f"Resolved merged PR #{pr['number']} ({pr.get('title', '')}) by @{(pr.get('user') or {}).get('login', '')}")
+              write_out({
+                  "should_release": "true",
+                  "number": pr["number"],
+                  "title": pr.get("title") or "",
+                  "author": (pr.get("user") or {}).get("login") or "",
+                  "merge_sha": merge_sha,
+              })
+          PY
+
       - name: Checkout main
+        if: steps.pr.outputs.should_release == 'true'
         uses: actions/checkout@v4
         with:
           ref: main
@@ -40,11 +109,12 @@ jobs:
 
       - name: Bump patch version, update CHANGELOG, commit, and tag (or reuse this PR's tag)
         id: bump
+        if: steps.pr.outputs.should_release == 'true'
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_AUTHOR: ${{ steps.pr.outputs.author }}
+          PR_MERGE_SHA: ${{ steps.pr.outputs.merge_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -266,7 +336,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
-      # A called workflow sees the caller's event (pull_request_target),
+      # A called workflow sees the caller's event (push on main),
       # so the release workflow selects its tag by this input instead.
       caller: auto-release
     permissions:
