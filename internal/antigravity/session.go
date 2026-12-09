@@ -780,17 +780,23 @@ type permissionOption struct {
 }
 
 func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest) (any, error) {
-	scope := toolPermissionScope(req.ToolCall.Name)
+	id := resolveMCPToolIdentity(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput)
+	scope := toolPermissionScopeFor(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
-	preApproved := s.sessionAllowed[scope] || isAutoAllowedAgentDeskTool(req.ToolCall.Name, s.perm)
+	allowedBySession := scope != "" && s.sessionAllowed[scope]
+	autoAllowed := isAutoAllowedAgentDeskToolFor(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput, s.perm)
 	s.mu.Unlock()
 
-	if preApproved {
-		if optID := choosePermissionOption(req.Options, agent.Allow); optID != "" {
+	if allowedBySession || autoAllowed {
+		optID := choosePermissionOption(req.Options, agent.Allow)
+		if optID == "" && allowedBySession {
+			optID = choosePermissionOption(req.Options, agent.AllowForSession)
+		}
+		if optID != "" {
 			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}, nil
 		}
 	}
@@ -823,7 +829,18 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 	case "read", "search", "fetch", "other":
 		kind = agent.ApprovalTool
 	}
+	if id.isMCP {
+		kind = agent.ApprovalTool
+	}
 	title := formatToolTitle(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput)
+	detail := strings.TrimSpace(req.ToolCall.Name)
+	if detail == "" || strings.EqualFold(detail, "call_mcp_tool") {
+		if id.server != "" && id.tool != "" {
+			detail = id.server + "." + id.tool
+		} else if id.tool != "" {
+			detail = id.tool
+		}
+	}
 	opts := approvalDecisions(req.Options)
 	// Always offer AllowForSession for tool approvals when allow_once exists so
 	// users can approve a Chrome/Computer Use group once per session instead of
@@ -835,7 +852,7 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 		ID:      aid,
 		Kind:    kind,
 		Title:   title,
-		Detail:  req.ToolCall.Name,
+		Detail:  detail,
 		Options: opts,
 	}})
 
@@ -860,39 +877,236 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 	}
 }
 
+type mcpToolIdentity struct {
+	server      string
+	tool        string
+	isMCP       bool
+	isAgentDesk bool
+}
+
+var agentDeskReadOnlyTools = map[string]bool{
+	"chrome_list_tabs":       true,
+	"chrome_snapshot":        true,
+	"chrome_screenshot":      true,
+	"chrome_console_network": true,
+	"computer_list_apps":     true,
+	"computer_list_windows":  true,
+	"computer_ui_tree":       true,
+	"computer_screenshot":    true,
+	"memory_search":          true,
+	"shared_kv_get":          true,
+	"shared_kv_list":         true,
+	"list_agents":            true,
+	"get_agent_status":       true,
+	"get_agent_result":       true,
+	"get_agent_diff":         true,
+	"get_workflow_status":    true,
+	"github_ci_runs":         true,
+	"github_ci_logs":         true,
+}
+
+var agentDeskMutatingTools = map[string]bool{
+	"chrome_click":          true,
+	"chrome_type":           true,
+	"chrome_press_key":      true,
+	"chrome_navigate":       true,
+	"chrome_new_tab":        true,
+	"chrome_select_tab":     true,
+	"chrome_scroll":         true,
+	"chrome_eval_js":        true,
+	"computer_ax_action":    true,
+	"computer_ax_set_value": true,
+	"computer_click":        true,
+	"computer_type":         true,
+	"computer_press_key":    true,
+	"computer_scroll":       true,
+	"memory_save":           true,
+	"shared_kv_set":         true,
+	"create_agent":          true,
+	"send_agent_prompt":     true,
+	"cancel_agent":          true,
+	"run_workflow":          true,
+	"cancel_workflow":       true,
+}
+
+func isKnownAgentDeskTool(tool string) bool {
+	return agentDeskReadOnlyTools[tool] || agentDeskMutatingTools[tool]
+}
+
+// resolveMCPToolIdentity extracts the MCP server and tool name across all ACP
+// shapes Antigravity sends: direct prefixed names (mcp_agent_desk_...),
+// lazy call_mcp_tool wrappers (RawInput ServerName/ToolName), and title-only
+// permission requests ("MCP Tool computer_ax_action").
+func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToolIdentity {
+	var id mcpToolIdentity
+	normName := strings.ToLower(strings.TrimSpace(name))
+	normTitle := strings.ToLower(strings.TrimSpace(title))
+
+	if len(rawInput) > 0 {
+		var m map[string]any
+		if json.Unmarshal(rawInput, &m) == nil {
+			for _, k := range []string{"ServerName", "serverName", "server_name", "server", "mcpServer", "mcp_server"} {
+				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+					id.server = strings.ToLower(strings.TrimSpace(v))
+					id.isMCP = true
+					break
+				}
+			}
+			for _, k := range []string{"ToolName", "toolName", "tool_name", "tool"} {
+				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+					id.tool = strings.ToLower(strings.TrimSpace(v))
+					id.isMCP = true
+					break
+				}
+			}
+		}
+	}
+
+	if normName == "call_mcp_tool" {
+		id.isMCP = true
+	}
+
+	// Parse direct prefixed names such as:
+	//   mcp_agent_desk_chrome_click
+	//   mcp__agent_desk_faf3fea9__computer_ax_action
+	//   agent_desk_faf3fea9.computer_screenshot
+	if normName != "" && normName != "call_mcp_tool" {
+		if strings.HasPrefix(normName, "mcp_") || strings.HasPrefix(normName, "mcp__") || strings.Contains(normName, "agent_desk") {
+			id.isMCP = true
+			if srv, tool := splitPrefixedMCPName(normName); tool != "" {
+				if id.server == "" && srv != "" {
+					id.server = srv
+				}
+				if id.tool == "" {
+					id.tool = tool
+				}
+			}
+		}
+	}
+
+	// Parse Antigravity's title-based MCP labels ("MCP Tool computer_ax_action"
+	// or "MCP Tool agent_desk_faf3fea9/computer_ax_action").
+	if rest, ok := strings.CutPrefix(normTitle, "mcp tool "); ok {
+		id.isMCP = true
+		rest = strings.TrimSpace(rest)
+		if rest != "" {
+			if srv, tool := splitTitleMCPTarget(rest); tool != "" {
+				if id.server == "" && srv != "" {
+					id.server = srv
+				}
+				if id.tool == "" {
+					id.tool = tool
+				}
+			}
+		}
+	}
+
+	// Determine whether this call targets Agent Desk's own MCP server:
+	// - Explicit server name starting with "agent_desk" -> true.
+	// - Explicit non-agent_desk server name -> false (never auto-allow 3rd-party MCP).
+	// - Server omitted by ACP (title-only request) -> true only when the tool
+	//   matches an exact built-in Agent Desk MCP tool name.
+	if id.server != "" {
+		id.isAgentDesk = id.server == "agent_desk" || strings.HasPrefix(id.server, "agent_desk_")
+	} else if strings.Contains(normName, "agent_desk") || strings.Contains(normTitle, "agent_desk") {
+		id.isAgentDesk = true
+	} else if id.isMCP && isKnownAgentDeskTool(id.tool) {
+		id.isAgentDesk = true
+	}
+
+	return id
+}
+
+func splitPrefixedMCPName(norm string) (server, tool string) {
+	if s, ok := strings.CutPrefix(norm, "mcp__"); ok {
+		if srv, rest, ok := strings.Cut(s, "__"); ok && rest != "" {
+			return srv, rest
+		}
+	}
+	if srv, rest, ok := strings.Cut(norm, "."); ok && rest != "" && strings.Contains(srv, "agent_desk") {
+		return srv, rest
+	}
+	if strings.Contains(norm, "agent_desk") {
+		for known := range agentDeskReadOnlyTools {
+			if strings.HasSuffix(norm, "_"+known) || norm == known {
+				return "agent_desk", known
+			}
+		}
+		for known := range agentDeskMutatingTools {
+			if strings.HasSuffix(norm, "_"+known) || norm == known {
+				return "agent_desk", known
+			}
+		}
+		if idx := strings.Index(norm, "agent_desk"); idx >= 0 {
+			rest := strings.TrimPrefix(norm[idx+len("agent_desk"):], "_")
+			return "agent_desk", rest
+		}
+	}
+	return "", strings.TrimPrefix(norm, "mcp_")
+}
+
+func splitTitleMCPTarget(rest string) (server, tool string) {
+	// Take the first token unless a colon/slash/dot splits server and tool.
+	token := rest
+	if sp := strings.IndexAny(token, " \t("); sp > 0 {
+		token = token[:sp]
+	}
+	for _, sep := range []string{"/", ":", "."} {
+		if srv, t, ok := strings.Cut(token, sep); ok && srv != "" && t != "" {
+			return srv, t
+		}
+	}
+	if strings.Contains(token, "agent_desk") {
+		return splitPrefixedMCPName(token)
+	}
+	return "", token
+}
+
 func toolPermissionScope(name string) string {
-	norm := strings.ToLower(strings.TrimSpace(name))
-	switch {
-	case strings.Contains(norm, "agent_desk") && strings.Contains(norm, "chrome_"):
-		return "agent_desk:chrome"
-	case strings.Contains(norm, "agent_desk") && strings.Contains(norm, "computer_"):
-		return "agent_desk:computer"
-	default:
+	return toolPermissionScopeFor(name, "", nil)
+}
+
+func toolPermissionScopeFor(name, title string, rawInput json.RawMessage) string {
+	id := resolveMCPToolIdentity(name, title, rawInput)
+	if id.isAgentDesk {
+		switch {
+		case strings.HasPrefix(id.tool, "chrome_") || strings.Contains(strings.ToLower(name), "chrome_"):
+			return "agent_desk:chrome"
+		case strings.HasPrefix(id.tool, "computer_") || strings.Contains(strings.ToLower(name), "computer_"):
+			return "agent_desk:computer"
+		case id.tool != "":
+			return "agent_desk:workspace"
+		}
+	}
+	if id.isMCP && id.tool != "" {
+		if id.server != "" {
+			return "mcp:" + id.server + ":" + id.tool
+		}
+		return "mcp:" + id.tool
+	}
+	if norm := strings.ToLower(strings.TrimSpace(name)); norm != "" {
 		return norm
 	}
+	return strings.ToLower(strings.TrimSpace(title))
 }
 
 func isAutoAllowedAgentDeskTool(name string, perm agent.Permission) bool {
+	return isAutoAllowedAgentDeskToolFor(name, "", nil, perm)
+}
+
+func isAutoAllowedAgentDeskToolFor(name, title string, rawInput json.RawMessage, perm agent.Permission) bool {
 	if perm == agent.PermissionAsk {
 		return false
 	}
-	norm := strings.ToLower(strings.TrimSpace(name))
-	if !strings.Contains(norm, "agent_desk") {
+	id := resolveMCPToolIdentity(name, title, rawInput)
+	if !id.isAgentDesk || id.tool == "" {
 		return false
 	}
-	for _, ro := range []string{
-		"chrome_list_tabs",
-		"chrome_snapshot",
-		"chrome_screenshot",
-		"chrome_console_network",
-		"computer_list_apps",
-		"computer_list_windows",
-		"computer_ui_tree",
-		"computer_screenshot",
-	} {
-		if strings.HasSuffix(norm, "_"+ro) || norm == ro {
-			return true
-		}
+	if agentDeskReadOnlyTools[id.tool] {
+		return true
+	}
+	if perm == agent.PermissionAuto && agentDeskMutatingTools[id.tool] {
+		return true
 	}
 	return false
 }
