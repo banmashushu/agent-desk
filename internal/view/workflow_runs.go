@@ -601,6 +601,10 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 							Icon:  wfNodeKindIcon(n),
 						})
 					}
+					if m.wfCanvas.rerunMenuRunID != r.ID {
+						m.wfCanvas.rerunMenuOpen = false
+						m.wfCanvas.rerunMenuRunID = r.ID
+					}
 					open := m.wfCanvas.rerunMenuOpen
 					pickedStage := overlay.DropdownMenu(c.Key(wfRunKey("rerun-stage:"+r.ID)), &open, overlay.DropdownMenuProps{Items: stageItems}, func(el ui.Element) {
 						el.Label(locales.WfRunsRerunFromStage()).Row().Shrink(0).Gap(5).Padding(4, 9).

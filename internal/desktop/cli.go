@@ -264,10 +264,12 @@ func runCLIRuns(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var runs []workflow.RunRecord
+	runs := []workflow.RunRecord{}
 	if dir, err := dataDir(); err == nil {
 		if st := openWorkflowRuns(dir, logger); st != nil {
-			runs = st.List(*limitFlag)
+			if listed := st.List(*limitFlag); len(listed) > 0 {
+				runs = listed
+			}
 		}
 	}
 	if *asJSON {

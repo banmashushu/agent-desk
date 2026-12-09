@@ -122,6 +122,13 @@ func (s *RunStore) ClearTerminal() (int, error) {
 // ClearTerminalRecords removes all terminal runs from history while preserving
 // any non-terminal runs, returning snapshots of the removed runs.
 func (s *RunStore) ClearTerminalRecords() ([]RunRecord, error) {
+	return s.ClearTerminalRecordsExcept(nil)
+}
+
+// ClearTerminalRecordsExcept removes all terminal runs from history except IDs
+// present in skip (e.g. runs actively being restarted), returning snapshots of
+// the removed runs.
+func (s *RunStore) ClearTerminalRecordsExcept(skip map[string]bool) ([]RunRecord, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -130,7 +137,7 @@ func (s *RunStore) ClearTerminalRecords() ([]RunRecord, error) {
 	kept := make([]RunRecord, 0, len(s.runs))
 	var removed []RunRecord
 	for _, r := range s.runs {
-		if r.Status.Terminal() {
+		if r.Status.Terminal() && !skip[r.ID] {
 			removed = append(removed, r.Clone())
 			continue
 		}

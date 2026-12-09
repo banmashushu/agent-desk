@@ -41,8 +41,9 @@ func TestCLISubcommandsAndNonCLIArgs(t *testing.T) {
 
 	out.Reset()
 	errBuf.Reset()
-	if code := runCLIWithIO([]string{"runs", "--json"}, &out, &errBuf); code != 0 {
-		t.Fatalf("runs --json = (%d, out=%q, err=%q)", code, out.String(), errBuf.String())
+	t.Setenv("HOME", t.TempDir())
+	if code := runCLIWithIO([]string{"runs", "--json"}, &out, &errBuf); code != 0 || strings.TrimSpace(out.String()) != "[]" {
+		t.Fatalf("runs --json = (%d, out=%q, err=%q), want []", code, out.String(), errBuf.String())
 	}
 
 	// Verify workflow deep link parser.

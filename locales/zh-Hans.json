@@ -1727,6 +1727,8 @@
   "wfRerunResetLabel": "将重置并重新执行的阶段",
   "wfRerunStartBadge": "起点",
   "wfRerunPrereqBadge": "前置未完成",
+  "wfRerunInterruptedBadge": "中断重跑",
+  "wfRerunLoopBadge": "循环触发",
   "wfRerunPrereqHint": "所选阶段依赖的前置阶段尚未完成，已自动一并纳入重跑列表。",
   "wfRerunNoteLabel": "本次重跑补充指导（可选）",
   "wfRerunNotePlaceholder": "可选：告诉 Agent 本次重跑要重点调整什么（留空则直接按原提示词重跑）…",

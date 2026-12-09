@@ -99,7 +99,7 @@ type workflowStatusInput struct {
 type rerunWorkflowInput struct {
 	RunID      string `json:"run_id" jsonschema:"existing workflow run ID to rerun in-place (keeps the same run_id and git worktree)"`
 	FromNodeID string `json:"from_node_id,omitempty" jsonschema:"optional stage/node ID to start re-running from (preserves completed upstream stages; omit to retry failed/incomplete stages)"`
-	Note       string `json:"note,omitempty" jsonschema:"optional extra guidance injected into the starting stage for this rerun"`
+	Note       string `json:"note,omitempty" jsonschema:"optional extra guidance injected into an agent starting stage prompt (or surfaced as review context on a human gate stage; ignored for shell/input stages)"`
 }
 
 type ciRunsInput struct {

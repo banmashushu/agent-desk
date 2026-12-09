@@ -65,11 +65,13 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 	}
 	r, ok := m.workflowRunByID(m.wfCanvas.rerunRunID)
 	if !ok {
+		m.wfCanvas.rerunOpen = false
 		closedDialog(c, &m.wfCanvas.rerunOpen)
 		return
 	}
 	ordered := workflowRunOrderedNodes(r.Graph)
 	if len(ordered) == 0 {
+		m.wfCanvas.rerunOpen = false
 		closedDialog(c, &m.wfCanvas.rerunOpen)
 		return
 	}
@@ -90,7 +92,7 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 	}
 
 	plan, planErr := wfengine.PlanRerun(r, chosenNode.ID)
-	busy := m.wfCanvas.rerunningRunID == r.ID
+	busy := m.wfCanvas.rerunningRunID != ""
 
 	feedback.Modal(c, &m.wfCanvas.rerunOpen, feedback.ModalProps{
 		Title:    locales.WfRerunModalTitle(r.DisplayTitle()),
@@ -159,56 +161,84 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 			if planErr != nil {
 				ui.Text(c, planErr.Error()).FontSize(12).TextColor(tk.ErrorText)
 			} else {
-				// 1. Preserved completed upstream stages.
+				// 1. Preserved / unchanged upstream & untouched terminal stages.
 				ui.Column(c).Gap(6).Padding(9, 11).Radius(tk.BorderRadiusSM).
 					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 					ui.Text(c, locales.WfRerunPreservedLabel()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
-					var preservedNodes []struct {
-						idx  int
-						node config.WorkflowNode
+					type keptItem struct {
+						idx    int
+						node   config.WorkflowNode
+						done   bool
+						status wfengine.NodeStatus
 					}
+					var keptNodes []keptItem
 					for i, n := range ordered {
-						if plan.PreservedIDs[n.ID] {
-							preservedNodes = append(preservedNodes, struct {
-								idx  int
-								node config.WorkflowNode
-							}{idx: i + 1, node: n})
+						if plan.ResetIDs[n.ID] || plan.LoopPendingIDs[n.ID] {
+							continue
 						}
+						st := wfengine.NodeIdle
+						if ns := r.Nodes[n.ID]; ns != nil {
+							st = ns.Status
+						}
+						keptNodes = append(keptNodes, keptItem{
+							idx:    i + 1,
+							node:   n,
+							done:   plan.PreservedIDs[n.ID],
+							status: st,
+						})
 					}
-					if len(preservedNodes) == 0 {
+					if len(keptNodes) == 0 {
 						ui.Text(c, locales.WfRerunPreservedEmpty()).FontSize(11.5).TextColor(tk.TextTertiary)
 					} else {
 						ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-							for _, item := range preservedNodes {
-								display.Tag(c, fmt.Sprintf("#%d %s", item.idx, item.node.Title), display.TagProps{
-									Size:  theme.Small,
-									Color: display.TagSuccess,
-								}).Shrink(0)
+							for _, item := range keptNodes {
+								if item.done {
+									display.Tag(c, fmt.Sprintf("#%d %s", item.idx, item.node.Title), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagSuccess,
+									}).Shrink(0)
+								} else {
+									stLabel, _ := wfNodeStatusTag(item.status)
+									display.Tag(c, fmt.Sprintf("#%d %s · %s", item.idx, item.node.Title, stLabel), display.TagProps{
+										Size: theme.Small,
+									}).Shrink(0)
+								}
 							}
 						})
 					}
 				})
 
-				// 2. Stages that will be reset and re-executed (highlighting chosen start + pulled-in prerequisites).
+				// 2. Stages that will be reset/re-executed (chosen start, prerequisites, interrupted siblings, and loop-triggered stages).
 				ui.Column(c).Gap(6).Padding(9, 11).Radius(tk.BorderRadiusSM).
 					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 					ui.Text(c, locales.WfRerunResetLabel()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
 					ui.Scroll(c.Key(wfRerunKey("reset-list:"+r.ID+":"+chosenNode.ID))).MaxHeight(168).Gap(5).Children(func() {
 						for i, n := range ordered {
-							if !plan.ResetIDs[n.ID] {
+							if !plan.ResetIDs[n.ID] && !plan.LoopPendingIDs[n.ID] {
 								continue
 							}
 							ui.Row(c.Key(wfRerunKey("reset-row:"+n.ID))).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Icon(c, wfNodeKindIcon(n)).FontSize(12).TextColor(tk.Primary).Shrink(0)
 								ui.Text(c, fmt.Sprintf("#%d  %s", i+1, n.Title)).Grow(1).MinWidth(0).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
 								display.Tag(c, wfNodeKindBadge(n), display.TagProps{Size: theme.Small}).Shrink(0)
-								if n.ID == chosenNode.ID {
+								switch {
+								case n.ID == chosenNode.ID:
 									display.Tag(c, locales.WfRerunStartBadge(), display.TagProps{
 										Size:  theme.Small,
 										Color: display.TagProcessing,
 									}).Shrink(0)
-								} else if plan.PrereqIDs[n.ID] {
+								case plan.PrereqIDs[n.ID]:
 									display.Tag(c, locales.WfRerunPrereqBadge(), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagWarning,
+									}).Shrink(0)
+								case plan.InterruptedIDs[n.ID]:
+									display.Tag(c, locales.WfRerunInterruptedBadge(), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagWarning,
+									}).Shrink(0)
+								case plan.LoopPendingIDs[n.ID]:
+									display.Tag(c, locales.WfRerunLoopBadge(), display.TagProps{
 										Size:  theme.Small,
 										Color: display.TagWarning,
 									}).Shrink(0)

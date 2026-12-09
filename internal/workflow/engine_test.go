@@ -1719,6 +1719,437 @@ func TestEngineRerunCleansReplacedPerNodeWorktree(t *testing.T) {
 	}
 }
 
+type blockingMergeWorktrees struct {
+	trackingWorktrees
+	blockMergeOnce sync.Once
+	mergeStarted   chan struct{}
+	mergeExited    chan struct{}
+	mergeCanceled  chan struct{}
+	createStarted  chan struct{}
+	createRelease  chan struct{}
+}
+
+func (b *blockingMergeWorktrees) Create(ctx context.Context, dir, title string) (gitx.Worktree, error) {
+	if b.createStarted != nil {
+		select {
+		case b.createStarted <- struct{}{}:
+		default:
+		}
+		<-b.createRelease
+	}
+	return b.trackingWorktrees.Create(ctx, dir, title)
+}
+
+func (b *blockingMergeWorktrees) Merge(ctx context.Context, _ gitx.Worktree, _ string) (int, error) {
+	blocked := false
+	if b.mergeStarted != nil {
+		b.blockMergeOnce.Do(func() {
+			blocked = true
+			select {
+			case b.mergeStarted <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			if b.mergeCanceled != nil {
+				close(b.mergeCanceled)
+			}
+			if b.mergeExited != nil {
+				close(b.mergeExited)
+			}
+		})
+	}
+	if blocked {
+		return 0, ctx.Err()
+	}
+	return 0, gitx.ErrNothingToMerge
+}
+
+func TestEngineRerunReviewRegressions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// Regression #1: forceReadyNode must NOT bypass a reset prerequisite that fails again.
+	t.Run("PrereqFailsAgainDoesNotForceTarget", func(t *testing.T) {
+		var mu sync.Mutex
+		calls := map[string]int{}
+		agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.HasPrefix(prompt, "A"):
+				calls["A"]++
+				return "out-A", agent.StatusDone
+			case strings.HasPrefix(prompt, "B"):
+				calls["B"]++
+				return "still-broken", agent.StatusFailed
+			default:
+				calls["C"]++
+				return "should-not-run", agent.StatusDone
+			}
+		})
+		eng := NewEngine(EngineOptions{Agents: agents})
+		defer eng.Close()
+
+		chain := config.WorkflowGraph{
+			ID: "r1", Name: "Prereq Fails Again",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "A", Kind: config.NodeAgent, Title: "A", Provider: "codex", Prompt: "A"},
+				{ID: "B", Kind: config.NodeAgent, Title: "B", Provider: "codex", Prompt: "B"},
+				{ID: "C", Kind: config.NodeAgent, Title: "C", Provider: "codex", Prompt: "C"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "A"},
+				{ID: "e2", From: "A", To: "B"},
+				{ID: "e3", From: "B", To: "C"},
+			},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: chain, Task: "go", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = eng.Wait(ctx, r1.ID)
+
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "C"}); err != nil {
+			t.Fatalf("RerunFromNode(C): %v", err)
+		}
+		f2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || f2.Status != RunFailed || f2.Nodes["B"].Status != NodeFailed || f2.Nodes["C"].Status != NodeSkipped {
+			t.Fatalf("expected B=failed C=skipped, got status=%s nodes=%+v", f2.Status, formatNodes(f2.Nodes))
+		}
+		mu.Lock()
+		cC := calls["C"]
+		mu.Unlock()
+		if cC != 0 {
+			t.Fatalf("target C must NOT run when prerequisite B failed again; C calls=%d", cC)
+		}
+	})
+
+	// Regression #2 & #5: Completed dev-loop rerunning from "fix" waits for loop->test
+	// before running "review", and empty FromNodeID on RunDone returns an error.
+	t.Run("CompletedLoopRerunFromFixOrdersTestBeforeReviewAndRejectsEmptyFromNode", func(t *testing.T) {
+		var mu sync.Mutex
+		var order []string
+		testRun := 0
+		agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.HasPrefix(prompt, "IMPL"):
+				order = append(order, "impl")
+				return "impl-v1", agent.StatusDone
+			case strings.HasPrefix(prompt, "FIX"):
+				order = append(order, "fix")
+				return "fix-v2", agent.StatusDone
+			default:
+				order = append(order, "review")
+				return "review-of:" + prompt, agent.StatusDone
+			}
+		})
+		shell := func(_ context.Context, _, _ string, _ []string, onLine func(string)) int {
+			mu.Lock()
+			testRun++
+			n := testRun
+			order = append(order, fmt.Sprintf("test-%d", n))
+			mu.Unlock()
+			onLine(fmt.Sprintf("PASS run-%d", n))
+			return 0
+		}
+		eng := NewEngine(EngineOptions{Agents: agents, Shell: shell})
+		defer eng.Close()
+
+		devLoop := config.WorkflowGraph{
+			ID: "r2", Name: "Dev Loop",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "impl", Kind: config.NodeAgent, Title: "Impl", Provider: "codex", Prompt: "IMPL"},
+				{ID: "test", Kind: config.NodeShell, Title: "Test", Command: "go test ./..."},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Fix", Provider: "codex", Prompt: "FIX"},
+				{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "codex", Prompt: "REVIEW {{upstream}}"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "l1", From: "in", To: "impl"},
+				{ID: "l2", From: "impl", To: "test"},
+				{ID: "l3", From: "test", To: "fix", Condition: config.EdgeOnFailure},
+				{ID: "l4", From: "fix", To: "test", Loop: true, MaxIterations: 3},
+				{ID: "l5", From: "test", To: "review", Condition: config.EdgeOnSuccess},
+			},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: devLoop, Task: "ship", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || f1.Status != RunDone || f1.Nodes["fix"].Status != NodeSkipped {
+			t.Fatalf("run 1 = (%s, %v) nodes=%+v", f1.Status, err, formatNodes(f1.Nodes))
+		}
+
+		// Regression #5: empty fromNodeID on already RunDone conditional workflow must error.
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID}); err == nil {
+			t.Fatal("expected error when retrying completed conditional workflow with empty fromNodeID")
+		}
+
+		// Regression #2: rerun from "fix" on RunDone graph.
+		plan, err := PlanRerun(f1, "fix")
+		if err != nil {
+			t.Fatalf("PlanRerun(fix): %v", err)
+		}
+		if !plan.LoopPendingIDs["test"] || !plan.LoopExitIDs["review"] || plan.PreservedIDs["test"] {
+			t.Fatalf("unexpected loop plan: %+v", plan)
+		}
+		mu.Lock()
+		order = nil
+		mu.Unlock()
+
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "fix"}); err != nil {
+			t.Fatalf("RerunFromNode(fix): %v", err)
+		}
+		f2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || f2.Status != RunDone {
+			t.Fatalf("run 2 = (%s, %v)", f2.Status, err)
+		}
+		mu.Lock()
+		gotOrder := append([]string(nil), order...)
+		mu.Unlock()
+		wantOrder := []string{"fix", "test-2", "review"}
+		if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+			t.Fatalf("execution order = %v, want %v (review must wait for loop test-2)", gotOrder, wantOrder)
+		}
+		if !strings.Contains(f2.Nodes["review"].Output, "PASS run-2") {
+			t.Fatalf("review received stale test output: %q", f2.Nodes["review"].Output)
+		}
+	})
+
+	// Regression #3: Active sibling branch is explicitly included in PlanRerun ResetIDs & InterruptedIDs.
+	t.Run("ActiveParallelSiblingIncludedInPlanRerun", func(t *testing.T) {
+		rec := RunRecord{
+			ID: "run-par", Status: RunRunning, Cwd: "/repo",
+			Graph: config.WorkflowGraph{
+				Nodes: []config.WorkflowNode{
+					{ID: "in", Kind: config.NodeInput, Title: "Task"},
+					{ID: "docs", Kind: config.NodeAgent, Title: "Docs"},
+					{ID: "publish", Kind: config.NodeAgent, Title: "Publish"},
+					{ID: "tests", Kind: config.NodeAgent, Title: "Tests"},
+				},
+				Edges: []config.WorkflowEdge{
+					{ID: "e1", From: "in", To: "docs"},
+					{ID: "e2", From: "docs", To: "publish"},
+					{ID: "e3", From: "in", To: "tests"},
+				},
+			},
+			Nodes: map[string]*NodeState{
+				"in":      {NodeID: "in", Status: NodeDone},
+				"docs":    {NodeID: "docs", Status: NodeRunning},
+				"publish": {NodeID: "publish", Status: NodeIdle},
+				"tests":   {NodeID: "tests", Status: NodeDone},
+			},
+		}
+		plan, err := PlanRerun(rec, "tests")
+		if err != nil {
+			t.Fatalf("PlanRerun(tests): %v", err)
+		}
+		if !plan.ResetIDs["tests"] || !plan.ResetIDs["docs"] || !plan.ResetIDs["publish"] {
+			t.Fatalf("expected active sibling branch in ResetIDs, got %+v", plan.ResetIDs)
+		}
+		if !plan.InterruptedIDs["docs"] || !plan.InterruptedIDs["publish"] || plan.InterruptedIDs["tests"] {
+			t.Fatalf("unexpected InterruptedIDs: %+v", plan.InterruptedIDs)
+		}
+		if !plan.PreservedIDs["in"] {
+			t.Fatalf("expected in preserved, got %+v", plan.PreservedIDs)
+		}
+	})
+
+	// Regression #4a: RerunFromNode cancels & waits for in-flight finishNodeWithMerge before restarting.
+	t.Run("RerunWaitsForInFlightNodeWorktreeMerge", func(t *testing.T) {
+		repoDir := t.TempDir()
+		mergeStarted := make(chan struct{}, 1)
+		mergeExited := make(chan struct{})
+		mergeCanceled := make(chan struct{})
+		wts := &blockingMergeWorktrees{
+			mergeStarted:  mergeStarted,
+			mergeExited:   mergeExited,
+			mergeCanceled: mergeCanceled,
+		}
+		var mu sync.Mutex
+		calls := 0
+		agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			return fmt.Sprintf("out-%d", n), agent.StatusDone
+		})
+		eng := NewEngine(EngineOptions{Agents: agents, Worktrees: wts})
+		defer eng.Close()
+
+		graph := config.WorkflowGraph{
+			ID: "r4a", Name: "Merge Race", Worktree: true,
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "work", Kind: config.NodeAgent, Title: "Work", Provider: "codex", Worktree: true},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "work"}},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "t", Cwd: repoDir, Worktree: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-mergeStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for node worktree merge to start")
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "work"}); err != nil {
+			t.Fatalf("RerunFromNode during merge: %v", err)
+		}
+		select {
+		case <-mergeExited:
+		default:
+			t.Fatal("RerunFromNode returned before in-flight merge exited")
+		}
+		select {
+		case <-mergeCanceled:
+		default:
+			t.Fatal("expected in-flight merge context to be canceled by RerunFromNode")
+		}
+		final, err := eng.Wait(ctx, r1.ID)
+		if err != nil || final.Status != RunDone {
+			t.Fatalf("final after merge-race rerun = (%s, %v)", final.Status, err)
+		}
+	})
+
+	// Regression #4b: DeleteRun during RerunFromNode cancels rerun instead of resurrecting deleted run.
+	t.Run("DeleteRunDuringRerunDoesNotResurrect", func(t *testing.T) {
+		repoDir := t.TempDir()
+		st, err := OpenRunStore(filepath.Join(t.TempDir(), "runs.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		createStarted := make(chan struct{}, 1)
+		createRelease := make(chan struct{})
+		wts := &blockingMergeWorktrees{
+			createStarted: createStarted,
+			createRelease: createRelease,
+		}
+		eng := NewEngine(EngineOptions{Worktrees: wts, Store: st})
+		defer eng.Close()
+
+		// Save a finished run whose worktree directory no longer exists so RerunFromNode calls Create.
+		rec := RunRecord{
+			ID: "run-del-race", WorkflowID: "wf", WorkflowName: "Del Race", Task: "t", Cwd: repoDir,
+			WorktreeDir: filepath.Join(repoDir, "missing-wt"), Status: RunDone,
+			Graph: config.WorkflowGraph{
+				Worktree: true,
+				Nodes:    []config.WorkflowNode{{ID: "in", Kind: config.NodeInput, Title: "Task"}},
+			},
+			Nodes: map[string]*NodeState{"in": {NodeID: "in", Status: NodeDone}},
+		}
+		if err := st.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+
+		rerunErr := make(chan error, 1)
+		go func() {
+			_, err := eng.RerunFromNode(ctx, RerunRequest{RunID: rec.ID, FromNodeID: "in"})
+			rerunErr <- err
+		}()
+		select {
+		case <-createStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for RerunFromNode worktree Create")
+		}
+		if err := eng.DeleteRun(rec.ID); err != nil {
+			t.Fatalf("DeleteRun: %v", err)
+		}
+		close(createRelease)
+
+		err = <-rerunErr
+		if err == nil || !strings.Contains(err.Error(), "deleted") {
+			t.Fatalf("expected deleted error from RerunFromNode, got %v", err)
+		}
+		if _, found := eng.Get(rec.ID); found {
+			t.Fatal("deleted run was resurrected by concurrent RerunFromNode")
+		}
+	})
+
+	// Regression #6 & #9: Wait follows in-place rerun across active replacement,
+	// and Gate rerun with Note surfaces the note while pausing for human approval.
+	t.Run("WaitFollowsInPlaceRerunAndGateSurfacesNote", func(t *testing.T) {
+		var mu sync.Mutex
+		n := 0
+		agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+			mu.Lock()
+			n++
+			v := n
+			mu.Unlock()
+			return fmt.Sprintf("plan-v%d", v), agent.StatusDone
+		})
+		eng := NewEngine(EngineOptions{Agents: agents})
+		defer eng.Close()
+
+		graph := config.WorkflowGraph{
+			ID: "r6", Name: "Wait & Gate Note",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", Prompt: "PLAN"},
+				{ID: "gate", Kind: config.NodeGate, Title: "Gate"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "plan"},
+				{ID: "e2", From: "plan", To: "gate"},
+			},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "go", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _ := eng.Get(r1.ID)
+			if cur.Status == RunWaitingGate {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+
+		// Start concurrent Wait while run is paused at gate, then rerun in-place with AutoApproveGates.
+		waitDone := make(chan RunRecord, 1)
+		waitErr := make(chan error, 1)
+		go func() {
+			rec, err := eng.Wait(ctx, r1.ID)
+			if err != nil {
+				waitErr <- err
+				return
+			}
+			waitDone <- rec
+		}()
+		time.Sleep(25 * time.Millisecond)
+
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "plan", AutoApproveGates: true}); err != nil {
+			t.Fatalf("RerunFromNode(plan): %v", err)
+		}
+		select {
+		case err := <-waitErr:
+			t.Fatalf("Wait error: %v", err)
+		case final := <-waitDone:
+			if final.Status != RunDone || final.Nodes["plan"].Output != "plan-v2" {
+				t.Fatalf("Wait returned premature/wrong record: status=%s plan=%q", final.Status, final.Nodes["plan"].Output)
+			}
+		case <-ctx.Done():
+			t.Fatal("Wait timed out after in-place rerun")
+		}
+
+		// Regression #9: Rerun from Gate with Note & AutoApproveGates=false surfaces note in Gate output.
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "gate", Note: "double check rollback"}); err != nil {
+			t.Fatalf("RerunFromNode(gate): %v", err)
+		}
+		waiting, _ := eng.Get(r1.ID)
+		if waiting.Status != RunWaitingGate || waiting.Nodes["gate"].GateNote != "double check rollback" || !strings.Contains(waiting.Nodes["gate"].Output, "double check rollback") {
+			t.Fatalf("expected waiting gate to surface rerun note, got status=%s gate=%+v", waiting.Status, waiting.Nodes["gate"])
+		}
+	})
+}
+
 func formatNodes(m map[string]*NodeState) map[string]NodeState {
 	out := make(map[string]NodeState, len(m))
 	for k, v := range m {

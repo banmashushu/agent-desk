@@ -165,12 +165,16 @@ type RerunRequest struct {
 }
 
 // RerunPlan previews which nodes will be preserved, which will be reset and
-// re-run, and which incomplete upstream prerequisites must also be re-run so
-// FromNodeID and its downstream nodes can execute.
+// re-run, which incomplete upstream prerequisites or active sibling branches
+// must also be reset, and which loop-body/loop-exit nodes are triggered by
+// loop back-edges during an in-place rerun.
 type RerunPlan struct {
 	FromNodeID      string
 	ResetIDs        map[string]bool
 	PrereqIDs       map[string]bool
+	InterruptedIDs  map[string]bool
+	LoopPendingIDs  map[string]bool
+	LoopExitIDs     map[string]bool
 	PreservedIDs    map[string]bool
 	InterruptActive bool
 }

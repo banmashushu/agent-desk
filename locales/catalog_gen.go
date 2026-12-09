@@ -17574,6 +17574,26 @@ func (msgs Messages) WfRerunPrereqBadge() string {
 	return Catalog.Format(msgs.locale, "wfRerunPrereqBadge", nil)
 }
 
+// WfRerunInterruptedBadge says "Stopped & re-run"
+// in the language the app shows.
+func WfRerunInterruptedBadge() string { return In(i18n.Locale()).WfRerunInterruptedBadge() }
+
+// WfRerunInterruptedBadge says "Stopped & re-run"
+// in the language of msgs.
+func (msgs Messages) WfRerunInterruptedBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunInterruptedBadge", nil)
+}
+
+// WfRerunLoopBadge says "Loop re-run"
+// in the language the app shows.
+func WfRerunLoopBadge() string { return In(i18n.Locale()).WfRerunLoopBadge() }
+
+// WfRerunLoopBadge says "Loop re-run"
+// in the language of msgs.
+func (msgs Messages) WfRerunLoopBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunLoopBadge", nil)
+}
+
 // WfRerunPrereqHint says "Incomplete upstream prerequisite stages are automatically included so the selected stage can run."
 // in the language the app shows.
 func WfRerunPrereqHint() string { return In(i18n.Locale()).WfRerunPrereqHint() }

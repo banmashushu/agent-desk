@@ -890,6 +890,68 @@ func TestWorkflowRerunFromStageModalPreservedResetPrereqAndGuidance(t *testing.T
 	if _, ok := tt.Find(locales.WfRerunActiveWarning()); !ok {
 		t.Fatal("expected active-run interrupt warning in rerun modal when RunWaitingGate")
 	}
+
+	// 4. Regression checks: switching runs closes header rerun menu; global rerunningRunID disables submit;
+	//    deleting the target run resets rerunOpen=false; loop-triggered node is displayed with Loop badge.
+	m.wfCanvas.rerunMenuOpen = true
+	m.wfCanvas.rerunMenuRunID = "run-stage-1"
+	runOther := runRec.Clone()
+	runOther.ID = "run-stage-2"
+	runOther.Title = "Other Run"
+	m.upsertWorkflowRun(runOther)
+	m.wfCanvas.selectedRunID = "run-stage-2"
+	m.wfCanvas.rerunOpen = false
+	tt.Frame()
+	if m.wfCanvas.rerunMenuOpen {
+		t.Fatal("expected rerunMenuOpen to close when switching to another run")
+	}
+
+	m.wfCanvas.rerunningRunID = "run-stage-1"
+	m.openWorkflowRerunModal(runOther, "plan")
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRerunRunning()); !ok {
+		t.Fatal("expected modal submit button to show Starting/disabled while another run is restarting")
+	}
+	m.wfCanvas.rerunningRunID = ""
+
+	// Missing run resets rerunOpen back to false.
+	m.wfCanvas.rerunRunID = "non-existent-run"
+	tt.Frame()
+	if m.wfCanvas.rerunOpen {
+		t.Fatal("expected rerunOpen to reset to false when target run disappears")
+	}
+
+	// Loop-triggered node ("test") is visible with Loop badge when rerunning from "fix".
+	loopRun := wfengine.RunRecord{
+		ID: "run-loop-ui", WorkflowID: "wf-loop", WorkflowName: "Dev Loop", Title: "Loop UI",
+		Task: "fix bug", Cwd: "/repo", Status: wfengine.RunFailed, StartedAt: time.Now(),
+		Graph: config.WorkflowGraph{
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "test", Kind: config.NodeShell, Title: "Run Tests", Command: "go test ./..."},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Auto Fix", Provider: "codex"},
+				{ID: "review", Kind: config.NodeAgent, Title: "Code Review", Provider: "codex"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "test"},
+				{ID: "e2", From: "test", To: "fix", Condition: config.EdgeOnFailure},
+				{ID: "e3", From: "fix", To: "test", Loop: true, MaxIterations: 3},
+				{ID: "e4", From: "test", To: "review", Condition: config.EdgeOnSuccess},
+			},
+		},
+		Nodes: map[string]*wfengine.NodeState{
+			"in":     {NodeID: "in", Status: wfengine.NodeDone},
+			"test":   {NodeID: "test", Status: wfengine.NodeFailed},
+			"fix":    {NodeID: "fix", Status: wfengine.NodeFailed},
+			"review": {NodeID: "review", Status: wfengine.NodeSkipped},
+		},
+	}
+	m.upsertWorkflowRun(loopRun)
+	m.openWorkflowRerunModal(loopRun, "fix")
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRerunLoopBadge()); !ok {
+		t.Fatal("expected Loop re-run badge for loop-body node Run Tests in rerun modal")
+	}
 }
 
 func ptrString(s string) *string { return &s }

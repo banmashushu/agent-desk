@@ -1768,6 +1768,8 @@
   "wfRerunResetLabel": "Stages that will re-run",
   "wfRerunStartBadge": "Start",
   "wfRerunPrereqBadge": "Incomplete prerequisite",
+  "wfRerunInterruptedBadge": "Stopped & re-run",
+  "wfRerunLoopBadge": "Loop re-run",
   "wfRerunPrereqHint": "Incomplete upstream prerequisite stages are automatically included so the selected stage can run.",
   "wfRerunNoteLabel": "Additional guidance for this stage (optional)",
   "wfRerunNotePlaceholder": "Optional instructions for the agent (e.g. focus on edge cases, try another approach)…",

@@ -130,6 +130,7 @@ type wfCanvasState struct {
 
 	// Rerun-from-stage confirmation modal & header dropdown state.
 	rerunMenuOpen     bool
+	rerunMenuRunID    string
 	rerunOpen         bool
 	rerunRunID        string
 	rerunNodeID       string
