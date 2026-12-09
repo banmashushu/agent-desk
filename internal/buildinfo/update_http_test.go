@@ -255,3 +255,119 @@ func TestTagOnlyUpdateHasNoAssets(t *testing.T) {
 		t.Fatalf("tag-only: %+v %v", res, err)
 	}
 }
+
+// fakeGitHubAll intercepts both api.github.com and github.com without touching the network.
+func fakeGitHubAll(t *testing.T, handle func(*http.Request) (int, string, http.Header)) *[]string {
+	t.Helper()
+	var calls []string
+	prev := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, r.URL.String())
+		status, body, h := handle(r)
+		if h == nil {
+			h = http.Header{}
+		}
+		return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+	t.Cleanup(func() { http.DefaultClient = prev })
+	return &calls
+}
+
+func TestRateLimitedAPIFallsBackToWebRedirectAndChecksums(t *testing.T) {
+	t.Setenv(ReleaseRepoEnv, "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+
+	for _, code := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("HTTP_%d", code), func(t *testing.T) {
+			tag := "v0.7.18"
+			asset := "agent-desk-0.7.18-" + runtime.GOOS + "-" + runtime.GOARCH
+			switch runtime.GOOS {
+			case "windows":
+				asset = "agent-desk-setup-0.7.18-windows-" + runtime.GOARCH + ".exe"
+			case "linux":
+				asset += ".tar.gz"
+			default:
+				asset += ".zip"
+			}
+			fakeHash := strings.Repeat("a", 64)
+			sumsBody := fakeHash + "  " + asset + "\n" + fakeHash + "  agent-desk-0.7.18-darwin-arm64.dmg\n"
+
+			fakeGitHubAll(t, func(r *http.Request) (int, string, http.Header) {
+				switch {
+				case r.URL.Host == "api.github.com" && r.URL.Path == "/repos/"+DefaultReleaseRepo+"/releases/latest":
+					return code, `{"message":"API rate limit exceeded"}`, nil
+				case r.URL.Host == "github.com" && r.URL.Path == "/"+DefaultReleaseRepo+"/releases/latest":
+					h := http.Header{}
+					h.Set("Location", "https://github.com/"+DefaultReleaseRepo+"/releases/tag/"+tag)
+					return http.StatusFound, "", h
+				case r.URL.Host == "github.com" && r.URL.Path == "/"+DefaultReleaseRepo+"/releases/download/"+tag+"/SHA256SUMS.txt":
+					return http.StatusOK, sumsBody, nil
+				default:
+					t.Errorf("unexpected request: %s", r.URL)
+					return http.StatusNotFound, "", nil
+				}
+			})
+
+			res, err := CheckForUpdates(context.Background(), "0.7.17", "")
+			if err != nil {
+				t.Fatalf("CheckForUpdates failed under API %d: %v", code, err)
+			}
+			wantAssetURL := "https://github.com/" + DefaultReleaseRepo + "/releases/download/" + tag + "/" + asset
+			wantSumsURL := "https://github.com/" + DefaultReleaseRepo + "/releases/download/" + tag + "/SHA256SUMS.txt"
+			if !res.HasUpdate || res.Latest != tag || res.AssetName != asset || res.AssetURL != wantAssetURL || res.ChecksumURL != wantSumsURL {
+				t.Fatalf("unexpected fallback result: %+v", res)
+			}
+			if res.ReleaseURL != "https://github.com/"+DefaultReleaseRepo+"/releases/tag/"+tag {
+				t.Fatalf("ReleaseURL = %q", res.ReleaseURL)
+			}
+		})
+	}
+}
+
+func TestRateLimitedWebFallbackHandlesMissingChecksumsAndRejectsForeignHost(t *testing.T) {
+	t.Setenv(ReleaseRepoEnv, "")
+	t.Setenv("GITHUB_TOKEN", "secret-token-123")
+	t.Setenv("GH_TOKEN", "")
+
+	var sawAuthOnAPI, sawAuthOnWeb bool
+	fakeGitHubAll(t, func(r *http.Request) (int, string, http.Header) {
+		if r.URL.Host == "api.github.com" {
+			sawAuthOnAPI = r.Header.Get("Authorization") == "Bearer secret-token-123"
+			return http.StatusForbidden, `{"message":"rate limited"}`, nil
+		}
+		if r.Header.Get("Authorization") != "" {
+			sawAuthOnWeb = true
+		}
+		if r.URL.Path == "/"+DefaultReleaseRepo+"/releases/latest" {
+			h := http.Header{}
+			h.Set("Location", "https://github.com/"+DefaultReleaseRepo+"/releases/tag/v0.7.18")
+			return http.StatusFound, "", h
+		}
+		return http.StatusNotFound, "", nil
+	})
+
+	res, err := CheckForUpdates(context.Background(), "0.7.17", "")
+	if err != nil || !res.HasUpdate || res.Latest != "v0.7.18" || res.AssetURL != "" {
+		t.Fatalf("missing checksums fallback: res=%+v err=%v", res, err)
+	}
+	if !sawAuthOnAPI {
+		t.Fatalf("expected GITHUB_TOKEN Authorization header on api.github.com")
+	}
+	if sawAuthOnWeb {
+		t.Fatalf("GITHUB_TOKEN must NEVER be sent to github.com web fallback")
+	}
+
+	// Foreign redirect host must be rejected and surface the original API error.
+	fakeGitHubAll(t, func(r *http.Request) (int, string, http.Header) {
+		if r.URL.Host == "api.github.com" {
+			return http.StatusForbidden, `{"message":"rate limited"}`, nil
+		}
+		h := http.Header{}
+		h.Set("Location", "https://evil.example/releases/tag/v9.9.9")
+		return http.StatusFound, "", h
+	})
+	if _, err := CheckForUpdates(context.Background(), "0.7.17", ""); err == nil {
+		t.Fatalf("expected error when web redirect leaves github.com")
+	}
+}

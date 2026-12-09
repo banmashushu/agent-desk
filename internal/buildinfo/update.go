@@ -28,6 +28,10 @@ const ReleaseRepoEnv = "AGENT_DESK_RELEASE_REPO"
 // errNoRelease says the repository has no published (non-prerelease) release.
 var errNoRelease = errors.New("no published release")
 
+// errRateLimited says api.github.com rejected the request due to rate limiting
+// or access restrictions (HTTP 403 / 429), so the web redirect fallback applies.
+var errRateLimited = errors.New("github api rate limited")
+
 // ReleaseAsset describes one downloadable file attached to a GitHub Release.
 type ReleaseAsset struct {
 	Name string `json:"name"`
@@ -337,6 +341,9 @@ func githubGetPage(ctx context.Context, cur, rawURL string, into any) (string, e
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
+	if tok := githubAPIToken(); tok != "" && strings.EqualFold(req.URL.Host, "api.github.com") {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err
@@ -344,6 +351,9 @@ func githubGetPage(ctx context.Context, cur, rawURL string, into any) (string, e
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return "", errNoRelease
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		return "", fmt.Errorf("%w: HTTP %d", errRateLimited, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
@@ -379,8 +389,22 @@ type githubRelease struct {
 	Assets []ReleaseAsset
 }
 
+// githubAPIToken returns an optional GitHub token from the environment to raise
+// api.github.com's rate limit from 60 to 5000 requests/hour when available.
+func githubAPIToken() string {
+	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // latestGitHubRelease is slug's latest published release: its tag, page,
 // notes and attached files; errNoRelease when it has none.
+// When api.github.com returns HTTP 403/429 (common on shared office/proxy IPs
+// hitting the 60 req/hr unauthenticated cap), it falls back transparently to
+// github.com's unthrottled /releases/latest 302 redirect and SHA256SUMS.txt.
 func latestGitHubRelease(ctx context.Context, cur, slug string) (githubRelease, error) {
 	var payload struct {
 		TagName string         `json:"tag_name"`
@@ -388,7 +412,15 @@ func latestGitHubRelease(ctx context.Context, cur, slug string) (githubRelease, 
 		Body    string         `json:"body"`
 		Assets  []ReleaseAsset `json:"assets"`
 	}
-	if err := githubGet(ctx, cur, "/repos/"+slug+"/releases/latest", &payload); err != nil {
+	err := githubGet(ctx, cur, "/repos/"+slug+"/releases/latest", &payload)
+	if errors.Is(err, errRateLimited) {
+		webRel, webErr := latestGitHubReleaseWeb(ctx, cur, slug)
+		if webErr == nil || errors.Is(webErr, errNoRelease) {
+			return webRel, webErr
+		}
+		return githubRelease{}, err
+	}
+	if err != nil {
 		return githubRelease{}, err
 	}
 	tag := strings.TrimSpace(payload.TagName)
@@ -396,6 +428,145 @@ func latestGitHubRelease(ctx context.Context, cur, slug string) (githubRelease, 
 		return githubRelease{}, fmt.Errorf("latest release tag %q is not a version", tag)
 	}
 	return githubRelease{Tag: tag, Page: payload.HTMLURL, Notes: payload.Body, Assets: payload.Assets}, nil
+}
+
+// latestGitHubReleaseWeb resolves the latest release via github.com's web
+// redirect (https://github.com/<slug>/releases/latest -> /releases/tag/<tag>),
+// which does not count against api.github.com's 60 req/hr IP quota, and reads
+// SHA256SUMS.txt from the release download path to discover exact platform assets.
+func latestGitHubReleaseWeb(ctx context.Context, cur, slug string) (githubRelease, error) {
+	c, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	latestURL := "https://github.com/" + slug + "/releases/latest"
+	req, err := http.NewRequestWithContext(c, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
+	client := &http.Client{
+		Transport: http.DefaultClient.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return githubRelease{}, errNoRelease
+	}
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return githubRelease{}, fmt.Errorf("web latest release HTTP %d", resp.StatusCode)
+	}
+	loc := strings.TrimSpace(resp.Header.Get("Location"))
+	if loc == "" {
+		return githubRelease{}, fmt.Errorf("web latest release missing Location header")
+	}
+	base, err := url.Parse(latestURL)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	target, err := base.Parse(loc)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	if target.Scheme != "https" || !strings.EqualFold(target.Host, "github.com") {
+		return githubRelease{}, fmt.Errorf("web latest redirect leaves github.com: %s", target.Host)
+	}
+	// When a repository has no published releases, GitHub redirects /releases/latest -> /<slug>/releases.
+	cleanPath := strings.TrimSuffix(target.Path, "/")
+	if strings.EqualFold(cleanPath, "/"+slug+"/releases") {
+		return githubRelease{}, errNoRelease
+	}
+	tagPrefix := "/" + slug + "/releases/tag/"
+	if len(cleanPath) <= len(tagPrefix) || !strings.EqualFold(cleanPath[:len(tagPrefix)], tagPrefix) {
+		return githubRelease{}, fmt.Errorf("unexpected web latest redirect path: %s", target.Path)
+	}
+	rawTag := cleanPath[len(tagPrefix):]
+	if strings.Contains(rawTag, "/") {
+		return githubRelease{}, fmt.Errorf("unexpected web latest tag path: %s", target.Path)
+	}
+	tag, err := url.PathUnescape(rawTag)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	tag = strings.TrimSpace(tag)
+	if _, ok := parseSemver(tag); !ok {
+		return githubRelease{}, fmt.Errorf("latest release tag %q is not a version", tag)
+	}
+	pageURL := "https://github.com/" + slug + "/releases/tag/" + url.PathEscape(tag)
+	assets := fetchWebReleaseAssetsFromChecksums(ctx, cur, slug, tag)
+	return githubRelease{Tag: tag, Page: pageURL, Assets: assets}, nil
+}
+
+// fetchWebReleaseAssetsFromChecksums reads SHA256SUMS.txt from the release's
+// direct download URL and builds ReleaseAsset entries for every listed file so
+// in-app self-update and checksum verification work even when api.github.com is 403.
+func fetchWebReleaseAssetsFromChecksums(ctx context.Context, cur, slug, tag string) []ReleaseAsset {
+	c, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	dlBase := "https://github.com/" + slug + "/releases/download/" + url.PathEscape(tag) + "/"
+	sumsURL := dlBase + "SHA256SUMS.txt"
+	req, err := http.NewRequestWithContext(c, http.MethodGet, sumsURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "agent-desk/"+strings.TrimPrefix(cur, "v"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var buf strings.Builder
+	// Cap read to 64 KiB so a broken proxy page can never consume unbounded memory.
+	const maxSumsBytes = 64 << 10
+	tmp := make([]byte, 4096)
+	for buf.Len() < maxSumsBytes {
+		n, rerr := resp.Body.Read(tmp)
+		if n > 0 {
+			rem := maxSumsBytes - buf.Len()
+			if n > rem {
+				n = rem
+			}
+			buf.Write(tmp[:n])
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	return parseChecksumAssets(buf.String(), dlBase, sumsURL)
+}
+
+var sha256HexRE = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+func parseChecksumAssets(body, dlBase, sumsURL string) []ReleaseAsset {
+	var assets []ReleaseAsset
+	seen := map[string]bool{}
+	for _, line := range strings.Split(body, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 || !sha256HexRE.MatchString(fields[0]) {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") || seen[name] {
+			continue
+		}
+		seen[name] = true
+		assets = append(assets, ReleaseAsset{
+			Name: name,
+			URL:  dlBase + url.PathEscape(name),
+		})
+	}
+	if len(assets) == 0 {
+		return nil
+	}
+	assets = append(assets, ReleaseAsset{Name: "SHA256SUMS.txt", URL: sumsURL})
+	return assets
 }
 
 // latestGitHubTag is the highest version tag of slug on GitHub, reading the
