@@ -184,3 +184,51 @@ func TestCloudConnectorsVirtualizedFilterAndSearchWithHundredsOfApps(t *testing.
 		t.Fatalf("expected search query '249' to show only Connector 249")
 	}
 }
+
+func TestLocalRemoteMCPCardDisplaysOAuthStatusAndURLBanner(t *testing.T) {
+	m, tt, st := setupMCPModalTest(t)
+	entry := config.MCPServerEntry{Name: "atlassian", URL: "https://mcp.atlassian.com/v1/mcp"}
+	_ = st.Upsert(agent.Claude, entry)
+	_ = st.Upsert(agent.Codex, entry)
+
+	m.SetMCPAuthStatusLoader(func(_ context.Context, p agent.Provider) (map[string]MCPAuthInfo, error) {
+		switch p {
+		case agent.Claude:
+			return map[string]MCPAuthInfo{"atlassian": {Status: MCPAuthConnected}}, nil
+		case agent.Codex:
+			return map[string]MCPAuthInfo{"atlassian": {Status: MCPAuthNeedsAuth}}, nil
+		default:
+			return nil, nil
+		}
+	})
+	m.SetMCPOAuthRunner(func(ctx context.Context, _ agent.Provider, _ string) error {
+		NotifyMCPOAuthURL(ctx, "https://mcp.atlassian.com/v1/authorize?client_id=test")
+		return nil
+	})
+
+	m.OpenMCPManager()
+	m.mcpMgr.tab = connectorsTabLocal
+	tt.Frame()
+
+	wantClaudeTag := "Claude · " + locales.ConnectorsOAuthConnected()
+	wantCodexTag := "Codex · " + locales.ConnectorsOAuthNeedsAuth()
+	if !tt.HasText(wantClaudeTag) {
+		t.Fatalf("expected connected OAuth tag %q; texts=%q", wantClaudeTag, tt.Texts())
+	}
+	if !tt.HasText(wantCodexTag) {
+		t.Fatalf("expected needs-auth OAuth tag %q; texts=%q", wantCodexTag, tt.Texts())
+	}
+	if !tt.HasText(locales.ConnectorsOAuthReauthFor("Claude")) {
+		t.Fatalf("expected re-auth button label for already-connected Claude; texts=%q", tt.Texts())
+	}
+
+	// Simulate an active OAuth flow with a live authorization URL and verify Open/Copy buttons appear.
+	m.mcpMgr.oauthActive = true
+	m.mcpMgr.oauthServer = "atlassian"
+	m.mcpMgr.oauthProvider = agent.Codex
+	m.mcpMgr.oauthURL = "https://mcp.atlassian.com/v1/authorize?client_id=test"
+	tt.Frame()
+	if !tt.HasText(locales.ConnectorsOAuthOpenBrowser()) || !tt.HasText(locales.ConnectorsOAuthCopyURL()) {
+		t.Fatalf("expected Open browser & Copy link buttons in OAuth banner; texts=%q", tt.Texts())
+	}
+}

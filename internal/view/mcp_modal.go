@@ -43,15 +43,56 @@ type mcpModalKey string
 // MCP server on a given provider (e.g. `claude mcp login <name>` or `codex mcp login <name>`).
 type MCPOAuthRunner func(ctx context.Context, provider agent.Provider, serverName string) error
 
+// MCPAuthStatus describes the live authentication / connectivity state of an
+// MCP server for a specific provider.
+type MCPAuthStatus int
+
+const (
+	MCPAuthUnknown MCPAuthStatus = iota
+	MCPAuthConnected
+	MCPAuthNeedsAuth
+	MCPAuthFailed
+	MCPAuthUnsupported
+)
+
+// MCPAuthInfo carries a server's live auth status and optional diagnostic text.
+type MCPAuthInfo struct {
+	Status MCPAuthStatus
+	Detail string
+}
+
+// MCPAuthStatusLoader probes live OAuth/connection status for one provider's
+// configured MCP servers (e.g. `codex mcp list --json` or `claude mcp list`).
+type MCPAuthStatusLoader func(ctx context.Context, provider agent.Provider) (map[string]MCPAuthInfo, error)
+
+type mcpOAuthURLCallbackKey struct{}
+
+// WithMCPOAuthURLCallback attaches a callback invoked when the OAuth CLI emits
+// an authorization URL so the UI can offer Open/Copy buttons immediately.
+func WithMCPOAuthURLCallback(ctx context.Context, fn func(url string)) context.Context {
+	return context.WithValue(ctx, mcpOAuthURLCallbackKey{}, fn)
+}
+
+// NotifyMCPOAuthURL invokes any OAuth URL callback attached to ctx.
+func NotifyMCPOAuthURL(ctx context.Context, authURL string) {
+	if fn, ok := ctx.Value(mcpOAuthURLCallbackKey{}).(func(string)); ok && fn != nil {
+		fn(authURL)
+	}
+}
+
 type mcpManagerState struct {
 	open            bool
 	tab             int
 	store           config.MCPStore
 	connectorLoader func(ctx context.Context) ([]agent.Connector, error)
 	oauthRunner     MCPOAuthRunner
+	authLoader      MCPAuthStatusLoader
+	authStatus      map[agent.Provider]map[string]MCPAuthInfo
+	loadingAuth     map[agent.Provider]bool
 	oauthActive     bool
 	oauthServer     string
 	oauthProvider   agent.Provider
+	oauthURL        string
 	oauthCancel     context.CancelFunc
 	oauthError      string
 	codexConnectors []agent.Connector
@@ -88,6 +129,12 @@ func (m *Model) SetMCPOAuthRunner(fn MCPOAuthRunner) {
 	m.mcpMgr.oauthRunner = fn
 }
 
+// SetMCPAuthStatusLoader installs the async probe that checks live OAuth and
+// connection status across configured MCP servers.
+func (m *Model) SetMCPAuthStatusLoader(fn MCPAuthStatusLoader) {
+	m.mcpMgr.authLoader = fn
+}
+
 func (m *Model) closeMCPForm() {
 	m.mcpMgr.adding = false
 	m.mcpMgr.problem = ""
@@ -116,10 +163,127 @@ func (m *Model) OpenMCPManager() {
 	}
 	m.reloadMCPConfigs()
 	m.reloadCodexConnectors()
+	m.reloadMCPAuthStatus()
 }
 
 func (m *Model) reloadMCPConfigs() {
 	m.mcpMgr.byEngine = m.mcpStore().LoadAll()
+}
+
+func (m *Model) seedMCPAuthFromSessions() {
+	if m.mcpMgr.authStatus == nil {
+		m.mcpMgr.authStatus = map[agent.Provider]map[string]MCPAuthInfo{}
+	}
+	for _, s := range m.sessions {
+		if len(s.MCPServers) == 0 {
+			continue
+		}
+		pm := m.mcpMgr.authStatus[s.Provider]
+		if pm == nil {
+			pm = map[string]MCPAuthInfo{}
+			m.mcpMgr.authStatus[s.Provider] = pm
+		}
+		for _, srv := range s.MCPServers {
+			key := strings.ToLower(strings.TrimSpace(srv.Name))
+			if key == "" {
+				continue
+			}
+			info := mcpAuthInfoFromSessionStatus(srv.Status, srv.Error)
+			if info.Status != MCPAuthUnknown {
+				pm[key] = info
+			}
+		}
+	}
+}
+
+func mcpAuthInfoFromSessionStatus(status, errMsg string) MCPAuthInfo {
+	low := strings.ToLower(strings.TrimSpace(status))
+	switch {
+	case low == "connected" || low == "ready":
+		return MCPAuthInfo{Status: MCPAuthConnected, Detail: status}
+	case strings.Contains(low, "needs-auth") || strings.Contains(low, "needs_auth") || strings.Contains(low, "not_logged_in") || strings.Contains(low, "unauth"):
+		return MCPAuthInfo{Status: MCPAuthNeedsAuth, Detail: status}
+	case low == "failed" || low == "error":
+		detail := errMsg
+		if detail == "" {
+			detail = status
+		}
+		return MCPAuthInfo{Status: MCPAuthFailed, Detail: detail}
+	default:
+		return MCPAuthInfo{Status: MCPAuthUnknown}
+	}
+}
+
+func (m *Model) reloadMCPAuthStatus(providers ...agent.Provider) {
+	m.seedMCPAuthFromSessions()
+	loader := m.mcpMgr.authLoader
+	if loader == nil {
+		return
+	}
+	if len(providers) == 0 {
+		providers = []agent.Provider{agent.Codex, agent.Claude}
+	}
+	if m.mcpMgr.loadingAuth == nil {
+		m.mcpMgr.loadingAuth = map[agent.Provider]bool{}
+	}
+	for _, p := range providers {
+		if m.mcpMgr.loadingAuth[p] {
+			continue
+		}
+		provider := p
+		m.mcpMgr.loadingAuth[provider] = true
+		apply := func(res map[string]MCPAuthInfo, err error) {
+			m.mcpMgr.loadingAuth[provider] = false
+			if err != nil {
+				slog.Debug("mcp auth status probe failed", "provider", provider, "error", err)
+				return
+			}
+			if len(res) == 0 {
+				return
+			}
+			if m.mcpMgr.authStatus == nil {
+				m.mcpMgr.authStatus = map[agent.Provider]map[string]MCPAuthInfo{}
+			}
+			if m.mcpMgr.authStatus[provider] == nil {
+				m.mcpMgr.authStatus[provider] = map[string]MCPAuthInfo{}
+			}
+			for k, v := range res {
+				m.mcpMgr.authStatus[provider][strings.ToLower(k)] = v
+			}
+		}
+		if m.post == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			res, err := loader(ctx, provider)
+			cancel()
+			apply(res, err)
+			continue
+		}
+		post := m.post
+		m.background(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			res, err := loader(ctx, provider)
+			cancel()
+			post(func() { apply(res, err) })
+		})
+	}
+}
+
+func (m *Model) mcpAuthFor(provider agent.Provider, serverName string) MCPAuthInfo {
+	if pm := m.mcpMgr.authStatus[provider]; pm != nil {
+		if info, ok := pm[strings.ToLower(strings.TrimSpace(serverName))]; ok {
+			return info
+		}
+	}
+	return MCPAuthInfo{Status: MCPAuthUnknown}
+}
+
+func (m *Model) mcpAuthProbing() bool {
+	for _, loading := range m.mcpMgr.loadingAuth {
+		if loading {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) reloadCodexConnectors() {
@@ -173,6 +337,7 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 					if action.ActionIcon(c, lucide.RefreshCw(), small(locales.QuotaRefresh())).Label(locales.QuotaRefresh()).Clicked() {
 						m.reloadMCPConfigs()
 						m.reloadCodexConnectors()
+						m.reloadMCPAuthStatus()
 					}
 					addLabel := locales.McpAddTitle()
 					addVar := action.Primary
@@ -238,13 +403,27 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) mcpOAuthBanner(c *ui.Context, tk *theme.Tokens) {
 	if m.mcpMgr.oauthActive {
-		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
+		ui.Column(c).Padding(8, 12).Gap(6).Shrink(0).
 			Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.FillQuaternary).Children(func() {
-			ui.Icon(c, lucide.ExternalLink()).FontSize(13).TextColor(tk.Primary).Shrink(0)
-			ui.Text(c, locales.ConnectorsOAuthPending(m.mcpMgr.oauthServer, providerName(m.mcpMgr.oauthProvider))).
-				Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
-			if action.Button(c, locales.ConnectorsOAuthCancel(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
-				m.cancelMCPOAuth()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.ExternalLink()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, locales.ConnectorsOAuthPending(m.mcpMgr.oauthServer, providerName(m.mcpMgr.oauthProvider))).
+					Grow(1).MinWidth(0).FontSize(12).TextColor(tk.Text)
+				if m.mcpMgr.oauthURL != "" {
+					if action.Button(c, locales.ConnectorsOAuthOpenBrowser(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Shrink(0).Clicked() {
+						_ = mygo.Shell.OpenExternal(m.mcpMgr.oauthURL)
+					}
+					if action.Button(c, locales.ConnectorsOAuthCopyURL(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+						c.WriteClipboard(m.mcpMgr.oauthURL)
+						m.toast(feedback.ToastProps{Title: locales.ConnectorsOAuthCopied(), Type: feedback.ToastInfo})
+					}
+				}
+				if action.Button(c, locales.ConnectorsOAuthCancel(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+					m.cancelMCPOAuth()
+				}
+			})
+			if m.mcpMgr.oauthURL != "" {
+				ui.Text(c, m.mcpMgr.oauthURL).Font("monospace").FontSize(10.5).TextColor(tk.TextDescription).SingleLine().Selectable()
 			}
 		})
 		return
@@ -570,7 +749,26 @@ func (m *Model) connectorsCatalogTab(c *ui.Context, tk *theme.Tokens) {
 							display.Tag(c, "OAuth", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 						}
 						if cnt > 0 {
-							display.Tag(c, locales.ConnectorsInstalled(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+							anyConnected := false
+							anyNeedsAuth := false
+							if tpl.AuthMode == config.ConnectorAuthOAuth {
+								for _, p := range []agent.Provider{agent.Claude, agent.Codex} {
+									switch m.mcpAuthFor(p, tpl.Entry.Name).Status {
+									case MCPAuthConnected:
+										anyConnected = true
+									case MCPAuthNeedsAuth:
+										anyNeedsAuth = true
+									}
+								}
+							}
+							switch {
+							case anyConnected:
+								display.Tag(c, locales.ConnectorsOAuthConnected(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+							case anyNeedsAuth:
+								display.Tag(c, locales.ConnectorsOAuthNeedsAuth(), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
+							default:
+								display.Tag(c, locales.ConnectorsInstalled(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
+							}
 						}
 					})
 					ui.Text(c, tpl.Description).FontSize(12).TextColor(tk.TextDescription)
@@ -654,6 +852,10 @@ func (m *Model) connectorsLocalTab(c *ui.Context, tk *theme.Tokens) {
 				m.mcpMgr.filter = i
 			}
 		}
+		ui.Spacer(c)
+		if m.mcpAuthProbing() {
+			ui.Text(c, locales.ConnectorsOAuthChecking()).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+		}
 	})
 
 	rows := m.mergedMCPRows()
@@ -731,14 +933,27 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 			ui.Icon(c, lucide.Plug()).FontSize(13).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, r.name).Font("monospace").FontSize(13).FontWeight(600).TextColor(tk.Text).Shrink(0)
 			for _, p := range allProviders {
-				_, ok := r.present[p]
+				entry, ok := r.present[p]
 				col := display.TagColor("")
-				mark := "✗"
+				label := providerName(p) + " ✗"
 				if ok {
 					col = display.TagSuccess
-					mark = "✓"
+					label = providerName(p) + " ✓"
+					if entry.URL != "" {
+						switch m.mcpAuthFor(p, entry.Name).Status {
+						case MCPAuthConnected:
+							col = display.TagSuccess
+							label = providerName(p) + " · " + locales.ConnectorsOAuthConnected()
+						case MCPAuthNeedsAuth:
+							col = display.TagWarning
+							label = providerName(p) + " · " + locales.ConnectorsOAuthNeedsAuth()
+						case MCPAuthFailed:
+							col = display.TagError
+							label = providerName(p) + " · " + locales.ConnectorsOAuthStatusFailed()
+						}
+					}
 				}
-				display.Tag(c, providerName(p)+" "+mark, display.TagProps{Size: theme.Small, Color: col}).Shrink(0)
+				display.Tag(c, label, display.TagProps{Size: theme.Small, Color: col}).Shrink(0)
 			}
 			ui.Spacer(c)
 			if len(missing) > 0 {
@@ -763,12 +978,20 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			if r.canonical.URL != "" && m.mcpMgr.oauthRunner != nil {
 				for _, p := range []agent.Provider{agent.Claude, agent.Codex} {
-					if _, ok := r.present[p]; !ok {
+					entry, ok := r.present[p]
+					if !ok {
 						continue
 					}
-					if action.Button(c, locales.ConnectorsOAuthFor(providerName(p)), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
+					auth := m.mcpAuthFor(p, entry.Name)
+					btnText := locales.ConnectorsOAuthFor(providerName(p))
+					btnVar := action.Primary
+					if auth.Status == MCPAuthConnected {
+						btnText = locales.ConnectorsOAuthReauthFor(providerName(p))
+						btnVar = 0
+					}
+					if action.Button(c, btnText, action.ButtonProps{Size: theme.Small, Variant: btnVar}).
 						Label("oauth " + r.name + " " + string(p)).Shrink(0).Clicked() {
-						m.startMCPOAuth(p, r.name)
+						m.startMCPOAuth(p, entry.Name)
 					}
 				}
 			}
@@ -989,13 +1212,33 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 	m.mcpMgr.oauthActive = true
 	m.mcpMgr.oauthServer = serverName
 	m.mcpMgr.oauthProvider = provider
+	m.mcpMgr.oauthURL = ""
 	m.mcpMgr.oauthCancel = cancel
 	m.mcpMgr.oauthError = ""
+
+	onAuthURL := func(u string) {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			return
+		}
+		setURL := func() {
+			if m.mcpMgr.oauthActive && m.mcpMgr.oauthServer == serverName && m.mcpMgr.oauthProvider == provider {
+				m.mcpMgr.oauthURL = u
+			}
+		}
+		if m.post == nil {
+			setURL()
+			return
+		}
+		m.post(setURL)
+	}
+	runCtx := WithMCPOAuthURLCallback(ctx, onAuthURL)
 
 	finish := func(err error) {
 		// Ignore stale completions if another OAuth flow superseded this one.
 		if m.mcpMgr.oauthServer == serverName && m.mcpMgr.oauthProvider == provider {
 			m.mcpMgr.oauthActive = false
+			m.mcpMgr.oauthURL = ""
 			m.mcpMgr.oauthCancel = nil
 		}
 		if err != nil {
@@ -1008,8 +1251,16 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 			return
 		}
 		m.mcpMgr.oauthError = ""
+		if m.mcpMgr.authStatus == nil {
+			m.mcpMgr.authStatus = map[agent.Provider]map[string]MCPAuthInfo{}
+		}
+		if m.mcpMgr.authStatus[provider] == nil {
+			m.mcpMgr.authStatus[provider] = map[string]MCPAuthInfo{}
+		}
+		m.mcpMgr.authStatus[provider][strings.ToLower(strings.TrimSpace(serverName))] = MCPAuthInfo{Status: MCPAuthConnected}
 		m.reloadMCPConfigs()
 		m.reloadCodexConnectors()
+		m.reloadMCPAuthStatus(provider)
 		m.toast(feedback.ToastProps{
 			Title: locales.ConnectorsOAuthDone(serverName, providerName(provider)),
 			Type:  feedback.ToastSuccess,
@@ -1018,13 +1269,13 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 
 	if m.post == nil {
 		defer cancel()
-		finish(runner(ctx, provider, serverName))
+		finish(runner(runCtx, provider, serverName))
 		return
 	}
 	post := m.post
 	m.background(func() {
 		defer cancel()
-		err := runner(ctx, provider, serverName)
+		err := runner(runCtx, provider, serverName)
 		post(func() { finish(err) })
 	})
 }
@@ -1035,6 +1286,7 @@ func (m *Model) cancelMCPOAuth() {
 		m.mcpMgr.oauthCancel = nil
 	}
 	m.mcpMgr.oauthActive = false
+	m.mcpMgr.oauthURL = ""
 }
 
 func (m *Model) saveNewMCPServer() {

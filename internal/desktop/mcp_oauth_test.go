@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
+	"agent-desk/internal/view"
 )
 
 func TestMCPOAuthCommandMapping(t *testing.T) {
@@ -54,5 +56,90 @@ func TestMCPOAuthRunnerExecutesAndSurfacesError(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "\x1b") {
 		t.Fatalf("expected ANSI codes stripped, got %q", err.Error())
+	}
+}
+
+func TestMCPOAuthRunnerExtractsAndOpensAuthorizeURL(t *testing.T) {
+	dir := t.TempDir()
+	codexBin := filepath.Join(dir, "fake-codex-oauth")
+	wantURL := "https://mcp.atlassian.com/v1/authorize?response_type=code&client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A49618%2Fcallback"
+	script := "#!/bin/sh\n" +
+		"echo 'Listening on http://127.0.0.1:49618/callback'\n" +
+		"echo 'Authorize `atlassian` by opening this URL in your browser:'\n" +
+		"echo '" + wantURL + "'\n" +
+		"exit 0\n"
+	if err := os.WriteFile(codexBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var opened []string
+	var notified []string
+	runner := newMCPOAuthRunnerWithOpener(config.Tools{Codex: codexBin}, os.Environ(), func(u string) error {
+		mu.Lock()
+		opened = append(opened, u)
+		mu.Unlock()
+		return nil
+	})
+
+	ctx := view.WithMCPOAuthURLCallback(context.Background(), func(u string) {
+		mu.Lock()
+		notified = append(notified, u)
+		mu.Unlock()
+	})
+	if err := runner(ctx, agent.Codex, "atlassian"); err != nil {
+		t.Fatalf("runner error: %v", err)
+	}
+	if len(opened) != 1 || opened[0] != wantURL {
+		t.Fatalf("opened URLs = %v, want [%s]", opened, wantURL)
+	}
+	if len(notified) != 1 || notified[0] != wantURL {
+		t.Fatalf("notified URLs = %v, want [%s]", notified, wantURL)
+	}
+}
+
+func TestParseCodexAndClaudeMCPAuthStatus(t *testing.T) {
+	codexRaw := []byte("WARNING: noisy line\n[\n" +
+		`{"name":"atlassian","auth_status":"not_logged_in"},` + "\n" +
+		`{"name":"gendo","auth_status":"oauth"},` + "\n" +
+		`{"name":"linear","auth_status":"bearer_token"},` + "\n" +
+		`{"name":"chowbus","auth_status":"unsupported"}` + "\n]\n")
+	codexMap := parseCodexMCPAuthJSON(codexRaw)
+	if codexMap["atlassian"].Status != view.MCPAuthNeedsAuth {
+		t.Fatalf("codex atlassian = %+v, want NeedsAuth", codexMap["atlassian"])
+	}
+	if codexMap["gendo"].Status != view.MCPAuthConnected {
+		t.Fatalf("codex gendo = %+v, want Connected", codexMap["gendo"])
+	}
+	if codexMap["linear"].Status != view.MCPAuthConnected {
+		t.Fatalf("codex linear = %+v, want Connected", codexMap["linear"])
+	}
+	if codexMap["chowbus"].Status != view.MCPAuthUnsupported {
+		t.Fatalf("codex chowbus = %+v, want Unsupported", codexMap["chowbus"])
+	}
+
+	claudeRaw := strings.Join([]string{
+		"Checking MCP server health…",
+		"claude.ai Atlassian: https://mcp.atlassian.com/v2/mcp - ✔ Connected",
+		"claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication",
+		"gendo: https://gendo.chowbus.com/mcp (HTTP) - ✔ Connected",
+		"broken: https://broken.example/mcp (HTTP) - ✘ Failed to connect — ENOTFOUND",
+		"chowbus: /bin/chowbus mcp - - Not checked (folder not trusted)",
+	}, "\n")
+	claudeMap := parseClaudeMCPList(claudeRaw)
+	if claudeMap["gendo"].Status != view.MCPAuthConnected {
+		t.Fatalf("claude gendo = %+v, want Connected", claudeMap["gendo"])
+	}
+	if claudeMap["atlassian"].Status != view.MCPAuthConnected {
+		t.Fatalf("claude atlassian alias = %+v, want Connected", claudeMap["atlassian"])
+	}
+	if claudeMap["notion"].Status != view.MCPAuthNeedsAuth {
+		t.Fatalf("claude notion alias = %+v, want NeedsAuth", claudeMap["notion"])
+	}
+	if claudeMap["broken"].Status != view.MCPAuthFailed {
+		t.Fatalf("claude broken = %+v, want Failed", claudeMap["broken"])
+	}
+	if claudeMap["chowbus"].Status != view.MCPAuthUnknown {
+		t.Fatalf("claude chowbus = %+v, want Unknown", claudeMap["chowbus"])
 	}
 }

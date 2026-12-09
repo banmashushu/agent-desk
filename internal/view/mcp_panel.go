@@ -38,17 +38,18 @@ func (m *Model) mcpSection(c *ui.Context, tk *theme.Tokens) {
 			}
 		})
 		for _, srv := range s.MCPServers {
-			m.mcpRow(c.Key(mcpKey(srv.Name)), tk, srv)
+			m.mcpRow(c.Key(mcpKey(srv.Name)), tk, s.Provider, srv)
 		}
 	})
 }
 
-func (m *Model) mcpRow(c *ui.Context, tk *theme.Tokens, srv agent.MCPStatus) {
+func (m *Model) mcpRow(c *ui.Context, tk *theme.Tokens, provider agent.Provider, srv agent.MCPStatus) {
+	info := mcpAuthInfoFromSessionStatus(srv.Status, srv.Error)
 	dotColor := tk.TextDescription
 	switch {
 	case mcpHealthy(srv.Status):
 		dotColor = tk.SuccessText
-	case srv.Status == "starting":
+	case info.Status == MCPAuthNeedsAuth || srv.Status == "starting":
 		dotColor = tk.WarningText
 	case srv.Status == "failed" || srv.Status == "error":
 		dotColor = tk.ErrorText
@@ -57,7 +58,13 @@ func (m *Model) mcpRow(c *ui.Context, tk *theme.Tokens, srv agent.MCPStatus) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
 			ui.Text(c, srv.Name).Grow(1).MinWidth(0).Font("monospace").FontSize(tk.FontSizeSM).TextColor(tk.Text).SingleLine()
-			if srv.Status != "" {
+			if info.Status == MCPAuthNeedsAuth && m.mcpMgr.oauthRunner != nil && (provider == agent.Claude || provider == agent.Codex) {
+				if action.Button(c, locales.ConnectorsOAuthLogin(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
+					Label("panel-oauth " + srv.Name).Shrink(0).Clicked() {
+					m.OpenMCPManager()
+					m.startMCPOAuth(provider, srv.Name)
+				}
+			} else if srv.Status != "" {
 				ui.Text(c, srv.Status).FontSize(11).TextColor(dotColor).Shrink(0)
 			}
 		})

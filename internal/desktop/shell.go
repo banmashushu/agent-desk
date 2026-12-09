@@ -350,6 +350,7 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 		s.model.SetConnectorLoader(eng.lazy.Connectors)
 	}
 	s.model.SetMCPOAuthRunner(newMCPOAuthRunner(eng.tools, eng.env))
+	s.model.SetMCPAuthStatusLoader(newMCPAuthStatusLoader(eng.tools, eng.env))
 	if suggestions != nil {
 		s.model.SetSuggestionCache(suggestions)
 	}
