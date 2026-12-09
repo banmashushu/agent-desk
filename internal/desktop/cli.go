@@ -22,16 +22,16 @@ import (
 	"agent-desk/internal/workflow"
 )
 
-// RunCLI checks whether args invoke a headless CLI subcommand (`run`, `ci-fix`,
-// `agents`, `workflows`, `version`, `help`). When handled is false, main should
-// proceed with normal desktop GUI startup.
+// RunCLI checks whether args invoke a headless CLI subcommand (`run`, `rerun`,
+// `runs`, `ci-fix`, `agents`, `workflows`, `version`, `help`). When handled is
+// false, main should proceed with normal desktop GUI startup.
 func RunCLI(args []string) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
 	}
 	cmd := strings.TrimSpace(args[0])
 	switch cmd {
-	case "run", "ci-fix", "agents", "workflows", "daemon", "--daemon", "version", "-h", "--help", "help":
+	case "run", "rerun", "runs", "ci-fix", "agents", "workflows", "daemon", "--daemon", "version", "-h", "--help", "help":
 	default:
 		// Ignore macOS Finder -psn_* flags, agentdesk:// deep links, etc.
 		return 0, false
@@ -51,8 +51,12 @@ func runCLIWithIO(args []string, stdout, stderr io.Writer) int {
 		return runCLIAgents(args[1:], stdout, stderr)
 	case "workflows":
 		return runCLIWorkflows(args[1:], stdout, stderr)
+	case "runs":
+		return runCLIRuns(args[1:], stdout, stderr)
 	case "run":
 		return runCLIWorkflow(args[1:], stdout, stderr)
+	case "rerun":
+		return runCLIRerun(args[1:], stdout, stderr)
 	case "ci-fix":
 		return runCLICIFix(args[1:], stdout, stderr)
 	case "daemon":
@@ -70,6 +74,8 @@ func printCLIUsage(w io.Writer) {
 
 Usage:
   agent-desk run --workflow <id|file.json> --cwd <dir> --task <prompt> [--worktree] [--timeout 30m] [--json]
+  agent-desk rerun --run-id <id> [--from <node-id>] [--note <guidance>] [--timeout 30m] [--json]
+  agent-desk runs [--limit 20] [--json]
   agent-desk ci-fix --cwd <dir> [--branch <name>] [--run-id <id>] [--provider <slug>] [--verify <cmd>] [--max-loops 3] [--worktree] [--json]
   agent-desk daemon <start|status|stop> [--foreground] [--json]
   agent-desk --daemon
@@ -243,6 +249,117 @@ func runCLIWorkflow(args []string, stdout, stderr io.Writer) int {
 	final, err := eng.workflows.Wait(ctx, started.ID)
 	if err != nil {
 		eng.workflows.Stop(started.ID)
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return reportCLIRunResult(final, *asJSON, stdout, stderr)
+}
+
+func runCLIRuns(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("runs", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	limitFlag := fs.Int("limit", 20, "maximum number of recent runs to list")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var runs []workflow.RunRecord
+	if dir, err := dataDir(); err == nil {
+		if st := openWorkflowRuns(dir, logger); st != nil {
+			runs = st.List(*limitFlag)
+		}
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(runs)
+		return 0
+	}
+	if len(runs) == 0 {
+		fmt.Fprintln(stdout, "No workflow runs recorded.")
+		return 0
+	}
+	for _, r := range runs {
+		var nodes []string
+		for _, n := range r.Graph.Nodes {
+			st := workflow.NodeIdle
+			if ns := r.Nodes[n.ID]; ns != nil {
+				st = ns.Status
+			}
+			nodes = append(nodes, fmt.Sprintf("%s=%s", n.ID, st))
+		}
+		fmt.Fprintf(stdout, "%-18s %-12s %s — %s [%s]\n", r.ID, r.Status, r.WorkflowName, r.DisplayTitle(), strings.Join(nodes, ", "))
+	}
+	return 0
+}
+
+func runCLIRerun(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("rerun", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	runIDFlag := fs.String("run-id", "", "existing workflow run ID to rerun in-place")
+	fromFlag := fs.String("from", "", "stage/node ID to start re-running from (empty retries failed/incomplete stages)")
+	noteFlag := fs.String("note", "", "optional extra guidance injected into the starting stage")
+	timeoutFlag := fs.Duration("timeout", 30*time.Minute, "maximum execution timeout")
+	asJSON := fs.Bool("json", false, "output final RunRecord as JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	runID := strings.TrimSpace(*runIDFlag)
+	if runID == "" {
+		fmt.Fprintln(stderr, "error: --run-id is required")
+		return 2
+	}
+	fromNode := strings.TrimSpace(*fromFlag)
+
+	eng, _, cleanup, err := bootHeadlessEngine(stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	prev, ok := eng.workflows.Get(runID)
+	if !ok {
+		fmt.Fprintf(stderr, "error: workflow run %q not found\n", runID)
+		return 1
+	}
+	if fromNode != "" {
+		found := false
+		var nodeIDs []string
+		for _, n := range prev.Graph.Nodes {
+			nodeIDs = append(nodeIDs, n.ID)
+			if n.ID == fromNode {
+				found = true
+			}
+		}
+		if !found {
+			fmt.Fprintf(stderr, "error: unknown node %q for run %s (available nodes: %s)\n", fromNode, runID, strings.Join(nodeIDs, ", "))
+			return 2
+		}
+	}
+
+	ctx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+	ctx, cancel := context.WithTimeout(ctx, *timeoutFlag)
+	defer cancel()
+
+	unsub := subscribeCLIProgress(eng.workflows, stderr, *asJSON)
+	defer unsub()
+
+	restarted, err := eng.workflows.RerunFromNode(ctx, workflow.RerunRequest{
+		RunID:            runID,
+		FromNodeID:       fromNode,
+		Note:             strings.TrimSpace(*noteFlag),
+		AutoApproveGates: true,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	final, err := eng.workflows.Wait(ctx, restarted.ID)
+	if err != nil {
+		eng.workflows.Stop(restarted.ID)
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}

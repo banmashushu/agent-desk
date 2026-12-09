@@ -1,0 +1,275 @@
+package view
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"agent-desk/internal/config"
+	wfengine "agent-desk/internal/workflow"
+	"agent-desk/locales"
+)
+
+type wfRerunKey string
+
+// openWorkflowRerunModal opens the in-place rerun-from-stage confirmation dialog
+// for r starting at nodeID (falling back to the first failed/incomplete stage
+// or first node when nodeID is empty).
+func (m *Model) openWorkflowRerunModal(r wfengine.RunRecord, nodeID string) {
+	if !m.canRerunWorkflowFromNode() {
+		return
+	}
+	ordered := workflowRunOrderedNodes(r.Graph)
+	if len(ordered) == 0 {
+		return
+	}
+	chosen := strings.TrimSpace(nodeID)
+	found := false
+	for _, n := range ordered {
+		if n.ID == chosen {
+			found = true
+			break
+		}
+	}
+	if !found {
+		for _, n := range ordered {
+			if st := r.Nodes[n.ID]; st == nil || st.Status != wfengine.NodeDone {
+				chosen = n.ID
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		chosen = ordered[0].ID
+	}
+	m.wfCanvas.rerunRunID = r.ID
+	m.wfCanvas.rerunNodeID = chosen
+	m.wfCanvas.rerunNote = ""
+	m.wfCanvas.rerunNodeMenuOpen = false
+	m.wfCanvas.rerunOpen = true
+}
+
+func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
+	if !m.wfCanvas.rerunOpen {
+		closedDialog(c, &m.wfCanvas.rerunOpen)
+		return
+	}
+	r, ok := m.workflowRunByID(m.wfCanvas.rerunRunID)
+	if !ok {
+		closedDialog(c, &m.wfCanvas.rerunOpen)
+		return
+	}
+	ordered := workflowRunOrderedNodes(r.Graph)
+	if len(ordered) == 0 {
+		closedDialog(c, &m.wfCanvas.rerunOpen)
+		return
+	}
+
+	var chosenNode config.WorkflowNode
+	chosenIdx := -1
+	for i, n := range ordered {
+		if n.ID == m.wfCanvas.rerunNodeID {
+			chosenNode = n
+			chosenIdx = i
+			break
+		}
+	}
+	if chosenIdx < 0 {
+		chosenNode = ordered[0]
+		chosenIdx = 0
+		m.wfCanvas.rerunNodeID = chosenNode.ID
+	}
+
+	plan, planErr := wfengine.PlanRerun(r, chosenNode.ID)
+	busy := m.wfCanvas.rerunningRunID == r.ID
+
+	feedback.Modal(c, &m.wfCanvas.rerunOpen, feedback.ModalProps{
+		Title:    locales.WfRerunModalTitle(r.DisplayTitle()),
+		Width:    580,
+		NoFooter: true,
+	}, func() {
+		ui.Column(c).Gap(12).Children(func() {
+			// Same-run explanation strip (+ worktree branch badge when isolated).
+			ui.Row(c).Padding(8, 10).Gap(8).Radius(tk.BorderRadiusSM).
+				Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.RotateCcw()).FontSize(13).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, locales.WfRerunSameRunHint()).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tk.TextSecondary)
+				if r.WorktreeRef != "" {
+					display.Tag(c, r.WorktreeRef, display.TagProps{Size: theme.Small}).Shrink(0)
+				}
+			})
+
+			// Starting stage selector (allows switching stage live while previewing impact).
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, locales.WfRerunStartStageLabel()).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
+				items := make([]overlay.MenuItem, 0, len(ordered))
+				for i, n := range ordered {
+					status := wfengine.NodeIdle
+					if st := r.Nodes[n.ID]; st != nil {
+						status = st.Status
+					}
+					stLabel, _ := wfNodeStatusTag(status)
+					items = append(items, overlay.MenuItem{
+						Key:   n.ID,
+						Label: fmt.Sprintf("#%d  %s · %s", i+1, n.Title, stLabel),
+						Icon:  wfNodeKindIcon(n),
+					})
+				}
+				chosenStatus := wfengine.NodeIdle
+				if st := r.Nodes[chosenNode.ID]; st != nil {
+					chosenStatus = st.Status
+				}
+				chosenTag, chosenTagCol := wfNodeStatusTag(chosenStatus)
+
+				open := m.wfCanvas.rerunNodeMenuOpen
+				picked := overlay.DropdownMenu(c.Key(wfRerunKey("stage:"+r.ID)), &open, overlay.DropdownMenuProps{Items: items}, func(el ui.Element) {
+					el.Label(locales.WfRerunStartStageLabel()).Row().Gap(8).Padding(7, 10).Radius(tk.BorderRadiusSM).
+						Border(1, tk.BorderSecondary).Background(tk.BgContainer).AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
+						ui.Icon(c, wfNodeKindIcon(chosenNode)).FontSize(13).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, fmt.Sprintf("#%d  %s", chosenIdx+1, chosenNode.Title)).Grow(1).MinWidth(0).
+							FontSize(13).FontWeight(500).TextColor(tk.Text).SingleLine()
+						display.Tag(c, chosenTag, display.TagProps{Size: theme.Small, Color: chosenTagCol}).Shrink(0)
+						ui.Icon(c, lucide.ChevronDown()).FontSize(13).TextColor(tk.TextTertiary).Shrink(0)
+					})
+				})
+				m.wfCanvas.rerunNodeMenuOpen = open
+				if picked != "" && picked != m.wfCanvas.rerunNodeID {
+					m.wfCanvas.rerunNodeID = picked
+				}
+			})
+
+			// Active-run warning banner when interrupting an in-progress or gate-waiting run.
+			if planErr == nil && plan.InterruptActive {
+				ui.Row(c).Padding(8, 10).Gap(8).Radius(tk.BorderRadiusSM).
+					Background(tk.WarningBg).Border(1, tk.WarningBorder).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.TriangleAlert()).FontSize(14).TextColor(tk.WarningText).Shrink(0)
+					ui.Text(c, locales.WfRerunActiveWarning()).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.WarningText)
+				})
+			}
+
+			if planErr != nil {
+				ui.Text(c, planErr.Error()).FontSize(12).TextColor(tk.ErrorText)
+			} else {
+				// 1. Preserved completed upstream stages.
+				ui.Column(c).Gap(6).Padding(9, 11).Radius(tk.BorderRadiusSM).
+					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Text(c, locales.WfRerunPreservedLabel()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
+					var preservedNodes []struct {
+						idx  int
+						node config.WorkflowNode
+					}
+					for i, n := range ordered {
+						if plan.PreservedIDs[n.ID] {
+							preservedNodes = append(preservedNodes, struct {
+								idx  int
+								node config.WorkflowNode
+							}{idx: i + 1, node: n})
+						}
+					}
+					if len(preservedNodes) == 0 {
+						ui.Text(c, locales.WfRerunPreservedEmpty()).FontSize(11.5).TextColor(tk.TextTertiary)
+					} else {
+						ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+							for _, item := range preservedNodes {
+								display.Tag(c, fmt.Sprintf("#%d %s", item.idx, item.node.Title), display.TagProps{
+									Size:  theme.Small,
+									Color: display.TagSuccess,
+								}).Shrink(0)
+							}
+						})
+					}
+				})
+
+				// 2. Stages that will be reset and re-executed (highlighting chosen start + pulled-in prerequisites).
+				ui.Column(c).Gap(6).Padding(9, 11).Radius(tk.BorderRadiusSM).
+					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Text(c, locales.WfRerunResetLabel()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
+					ui.Scroll(c.Key(wfRerunKey("reset-list:"+r.ID+":"+chosenNode.ID))).MaxHeight(168).Gap(5).Children(func() {
+						for i, n := range ordered {
+							if !plan.ResetIDs[n.ID] {
+								continue
+							}
+							ui.Row(c.Key(wfRerunKey("reset-row:"+n.ID))).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, wfNodeKindIcon(n)).FontSize(12).TextColor(tk.Primary).Shrink(0)
+								ui.Text(c, fmt.Sprintf("#%d  %s", i+1, n.Title)).Grow(1).MinWidth(0).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
+								display.Tag(c, wfNodeKindBadge(n), display.TagProps{Size: theme.Small}).Shrink(0)
+								if n.ID == chosenNode.ID {
+									display.Tag(c, locales.WfRerunStartBadge(), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagProcessing,
+									}).Shrink(0)
+								} else if plan.PrereqIDs[n.ID] {
+									display.Tag(c, locales.WfRerunPrereqBadge(), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagWarning,
+									}).Shrink(0)
+								}
+							})
+						}
+					})
+					if len(plan.PrereqIDs) > 0 {
+						ui.Text(c, locales.WfRerunPrereqHint()).FontSize(11).TextColor(tk.WarningText)
+					}
+				})
+			}
+
+			// Optional rerun guidance note for Agent nodes.
+			if chosenNode.Kind == config.NodeAgent {
+				ui.Column(c).Gap(5).Children(func() {
+					ui.Text(c, locales.WfRerunNoteLabel()).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
+					field.TextArea(c.Key(wfRerunKey("note:"+r.ID)), &m.wfCanvas.rerunNote, field.TextAreaProps{
+						Placeholder: locales.WfRerunNotePlaceholder(),
+					}).Height(76).Label(locales.WfRerunNoteLabel())
+				})
+			}
+
+			ui.Box(c).Height(1).Background(tk.BorderSecondary)
+
+			// Footer actions.
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if action.Button(c.Key(wfRerunKey("cancel:"+r.ID)), locales.WfCanvasCancelConnect(), action.ButtonProps{
+					Size: theme.Small,
+				}).Disabled(busy).Clicked() {
+					m.wfCanvas.rerunOpen = false
+				}
+				submitLbl := locales.WfRerunConfirm()
+				if busy {
+					submitLbl = locales.WfRerunRunning()
+				}
+				if action.Button(c.Key(wfRerunKey("submit:"+r.ID)), submitLbl, action.ButtonProps{
+					Size:    theme.Small,
+					Variant: action.Primary,
+				}).Disabled(planErr != nil || busy).Clicked() {
+					note := ""
+					if chosenNode.Kind == config.NodeAgent {
+						note = m.wfCanvas.rerunNote
+					}
+					m.executeWorkflowRerun(r, chosenNode.ID, note)
+				}
+			})
+		})
+	})
+}
+
+func wfNodeKindIcon(n config.WorkflowNode) *ui.SVG {
+	switch n.Kind {
+	case config.NodeInput:
+		return lucide.FileText()
+	case config.NodeShell:
+		return lucide.SquareTerminal()
+	case config.NodeGate:
+		return lucide.ShieldCheck()
+	default:
+		return lucide.Bot()
+	}
+}

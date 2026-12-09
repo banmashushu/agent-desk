@@ -587,6 +587,35 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 						m.retryWorkflowRunFromFailed(r, "")
 					}
 				}
+				if len(ordered) > 0 && m.canRerunWorkflowFromNode() {
+					stageItems := make([]overlay.MenuItem, 0, len(ordered))
+					for i, n := range ordered {
+						status := wfengine.NodeIdle
+						if st := r.Nodes[n.ID]; st != nil {
+							status = st.Status
+						}
+						stLabel, _ := wfNodeStatusTag(status)
+						stageItems = append(stageItems, overlay.MenuItem{
+							Key:   n.ID,
+							Label: fmt.Sprintf("#%d  %s · %s", i+1, n.Title, stLabel),
+							Icon:  wfNodeKindIcon(n),
+						})
+					}
+					open := m.wfCanvas.rerunMenuOpen
+					pickedStage := overlay.DropdownMenu(c.Key(wfRunKey("rerun-stage:"+r.ID)), &open, overlay.DropdownMenuProps{Items: stageItems}, func(el ui.Element) {
+						el.Label(locales.WfRunsRerunFromStage()).Row().Shrink(0).Gap(5).Padding(4, 9).
+							Radius(tk.BorderRadiusSM).Border(1, tk.BorderSecondary).Background(tk.BgContainer).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
+							ui.Icon(c, lucide.RotateCcw()).FontSize(12).TextColor(tk.Primary).Shrink(0)
+							ui.Text(c, locales.WfRunsRerunFromStage()).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
+							ui.Icon(c, lucide.ChevronDown()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+						})
+					})
+					m.wfCanvas.rerunMenuOpen = open
+					if pickedStage != "" {
+						m.openWorkflowRerunModal(r, pickedStage)
+					}
+				}
 				rerunVariant := action.Primary
 				if canRetry || (hasWT && r.Status.Terminal() && !r.WorktreeMerged && m.canMergeWorkflowRun()) {
 					rerunVariant = action.Default
@@ -731,11 +760,11 @@ func (m *Model) wfFocusedNodeLogCard(c *ui.Context, tk *theme.Tokens, r wfengine
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.SquareTerminal()).FontSize(14).TextColor(tk.Primary).Shrink(0)
 			ui.Text(c, locales.WfRunsNodeLogTitle(n.Title)).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
-			if r.Status.Terminal() && st != nil && (st.Status == wfengine.NodeFailed || st.Status == wfengine.NodeSkipped) && m.canRetryWorkflowFailed() {
-				if action.Button(c.Key(wfStepKey("focus-retry:"+r.ID+":"+n.ID)), locales.WfRunsRetryFromNode(), action.ButtonProps{
+			if m.canRerunWorkflowFromNode() {
+				if action.Button(c.Key(wfStepKey("focus-rerun:"+r.ID+":"+n.ID)), locales.WfRunsRerunFromNode(), action.ButtonProps{
 					Size: theme.Small,
-				}).Shrink(0).Clicked() {
-					m.retryWorkflowRunFromFailed(r, n.ID)
+				}).Label(locales.WfRunsRerunFromNode() + " focused " + n.Title).Shrink(0).Clicked() {
+					m.openWorkflowRerunModal(r, n.ID)
 				}
 			}
 			if st != nil && st.SessionID != "" {
@@ -972,11 +1001,11 @@ func (m *Model) wfRunStepCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 					m.wfCanvas.expandedStepLogs[logKey] = !logOpen
 				}
 			}
-			if r.Status.Terminal() && st != nil && (st.Status == wfengine.NodeFailed || st.Status == wfengine.NodeSkipped) && m.canRetryWorkflowFailed() {
-				if action.Button(c.Key(wfStepKey("card-retry:"+r.ID+":"+n.ID)), locales.WfRunsRetryFromNode(), action.ButtonProps{
+			if m.canRerunWorkflowFromNode() {
+				if action.Button(c.Key(wfStepKey("card-rerun:"+r.ID+":"+n.ID)), locales.WfRunsRerunFromNode(), action.ButtonProps{
 					Size: theme.Small,
-				}).Shrink(0).Clicked() {
-					m.retryWorkflowRunFromFailed(r, n.ID)
+				}).Label(locales.WfRunsRerunFromNode() + " " + n.Title).Shrink(0).Clicked() {
+					m.openWorkflowRerunModal(r, n.ID)
 				}
 			}
 			if st != nil && st.SessionID != "" {
@@ -1117,6 +1146,10 @@ func (m *Model) deleteWorkflowRun(runID string) {
 		})
 		delete(m.wfCanvas.inspectedNode, runID)
 		m.wfCanvas.confirmClearHistory = false
+		if m.wfCanvas.rerunRunID == runID {
+			m.wfCanvas.rerunOpen = false
+			m.wfCanvas.rerunRunID = ""
+		}
 		if m.wfCanvas.selectedRunID == runID {
 			m.wfCanvas.selectedRunID = ""
 		}
@@ -1170,6 +1203,10 @@ func (m *Model) clearFinishedWorkflowRuns() {
 		m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
 			if r.Status.Terminal() {
 				delete(m.wfCanvas.inspectedNode, r.ID)
+				if m.wfCanvas.rerunRunID == r.ID {
+					m.wfCanvas.rerunOpen = false
+					m.wfCanvas.rerunRunID = ""
+				}
 				if m.wfCanvas.selectedRunID == r.ID {
 					m.wfCanvas.selectedRunID = ""
 				}
@@ -1194,7 +1231,11 @@ func (m *Model) clearFinishedWorkflowRuns() {
 }
 
 func (m *Model) canRetryWorkflowFailed() bool {
-	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.RetryFailed != nil
+	return m.canRerunWorkflowFromNode()
+}
+
+func (m *Model) canRerunWorkflowFromNode() bool {
+	return m.settings.hooks != nil && (m.settings.hooks.WorkflowsRun.RerunFromNode != nil || m.settings.hooks.WorkflowsRun.RetryFailed != nil)
 }
 
 func wfRunCanRetryFailed(r wfengine.RunRecord) bool {
@@ -1211,7 +1252,11 @@ func wfRunCanRetryFailed(r wfengine.RunRecord) bool {
 }
 
 func (m *Model) retryWorkflowRunFromFailed(r wfengine.RunRecord, fromNodeID string) {
-	if !m.canRetryWorkflowFailed() {
+	m.executeWorkflowRerun(r, fromNodeID, "")
+}
+
+func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note string) {
+	if !m.canRerunWorkflowFromNode() || m.wfCanvas.rerunningRunID != "" {
 		return
 	}
 	if m.wfCanvas.runsUnsub == nil {
@@ -1223,40 +1268,93 @@ func (m *Model) retryWorkflowRunFromFailed(r wfengine.RunRecord, fromNodeID stri
 			envVars = env.EnvList()
 		}
 	}
-	rec, err := m.settings.hooks.WorkflowsRun.RetryFailed(context.Background(), r.ID, fromNodeID, envVars)
-	if err != nil {
-		m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
-		return
+	fromNodeID = strings.TrimSpace(fromNodeID)
+	note = strings.TrimSpace(note)
+	plan, _ := wfengine.PlanRerun(r, fromNodeID)
+
+	rerunFn := m.settings.hooks.WorkflowsRun.RerunFromNode
+	retryFn := m.settings.hooks.WorkflowsRun.RetryFailed
+	runID := r.ID
+	req := wfengine.RerunRequest{
+		RunID:      runID,
+		FromNodeID: fromNodeID,
+		Note:       note,
+		Env:        envVars,
 	}
-	m.upsertWorkflowRun(rec)
-	m.wfCanvas.selectedRunID = rec.ID
-	m.wfCanvas.tab = wfTabRuns
-	m.wfCanvas.confirmClearHistory = false
-	// If the user retried from the "Finished" filter, switch back to "All" so
-	// the in-place resumed run stays visible in the left Runs list.
-	if m.wfCanvas.runsFilter == wfFilterFinished {
-		m.wfCanvas.runsFilter = wfFilterAll
+	invoke := func() (wfengine.RunRecord, error) {
+		if rerunFn != nil {
+			return rerunFn(context.Background(), req)
+		}
+		return retryFn(context.Background(), runID, fromNodeID, envVars)
 	}
-	// Clear stale per-node UI state for reset nodes and re-enable live flow
-	// auto-follow on the resumed run.
-	for _, n := range rec.Graph.Nodes {
-		st := rec.Nodes[n.ID]
-		if st == nil || st.Status != wfengine.NodeDone {
-			key := rec.ID + "\x00" + n.ID
-			delete(m.wfCanvas.gateNotes, key)
-			delete(m.wfCanvas.expandedOutputs, key)
+
+	stepTitle := fromNodeID
+	for _, n := range r.Graph.Nodes {
+		if n.ID == fromNodeID && strings.TrimSpace(n.Title) != "" {
+			stepTitle = n.Title
+			break
 		}
 	}
-	delete(m.wfCanvas.runPanManual, rec.ID)
-	if m.wfCanvas.diffOpen && m.wfCanvas.diffRunID == rec.ID {
-		m.wfCanvas.diffOpen = false
+
+	m.wfCanvas.rerunningRunID = runID
+	finish := func(rec wfengine.RunRecord, err error) {
+		if m.wfCanvas.rerunningRunID == runID {
+			m.wfCanvas.rerunningRunID = ""
+		}
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		if m.wfCanvas.rerunRunID == runID {
+			m.wfCanvas.rerunOpen = false
+			m.wfCanvas.rerunNote = ""
+		}
+		m.upsertWorkflowRun(rec)
+		m.wfCanvas.selectedRunID = rec.ID
+		m.wfCanvas.tab = wfTabRuns
+		m.wfCanvas.confirmClearHistory = false
+		// If the user retried from the "Finished" filter, switch back to "All" so
+		// the in-place resumed run stays visible in the left Runs list.
+		if m.wfCanvas.runsFilter == wfFilterFinished {
+			m.wfCanvas.runsFilter = wfFilterAll
+		}
+		// Clear stale per-node UI state for reset nodes and re-enable live flow
+		// auto-follow on the resumed run.
+		for _, n := range rec.Graph.Nodes {
+			st := rec.Nodes[n.ID]
+			if plan.ResetIDs[n.ID] || st == nil || st.Status != wfengine.NodeDone {
+				key := rec.ID + "\x00" + n.ID
+				delete(m.wfCanvas.gateNotes, key)
+				delete(m.wfCanvas.expandedOutputs, key)
+				delete(m.wfCanvas.expandedStepLogs, key)
+			}
+		}
+		delete(m.wfCanvas.runPanManual, rec.ID)
+		if m.wfCanvas.diffOpen && m.wfCanvas.diffRunID == rec.ID {
+			m.wfCanvas.diffOpen = false
+		}
+		m.Refresh()
+		name := strings.TrimSpace(rec.WorkflowName)
+		if name == "" {
+			name = locales.WfCanvasTitle()
+		}
+		if fromNodeID != "" {
+			m.toast(feedback.ToastProps{Title: locales.WfRunsRerunFromStageToast(name, stepTitle), Type: feedback.ToastSuccess})
+		} else {
+			m.toast(feedback.ToastProps{Title: locales.WfRunsRetryStartedToast(name), Type: feedback.ToastSuccess})
+		}
 	}
-	m.Refresh()
-	name := strings.TrimSpace(rec.WorkflowName)
-	if name == "" {
-		name = locales.WfCanvasTitle()
+
+	if m.background == nil || m.post == nil {
+		rec, err := invoke()
+		finish(rec, err)
+		return
 	}
-	m.toast(feedback.ToastProps{Title: locales.WfRunsRetryStartedToast(name), Type: feedback.ToastSuccess})
+	post := m.post
+	m.background(func() {
+		rec, err := invoke()
+		post(func() { finish(rec, err) })
+	})
 }
 
 func (m *Model) rerunWorkflowRun(r wfengine.RunRecord) {

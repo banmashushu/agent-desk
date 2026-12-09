@@ -93,11 +93,12 @@ type Engine struct {
 	logger    *slog.Logger
 	now       func() time.Time
 
-	mu     sync.Mutex
-	runs   map[string]*activeRun
-	subs   map[int]func(RunRecord)
-	nextID int
-	unsub  func()
+	mu        sync.Mutex
+	runs      map[string]*activeRun
+	rerunning map[string]bool
+	subs      map[int]func(RunRecord)
+	nextID    int
+	unsub     func()
 }
 
 // NewEngine creates a headless workflow Engine.
@@ -124,6 +125,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		logger:    logger,
 		now:       now,
 		runs:      map[string]*activeRun{},
+		rerunning: map[string]bool{},
 		subs:      map[int]func(RunRecord){},
 	}
 	if e.agents != nil {
@@ -603,85 +605,350 @@ func (e *Engine) cleanupRunWorktrees(removed []RunRecord) {
 	}
 }
 
+func (e *Engine) cleanupWorktrees(runID string, wts []gitx.Worktree) {
+	if e == nil || len(wts) == 0 || e.worktrees == nil {
+		return
+	}
+	forceRem, hasForce := e.worktrees.(worktreeForceRemover)
+	plainRem, hasPlain := e.worktrees.(worktreeRemover)
+	if !hasForce && !hasPlain {
+		return
+	}
+	inUse := map[string]bool{}
+	for _, rem := range e.List(0) {
+		if _, key, ok := runWorktreeSpec(rem); ok {
+			inUse[key] = true
+		}
+		for _, st := range rem.Nodes {
+			if _, key, ok := nodeWorktreeSpec(rem, st); ok {
+				inUse[key] = true
+			}
+		}
+	}
+	cleaned := map[string]bool{}
+	for _, wt := range wts {
+		key := filepath.Clean(wt.Path)
+		if key == "" || inUse[key] || cleaned[key] {
+			continue
+		}
+		cleaned[key] = true
+		ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+		var err error
+		if hasForce {
+			err = forceRem.ForceRemove(ctx, wt)
+		} else {
+			err = plainRem.Remove(ctx, wt)
+		}
+		cancel()
+		if err != nil {
+			e.logger.Warn("workflow: remove worktree failed", "run", runID, "path", wt.Path, "error", err)
+		}
+	}
+}
+
+// PlanRerun computes which nodes in rec will be preserved, reset, and pulled in
+// as incomplete upstream prerequisites when re-running in-place from fromNodeID
+// (or retrying failed/incomplete nodes when fromNodeID is empty).
+func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
+	graph := rec.Graph
+	if len(graph.Nodes) == 0 {
+		return RerunPlan{}, errors.New("workflow: graph has no nodes")
+	}
+	if config.WorkflowHasCycle(graph) {
+		return RerunPlan{}, config.ErrBadWorkflow
+	}
+	fromNodeID = strings.TrimSpace(fromNodeID)
+
+	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
+	fwd := make(map[string][]string, len(graph.Nodes))
+	inFwd := make(map[string][]config.WorkflowEdge, len(graph.Nodes))
+	hasCondOut := make(map[string]bool, len(graph.Nodes))
+	var loopEdges []config.WorkflowEdge
+	for _, n := range graph.Nodes {
+		nodeByID[n.ID] = n
+	}
+	for _, e := range graph.Edges {
+		if e.Condition != config.EdgeAlways {
+			hasCondOut[e.From] = true
+		}
+		if e.Loop {
+			loopEdges = append(loopEdges, e)
+			continue
+		}
+		fwd[e.From] = append(fwd[e.From], e.To)
+		inFwd[e.To] = append(inFwd[e.To], e)
+	}
+	if fromNodeID != "" {
+		if _, ok := nodeByID[fromNodeID]; !ok {
+			return RerunPlan{}, fmt.Errorf("workflow: unknown node %q", fromNodeID)
+		}
+	}
+
+	edgeSatisfiedByPrev := func(e config.WorkflowEdge) bool {
+		src := rec.Nodes[e.From]
+		if src == nil || !src.Status.Terminal() || src.Status == NodeSkipped {
+			return false
+		}
+		switch e.Condition {
+		case config.EdgeOnSuccess:
+			return src.Status == NodeDone && (!src.HasExit || src.ExitCode == 0)
+		case config.EdgeOnFailure:
+			return src.Status == NodeFailed || (src.HasExit && src.ExitCode != 0)
+		default: // EdgeAlways
+			if src.Status == NodeDone {
+				return true
+			}
+			if src.Status == NodeFailed && nodeByID[e.From].Kind == config.NodeShell && !hasCondOut[e.From] {
+				return true
+			}
+			return false
+		}
+	}
+
+	resetSet := map[string]bool{}
+	prereqSet := map[string]bool{}
+
+	if fromNodeID == "" {
+		for _, n := range graph.Nodes {
+			st := rec.Nodes[n.ID]
+			if st == nil || st.Status != NodeDone {
+				resetSet[n.ID] = true
+			}
+		}
+		if len(resetSet) == 0 {
+			return RerunPlan{}, errors.New("workflow: no failed or incomplete nodes to retry")
+		}
+		// Forward closure from all reset nodes so stale downstream results never mix.
+		queue := make([]string, 0, len(resetSet))
+		for id := range resetSet {
+			queue = append(queue, id)
+		}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, nxt := range fwd[cur] {
+				if !resetSet[nxt] {
+					resetSet[nxt] = true
+					queue = append(queue, nxt)
+				}
+			}
+		}
+	} else {
+		resetSet[fromNodeID] = true
+		addReset := func(id string) bool {
+			if resetSet[id] {
+				return false
+			}
+			resetSet[id] = true
+			return true
+		}
+		addPrereq := func(id string) bool {
+			changed := false
+			if id != fromNodeID && !prereqSet[id] {
+				prereqSet[id] = true
+				changed = true
+			}
+			if addReset(id) {
+				changed = true
+			}
+			return changed
+		}
+
+		for {
+			changed := false
+			// 1. Forward non-loop closure from all reset nodes.
+			queue := make([]string, 0, len(resetSet))
+			for id := range resetSet {
+				queue = append(queue, id)
+			}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				for _, nxt := range fwd[cur] {
+					if addReset(nxt) {
+						changed = true
+						queue = append(queue, nxt)
+					}
+				}
+			}
+
+			// 2. Track nodes that will be re-executed via a loop back-edge from resetSet,
+			//    and reset any downstream loop-exit nodes (e.g. review after test<-loop-fix)
+			//    so they stay Idle and fire once the loop succeeds.
+			willRunViaLoop := map[string]bool{}
+			for _, le := range loopEdges {
+				if !resetSet[le.From] {
+					continue
+				}
+				body := nodesInLoop(graph, le.To, le.From)
+				for id := range body {
+					willRunViaLoop[id] = true
+				}
+				reach := bfsReach(fwd, le.To)
+				for id := range reach {
+					if !body[id] && addReset(id) {
+						changed = true
+					}
+				}
+			}
+
+			// 3. Pull in any incomplete upstream prerequisites blocking a node in resetSet.
+			for _, n := range graph.Nodes {
+				if !resetSet[n.ID] {
+					continue
+				}
+				inEdges := inFwd[n.ID]
+				if len(inEdges) == 0 {
+					continue
+				}
+				hasCond := false
+				for _, e := range inEdges {
+					if e.Condition != config.EdgeAlways {
+						hasCond = true
+						break
+					}
+				}
+				if !hasCond {
+					for _, e := range inEdges {
+						if resetSet[e.From] || willRunViaLoop[e.From] {
+							continue
+						}
+						if !edgeSatisfiedByPrev(e) {
+							if addPrereq(e.From) {
+								changed = true
+							}
+						}
+					}
+					continue
+				}
+				anySatisfiedOrPending := false
+				for _, e := range inEdges {
+					if resetSet[e.From] || willRunViaLoop[e.From] {
+						anySatisfiedOrPending = true
+						continue
+					}
+					src := rec.Nodes[e.From]
+					if src == nil || !src.Status.Terminal() {
+						if addPrereq(e.From) {
+							changed = true
+						}
+						anySatisfiedOrPending = true
+						continue
+					}
+					if edgeSatisfiedByPrev(e) {
+						anySatisfiedOrPending = true
+					}
+				}
+				if !anySatisfiedOrPending {
+					for _, e := range inEdges {
+						if resetSet[e.From] || willRunViaLoop[e.From] {
+							continue
+						}
+						src := rec.Nodes[e.From]
+						if src == nil || src.Status != NodeDone {
+							if addPrereq(e.From) {
+								changed = true
+							}
+						}
+					}
+				}
+			}
+			if !changed {
+				break
+			}
+		}
+	}
+
+	delete(prereqSet, fromNodeID)
+	preserved := make(map[string]bool, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		if resetSet[n.ID] {
+			continue
+		}
+		if st := rec.Nodes[n.ID]; st != nil && st.Status == NodeDone {
+			preserved[n.ID] = true
+		}
+	}
+
+	return RerunPlan{
+		FromNodeID:      fromNodeID,
+		ResetIDs:        resetSet,
+		PrereqIDs:       prereqSet,
+		PreservedIDs:    preserved,
+		InterruptActive: !rec.Status.Terminal(),
+	}, nil
+}
+
 // RetryFromFailed resumes a failed or stopped run in-place on the same
 // RunRecord ID (without creating a duplicate entry in the Runs list):
 // all already-completed (NodeDone) steps keep their outputs and timestamps,
 // while failed/skipped/incomplete steps (and optionally fromNodeID plus its
 // downstream descendants) are reset to NodeIdle and re-dispatched.
 func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID string, env []string) (RunRecord, error) {
+	return e.RerunFromNode(ctx, RerunRequest{
+		RunID:      prevRunID,
+		FromNodeID: fromNodeID,
+		Env:        env,
+	})
+}
+
+// RerunFromNode restarts an existing workflow run in-place on the same
+// RunRecord ID starting from req.FromNodeID (or from failed/incomplete nodes
+// when req.FromNodeID is empty). Completed upstream stages are preserved and
+// the run's isolated git worktree is reused. When req.FromNodeID is specified
+// on an active run (running or waiting at a human gate), active work is
+// cleanly stopped before restarting from that stage.
+func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord, error) {
 	if e == nil {
 		return RunRecord{}, errors.New("workflow: engine unavailable")
 	}
-	prev, ok := e.Get(prevRunID)
+	prevRunID := strings.TrimSpace(req.RunID)
+	if prevRunID == "" {
+		return RunRecord{}, errors.New("workflow: run ID is required")
+	}
+	fromNodeID := strings.TrimSpace(req.FromNodeID)
+
+	e.mu.Lock()
+	if e.rerunning[prevRunID] {
+		e.mu.Unlock()
+		return RunRecord{}, fmt.Errorf("workflow: run %q is already restarting", prevRunID)
+	}
+	e.rerunning[prevRunID] = true
+	oldAR := e.runs[prevRunID]
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.rerunning, prevRunID)
+		e.mu.Unlock()
+	}()
+
+	var prev RunRecord
+	var ok bool
+	if oldAR != nil {
+		prev, ok = oldAR.snapshot(), true
+	} else {
+		prev, ok = e.store.Get(prevRunID)
+	}
 	if !ok {
 		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", prevRunID)
 	}
-	if !prev.Status.Terminal() {
+	if fromNodeID == "" && !prev.Status.Terminal() {
 		return RunRecord{}, fmt.Errorf("workflow: run %q is still active", prevRunID)
 	}
-	graph := prev.Graph.Clone()
-	if len(graph.Nodes) == 0 {
-		return RunRecord{}, errors.New("workflow: graph has no nodes")
-	}
-	if config.WorkflowHasCycle(graph) {
-		return RunRecord{}, config.ErrBadWorkflow
-	}
-	cwd := strings.TrimSpace(prev.Cwd)
-	if cwd == "" {
+	if strings.TrimSpace(prev.Cwd) == "" {
 		return RunRecord{}, errors.New("workflow: working directory is required")
 	}
-
-	// Determine which nodes must be reset: any node that did not finish cleanly
-	// (plus fromNodeID and its downstream non-loop descendants if specified).
-	resetSet := map[string]bool{}
-	if fromNodeID != "" {
-		resetSet[fromNodeID] = true
-		queue := []string{fromNodeID}
-		for len(queue) > 0 {
-			cur := queue[0]
-			queue = queue[1:]
-			for _, edge := range graph.Edges {
-				if edge.Loop || edge.From != cur {
-					continue
-				}
-				if !resetSet[edge.To] {
-					resetSet[edge.To] = true
-					queue = append(queue, edge.To)
-				}
-			}
-		}
+	// Validate before stopping any active work.
+	if _, err := PlanRerun(prev, fromNodeID); err != nil {
+		return RunRecord{}, err
 	}
-	for _, n := range graph.Nodes {
-		st := prev.Nodes[n.ID]
-		if st == nil || st.Status != NodeDone {
-			resetSet[n.ID] = true
-		}
-	}
-	if len(resetSet) == 0 {
-		return RunRecord{}, errors.New("workflow: no failed or incomplete nodes to retry")
-	}
-	// Also reset any downstream descendant of a reset node so stale results
-	// never mix with retried upstream outputs.
-	queue := make([]string, 0, len(resetSet))
-	for id := range resetSet {
-		queue = append(queue, id)
-	}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, edge := range graph.Edges {
-			if edge.Loop || edge.From != cur {
-				continue
-			}
-			if !resetSet[edge.To] {
-				resetSet[edge.To] = true
-				queue = append(queue, edge.To)
-			}
-		}
-	}
+	graph := prev.Graph.Clone()
+	cwd := strings.TrimSpace(prev.Cwd)
 
 	// Reuse the prior worktree directory when it still exists on disk so
 	// completed upstream edits are preserved; otherwise fall back cleanly.
+	// Resolve worktree before stopping oldAR so a worktree creation failure
+	// never leaves an active run silently killed.
 	workCwd := cwd
 	wtDir := ""
 	wtPath := ""
@@ -706,7 +973,7 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 			workCwd = wtDir
 		}
 	}
-	if wtDir == "" && graph.Worktree && e.worktrees != nil {
+	if wtDir == "" && (graph.Worktree || prev.WorktreeDir != "") && e.worktrees != nil {
 		title := graph.Name
 		if title == "" {
 			title = "workflow"
@@ -727,6 +994,17 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		workCwd = wtDir
 	}
 
+	// If the run is currently active and the caller explicitly chose a stage,
+	// silently stop in-flight work and capture the exact quiescent snapshot.
+	if oldAR != nil && !prev.Status.Terminal() {
+		prev = oldAR.stopSilentAndSnapshot()
+	}
+
+	plan, err := PlanRerun(prev, fromNodeID)
+	if err != nil {
+		return RunRecord{}, err
+	}
+
 	runID := prev.ID
 	startedAt := prev.StartedAt
 	if startedAt.IsZero() {
@@ -736,14 +1014,18 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 	if trigger == "" {
 		trigger = "retry"
 	}
+	var replacedNodeWTs []gitx.Worktree
 	nodes := make(map[string]*NodeState, len(graph.Nodes))
 	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
 	for _, n := range graph.Nodes {
 		nodeByID[n.ID] = n
 		prevSt := prev.Nodes[n.ID]
-		if !resetSet[n.ID] && prevSt != nil && prevSt.Status == NodeDone {
+		if !plan.ResetIDs[n.ID] && prevSt != nil && prevSt.Status.Terminal() {
 			nodes[n.ID] = prevSt.Clone()
 			continue
+		}
+		if wt, _, ok := nodeWorktreeSpec(prev, prevSt); ok {
+			replacedNodeWTs = append(replacedNodeWTs, wt)
 		}
 		attempts := 0
 		if prevSt != nil {
@@ -781,32 +1063,37 @@ func (e *Engine) RetryFromFailed(ctx context.Context, prevRunID, fromNodeID stri
 		Graph:                graph,
 	}
 
+	rerunNotes := map[string]string{}
+	if note := strings.TrimSpace(req.Note); note != "" && fromNodeID != "" {
+		rerunNotes[fromNodeID] = note
+	}
 	ar := &activeRun{
-		id:             runID,
-		eng:            e,
-		rec:            rec,
-		workCwd:        workCwd,
-		runHasWorktree: wtDir != "",
-		env:            cloneStrings(env),
-		nodeByID:       nodeByID,
-		nodeGen:        map[string]int{},
-		pendingGen:     map[string]int{},
-		loopFeedback:   map[string]string{},
-		agentWatch:     map[string]*agentWatchState{},
-		cancels:        map[string]context.CancelFunc{},
-		doneCh:         make(chan struct{}),
+		id:               runID,
+		eng:              e,
+		rec:              rec,
+		workCwd:          workCwd,
+		runHasWorktree:   wtDir != "",
+		env:              cloneStrings(req.Env),
+		autoApproveGates: req.AutoApproveGates,
+		forceReadyNode:   fromNodeID,
+		rerunNotes:       rerunNotes,
+		nodeByID:         nodeByID,
+		nodeGen:          map[string]int{},
+		pendingGen:       map[string]int{},
+		loopFeedback:     map[string]string{},
+		agentWatch:       map[string]*agentWatchState{},
+		cancels:          map[string]context.CancelFunc{},
+		doneCh:           make(chan struct{}),
 	}
 
 	e.mu.Lock()
-	if existing := e.runs[runID]; existing != nil && !existing.snapshot().Status.Terminal() {
-		e.mu.Unlock()
-		return RunRecord{}, fmt.Errorf("workflow: run %q is still active", runID)
-	}
 	e.runs[runID] = ar
 	e.mu.Unlock()
 
-	e.publish(rec)
 	ar.step()
+	if len(replacedNodeWTs) > 0 {
+		go e.cleanupWorktrees(runID, replacedNodeWTs)
+	}
 	return ar.snapshot(), nil
 }
 
@@ -951,17 +1238,19 @@ type activeRun struct {
 	wtMu     sync.Mutex
 	nodeByID map[string]config.WorkflowNode
 
-	mu           sync.Mutex
-	rec          RunRecord
-	stopped      bool
-	loopCycle    int
-	nodeGen      map[string]int
-	pendingGen   map[string]int
-	loopFeedback map[string]string
-	agentWatch   map[string]*agentWatchState
-	cancels      map[string]context.CancelFunc
-	doneOnce     sync.Once
-	doneCh       chan struct{}
+	mu             sync.Mutex
+	rec            RunRecord
+	stopped        bool
+	loopCycle      int
+	forceReadyNode string
+	rerunNotes     map[string]string
+	nodeGen        map[string]int
+	pendingGen     map[string]int
+	loopFeedback   map[string]string
+	agentWatch     map[string]*agentWatchState
+	cancels        map[string]context.CancelFunc
+	doneOnce       sync.Once
+	doneCh         chan struct{}
 }
 
 func (r *activeRun) snapshot() RunRecord {
@@ -1031,8 +1320,54 @@ func (r *activeRun) stop() {
 	r.publishAndMaybeClose(snap)
 }
 
-func (r *activeRun) publishAndMaybeClose(snap RunRecord) {
+// stopSilentAndSnapshot stops in-flight shells and interrupts running agent
+// sessions without publishing an intermediate RunStopped state, returning the
+// exact quiescent RunRecord captured before stopping.
+func (r *activeRun) stopSilentAndSnapshot() RunRecord {
+	r.mu.Lock()
+	snap := r.rec.Clone()
+	if r.stopped {
+		r.mu.Unlock()
+		return snap
+	}
+	r.stopped = true
+	cancels := make([]context.CancelFunc, 0, len(r.cancels))
+	for id, cancel := range r.cancels {
+		cancels = append(cancels, cancel)
+		delete(r.cancels, id)
+	}
+	var sessions []string
+	for _, st := range r.rec.Nodes {
+		if st.Status == NodeRunning && st.SessionID != "" {
+			sessions = append(sessions, st.SessionID)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	if r.eng.agents != nil {
+		for _, sid := range sessions {
+			_ = r.eng.agents.Interrupt(sid)
+		}
+	}
+	r.doneOnce.Do(func() { close(r.doneCh) })
+	return snap
+}
+
+func (r *activeRun) publishIfCurrent(snap RunRecord) {
+	r.eng.mu.Lock()
+	current := r.eng.runs[r.id]
+	r.eng.mu.Unlock()
+	if current != nil && current != r {
+		return
+	}
 	r.eng.publish(snap)
+}
+
+func (r *activeRun) publishAndMaybeClose(snap RunRecord) {
+	r.publishIfCurrent(snap)
 	if snap.Status.Terminal() {
 		r.doneOnce.Do(func() { close(r.doneCh) })
 	}
@@ -1287,6 +1622,8 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
 
 	// Loop to convergence so instantaneous nodes (Input, auto-approved Gate,
 	// empty Shell) unlock their successors in the same scheduling pass.
+	// Dispatch all ready Idle nodes before marking unreachable Idle nodes
+	// Skipped so newly started nodes are visible to canBeReachedByActiveWorkLocked.
 	for {
 		changed := false
 		for _, n := range r.rec.Graph.Nodes {
@@ -1294,19 +1631,14 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
 			if st == nil || st.Status != NodeIdle {
 				continue
 			}
-			ready, skip := r.evaluateReadinessLocked(n.ID)
-			if skip {
-				// Only mark skipped if no currently running/idle loop path can still feed this node.
-				if !r.canBeReachedByActiveWorkLocked(n.ID) {
-					st.Status = NodeSkipped
-					changed = true
-				}
-				continue
-			}
+			ready, _ := r.evaluateReadinessLocked(n.ID)
 			if !ready {
 				continue
 			}
 
+			if r.forceReadyNode == n.ID {
+				r.forceReadyNode = ""
+			}
 			gen := max(r.pendingGen[n.ID], r.loopCycle)
 			r.nodeGen[n.ID] = gen
 			st.Attempts++
@@ -1324,7 +1656,10 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
 			case config.NodeGate:
 				up := r.upstreamSummaryLocked(n.ID)
 				if r.autoApproveGates {
-					st.Output = up
+					note := strings.TrimSpace(r.rerunNotes[n.ID])
+					delete(r.rerunNotes, n.ID)
+					st.GateNote = note
+					st.Output = formatGateOutput(up, note)
 					st.Status = NodeDone
 					st.FinishedAt = r.eng.now().UTC()
 					r.onNodeCompletedLocked(n.ID)
@@ -1359,6 +1694,17 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
 					attempt:   st.Attempts,
 					gen:       gen,
 				})
+				changed = true
+			}
+		}
+		for _, n := range r.rec.Graph.Nodes {
+			st := r.rec.Nodes[n.ID]
+			if st == nil || st.Status != NodeIdle {
+				continue
+			}
+			_, skip := r.evaluateReadinessLocked(n.ID)
+			if skip && !r.canBeReachedByActiveWorkLocked(n.ID) {
+				st.Status = NodeSkipped
 				changed = true
 			}
 		}
@@ -1481,9 +1827,15 @@ func (r *activeRun) evaluateReadinessLocked(nodeID string) (ready bool, skip boo
 		if matchedCount > 0 {
 			return true, false
 		}
+		if nodeID == r.forceReadyNode {
+			return true, false
+		}
 		return false, true
 	}
 	if allMatched {
+		return true, false
+	}
+	if nodeID == r.forceReadyNode {
 		return true, false
 	}
 	return false, true
@@ -1747,6 +2099,11 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	sid := op.sessionID
 	var provider agent.Provider
 	var nodeWT *gitx.Worktree
+	if sid != "" && r.agentSnapshot(sid).ID == "" {
+		// Persisted session from a prior run/restart is no longer loaded;
+		// create a fresh worker session rather than failing on Send.
+		sid = ""
+	}
 	if sid == "" {
 		var err error
 		sid, provider, nodeWT, err = r.newAgentSession(op)
@@ -1804,7 +2161,7 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	r.agentWatch[op.node.ID] = w
 	snap := r.rec.Clone()
 	r.mu.Unlock()
-	r.eng.publish(snap)
+	r.publishIfCurrent(snap)
 
 	// Subscribers, routing, and session creation can all let Stop win before
 	// Send. A Stop racing the enqueue must also interrupt after it returns.
@@ -1868,21 +2225,32 @@ func (r *activeRun) renderPromptLocked(n config.WorkflowNode, attempt int) strin
 	up := r.upstreamSummaryLocked(n.ID)
 	exitCode := r.lastUpstreamExitCodeLocked(n.ID)
 	tmpl := strings.TrimSpace(n.Prompt)
+	var out string
 	if tmpl == "" {
 		if up != "" {
-			return up
+			out = up
+		} else {
+			out = r.rec.Task
 		}
-		return r.rec.Task
+	} else {
+		replacer := strings.NewReplacer(
+			"{{task}}", r.rec.Task,
+			"{{upstream}}", up,
+			"{{iteration}}", strconv.Itoa(attempt),
+			"{{exit_code}}", strconv.Itoa(exitCode),
+		)
+		out = replacer.Replace(tmpl)
+		if !strings.Contains(tmpl, "{{upstream}}") && up != "" {
+			out += "\n\n---\n上游节点输出：\n" + up
+		}
 	}
-	replacer := strings.NewReplacer(
-		"{{task}}", r.rec.Task,
-		"{{upstream}}", up,
-		"{{iteration}}", strconv.Itoa(attempt),
-		"{{exit_code}}", strconv.Itoa(exitCode),
-	)
-	out := replacer.Replace(tmpl)
-	if !strings.Contains(tmpl, "{{upstream}}") && up != "" {
-		out += "\n\n---\n上游节点输出：\n" + up
+	if note := strings.TrimSpace(r.rerunNotes[n.ID]); note != "" {
+		delete(r.rerunNotes, n.ID)
+		if out != "" {
+			out += "\n\n### Rerun Guidance\n" + note
+		} else {
+			out = note
+		}
 	}
 	return out
 }

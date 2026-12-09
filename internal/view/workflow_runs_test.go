@@ -755,4 +755,141 @@ func TestInPlaceRetrySameRunIDRefreshesFilterSelectionStateAndLiveLogs(t *testin
 	}
 }
 
+func TestWorkflowRerunFromStageModalPreservedResetPrereqAndGuidance(t *testing.T) {
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	graph := config.WorkflowGraph{
+		ID:   "tpl-stage-ui",
+		Name: "Stage Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+			{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", X: 280, Y: 80},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", X: 520, Y: 80},
+			{ID: "gate", Kind: config.NodeGate, Title: "Review Gate", X: 760, Y: 80},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "plan"},
+			{ID: "e2", From: "plan", To: "impl"},
+			{ID: "e3", From: "impl", To: "gate"},
+		},
+	}
+
+	runRec := wfengine.RunRecord{
+		ID: "run-stage-1", WorkflowID: graph.ID, WorkflowName: graph.Name,
+		Title: "Stage Rerun UI", Task: "Build feature", Cwd: "/repo",
+		WorktreeRef: "wf/stage-ui", Status: wfengine.RunDone, StartedAt: time.Now(),
+		Graph: graph,
+		Nodes: map[string]*wfengine.NodeState{
+			"in":   {NodeID: "in", Status: wfengine.NodeDone, Output: "Build feature"},
+			"plan": {NodeID: "plan", Status: wfengine.NodeDone, Attempts: 1, Output: "Plan output"},
+			"impl": {NodeID: "impl", Status: wfengine.NodeDone, Attempts: 1, Output: "Impl output"},
+			"gate": {NodeID: "gate", Status: wfengine.NodeDone, Attempts: 1, Output: "Approved"},
+		},
+	}
+
+	var gotReqs []wfengine.RerunRequest
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return []wfengine.RunRecord{runRec} },
+			RerunFromNode: func(_ context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error) {
+				gotReqs = append(gotReqs, req)
+				rec := runRec.Clone()
+				rec.Status = wfengine.RunRunning
+				rec.Nodes[req.FromNodeID] = &wfengine.NodeState{
+					NodeID: req.FromNodeID, Status: wfengine.NodeRunning, Attempts: 2,
+				}
+				runRec = rec
+				return rec, nil
+			},
+		},
+	})
+
+	m.OpenWorkflowRun("run-stage-1")
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+
+	// 1. On a completed (RunDone) run, header dropdown + completed step card buttons are visible.
+	if _, ok := tt.Find(locales.WfRunsRerunFromStage()); !ok {
+		t.Fatal("expected Rerun from stage dropdown in Run detail header")
+	}
+	if err := tt.Click(locales.WfRunsRerunFromNode() + " Implement"); err != nil {
+		t.Fatalf("click Rerun from here on completed Implement step: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.rerunOpen || m.wfCanvas.rerunNodeID != "impl" {
+		t.Fatalf("expected rerun modal open for impl, got open=%v node=%q", m.wfCanvas.rerunOpen, m.wfCanvas.rerunNodeID)
+	}
+	if _, ok := tt.Find(locales.WfRerunSameRunHint()); !ok {
+		t.Fatal("expected same-run hint in rerun modal")
+	}
+	if _, ok := tt.Find("#2 Plan"); !ok {
+		t.Fatal("expected preserved #2 Plan badge in rerun modal")
+	}
+	if _, ok := tt.Find(locales.WfRerunStartBadge()); !ok {
+		t.Fatal("expected Start badge for selected stage")
+	}
+	if _, ok := tt.Find(locales.WfRerunNoteLabel()); !ok {
+		t.Fatal("expected optional guidance note field for Agent stage")
+	}
+
+	// Fill guidance note and submit -> invokes RerunFromNode on the SAME run ID.
+	m.wfCanvas.rerunNote = "add race test"
+	tt.Frame()
+	if err := tt.Click(locales.WfRerunConfirm()); err != nil {
+		t.Fatalf("click Start Rerun: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.rerunOpen {
+		t.Fatal("expected rerun modal to close after submit")
+	}
+	if len(gotReqs) != 1 || gotReqs[0].RunID != "run-stage-1" || gotReqs[0].FromNodeID != "impl" || gotReqs[0].Note != "add race test" {
+		t.Fatalf("unexpected RerunFromNode request: %+v", gotReqs)
+	}
+	if len(m.wfCanvas.runs) != 1 || m.wfCanvas.selectedRunID != "run-stage-1" {
+		t.Fatalf("expected same single run selected after rerun, got runs=%d sel=%q", len(m.wfCanvas.runs), m.wfCanvas.selectedRunID)
+	}
+
+	// 2. When selecting a stage whose upstream prerequisite failed, modal lists the pulled-in prerequisite.
+	runRec.Status = wfengine.RunFailed
+	runRec.Nodes["plan"].Status = wfengine.NodeDone
+	runRec.Nodes["impl"].Status = wfengine.NodeFailed
+	runRec.Nodes["gate"].Status = wfengine.NodeSkipped
+	m.upsertWorkflowRun(runRec)
+	tt.Frame()
+
+	m.openWorkflowRerunModal(runRec, "gate")
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRerunPrereqBadge()); !ok {
+		t.Fatal("expected Incomplete prerequisite badge for failed upstream Implement")
+	}
+	if _, ok := tt.Find(locales.WfRerunPrereqHint()); !ok {
+		t.Fatal("expected prerequisite explanation hint in rerun modal")
+	}
+	m.wfCanvas.rerunOpen = false
+	tt.Frame()
+
+	// 3. When run is active (RunWaitingGate), modal displays active-run interrupt warning.
+	runRec.Status = wfengine.RunWaitingGate
+	runRec.Nodes["impl"].Status = wfengine.NodeDone
+	runRec.Nodes["gate"].Status = wfengine.NodeWaitingGate
+	m.upsertWorkflowRun(runRec)
+	tt.Frame()
+
+	m.openWorkflowRerunModal(runRec, "plan")
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRerunActiveWarning()); !ok {
+		t.Fatal("expected active-run interrupt warning in rerun modal when RunWaitingGate")
+	}
+}
+
 func ptrString(s string) *string { return &s }

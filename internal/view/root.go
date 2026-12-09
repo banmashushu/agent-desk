@@ -92,6 +92,7 @@ func (m *Model) Root(c *ui.Context) {
 		m.diffModal(c, tk)
 		m.wfRunDiffModal(c, tk)
 		m.wfLaunchModal(c, tk)
+		m.wfRerunModal(c, tk)
 		m.codePreviewModal(c, tk)
 		m.codeSearchModal(c, tk)
 		m.globalSearchModal(c, tk)

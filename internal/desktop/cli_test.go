@@ -28,6 +28,23 @@ func TestCLISubcommandsAndNonCLIArgs(t *testing.T) {
 		t.Fatalf("workflows = (%d, %q)", code, out.String())
 	}
 
+	out.Reset()
+	if code := runCLIWithIO([]string{"help"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agent-desk rerun") || !strings.Contains(out.String(), "agent-desk runs") {
+		t.Fatalf("help missing rerun/runs usage: (%d, %q)", code, out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runCLIWithIO([]string{"rerun"}, &out, &errBuf); code != 2 || !strings.Contains(errBuf.String(), "--run-id is required") {
+		t.Fatalf("rerun without --run-id = (%d, %q)", code, errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runCLIWithIO([]string{"runs", "--json"}, &out, &errBuf); code != 0 {
+		t.Fatalf("runs --json = (%d, out=%q, err=%q)", code, out.String(), errBuf.String())
+	}
+
 	// Verify workflow deep link parser.
 	wfLink, ok := parseWorkflowLink("agentdesk://workflow/ci-autofix?path=%2Frepo&task=fix+tests")
 	if !ok || wfLink.ID != "ci-autofix" || wfLink.Path != "/repo" || wfLink.Task != "fix tests" {

@@ -128,6 +128,15 @@ type wfCanvasState struct {
 	launchTask             string
 	launchWorktree         bool
 
+	// Rerun-from-stage confirmation modal & header dropdown state.
+	rerunMenuOpen     bool
+	rerunOpen         bool
+	rerunRunID        string
+	rerunNodeID       string
+	rerunNodeMenuOpen bool
+	rerunNote         string
+	rerunningRunID    string
+
 	// Legacy single-run fallback state (used only when headless engine hook is absent).
 	running   bool
 	advancing bool

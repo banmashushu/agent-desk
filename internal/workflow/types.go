@@ -152,6 +152,29 @@ type RunRequest struct {
 	AutoApproveGates bool
 }
 
+// RerunRequest configures an in-place rerun of an existing workflow run
+// starting from a specific stage (or from failed/incomplete nodes when
+// FromNodeID is empty), preserving the same RunRecord ID, completed upstream
+// outputs, and isolated git worktree.
+type RerunRequest struct {
+	RunID            string
+	FromNodeID       string
+	Note             string
+	Env              []string
+	AutoApproveGates bool
+}
+
+// RerunPlan previews which nodes will be preserved, which will be reset and
+// re-run, and which incomplete upstream prerequisites must also be re-run so
+// FromNodeID and its downstream nodes can execute.
+type RerunPlan struct {
+	FromNodeID      string
+	ResetIDs        map[string]bool
+	PrereqIDs       map[string]bool
+	PreservedIDs    map[string]bool
+	InterruptActive bool
+}
+
 func cloneStrings(in []string) []string {
 	return slices.Clone(in)
 }
