@@ -17851,3 +17851,207 @@ func ReplySaveToKB() string { return In(i18n.Locale()).ReplySaveToKB() }
 func (msgs Messages) ReplySaveToKB() string {
 	return Catalog.Format(msgs.locale, "replySaveToKB", nil)
 }
+
+// CodePreviewModePreview says "Preview"
+// in the language the app shows.
+func CodePreviewModePreview() string { return In(i18n.Locale()).CodePreviewModePreview() }
+
+// CodePreviewModePreview says "Preview"
+// in the language of msgs.
+func (msgs Messages) CodePreviewModePreview() string {
+	return Catalog.Format(msgs.locale, "codePreviewModePreview", nil)
+}
+
+// CodePreviewModeSplit says "Split"
+// in the language the app shows.
+func CodePreviewModeSplit() string { return In(i18n.Locale()).CodePreviewModeSplit() }
+
+// CodePreviewModeSplit says "Split"
+// in the language of msgs.
+func (msgs Messages) CodePreviewModeSplit() string {
+	return Catalog.Format(msgs.locale, "codePreviewModeSplit", nil)
+}
+
+// CodePreviewModeSource says "Source"
+// in the language the app shows.
+func CodePreviewModeSource() string { return In(i18n.Locale()).CodePreviewModeSource() }
+
+// CodePreviewModeSource says "Source"
+// in the language of msgs.
+func (msgs Messages) CodePreviewModeSource() string {
+	return Catalog.Format(msgs.locale, "codePreviewModeSource", nil)
+}
+
+// CodePreviewBack says "Back"
+// in the language the app shows.
+func CodePreviewBack() string { return In(i18n.Locale()).CodePreviewBack() }
+
+// CodePreviewBack says "Back"
+// in the language of msgs.
+func (msgs Messages) CodePreviewBack() string {
+	return Catalog.Format(msgs.locale, "codePreviewBack", nil)
+}
+
+// CodePreviewForward says "Forward"
+// in the language the app shows.
+func CodePreviewForward() string { return In(i18n.Locale()).CodePreviewForward() }
+
+// CodePreviewForward says "Forward"
+// in the language of msgs.
+func (msgs Messages) CodePreviewForward() string {
+	return Catalog.Format(msgs.locale, "codePreviewForward", nil)
+}
+
+// CodePreviewOutline says "Outline"
+// in the language the app shows.
+func CodePreviewOutline() string { return In(i18n.Locale()).CodePreviewOutline() }
+
+// CodePreviewOutline says "Outline"
+// in the language of msgs.
+func (msgs Messages) CodePreviewOutline() string {
+	return Catalog.Format(msgs.locale, "codePreviewOutline", nil)
+}
+
+// CodePreviewFrontmatter says "Metadata"
+// in the language the app shows.
+func CodePreviewFrontmatter() string { return In(i18n.Locale()).CodePreviewFrontmatter() }
+
+// CodePreviewFrontmatter says "Metadata"
+// in the language of msgs.
+func (msgs Messages) CodePreviewFrontmatter() string {
+	return Catalog.Format(msgs.locale, "codePreviewFrontmatter", nil)
+}
+
+// CodePreviewZoomIn says "Zoom in"
+// in the language the app shows.
+func CodePreviewZoomIn() string { return In(i18n.Locale()).CodePreviewZoomIn() }
+
+// CodePreviewZoomIn says "Zoom in"
+// in the language of msgs.
+func (msgs Messages) CodePreviewZoomIn() string {
+	return Catalog.Format(msgs.locale, "codePreviewZoomIn", nil)
+}
+
+// CodePreviewZoomOut says "Zoom out"
+// in the language the app shows.
+func CodePreviewZoomOut() string { return In(i18n.Locale()).CodePreviewZoomOut() }
+
+// CodePreviewZoomOut says "Zoom out"
+// in the language of msgs.
+func (msgs Messages) CodePreviewZoomOut() string {
+	return Catalog.Format(msgs.locale, "codePreviewZoomOut", nil)
+}
+
+// CodePreviewZoomFit says "Fit"
+// in the language the app shows.
+func CodePreviewZoomFit() string { return In(i18n.Locale()).CodePreviewZoomFit() }
+
+// CodePreviewZoomFit says "Fit"
+// in the language of msgs.
+func (msgs Messages) CodePreviewZoomFit() string {
+	return Catalog.Format(msgs.locale, "codePreviewZoomFit", nil)
+}
+
+// CodePreviewBgGrid says "Checkerboard background"
+// in the language the app shows.
+func CodePreviewBgGrid() string { return In(i18n.Locale()).CodePreviewBgGrid() }
+
+// CodePreviewBgGrid says "Checkerboard background"
+// in the language of msgs.
+func (msgs Messages) CodePreviewBgGrid() string {
+	return Catalog.Format(msgs.locale, "codePreviewBgGrid", nil)
+}
+
+// CodePreviewBgLight says "Light background"
+// in the language the app shows.
+func CodePreviewBgLight() string { return In(i18n.Locale()).CodePreviewBgLight() }
+
+// CodePreviewBgLight says "Light background"
+// in the language of msgs.
+func (msgs Messages) CodePreviewBgLight() string {
+	return Catalog.Format(msgs.locale, "codePreviewBgLight", nil)
+}
+
+// CodePreviewBgDark says "Dark background"
+// in the language the app shows.
+func CodePreviewBgDark() string { return In(i18n.Locale()).CodePreviewBgDark() }
+
+// CodePreviewBgDark says "Dark background"
+// in the language of msgs.
+func (msgs Messages) CodePreviewBgDark() string {
+	return Catalog.Format(msgs.locale, "codePreviewBgDark", nil)
+}
+
+// CodePreviewImageFailed says "Could not decode image file."
+// in the language the app shows.
+func CodePreviewImageFailed() string { return In(i18n.Locale()).CodePreviewImageFailed() }
+
+// CodePreviewImageFailed says "Could not decode image file."
+// in the language of msgs.
+func (msgs Messages) CodePreviewImageFailed() string {
+	return Catalog.Format(msgs.locale, "codePreviewImageFailed", nil)
+}
+
+// CodePreviewSVGParseFailed says "SVG preview unavailable: invalid markup."
+// in the language the app shows.
+func CodePreviewSVGParseFailed() string { return In(i18n.Locale()).CodePreviewSVGParseFailed() }
+
+// CodePreviewSVGParseFailed says "SVG preview unavailable: invalid markup."
+// in the language of msgs.
+func (msgs Messages) CodePreviewSVGParseFailed() string {
+	return Catalog.Format(msgs.locale, "codePreviewSVGParseFailed", nil)
+}
+
+// CodePreviewTableFilter says "Filter rows…"
+// in the language the app shows.
+func CodePreviewTableFilter() string { return In(i18n.Locale()).CodePreviewTableFilter() }
+
+// CodePreviewTableFilter says "Filter rows…"
+// in the language of msgs.
+func (msgs Messages) CodePreviewTableFilter() string {
+	return Catalog.Format(msgs.locale, "codePreviewTableFilter", nil)
+}
+
+// CodePreviewTableRows says "{rows} rows · {cols} cols"
+// in the language the app shows.
+func CodePreviewTableRows(rows string, cols string) string {
+	return In(i18n.Locale()).CodePreviewTableRows(rows, cols)
+}
+
+// CodePreviewTableRows says "{rows} rows · {cols} cols"
+// in the language of msgs.
+func (msgs Messages) CodePreviewTableRows(rows string, cols string) string {
+	return Catalog.Format(msgs.locale, "codePreviewTableRows", map[string]any{"rows": rows, "cols": cols})
+}
+
+// CodePreviewTableFiltered says "{shown} / {total} rows · {cols} cols"
+// in the language the app shows.
+func CodePreviewTableFiltered(shown string, total string, cols string) string {
+	return In(i18n.Locale()).CodePreviewTableFiltered(shown, total, cols)
+}
+
+// CodePreviewTableFiltered says "{shown} / {total} rows · {cols} cols"
+// in the language of msgs.
+func (msgs Messages) CodePreviewTableFiltered(shown string, total string, cols string) string {
+	return Catalog.Format(msgs.locale, "codePreviewTableFiltered", map[string]any{"shown": shown, "total": total, "cols": cols})
+}
+
+// CodePreviewTableEmpty says "No rows to display."
+// in the language the app shows.
+func CodePreviewTableEmpty() string { return In(i18n.Locale()).CodePreviewTableEmpty() }
+
+// CodePreviewTableEmpty says "No rows to display."
+// in the language of msgs.
+func (msgs Messages) CodePreviewTableEmpty() string {
+	return Catalog.Format(msgs.locale, "codePreviewTableEmpty", nil)
+}
+
+// CodePreviewTableParseFailed says "Could not parse table data."
+// in the language the app shows.
+func CodePreviewTableParseFailed() string { return In(i18n.Locale()).CodePreviewTableParseFailed() }
+
+// CodePreviewTableParseFailed says "Could not parse table data."
+// in the language of msgs.
+func (msgs Messages) CodePreviewTableParseFailed() string {
+	return Catalog.Format(msgs.locale, "codePreviewTableParseFailed", nil)
+}

@@ -46,11 +46,20 @@ func (m *Model) keepCodePreviewDraft() bool {
 	return true
 }
 
-// codePreviewClosed keeps unsaved edits as the preview closes, and says so,
-// so the user knows reopening the file brings them back.
+// codePreviewClosed keeps unsaved edits as the preview closes, says so, and
+// releases decoded images and parsed preview caches while preserving display
+// preferences for the next file opened.
 func (m *Model) codePreviewClosed() {
 	if m.keepCodePreviewDraft() {
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewDraftKept(), Type: feedback.ToastInfo})
+	}
+	m.codePreview = codePreviewState{
+		wrap:               m.codePreview.wrap,
+		box:                m.codePreview.box,
+		splitPct:           m.codePreview.splitPct,
+		visualBg:           m.codePreview.visualBg,
+		mdOutlineOpen:      m.codePreview.mdOutlineOpen,
+		mdActiveHeadingIdx: -1,
 	}
 }
 
@@ -72,6 +81,13 @@ func (m *Model) restoreCodePreviewDraft(st *codePreviewState) {
 	st.base = d.base
 	st.editing = true
 	st.ed.ReadOnly = false
+	if st.mode == previewModeRendered {
+		if st.supportsSplit() {
+			st.setMode(previewModeSplit)
+		} else {
+			st.setMode(previewModeSource)
+		}
+	}
 	if d.base != st.raw {
 		m.toast(feedback.ToastProps{Title: locales.CodePreviewDraftStale(), Type: feedback.ToastWarning})
 	}

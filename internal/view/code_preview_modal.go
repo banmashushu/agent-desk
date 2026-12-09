@@ -43,7 +43,7 @@ func (m *Model) codePreviewModal(c *ui.Context, tk *theme.Tokens) {
 					m.codePreviewConflictBar(c, tk)
 				}
 				m.codePreviewCommentBar(c, tk)
-				m.codePreviewBody(c, tk)
+				m.codePreviewBody(c, tk, width, height)
 				m.codePreviewReviewQueue(c, tk)
 			})
 		})
@@ -70,47 +70,117 @@ func (m *Model) codePreviewSaveShortcut(c *ui.Context) {
 	}
 }
 
-// codePreviewToolbar shows the file path, Ask Selection, Edit/Save, Wrap,
-// Open in IDE, @ mention, and Copy.
+// codePreviewToolbar shows navigation (when browsing linked docs), file path,
+// Preview/Split/Source mode switcher, Edit/Save, Wrap, Open in IDE, @ mention,
+// and Copy.
 func (m *Model) codePreviewToolbar(c *ui.Context, tk *theme.Tokens, modified bool) {
+	st := &m.codePreview
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, m.codePreview.relPath).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextSecondary).SingleLine()
-		if m.codePreview.ed != nil {
+		if len(st.navBack) > 0 || len(st.navForward) > 0 {
+			if action.ActionIcon(c, lucide.ChevronLeft(), small(locales.CodePreviewBack())).
+				Label(locales.CodePreviewBack()).Disabled(len(st.navBack) == 0).Clicked() {
+				m.codePreviewGoBack()
+			}
+			if action.ActionIcon(c, lucide.ChevronRight(), small(locales.CodePreviewForward())).
+				Label(locales.CodePreviewForward()).Disabled(len(st.navForward) == 0).Clicked() {
+				m.codePreviewGoForward()
+			}
+		}
+
+		ui.Text(c, st.relPath).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextSecondary).SingleLine()
+
+		if st.problem == "" && st.hasRichPreview() && st.hasSourceEditor() {
+			var opts []string
+			if st.supportsSplit() {
+				opts = []string{locales.CodePreviewModePreview(), locales.CodePreviewModeSplit(), locales.CodePreviewModeSource()}
+			} else {
+				opts = []string{locales.CodePreviewModePreview(), locales.CodePreviewModeSource()}
+			}
+			action.Segmented(c.Key(codePreviewKey("mode:"+st.fullPath)), &st.modeSeg, opts, action.SegmentedProps{
+				Size: theme.Small,
+			}).Shrink(0)
+			st.syncModeFromSegment()
+		}
+
+		if st.problem == "" && st.kind == previewKindMarkdown && st.mode == previewModeRendered {
+			_, _, headings := st.ensureMarkdownParsed()
+			if len(headings) >= 2 {
+				outlineVariant := action.ButtonVariant(0)
+				if st.mdOutlineOpen {
+					outlineVariant = action.Primary
+				}
+				if action.Button(c, locales.CodePreviewOutline(), action.ButtonProps{
+					Size:    theme.Small,
+					Variant: outlineVariant,
+				}).Shrink(0).Clicked() {
+					st.mdOutlineOpen = !st.mdOutlineOpen
+				}
+			}
+		}
+
+		if st.hasSourceEditor() {
 			m.codePreviewEditButtons(c, modified)
 		}
-		if m.codePreview.fullPath != "" && isHTMLFile(m.codePreview.fullPath) {
+		if st.fullPath != "" && isHTMLFile(st.fullPath) {
 			btn := action.ActionIcon(c, lucide.Globe(), small(locales.WebPreviewHint())).Label(locales.WebPreviewHTML())
 			if btn.Clicked() {
 				external := btn.ClickModifiers()&ui.Super != 0
 				if !external {
-					m.codePreview.open = false
+					st.open = false
 				}
-				m.HandleWebFileClick(m.codePreview.fullPath, external)
+				m.HandleWebFileClick(st.fullPath, external)
 			}
 		}
-		if m.codePreview.fullPath != "" {
+		if st.fullPath != "" && st.kind == previewKindImage && m.reveal != nil {
+			if action.ActionIcon(c, lucide.FolderOpen(), small(locales.RevealFolder())).Label(locales.RevealFolder()).Clicked() {
+				go m.reveal(st.fullPath)
+			}
+		}
+		if st.fullPath != "" {
 			ed := m.activeEditor()
 			if action.ActionIcon(c, lucide.CodeXml(), small(locales.OpenInEditor(ed.Name))).Label(locales.OpenInEditor(ed.Name)).Clicked() {
-				m.launchEditor(m.codePreview.fullPath)
+				m.launchEditor(st.fullPath)
 			}
 		}
-		if m.codePreview.sessionID != "" && m.codePreview.relPath != "" {
-			if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(m.codePreview.relPath))).Label(locales.ChangesMention(m.codePreview.relPath)).Clicked() {
-				m.insertFileMention(m.codePreview.sessionID, m.codePreview.relPath)
-				m.codePreview.open = false
+		if st.sessionID != "" && st.relPath != "" {
+			if action.ActionIcon(c, lucide.AtSign(), small(locales.ChangesMention(st.relPath))).Label(locales.ChangesMention(st.relPath)).Clicked() {
+				m.insertFileMention(st.sessionID, st.relPath)
+				st.open = false
 				m.focusComposer = true
 			}
 		}
-		if m.codePreview.buf != nil {
-			m.copyButton(c, "code-preview:"+m.codePreview.relPath, m.codePreview.buf.String())
+		if st.buf != nil {
+			m.copyButton(c, "code-preview:"+st.relPath, st.currentText())
 		}
 	})
 }
 
 // codePreviewEditButtons shows the buttons that work on the editor's text.
 func (m *Model) codePreviewEditButtons(c *ui.Context, modified bool) {
-	hasSel := !m.codePreview.ed.Selection().Empty() && strings.TrimSpace(m.codePreview.ed.SelectedText()) != ""
-	if hasSel && m.codePreview.sessionID != "" {
+	st := &m.codePreview
+	if !st.showsEditor() {
+		if action.Button(c, locales.CodePreviewEdit(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
+			st.editing = true
+			st.ed.ReadOnly = false
+			if st.supportsSplit() {
+				st.setMode(previewModeSplit)
+			} else {
+				st.setMode(previewModeSource)
+			}
+		}
+		if st.editing && modified {
+			if action.Button(c, locales.CodePreviewSave(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Shrink(0).Clicked() {
+				m.saveCodePreview()
+			}
+		}
+		return
+	}
+
+	hasSel := !st.ed.Selection().Empty() && strings.TrimSpace(st.ed.SelectedText()) != ""
+	if hasSel && st.sessionID != "" {
 		if action.Button(c, locales.CodePreviewAskSelection(), action.ButtonProps{
 			Size:    theme.Small,
 			Variant: action.Primary,
@@ -118,7 +188,7 @@ func (m *Model) codePreviewEditButtons(c *ui.Context, modified bool) {
 			m.askAgentAboutSelection()
 		}
 	}
-	if m.codePreview.sessionID != "" {
+	if st.sessionID != "" {
 		if action.Button(c, locales.ReviewAddComment(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
 			m.beginCodePreviewComment()
 		}
@@ -126,15 +196,15 @@ func (m *Model) codePreviewEditButtons(c *ui.Context, modified bool) {
 
 	editLabel := locales.CodePreviewEdit()
 	editVariant := action.ButtonVariant(0)
-	if m.codePreview.editing {
+	if st.editing {
 		editLabel = locales.CodePreviewReadOnly()
 		editVariant = action.Primary
 	}
 	if action.Button(c, editLabel, action.ButtonProps{Size: theme.Small, Variant: editVariant}).Shrink(0).Clicked() {
-		m.codePreview.editing = !m.codePreview.editing
-		m.codePreview.ed.ReadOnly = !m.codePreview.editing
+		st.editing = !st.editing
+		st.ed.ReadOnly = !st.editing
 	}
-	if m.codePreview.editing {
+	if st.editing {
 		if action.Button(c, locales.CodePreviewSave(), action.ButtonProps{
 			Size:    theme.Small,
 			Variant: action.Primary,
@@ -144,26 +214,76 @@ func (m *Model) codePreviewEditButtons(c *ui.Context, modified bool) {
 	}
 
 	wrapVariant := action.ButtonVariant(0)
-	if m.codePreview.wrap {
+	if st.wrap {
 		wrapVariant = action.Primary
 	}
 	if action.Button(c, locales.CodePreviewWrap(), action.ButtonProps{Size: theme.Small, Variant: wrapVariant}).Shrink(0).Clicked() {
-		m.codePreview.wrap = !m.codePreview.wrap
-		m.codePreview.ed.SoftWrap = m.codePreview.wrap
+		st.wrap = !st.wrap
+		st.ed.SoftWrap = st.wrap
 	}
 }
 
-// codePreviewBody shows the syntax-highlighted editor, or a notice in its place.
-func (m *Model) codePreviewBody(c *ui.Context, tk *theme.Tokens) {
-	if m.codePreview.problem != "" {
-		codePreviewNotice(c, tk, m.codePreview.problem)
+// codePreviewBody shows the rendered preview, split view, syntax-highlighted
+// editor, or a notice in its place.
+func (m *Model) codePreviewBody(c *ui.Context, tk *theme.Tokens, width, height float32) {
+	st := &m.codePreview
+	if st.problem != "" {
+		codePreviewNotice(c, tk, st.problem)
 		return
 	}
-	if m.codePreview.raw == "" && !m.codePreview.editing {
+	if st.kind == previewKindImage {
+		m.codePreviewVisualPane(c, tk, width, height)
+		return
+	}
+	if st.currentText() == "" && !st.editing {
 		codePreviewNotice(c, tk, locales.CodePreviewEmpty())
 		return
 	}
-	ui.Box(c).Grow(1).Basis(0).MinHeight(0).Radius(tk.BorderRadius).
+	switch st.mode {
+	case previewModeRendered:
+		switch st.kind {
+		case previewKindMarkdown:
+			m.codePreviewMarkdownPane(c, tk)
+		case previewKindSVG:
+			m.codePreviewVisualPane(c, tk, width, height)
+		case previewKindCSV:
+			m.codePreviewTablePane(c, tk)
+		default:
+			m.codePreviewEditorPane(c, tk)
+		}
+	case previewModeSplit:
+		pct := st.splitPct
+		if pct <= 0 {
+			pct = 50
+			st.splitPct = 50
+		}
+		rightW := max(width*(100-pct)/100-24, 220)
+		ui.Box(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+			ui.SplitPercent(c.Key(codePreviewKey("split:"+st.fullPath)), &st.splitPct,
+				func() {
+					ui.Column(c).Fill().Padding(0, 4, 0, 0).Children(func() {
+						m.codePreviewEditorPane(c, tk)
+					})
+				},
+				func() {
+					ui.Column(c).Fill().Padding(0, 0, 0, 4).Children(func() {
+						switch st.kind {
+						case previewKindSVG:
+							m.codePreviewVisualPane(c, tk, rightW, height)
+						default:
+							m.codePreviewMarkdownPane(c, tk)
+						}
+					})
+				},
+			).Fill().SplitReset(50)
+		})
+	default:
+		m.codePreviewEditorPane(c, tk)
+	}
+}
+
+func (m *Model) codePreviewEditorPane(c *ui.Context, tk *theme.Tokens) {
+	ui.Box(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Radius(tk.BorderRadius).
 		Border(1, tk.BorderSecondary).Clip().Children(func() {
 		editor.View(c, m.codePreview.ed).Fill()
 	})
