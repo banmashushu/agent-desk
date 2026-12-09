@@ -286,75 +286,51 @@ func sidebarCompactNavPill(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label 
 }
 
 func (m *Model) sidebarFooter(c *ui.Context, tk *theme.Tokens) {
-	ui.Column(c).Shrink(0).Padding(4, 6, 8, 6).Gap(2).Children(func() {
-		ui.Box(c).Height(1).Margin(0, 4, 4, 4).Background(tk.BorderSecondary)
-		if sidebarNavItem(c, tk, lucide.BarChart3(), locales.AnalyticsTitle(), m.analyticsDlg.open) {
-			m.OpenAnalytics()
-		}
-		if m.settings.hooks != nil {
-			if sidebarNavItem(c, tk, lucide.Settings(), locales.SettingsTitle(), m.settingsOpen) {
-				if m.settingsOpen {
-					m.CloseSettings()
-				} else {
-					m.OpenSettings()
-				}
-			}
-		}
+	ui.Column(c).Shrink(0).Padding(4, 6, 6, 6).Gap(4).Children(func() {
+		ui.Box(c).Height(1).Margin(0, 4).Background(tk.BorderSecondary)
 		ver := buildinfo.Current().Label()
-		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-			verBtn := ui.ButtonBase(c).Label(ver).Row().Grow(1).MinWidth(0).Gap(6).Padding(2, 8).AlignItems(ui.Center).
-				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
+		ui.Row(c).FillWidth().Gap(2).Padding(0, 2).AlignItems(ui.Center).Children(func() {
+			verBtn := ui.ButtonBase(c).Label(ver).Row().Grow(1).MinWidth(0).Height(26).Gap(6).Padding(0, 6).
+				AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 			if verBtn.Hovered() {
 				verBtn.Background(tk.FillQuaternary)
 			}
 			verBtn.Children(func() {
 				ui.Text(c, ver).Font("monospace").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
 				if m.updateCheck.hasUpdate && m.updateCheck.latest != "" {
-					ui.Spacer(c)
 					ui.Text(c, "↑ "+m.updateCheck.latest).Font("monospace").FontSize(10).FontWeight(600).TextColor(tk.Primary).SingleLine().Shrink(0)
 				}
 			})
 			if verBtn.Clicked() && m.settings.hooks != nil {
 				m.OpenSettings()
 			}
-			if action.ActionIcon(c, lucide.BookOpen(), small(locales.OnboardingOpen())).Label(locales.OnboardingOpen()).Clicked() {
+			if sidebarFooterIconBtn(c.Key(activeStripKey("footer-analytics")), tk, lucide.BarChart3(), locales.AnalyticsTitle(), m.analyticsDlg.open) {
+				m.OpenAnalytics()
+			}
+			if sidebarFooterIconBtn(c.Key(activeStripKey("footer-onboarding")), tk, lucide.BookOpen(), locales.OnboardingOpen(), m.onboarding.open) {
 				m.OpenOnboarding()
 			}
 		})
 	})
 }
 
-func sidebarNavItem(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool) bool {
-	return sidebarNavItemBadge(c, tk, icon, label, active, 0)
-}
-
-func sidebarNavItemBadge(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool, badge int) bool {
-	row := ui.ButtonBase(c).Label(label).FillWidth().Row().Height(30).Padding(0, 8).Gap(8).
-		Radius(tk.BorderRadius).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
+func sidebarFooterIconBtn(c *ui.Context, tk *theme.Tokens, icon *ui.SVG, label string, active bool) bool {
+	btn := ui.ButtonBase(c).Label(label).Row().Size(26, 26).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
 	if active {
-		row.Background(tk.FillSecondary)
-	} else if row.Hovered() {
-		row.Background(tk.FillQuaternary)
+		btn.Background(tk.PrimaryBg)
+	} else if btn.Hovered() {
+		btn.Background(tk.FillQuaternary)
 	}
-	iconColor := tk.TextDescription
-	textColor := tk.TextSecondary
-	if active {
-		iconColor = tk.Text
-		textColor = tk.Text
-	}
-	row.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(iconColor).Shrink(0)
-		t := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine().Grow(1).MinWidth(0)
+	btn.Children(func() {
+		col := tk.TextDescription
 		if active {
-			t.FontWeight(500)
+			col = tk.Primary
 		}
-		if badge > 0 {
-			ui.Text(c, strconv.Itoa(badge)).FontSize(10).FontWeight(600).
-				TextColor(tk.WarningText).Background(tk.WarningBg).
-				Border(1, tk.WarningBorder).Padding(0, 5).Radius(8).Shrink(0)
-		}
+		ui.Icon(c, icon).FontSize(13).TextColor(col).Shrink(0)
 	})
-	return row.Clicked()
+	overlay.Tooltip(c, btn, label, overlay.TooltipProps{})
+	return btn.Clicked()
 }
 
 // sidebarRowText is the size of a session row's title and of the line
