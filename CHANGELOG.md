@@ -1,12 +1,18 @@
 # Changelog
 
+## v0.7.18 (2026-12-09)
+
+- ci: fix PR auto-release lookup lag and trim CR/LF on macOS signing secret (315c410)
+- fix(workflow,view,cli,mcp): address PR review feedback on stage rerun (a354b8d)
+- feat(workflow,view,cli,mcp): support in-place workflow rerun from any stage (a4265b9)
+
+
 ## v0.7.17 (2026-12-09)
 
 - feat(mcp): auto-open OAuth browser from CLI stream and display live OAuth status (2952c15)
 - feat(sidebar): add cross-project Recent view with project tags and freshness cues (6834dd9)
 - fix(antigravity): parse ACP Title/RawInput for MCP auto-allow and session scoping (7ec106a)
 - ci(macos): add fixed code signing scripts and release workflow support (09d49df)
-
 
 ## v0.7.16 (2026-12-09)
 
