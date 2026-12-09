@@ -1,11 +1,15 @@
 # Changelog
 
+## v0.7.19 (2026-12-09)
+
+- fix(buildinfo): fall back to github.com web redirect and SHA256SUMS on API 403/429 (6ff54df)
+
+
 ## v0.7.18 (2026-12-09)
 
 - ci: fix PR auto-release lookup lag and trim CR/LF on macOS signing secret (315c410)
 - fix(workflow,view,cli,mcp): address PR review feedback on stage rerun (a354b8d)
 - feat(workflow,view,cli,mcp): support in-place workflow rerun from any stage (a4265b9)
-
 
 ## v0.7.17 (2026-12-09)
 
