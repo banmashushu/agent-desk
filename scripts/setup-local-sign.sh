@@ -110,7 +110,7 @@ openssl pkcs12 -export ${PKCS12_EXTRA[@]+"${PKCS12_EXTRA[@]}"} \
   -out "$P12_FILE"
 
 chmod 600 "$P12_FILE"
-printf '%s\n' "$P12_PASS" >"$PASS_FILE"
+printf '%s' "$P12_PASS" >"$PASS_FILE"
 chmod 600 "$PASS_FILE"
 base64 <"$P12_FILE" | tr -d '\n' >"$B64_FILE"
 chmod 600 "$B64_FILE"

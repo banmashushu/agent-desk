@@ -202,12 +202,14 @@ jobs:
           P12_FILE="$RUNNER_TEMP/cert.p12"
           CERT_PEM="$RUNNER_TEMP/cert.pem"
           KC_PASS="$(openssl rand -hex 24)"
+          # Strip trailing CR/LF from secret textarea pastes (e.g. pbcopy < *.pass).
+          P12_PASS="$(printf '%s' "${MACOS_SIGN_P12_PASSWORD:-}" | tr -d '\r\n')"
 
-          printf '%s' "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$P12_FILE"
+          printf '%s' "$MACOS_SIGN_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$P12_FILE"
           security create-keychain -p "$KC_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
-          security import "$P12_FILE" -k "$KEYCHAIN" -P "${MACOS_SIGN_P12_PASSWORD:-}" -A -t cert -f pkcs12
+          security import "$P12_FILE" -k "$KEYCHAIN" -P "$P12_PASS" -A -t cert -f pkcs12
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
 
           # Prepend ephemeral keychain to user search list so codesign and mygo find it.
@@ -228,7 +230,7 @@ jobs:
               PKCS12_EXTRA=(-legacy)
             fi
             openssl pkcs12 ${PKCS12_EXTRA[@]+"${PKCS12_EXTRA[@]}"} -in "$P12_FILE" -clcerts -nokeys \
-              -passin "pass:${MACOS_SIGN_P12_PASSWORD:-}" -out "$CERT_PEM" 2>/dev/null
+              -passin "pass:$P12_PASS" -out "$CERT_PEM" 2>/dev/null
             sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$CERT_PEM"
             rm -f "$CERT_PEM"
             TRUSTED_SYSTEM_CERT="true"
