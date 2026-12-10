@@ -126,9 +126,12 @@ func TestWorkflowHandlesDriverQuotaFailureAfterManagerAcceptedSend(t *testing.T)
 					wantStatus = RunDone
 				}
 			}
-			snaps := mgr.Sessions()
-			if len(q.accepted) != wantCalls || len(snaps) != wantCalls || final.Status != wantStatus {
-				t.Fatalf("manager accepted %d sends; sessions=%d status=%v; want %d and %v", len(q.accepted), len(snaps), final.Status, wantCalls, wantStatus)
+			// Completed runs asynchronously auto-archive internal worker sessions,
+			// so count all sessions recorded in the store rather than racing with
+			// live mgr.Sessions().
+			metas := st.List()
+			if len(q.accepted) != wantCalls || len(metas) != wantCalls || final.Status != wantStatus {
+				t.Fatalf("manager accepted %d sends; sessions=%d status=%v; want %d and %v", len(q.accepted), len(metas), final.Status, wantCalls, wantStatus)
 			}
 			for range wantCalls {
 				if err := <-q.accepted; err != nil {
@@ -138,19 +141,33 @@ func TestWorkflowHandlesDriverQuotaFailureAfterManagerAcceptedSend(t *testing.T)
 			if strings.Contains(final.Nodes["step"].ErrText, private) {
 				t.Fatal("raw provider error reached workflow history")
 			}
-			for _, s := range snaps {
-				if s.Provider != agent.Codex {
+			liveByID := make(map[string]agent.Snapshot)
+			for _, s := range mgr.Sessions() {
+				liveByID[s.ID] = s
+			}
+			for _, meta := range metas {
+				if meta.Provider != agent.Codex {
 					continue
 				}
+				var items []agent.Item
+				if live, ok := liveByID[meta.ID]; ok {
+					items = live.Items
+				} else {
+					var readErr error
+					items, _, readErr = st.Items(meta.ID)
+					if readErr != nil {
+						t.Fatalf("st.Items(%s): %v", meta.ID, readErr)
+					}
+				}
 				var classified bool
-				for _, item := range s.Items {
+				for _, item := range items {
 					if strings.Contains(item.Text, private) {
 						t.Fatal("raw provider error reached the session transcript")
 					}
 					classified = classified || (item.Local && item.Code == agent.NoteSendRateLimited)
 				}
 				if classified != tc.quota {
-					t.Fatalf("classified quota = %v, want %v; transcript: %+v", classified, tc.quota, s.Items)
+					t.Fatalf("classified quota = %v, want %v; transcript: %+v", classified, tc.quota, items)
 				}
 			}
 		})

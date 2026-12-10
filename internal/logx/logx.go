@@ -202,6 +202,9 @@ func (l *File) Write(p []byte) (int, error) {
 	if l.size > 0 && l.size+int64(len(p)) > l.max {
 		l.rotate()
 	}
+	if l.f == nil {
+		return 0, os.ErrClosed
+	}
 	n, err := l.f.Write(p)
 	l.size += int64(n)
 	return n, err
@@ -210,14 +213,25 @@ func (l *File) Write(p []byte) (int, error) {
 // rotate starts a new log, keeping this one as the old log; when it
 // cannot, the log goes on in the current file.
 func (l *File) rotate() {
+	// Close before renaming so Windows allows replacing/moving the file.
+	if l.f != nil {
+		_ = l.f.Close()
+		l.f = nil
+	}
 	if err := os.Rename(l.path, l.path+".1"); err != nil {
+		if f, size, oerr := openLog(l.path); oerr == nil {
+			l.f, l.size = f, size
+		}
 		return
 	}
 	f, size, err := openLog(l.path)
 	if err != nil {
+		_ = os.Rename(l.path+".1", l.path)
+		if rf, rsize, oerr := openLog(l.path); oerr == nil {
+			l.f, l.size = rf, rsize
+		}
 		return
 	}
-	l.f.Close()
 	l.f, l.size = f, size
 }
 
@@ -225,5 +239,10 @@ func (l *File) rotate() {
 func (l *File) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.f.Close()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
 }
