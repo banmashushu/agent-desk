@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.7.24 (2026-12-10)
+
+### Highlights
+- **Chat Header Inline Pencil Rename Button (`internal/view/archive.go`, `model.go`)**:
+  - Added a lightweight pencil edit button beside the chat header title (alongside existing double-click editing), opening an auto-focused inline input with Enter to save, Escape to cancel, and compact Save/Cancel icon controls.
+- **Cross-OS & Concurrency Fixes (`internal/workflow/engine.go`, `internal/app/worktrees.go`, `internal/config/automations.go`)**:
+  - Fixed a race in `workflow.Engine.RenameRun` where renaming a run immediately after `Wait()` could be dropped if `publishAndMaybeClose` evicted the run concurrently.
+  - Fixed Windows path separator matching in `app.inside` (worktree-to-session association) and Windows non-directory parent detection in `config.Automations.reloadLocked`.
+- **Release & CI Stability (`.github/workflows/release.yml`, cross-platform test portability)**:
+  - Fixed Linux release packaging `SIGPIPE` under `set -o pipefail` when verifying the bundled `extensions/chrome-bridge/manifest.json` inside `.tar.gz` artifacts, and resolved Linux/Windows CI test portability issues.
+
+### Commits
+- fix(view,workflow,ci): add header pencil rename button and fix Linux release pipefail & cross-OS bugs (8a6c9b7)
+
+
 ## v0.7.23 (2026-12-10)
 
 ### Highlights
@@ -16,7 +31,6 @@
 
 ### Commits
 - feat(security,perf,ci): Wave 3 security hardening, UI per-frame perf, extension packaging & CI coverage (7eccef5)
-
 
 ## v0.7.22 (2026-12-10)
 
