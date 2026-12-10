@@ -2152,6 +2152,304 @@ func TestEngineRerunReviewRegressions(t *testing.T) {
 	})
 }
 
+func TestRerunFromNodeWithUpdatedTemplateGraph(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	t.Run("AddDownstreamStageOnCompletedRun", func(t *testing.T) {
+		st, err := OpenRunStore(filepath.Join(t.TempDir(), "workflow-runs.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		calls := map[string]int{}
+		agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.Contains(prompt, "PLAN_V1"):
+				calls["plan"]++
+				return "plan-output-v1", agent.StatusDone
+			case strings.Contains(prompt, "REVIEW_V2"):
+				calls["review"]++
+				return "review-output-v2", agent.StatusDone
+			default:
+				return "ok", agent.StatusDone
+			}
+		})
+		eng := NewEngine(EngineOptions{Agents: agents, Store: st})
+		defer eng.Close()
+
+		v1 := config.WorkflowGraph{
+			ID: "wf-sync-1", Name: "Ship Flow v1",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", Prompt: "PLAN_V1 {{task}}"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "plan"}},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: v1, Task: "ship feature", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done1.Status != RunDone {
+			t.Fatalf("initial run = (%+v, %v), want RunDone", done1, err)
+		}
+
+		v2 := config.WorkflowGraph{
+			ID: "wf-sync-1", Name: "Ship Flow v2",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", Prompt: "PLAN_V1 {{task}}"},
+				{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "codex", Prompt: "REVIEW_V2 {{upstream}}"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "plan"},
+				{ID: "e2", From: "plan", To: "review"},
+			},
+		}
+
+		plan, err := PlanRerunWithGraph(done1, "", &v2)
+		if err != nil {
+			t.Fatalf("PlanRerunWithGraph: %v", err)
+		}
+		if !plan.PreservedIDs["in"] || !plan.PreservedIDs["plan"] || !plan.AddedIDs["review"] || !plan.ResetIDs["review"] {
+			t.Fatalf("unexpected plan: %+v", plan)
+		}
+
+		restarted, err := eng.RerunFromNode(ctx, RerunRequest{
+			RunID: r1.ID,
+			Graph: &v2,
+		})
+		if err != nil {
+			t.Fatalf("RerunFromNode with updated graph: %v", err)
+		}
+		if restarted.ID != r1.ID {
+			t.Fatalf("run ID changed: got %q want %q", restarted.ID, r1.ID)
+		}
+		done2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done2.Status != RunDone {
+			t.Fatalf("synced rerun = (%+v, %v), want RunDone", done2, err)
+		}
+		if done2.WorkflowName != "Ship Flow v2" || len(done2.Graph.Nodes) != 3 {
+			t.Fatalf("expected updated graph persisted on run, got name=%q nodes=%d", done2.WorkflowName, len(done2.Graph.Nodes))
+		}
+		if done2.Nodes["plan"].Output != "plan-output-v1" || done2.Nodes["review"].Output != "review-output-v2" {
+			t.Fatalf("unexpected outputs: plan=%+v review=%+v", done2.Nodes["plan"], done2.Nodes["review"])
+		}
+		mu.Lock()
+		planCalls, reviewCalls := calls["plan"], calls["review"]
+		mu.Unlock()
+		if planCalls != 1 || reviewCalls != 1 {
+			t.Fatalf("expected plan preserved (1 call) and review executed (1 call), got plan=%d review=%d", planCalls, reviewCalls)
+		}
+		persisted, ok := st.Get(r1.ID)
+		if !ok || persisted.WorkflowName != "Ship Flow v2" || len(persisted.Graph.Nodes) != 3 {
+			t.Fatalf("expected persisted run updated in RunStore, got %+v ok=%v", persisted, ok)
+		}
+	})
+
+	t.Run("InsertUpstreamStageAndEditPrompt", func(t *testing.T) {
+		var mu sync.Mutex
+		var order []string
+		agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.Contains(prompt, "IMPL_V1"):
+				order = append(order, "impl-v1")
+				return "impl-v1-out", agent.StatusDone
+			case strings.Contains(prompt, "PLAN_V2"):
+				order = append(order, "plan-v2")
+				return "plan-v2-out", agent.StatusDone
+			case strings.Contains(prompt, "IMPL_V2"):
+				order = append(order, "impl-v2")
+				return "impl-v2-out", agent.StatusDone
+			default:
+				return "ok", agent.StatusDone
+			}
+		})
+		eng := NewEngine(EngineOptions{Agents: agents})
+		defer eng.Close()
+
+		v1 := config.WorkflowGraph{
+			ID: "wf-sync-2", Name: "Build Flow",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "IMPL_V1 {{task}}"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "impl"}},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: v1, Task: "build", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done1.Status != RunDone {
+			t.Fatalf("initial run = (%+v, %v)", done1, err)
+		}
+
+		v2 := config.WorkflowGraph{
+			ID: "wf-sync-2", Name: "Build Flow",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", Prompt: "PLAN_V2 {{task}}"},
+				{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "IMPL_V2 {{upstream}}"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "plan"},
+				{ID: "e2", From: "plan", To: "impl"},
+			},
+		}
+		plan, err := PlanRerunWithGraph(done1, "impl", &v2)
+		if err != nil {
+			t.Fatalf("PlanRerunWithGraph: %v", err)
+		}
+		if !plan.PreservedIDs["in"] || !plan.AddedIDs["plan"] || !plan.PrereqIDs["plan"] || !plan.ResetIDs["impl"] || plan.InterruptedIDs["plan"] {
+			t.Fatalf("unexpected plan for inserted prereq: %+v", plan)
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "impl", Graph: &v2}); err != nil {
+			t.Fatalf("RerunFromNode: %v", err)
+		}
+		done2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done2.Status != RunDone {
+			t.Fatalf("synced rerun = (%+v, %v)", done2, err)
+		}
+		mu.Lock()
+		gotOrder := append([]string(nil), order...)
+		mu.Unlock()
+		wantOrder := []string{"impl-v1", "plan-v2", "impl-v2"}
+		if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+			t.Fatalf("execution order = %v, want %v", gotOrder, wantOrder)
+		}
+	})
+
+	t.Run("RemoveNodeCleansUpOrphanWorktree", func(t *testing.T) {
+		repoDir := t.TempDir()
+		wt := &trackingWorktrees{}
+		agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+			return "done", agent.StatusDone
+		})
+		eng := NewEngine(EngineOptions{Agents: agents, Worktrees: wt})
+		defer eng.Close()
+
+		v1 := config.WorkflowGraph{
+			ID: "wf-sync-3", Name: "WT Flow",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "old-step", Kind: config.NodeAgent, Title: "Old Step", Provider: "codex", Worktree: true, Prompt: "OLD"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "old-step"}},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: v1, Task: "wt task", Cwd: repoDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done1.Status != RunDone {
+			t.Fatalf("initial run = (%+v, %v)", done1, err)
+		}
+		oldWTPath := done1.Nodes["old-step"].WorktreePath
+		if oldWTPath == "" {
+			t.Fatalf("expected old-step to have a node worktree, got %+v", done1.Nodes["old-step"])
+		}
+
+		v2 := config.WorkflowGraph{
+			ID: "wf-sync-3", Name: "WT Flow",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "new-step", Kind: config.NodeAgent, Title: "New Step", Provider: "codex", Prompt: "NEW"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "new-step"}},
+		}
+		plan, err := PlanRerunWithGraph(done1, "new-step", &v2)
+		if err != nil {
+			t.Fatalf("PlanRerunWithGraph: %v", err)
+		}
+		if len(plan.RemovedTitles) != 1 || plan.RemovedTitles[0] != "Old Step" {
+			t.Fatalf("RemovedTitles = %v, want [Old Step]", plan.RemovedTitles)
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "new-step", Graph: &v2}); err != nil {
+			t.Fatalf("RerunFromNode: %v", err)
+		}
+		done2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done2.Status != RunDone {
+			t.Fatalf("rerun = (%+v, %v)", done2, err)
+		}
+		if _, still := done2.Nodes["old-step"]; still {
+			t.Fatalf("removed node old-step should not remain in rec.Nodes: %+v", done2.Nodes)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, rem := range wt.removedList() {
+				if rem.Path == oldWTPath {
+					return
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("expected removed node worktree %q to be cleaned up, removed=%+v", oldWTPath, wt.removedList())
+	})
+
+	t.Run("InvalidOverrideGraphLeavesActiveRunIntact", func(t *testing.T) {
+		eng := NewEngine(EngineOptions{})
+		defer eng.Close()
+
+		v1 := config.WorkflowGraph{
+			ID: "wf-sync-4", Name: "Gate Flow",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "gate", Kind: config.NodeGate, Title: "Approve"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "gate"}},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: v1, Task: "check", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r1.Status != RunWaitingGate {
+			t.Fatalf("status = %s, want waiting_gate", r1.Status)
+		}
+		badGraphs := []config.WorkflowGraph{
+			{ID: "wf-sync-4", Name: "Empty"},
+			{ID: "wf-sync-4", Name: "Dup", Nodes: []config.WorkflowNode{{ID: "a", Kind: config.NodeInput}, {ID: "a", Kind: config.NodeGate}}},
+			{ID: "wf-sync-4", Name: "Dangling", Nodes: []config.WorkflowNode{{ID: "a", Kind: config.NodeInput}}, Edges: []config.WorkflowEdge{{ID: "e1", From: "a", To: "missing"}}},
+			{
+				ID: "wf-sync-4", Name: "Cycle",
+				Nodes: []config.WorkflowNode{{ID: "a", Kind: config.NodeGate}, {ID: "b", Kind: config.NodeGate}},
+				Edges: []config.WorkflowEdge{{ID: "e1", From: "a", To: "b"}, {ID: "e2", From: "b", To: "a"}},
+			},
+		}
+		for i, bad := range badGraphs {
+			g := bad
+			if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "a", Graph: &g}); err == nil {
+				t.Fatalf("case %d: expected error for invalid override graph", i)
+			}
+		}
+		shellOverride := config.WorkflowGraph{
+			ID: "wf-sync-4", Name: "With Shell",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "sh", Kind: config.NodeShell, Title: "Run", Command: "echo hi"},
+			},
+			Edges: []config.WorkflowEdge{{ID: "e1", From: "in", To: "sh"}},
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{
+			RunID:         r1.ID,
+			FromNodeID:    "sh",
+			Graph:         &shellOverride,
+			DisallowShell: true,
+		}); err == nil {
+			t.Fatal("expected DisallowShell to reject override graph introducing a shell node")
+		}
+		cur, ok := eng.Get(r1.ID)
+		if !ok || cur.Status != RunWaitingGate {
+			t.Fatalf("active run should stay waiting_gate after rejected override, got status=%s ok=%v", cur.Status, ok)
+		}
+	})
+}
+
 func formatNodes(m map[string]*NodeState) map[string]NodeState {
 	out := make(map[string]NodeState, len(m))
 	for k, v := range m {

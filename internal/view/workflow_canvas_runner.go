@@ -136,6 +136,7 @@ type wfCanvasState struct {
 	rerunNodeID       string
 	rerunNodeMenuOpen bool
 	rerunNote         string
+	rerunUseLatest    bool
 	rerunningRunID    string
 
 	// Legacy single-run fallback state (used only when headless engine hook is absent).
@@ -299,6 +300,30 @@ func (m *Model) workflowRunByID(id string) (wfengine.RunRecord, bool) {
 		}
 	}
 	return wfengine.RunRecord{}, false
+}
+
+// latestWorkflowTemplateForRun resolves the current catalog template matching
+// r's workflow ID (including repository workflows under r.Cwd) and reports
+// whether its definition differs from the snapshot captured on r.Graph.
+func (m *Model) latestWorkflowTemplateForRun(r wfengine.RunRecord) (latest config.WorkflowGraph, found bool, updated bool) {
+	id := strings.TrimSpace(r.WorkflowID)
+	if id == "" {
+		id = strings.TrimSpace(r.Graph.ID)
+	}
+	if id == "" {
+		return config.WorkflowGraph{}, false, false
+	}
+	cwd := strings.TrimSpace(r.Cwd)
+	if cwd == "" {
+		cwd = m.wfCanvas.cwd
+	}
+	for _, g := range m.allWorkflowGraphs(cwd) {
+		if g.ID == id {
+			changed := config.WorkflowGraphFingerprint(g) != config.WorkflowGraphFingerprint(r.Graph)
+			return g.Clone(), true, changed
+		}
+	}
+	return config.WorkflowGraph{}, false, false
 }
 
 // activeWorkflowRunCount returns how many workflow runs are currently active

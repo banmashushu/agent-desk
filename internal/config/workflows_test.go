@@ -376,3 +376,27 @@ func TestWorkflowsHotReloadAndSaveCheckedConflict(t *testing.T) {
 		t.Fatalf("expected all 3 workflows with v2 intact, got %+v", all)
 	}
 }
+
+func TestWorkflowGraphFingerprintNormalizesEmptySlices(t *testing.T) {
+	a := WorkflowGraph{
+		ID:          "wf-fp",
+		Name:        "Single Step",
+		BuiltIn:     true,
+		FromProject: true,
+		Nodes:       []WorkflowNode{{ID: "in", Kind: NodeInput, Title: "Task"}},
+		Edges:       nil,
+	}
+	b := WorkflowGraph{
+		ID:    "wf-fp",
+		Name:  "Single Step",
+		Nodes: []WorkflowNode{{ID: "in", Kind: NodeInput, Title: "Task"}},
+		Edges: []WorkflowEdge{},
+	}
+	if WorkflowGraphFingerprint(a) != WorkflowGraphFingerprint(b) {
+		t.Fatalf("expected identical fingerprint for nil vs empty Edges and transient flags")
+	}
+	b.Nodes[0].Title = "Updated Task"
+	if WorkflowGraphFingerprint(a) == WorkflowGraphFingerprint(b) {
+		t.Fatalf("expected different fingerprint after node edit")
+	}
+}

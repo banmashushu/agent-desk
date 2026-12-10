@@ -840,9 +840,23 @@ func (e *Engine) cleanupWorktrees(runID string, wts []gitx.Worktree) {
 // as incomplete upstream prerequisites when re-running in-place from fromNodeID
 // (or retrying failed/incomplete nodes when fromNodeID is empty).
 func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
+	return PlanRerunWithGraph(rec, fromNodeID, nil)
+}
+
+// PlanRerunWithGraph computes an in-place rerun plan for rec, optionally
+// targeting an updated template graph override instead of rec.Graph.
+func PlanRerunWithGraph(rec RunRecord, fromNodeID string, override *config.WorkflowGraph) (RerunPlan, error) {
 	graph := rec.Graph
+	graphChanged := false
+	if override != nil {
+		graph = override.Clone()
+		graphChanged = config.WorkflowGraphFingerprint(graph) != config.WorkflowGraphFingerprint(rec.Graph)
+	}
 	if len(graph.Nodes) == 0 {
 		return RerunPlan{}, errors.New("workflow: graph has no nodes")
+	}
+	if err := validateRerunGraph(graph, override != nil); err != nil {
+		return RerunPlan{}, err
 	}
 	if config.WorkflowHasCycle(graph) {
 		return RerunPlan{}, config.ErrBadWorkflow
@@ -871,6 +885,29 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 	if fromNodeID != "" {
 		if _, ok := nodeByID[fromNodeID]; !ok {
 			return RerunPlan{}, fmt.Errorf("workflow: unknown node %q", fromNodeID)
+		}
+	}
+
+	addedSet := map[string]bool{}
+	var removedTitles []string
+	if override != nil {
+		prevIDs := make(map[string]bool, len(rec.Graph.Nodes))
+		for _, n := range rec.Graph.Nodes {
+			prevIDs[n.ID] = true
+		}
+		for _, n := range graph.Nodes {
+			if !prevIDs[n.ID] {
+				addedSet[n.ID] = true
+			}
+		}
+		for _, n := range rec.Graph.Nodes {
+			if _, ok := nodeByID[n.ID]; !ok {
+				title := strings.TrimSpace(n.Title)
+				if title == "" {
+					title = n.ID
+				}
+				removedTitles = append(removedTitles, title)
+			}
 		}
 	}
 
@@ -904,16 +941,28 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 	loopExitSet := map[string]bool{}
 
 	if fromNodeID == "" {
-		if rec.Status == RunDone {
+		if rec.Status == RunDone && !graphChanged {
 			return RerunPlan{}, errors.New("workflow: run already completed; specify a stage node ID to rerun")
 		}
 		for _, n := range graph.Nodes {
 			st := rec.Nodes[n.ID]
+			if rec.Status == RunDone {
+				// On an already-completed run upgraded with a newer template, only
+				// newly added / non-terminal stages need to run; untaken conditional
+				// branches (NodeSkipped) remain skipped unless pulled in downstream.
+				if st == nil || !st.Status.Terminal() {
+					resetSet[n.ID] = true
+				}
+				continue
+			}
 			if st == nil || st.Status != NodeDone {
 				resetSet[n.ID] = true
 			}
 		}
 		if len(resetSet) == 0 {
+			if rec.Status == RunDone {
+				return RerunPlan{}, errors.New("workflow: run already completed; specify a stage node ID to rerun")
+			}
 			return RerunPlan{}, errors.New("workflow: no failed or incomplete nodes to retry")
 		}
 		// Forward closure from all reset nodes so stale downstream results never mix.
@@ -966,7 +1015,7 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 					queue = queue[1:]
 					for _, nxt := range fwd[cur] {
 						if addReset(nxt) {
-							if interruptedSet[cur] && !prereqSet[nxt] && nxt != fromNodeID {
+							if interruptedSet[cur] && !prereqSet[nxt] && !addedSet[nxt] && nxt != fromNodeID {
 								interruptedSet[nxt] = true
 							}
 							changed = true
@@ -1065,10 +1114,10 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 		runClosure()
 
 		// 4. Any remaining non-terminal node (e.g. a parallel Running/WaitingGate/Idle
-		//    sibling branch stopped when rewinding an active run) will also be reset
-		//    and re-dispatched when the run restarts; include it explicitly so PlanRerun
-		//    and RerunFromNode match 1:1.
-		addedInterrupted := false
+		//    sibling branch stopped when rewinding an active run, or a newly added stage
+		//    from an updated template) will also be reset and dispatched when the run
+		//    restarts; include it explicitly so PlanRerun and RerunFromNode match 1:1.
+		addedNonTerminal := false
 		for _, n := range graph.Nodes {
 			if resetSet[n.ID] {
 				continue
@@ -1076,11 +1125,13 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 			st := rec.Nodes[n.ID]
 			if st == nil || !st.Status.Terminal() {
 				resetSet[n.ID] = true
-				interruptedSet[n.ID] = true
-				addedInterrupted = true
+				if !addedSet[n.ID] {
+					interruptedSet[n.ID] = true
+				}
+				addedNonTerminal = true
 			}
 		}
-		if addedInterrupted {
+		if addedNonTerminal {
 			runClosure()
 		}
 
@@ -1129,11 +1180,46 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 		ResetIDs:        resetSet,
 		PrereqIDs:       prereqSet,
 		InterruptedIDs:  interruptedSet,
+		AddedIDs:        addedSet,
+		RemovedTitles:   removedTitles,
 		LoopPendingIDs:  loopPendingSet,
 		LoopExitIDs:     loopExitSet,
 		PreservedIDs:    preserved,
 		InterruptActive: !rec.Status.Terminal(),
 	}, nil
+}
+
+func validateRerunGraph(g config.WorkflowGraph, strict bool) error {
+	seen := make(map[string]bool, len(g.Nodes))
+	for _, n := range g.Nodes {
+		if strings.TrimSpace(n.ID) == "" || seen[n.ID] {
+			return config.ErrBadWorkflow
+		}
+		if strict {
+			switch n.Kind {
+			case config.NodeInput, config.NodeAgent, config.NodeShell, config.NodeGate:
+			default:
+				return config.ErrBadWorkflow
+			}
+		}
+		seen[n.ID] = true
+	}
+	if strict {
+		for _, e := range g.Edges {
+			if e.From == "" || e.To == "" || e.From == e.To || !seen[e.From] || !seen[e.To] {
+				return config.ErrBadWorkflow
+			}
+			switch e.Condition {
+			case config.EdgeAlways, config.EdgeOnSuccess, config.EdgeOnFailure:
+			default:
+				return config.ErrBadWorkflow
+			}
+			if e.MaxIterations < 0 || e.MaxIterations > config.MaxLoopIterations {
+				return config.ErrBadWorkflow
+			}
+		}
+	}
+	return nil
 }
 
 // RetryFromFailed resumes a failed or stopped run in-place on the same
@@ -1202,10 +1288,13 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		return RunRecord{}, errors.New("workflow: working directory is required")
 	}
 	// Validate before stopping any active work.
-	if _, err := PlanRerun(prev, fromNodeID); err != nil {
+	if _, err := PlanRerunWithGraph(prev, fromNodeID, req.Graph); err != nil {
 		return RunRecord{}, err
 	}
 	graph := prev.Graph.Clone()
+	if req.Graph != nil {
+		graph = req.Graph.Clone()
+	}
 	if err := validateShellPolicy(graph, req.DisallowShell); err != nil {
 		return RunRecord{}, err
 	}
@@ -1276,7 +1365,7 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		}
 	}
 
-	plan, err := PlanRerun(prev, fromNodeID)
+	plan, err := PlanRerunWithGraph(prev, fromNodeID, req.Graph)
 	if err != nil {
 		if stoppedOldAR {
 			oldAR.finalizeAbortedStop(true)
@@ -1319,6 +1408,15 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 			Attempts: attempts,
 		}
 	}
+	// Clean up per-node worktrees belonging to nodes dropped by an updated template.
+	for nid, prevSt := range prev.Nodes {
+		if _, exists := nodeByID[nid]; exists {
+			continue
+		}
+		if wt, _, ok := nodeWorktreeSpec(prev, prevSt); ok {
+			replacedNodeWTs = append(replacedNodeWTs, wt)
+		}
+	}
 
 	// Only allow force-starting fromNodeID on the initial scheduling pass when
 	// none of its incoming forward predecessors are being reset (so a failed
@@ -1344,11 +1442,20 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		}
 	}
 
+	wfID := strings.TrimSpace(graph.ID)
+	if wfID == "" {
+		wfID = prev.WorkflowID
+	}
+	wfName := strings.TrimSpace(graph.Name)
+	if wfName == "" {
+		wfName = prev.WorkflowName
+	}
+
 	rec := RunRecord{
 		ID:                   runID,
 		Title:                prev.DisplayTitle(),
-		WorkflowID:           graph.ID,
-		WorkflowName:         graph.Name,
+		WorkflowID:           wfID,
+		WorkflowName:         wfName,
 		Task:                 prev.Task,
 		Cwd:                  cwd,
 		WorktreeDir:          wtDir,

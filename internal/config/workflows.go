@@ -123,6 +123,12 @@ func WorkflowGraphFingerprint(g WorkflowGraph) string {
 	norm := g.Clone()
 	norm.BuiltIn = false
 	norm.FromProject = false
+	if len(norm.Nodes) == 0 {
+		norm.Nodes = nil
+	}
+	if len(norm.Edges) == 0 {
+		norm.Edges = nil
+	}
 	raw, err := json.Marshal(norm)
 	if err != nil {
 		return ""

@@ -167,6 +167,11 @@ type RerunRequest struct {
 	AutoApproveGates  bool
 	PermissionCeiling agent.Permission
 	DisallowShell     bool
+	// Graph optionally replaces the run's snapshotted workflow graph with an
+	// updated template definition during this in-place rerun. Completed upstream
+	// nodes whose IDs still exist in Graph (and are not reset) preserve their
+	// outputs; removed nodes are dropped and newly added nodes run fresh.
+	Graph *config.WorkflowGraph
 }
 
 // RerunPlan previews which nodes will be preserved, which will be reset and
@@ -178,6 +183,8 @@ type RerunPlan struct {
 	ResetIDs        map[string]bool
 	PrereqIDs       map[string]bool
 	InterruptedIDs  map[string]bool
+	AddedIDs        map[string]bool
+	RemovedTitles   []string
 	LoopPendingIDs  map[string]bool
 	LoopExitIDs     map[string]bool
 	PreservedIDs    map[string]bool
