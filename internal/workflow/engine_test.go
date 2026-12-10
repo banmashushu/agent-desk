@@ -2414,6 +2414,7 @@ func TestRerunFromNodeWithUpdatedTemplateGraph(t *testing.T) {
 		badGraphs := []config.WorkflowGraph{
 			{ID: "wf-sync-4", Name: "Empty"},
 			{ID: "wf-sync-4", Name: "Dup", Nodes: []config.WorkflowNode{{ID: "a", Kind: config.NodeInput}, {ID: "a", Kind: config.NodeGate}}},
+			{ID: "wf-sync-4", Name: "SpaceID", Nodes: []config.WorkflowNode{{ID: " a ", Kind: config.NodeInput}}},
 			{ID: "wf-sync-4", Name: "Dangling", Nodes: []config.WorkflowNode{{ID: "a", Kind: config.NodeInput}}, Edges: []config.WorkflowEdge{{ID: "e1", From: "a", To: "missing"}}},
 			{
 				ID: "wf-sync-4", Name: "Cycle",
@@ -2421,6 +2422,11 @@ func TestRerunFromNodeWithUpdatedTemplateGraph(t *testing.T) {
 				Edges: []config.WorkflowEdge{{ID: "e1", From: "a", To: "b"}, {ID: "e2", From: "b", To: "a"}},
 			},
 		}
+		tooMany := config.WorkflowGraph{ID: "wf-sync-4", Name: "TooMany"}
+		for i := range config.MaxWorkflowNodes + 1 {
+			tooMany.Nodes = append(tooMany.Nodes, config.WorkflowNode{ID: fmt.Sprintf("n-%d", i), Kind: config.NodeGate})
+		}
+		badGraphs = append(badGraphs, tooMany)
 		for i, bad := range badGraphs {
 			g := bad
 			if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "a", Graph: &g}); err == nil {
@@ -2446,6 +2452,176 @@ func TestRerunFromNodeWithUpdatedTemplateGraph(t *testing.T) {
 		cur, ok := eng.Get(r1.ID)
 		if !ok || cur.Status != RunWaitingGate {
 			t.Fatalf("active run should stay waiting_gate after rejected override, got status=%s ok=%v", cur.Status, ok)
+		}
+	})
+
+	t.Run("EditExistingNodeOnCompletedRunWithEmptyFromNode", func(t *testing.T) {
+		var mu sync.Mutex
+		calls := map[string]int{}
+		agents := newFakeAgentRunner(func(_, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.Contains(prompt, "IMPL"):
+				calls["impl"]++
+				return "impl-done", agent.StatusDone
+			case strings.Contains(prompt, "FIX"):
+				calls["fix"]++
+				return "fix-done", agent.StatusDone
+			case strings.Contains(prompt, "REVIEW_V1"):
+				calls["review-v1"]++
+				return "review-v1-out", agent.StatusDone
+			case strings.Contains(prompt, "REVIEW_V2"):
+				calls["review-v2"]++
+				return "review-v2-out", agent.StatusDone
+			default:
+				return "ok", agent.StatusDone
+			}
+		})
+		shell := func(_ context.Context, _, _ string, _ []string, _ func(string)) int {
+			mu.Lock()
+			calls["test"]++
+			mu.Unlock()
+			return 0
+		}
+		eng := NewEngine(EngineOptions{Agents: agents, Shell: shell})
+		defer eng.Close()
+
+		devV1 := config.WorkflowGraph{
+			ID: "wf-sync-5", Name: "Dev Loop",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "impl", Kind: config.NodeAgent, Title: "Impl", Provider: "codex", Prompt: "IMPL"},
+				{ID: "test", Kind: config.NodeShell, Title: "Test", Command: "go test ./..."},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Fix", Provider: "codex", Prompt: "FIX"},
+				{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "claude", Prompt: "REVIEW_V1"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "impl"},
+				{ID: "e2", From: "impl", To: "test"},
+				{ID: "e3", From: "test", To: "fix", Condition: config.EdgeOnFailure},
+				{ID: "e4", From: "fix", To: "test", Loop: true, MaxIterations: 2},
+				{ID: "e5", From: "test", To: "review", Condition: config.EdgeOnSuccess},
+			},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: devV1, Task: "ship", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done1.Status != RunDone || done1.Nodes["fix"].Status != NodeSkipped {
+			t.Fatalf("initial run = (%+v, %v), want RunDone with fix=skipped", done1, err)
+		}
+
+		// Edit only review's prompt (no added node IDs) and rerun with empty FromNodeID.
+		devV2 := devV1.Clone()
+		devV2.Nodes[4].Prompt = "REVIEW_V2"
+		plan, err := PlanRerunWithGraph(done1, "", &devV2)
+		if err != nil {
+			t.Fatalf("PlanRerunWithGraph: %v", err)
+		}
+		if !plan.ResetIDs["review"] || plan.ResetIDs["fix"] || !plan.PreservedIDs["impl"] || !plan.PreservedIDs["test"] {
+			t.Fatalf("unexpected plan for edited review prompt: %+v", plan)
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, Graph: &devV2}); err != nil {
+			t.Fatalf("RerunFromNode: %v", err)
+		}
+		done2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done2.Status != RunDone {
+			t.Fatalf("rerun = (%+v, %v)", done2, err)
+		}
+		if done2.Nodes["review"].Output != "review-v2-out" || done2.Nodes["fix"].Status != NodeSkipped {
+			t.Fatalf("unexpected outputs: review=%+v fix=%+v", done2.Nodes["review"], done2.Nodes["fix"])
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if calls["impl"] != 1 || calls["test"] != 1 || calls["fix"] != 0 || calls["review-v2"] != 1 {
+			t.Fatalf("unexpected execution counts: %+v", calls)
+		}
+	})
+
+	t.Run("LoopPendingNodeProviderChangeClearsStaleSessionID", func(t *testing.T) {
+		var mu sync.Mutex
+		checkAttempt := 0
+		var checkProviders []agent.Provider
+		var checkSessionIDs []string
+		agents := newFakeAgentRunner(func(sid, prompt string) (string, agent.Status) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(prompt, "CHECK") {
+				checkAttempt++
+				checkSessionIDs = append(checkSessionIDs, sid)
+				if checkAttempt == 1 {
+					return "check-failed", agent.StatusFailed
+				}
+				return "check-passed", agent.StatusDone
+			}
+			if strings.Contains(prompt, "FIX") {
+				return "fixed", agent.StatusDone
+			}
+			return "done", agent.StatusDone
+		})
+		// Record which provider was requested for each check session.
+		origNew := agents
+		eng := NewEngine(EngineOptions{Agents: origNew})
+		defer eng.Close()
+
+		v1 := config.WorkflowGraph{
+			ID: "wf-sync-6", Name: "Agent Loop",
+			Nodes: []config.WorkflowNode{
+				{ID: "in", Kind: config.NodeInput, Title: "Task"},
+				{ID: "check", Kind: config.NodeAgent, Title: "Check", Provider: "codex", Prompt: "CHECK"},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Fix", Provider: "codex", Prompt: "FIX"},
+				{ID: "finish", Kind: config.NodeAgent, Title: "Finish", Provider: "codex", Prompt: "FINISH"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "e1", From: "in", To: "check"},
+				{ID: "e2", From: "check", To: "fix", Condition: config.EdgeOnFailure},
+				{ID: "e3", From: "fix", To: "check", Loop: true, MaxIterations: 2},
+				{ID: "e4", From: "check", To: "finish", Condition: config.EdgeOnSuccess},
+			},
+		}
+		r1, err := eng.Start(ctx, RunRequest{Graph: v1, Task: "loop check", Cwd: "/repo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done1, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done1.Status != RunDone {
+			t.Fatalf("initial loop run = (%+v, %v)", done1, err)
+		}
+		firstCheckSession := done1.Nodes["check"].SessionID
+		if firstCheckSession == "" {
+			t.Fatal("expected check node to record a SessionID")
+		}
+
+		// Update template: change check's provider from codex -> claude, then rerun from fix.
+		v2 := v1.Clone()
+		v2.Nodes[1].Provider = "claude"
+		plan, err := PlanRerunWithGraph(done1, "fix", &v2)
+		if err != nil {
+			t.Fatalf("PlanRerunWithGraph: %v", err)
+		}
+		if !plan.LoopPendingIDs["check"] {
+			t.Fatalf("expected check in LoopPendingIDs, got %+v", plan)
+		}
+		if _, err := eng.RerunFromNode(ctx, RerunRequest{RunID: r1.ID, FromNodeID: "fix", Graph: &v2}); err != nil {
+			t.Fatalf("RerunFromNode: %v", err)
+		}
+		done2, err := eng.Wait(ctx, r1.ID)
+		if err != nil || done2.Status != RunDone {
+			t.Fatalf("rerun = (%+v, %v)", done2, err)
+		}
+		newCheckSession := done2.Nodes["check"].SessionID
+		if newCheckSession == "" || newCheckSession == firstCheckSession {
+			t.Fatalf("expected LoopPending check node to start a fresh session on provider change, old=%q new=%q", firstCheckSession, newCheckSession)
+		}
+		for _, s := range agents.Sessions() {
+			if s.ID == newCheckSession {
+				checkProviders = append(checkProviders, s.Provider)
+			}
+		}
+		if len(checkProviders) != 1 || checkProviders[0] != agent.Claude {
+			t.Fatalf("expected new check session provider=claude, got %v (sessions=%v)", checkProviders, checkSessionIDs)
 		}
 	})
 }

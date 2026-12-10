@@ -316,6 +316,7 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 		Cwd:              job.Cwd,
 		Worktree:         true,
 		Trigger:          config.TriggerGitHubCIFailure,
+		CustomGraph:      true,
 		AutoApproveGates: !isMCPAutomationTrigger(ctx),
 	})
 	if err != nil {

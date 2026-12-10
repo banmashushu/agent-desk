@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -262,6 +263,7 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		WorktreeBase:         wtBase,
 		WorktreeCarriedDirty: wtCarriedDirty,
 		Trigger:              req.Trigger,
+		CustomGraph:          req.CustomGraph,
 		Status:               RunRunning,
 		StartedAt:            now,
 		Nodes:                nodes,
@@ -850,7 +852,7 @@ func PlanRerunWithGraph(rec RunRecord, fromNodeID string, override *config.Workf
 	graphChanged := false
 	if override != nil {
 		graph = override.Clone()
-		graphChanged = config.WorkflowGraphFingerprint(graph) != config.WorkflowGraphFingerprint(rec.Graph)
+		graphChanged = config.WorkflowGraphSemanticFingerprint(graph) != config.WorkflowGraphSemanticFingerprint(rec.Graph)
 	}
 	if len(graph.Nodes) == 0 {
 		return RerunPlan{}, errors.New("workflow: graph has no nodes")
@@ -944,13 +946,18 @@ func PlanRerunWithGraph(rec RunRecord, fromNodeID string, override *config.Workf
 		if rec.Status == RunDone && !graphChanged {
 			return RerunPlan{}, errors.New("workflow: run already completed; specify a stage node ID to rerun")
 		}
+		var changedIDs map[string]bool
+		if rec.Status == RunDone && override != nil {
+			changedIDs = ChangedNodeIDs(rec.Graph, graph)
+		}
 		for _, n := range graph.Nodes {
 			st := rec.Nodes[n.ID]
 			if rec.Status == RunDone {
-				// On an already-completed run upgraded with a newer template, only
-				// newly added / non-terminal stages need to run; untaken conditional
-				// branches (NodeSkipped) remain skipped unless pulled in downstream.
-				if st == nil || !st.Status.Terminal() {
+				// On an already-completed run upgraded with a newer template, seed
+				// newly added / non-terminal stages and any already-executed stage
+				// whose definition or edges changed; untaken conditional branches
+				// (NodeSkipped) remain skipped unless pulled in downstream.
+				if st == nil || !st.Status.Terminal() || (st.Status == NodeDone && changedIDs[n.ID]) {
 					resetSet[n.ID] = true
 				}
 				continue
@@ -1190,9 +1197,12 @@ func PlanRerunWithGraph(rec RunRecord, fromNodeID string, override *config.Workf
 }
 
 func validateRerunGraph(g config.WorkflowGraph, strict bool) error {
+	if strict && len(g.Nodes) > config.MaxWorkflowNodes {
+		return config.ErrBadWorkflow
+	}
 	seen := make(map[string]bool, len(g.Nodes))
 	for _, n := range g.Nodes {
-		if strings.TrimSpace(n.ID) == "" || seen[n.ID] {
+		if strings.TrimSpace(n.ID) == "" || (strict && strings.TrimSpace(n.ID) != n.ID) || seen[n.ID] {
 			return config.ErrBadWorkflow
 		}
 		if strict {
@@ -1220,6 +1230,62 @@ func validateRerunGraph(g config.WorkflowGraph, strict bool) error {
 		}
 	}
 	return nil
+}
+
+// ChangedNodeIDs returns node IDs in next whose execution definition (kind,
+// provider, permission, prompt, command, worktree, maxRetries) or connected
+// incoming forward / loop edges differ from prev. Pure layout (X/Y) or title
+// tweaks are ignored.
+func ChangedNodeIDs(prev, next config.WorkflowGraph) map[string]bool {
+	prevNodes := make(map[string]config.WorkflowNode, len(prev.Nodes))
+	for _, n := range prev.Nodes {
+		prevNodes[n.ID] = n
+	}
+	prevEdges := nodeEdgeSignatures(prev.Edges)
+	nextEdges := nodeEdgeSignatures(next.Edges)
+	out := map[string]bool{}
+	for _, n := range next.Nodes {
+		pn, ok := prevNodes[n.ID]
+		if !ok {
+			out[n.ID] = true
+			continue
+		}
+		if nodeExecDefinitionChanged(pn, n) || !slices.Equal(prevEdges[n.ID], nextEdges[n.ID]) {
+			out[n.ID] = true
+		}
+	}
+	return out
+}
+
+func nodeExecConfigChanged(a, b config.WorkflowNode) bool {
+	return a.Kind != b.Kind ||
+		a.Provider != b.Provider ||
+		a.Permission != b.Permission ||
+		a.Worktree != b.Worktree
+}
+
+func nodeExecDefinitionChanged(a, b config.WorkflowNode) bool {
+	return nodeExecConfigChanged(a, b) ||
+		a.Prompt != b.Prompt ||
+		a.Command != b.Command ||
+		a.MaxRetries != b.MaxRetries
+}
+
+func nodeEdgeSignatures(edges []config.WorkflowEdge) map[string][]string {
+	out := map[string][]string{}
+	for _, e := range edges {
+		if e.Loop {
+			sig := fmt.Sprintf("loop:%s->%s:%s:%d", e.From, e.To, e.Condition, e.EffectiveMaxIterations())
+			out[e.From] = append(out[e.From], sig)
+			out[e.To] = append(out[e.To], sig)
+			continue
+		}
+		out[e.To] = append(out[e.To], fmt.Sprintf("in:%s:%s", e.From, e.Condition))
+	}
+	for id := range out {
+		slices.Sort(out[id])
+	}
+	return out
 }
 
 // RetryFromFailed resumes a failed or stopped run in-place on the same
@@ -1386,13 +1452,42 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		trigger = "retry"
 	}
 	var replacedNodeWTs []gitx.Worktree
+	prevNodeByID := make(map[string]config.WorkflowNode, len(prev.Graph.Nodes))
+	for _, pn := range prev.Graph.Nodes {
+		prevNodeByID[pn.ID] = pn
+	}
 	nodes := make(map[string]*NodeState, len(graph.Nodes))
 	nodeByID := make(map[string]config.WorkflowNode, len(graph.Nodes))
 	for _, n := range graph.Nodes {
 		nodeByID[n.ID] = n
 		prevSt := prev.Nodes[n.ID]
 		if !plan.ResetIDs[n.ID] && prevSt != nil && prevSt.Status.Terminal() {
-			nodes[n.ID] = prevSt.Clone()
+			cloned := prevSt.Clone()
+			// If a preserved loop-body node will be re-triggered via a loop back-edge
+			// and its execution config changed in the synced template, drop the stale
+			// SessionID (and old node worktree when toggled) so the next loop iteration
+			// creates a fresh session matching the updated provider/permission/worktree.
+			if req.Graph != nil && plan.LoopPendingIDs[n.ID] {
+				if prevN, hadPrev := prevNodeByID[n.ID]; hadPrev && nodeExecConfigChanged(prevN, n) {
+					cloned.SessionID = ""
+					if prevN.Worktree != n.Worktree {
+						if wt, _, ok := nodeWorktreeSpec(prev, prevSt); ok {
+							replacedNodeWTs = append(replacedNodeWTs, wt)
+						}
+						cloned.WorktreeDir = ""
+						cloned.WorktreePath = ""
+						cloned.WorktreeRepo = ""
+						cloned.WorktreeRef = ""
+						cloned.WorktreeBase = ""
+						cloned.WorktreeCarriedDirty = false
+						cloned.WorktreeMerged = false
+						cloned.WorktreeMergeFiles = 0
+						cloned.WorktreeMergeErr = ""
+						cloned.WorktreeMergeConflict = ""
+					}
+				}
+			}
+			nodes[n.ID] = cloned
 			continue
 		}
 		if wt, _, ok := nodeWorktreeSpec(prev, prevSt); ok {
@@ -1451,6 +1546,11 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		wfName = prev.WorkflowName
 	}
 
+	customGraph := prev.CustomGraph
+	if req.Graph != nil {
+		customGraph = false
+	}
+
 	rec := RunRecord{
 		ID:                   runID,
 		Title:                prev.DisplayTitle(),
@@ -1467,6 +1567,7 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		WorktreeMerged:       false,
 		WorktreeMergeFiles:   0,
 		Trigger:              trigger,
+		CustomGraph:          customGraph,
 		Status:               RunRunning,
 		StartedAt:            startedAt,
 		FinishedAt:           time.Time{},

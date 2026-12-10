@@ -399,4 +399,19 @@ func TestWorkflowGraphFingerprintNormalizesEmptySlices(t *testing.T) {
 	if WorkflowGraphFingerprint(a) == WorkflowGraphFingerprint(b) {
 		t.Fatalf("expected different fingerprint after node edit")
 	}
+
+	// Semantic fingerprint ignores pure canvas coordinate moves (X, Y) while
+	// still detecting meaningful node/edge changes.
+	moved := a.Clone()
+	moved.Nodes[0].X = 320
+	moved.Nodes[0].Y = 180
+	if WorkflowGraphFingerprint(a) == WorkflowGraphFingerprint(moved) {
+		t.Fatal("expected WorkflowGraphFingerprint to include X/Y coordinates for canvas conflict guard")
+	}
+	if WorkflowGraphSemanticFingerprint(a) != WorkflowGraphSemanticFingerprint(moved) {
+		t.Fatal("expected WorkflowGraphSemanticFingerprint to ignore X/Y coordinate tweaks")
+	}
+	if WorkflowGraphSemanticFingerprint(a) == WorkflowGraphSemanticFingerprint(b) {
+		t.Fatal("expected WorkflowGraphSemanticFingerprint to change when node definition changes")
+	}
 }

@@ -97,7 +97,11 @@ type RunRecord struct {
 	WorktreeMerged       bool                  `json:"worktreeMerged,omitempty"`
 	WorktreeMergeFiles   int                   `json:"worktreeMergeFiles,omitempty"`
 	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
-	Status               RunStatus             `json:"status"`
+	// CustomGraph reports that this run was launched from a dynamically generated
+	// or unsaved ad-hoc graph rather than an unmodified catalog template, so it
+	// must not be flagged as outdated or overwritten by catalog lookup.
+	CustomGraph bool `json:"customGraph,omitempty"`
+	Status      RunStatus             `json:"status"`
 	Error                string                `json:"error,omitempty"`
 	StartedAt            time.Time             `json:"startedAt"`
 	FinishedAt           time.Time             `json:"finishedAt,omitempty"`
@@ -150,6 +154,7 @@ type RunRequest struct {
 	Worktree          bool
 	Env               []string
 	Trigger           string
+	CustomGraph       bool
 	AutoApproveGates  bool
 	PermissionCeiling agent.Permission
 	DisallowShell     bool

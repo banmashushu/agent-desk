@@ -1224,4 +1224,222 @@ func TestWorkflowTemplateUpdateSnapshotNoticeRunAgainAndSyncRerun(t *testing.T) 
 	}
 }
 
+func TestWorkflowTemplateReviewRegressionsCacheCustomGraphsAndDefaultStage(t *testing.T) {
+	tmp := t.TempDir()
+	wfPath := filepath.Join(tmp, "workflows.json")
+	wfStore, err := config.OpenWorkflows(wfPath)
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	devV1, err := wfStore.Save(config.WorkflowGraph{
+		Name: "Dev Loop",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "impl", X: 280, Y: 80},
+			{ID: "test", Kind: config.NodeShell, Title: "Test", Command: "go test ./...", X: 520, Y: 80},
+			{ID: "fix", Kind: config.NodeAgent, Title: "Fix", Provider: "codex", Prompt: "fix", X: 520, Y: 220},
+			{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "claude", Prompt: "review-v1", X: 760, Y: 80},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "impl"},
+			{ID: "e2", From: "impl", To: "test"},
+			{ID: "e3", From: "test", To: "fix", Condition: config.EdgeOnFailure},
+			{ID: "e4", From: "fix", To: "test", Loop: true, MaxIterations: 3},
+			{ID: "e5", From: "test", To: "review", Condition: config.EdgeOnSuccess},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save devV1: %v", err)
+	}
+
+	store, err := config.Open(filepath.Join(tmp, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	m.wfCanvas.tplProbeNow = func() time.Time { return now }
+
+	var startedReqs []wfengine.RunRequest
+	var rerunReqs []wfengine.RerunRequest
+	doneDevRun := wfengine.RunRecord{
+		ID: "run-dev-done", Title: "Completed Dev Loop", WorkflowID: devV1.ID, WorkflowName: devV1.Name,
+		Task: "add feature", Cwd: "/repo", Status: wfengine.RunDone, StartedAt: now,
+		Graph: devV1.Clone(),
+		Nodes: map[string]*wfengine.NodeState{
+			"in":     {NodeID: "in", Status: wfengine.NodeDone},
+			"impl":   {NodeID: "impl", Status: wfengine.NodeDone},
+			"test":   {NodeID: "test", Status: wfengine.NodeDone},
+			"fix":    {NodeID: "fix", Status: wfengine.NodeSkipped},
+			"review": {NodeID: "review", Status: wfengine.NodeDone},
+		},
+	}
+	ciFixRun := wfengine.RunRecord{
+		ID: "run-ci-npm", Title: "Fix Node CI", WorkflowID: "builtin:ci-autofix", WorkflowName: "GitHub CI Auto-Fix",
+		Task: "Fix failing npm test", Cwd: "/node-repo", Trigger: config.TriggerGitHubCIFailure,
+		Status: wfengine.RunFailed, StartedAt: now,
+		Graph: config.WorkflowGraph{
+			ID: "builtin:ci-autofix", Name: "GitHub CI Auto-Fix", Worktree: true,
+			Nodes: []config.WorkflowNode{
+				{ID: "start", Kind: config.NodeInput, Title: "CI Failure Context"},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Claude Fix CI", Provider: "claude", Prompt: "Fix CI"},
+				{ID: "verify", Kind: config.NodeShell, Title: "Local Verify", Command: "npm test"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "c1", From: "start", To: "fix"},
+				{ID: "c2", From: "fix", To: "verify"},
+			},
+		},
+		Nodes: map[string]*wfengine.NodeState{
+			"start":  {NodeID: "start", Status: wfengine.NodeDone},
+			"fix":    {NodeID: "fix", Status: wfengine.NodeDone},
+			"verify": {NodeID: "verify", Status: wfengine.NodeFailed},
+		},
+	}
+	runs := []wfengine.RunRecord{doneDevRun, ciFixRun}
+
+	m.UseSettings(Settings{
+		Store:     store,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return runs },
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				startedReqs = append(startedReqs, req)
+				rec := wfengine.RunRecord{
+					ID: fmt.Sprintf("run-started-%d", len(startedReqs)),
+					WorkflowID: req.Graph.ID, WorkflowName: req.Graph.Name,
+					Task: req.Task, Cwd: req.Cwd, Trigger: req.Trigger, CustomGraph: req.CustomGraph,
+					Status: wfengine.RunRunning, StartedAt: now, Graph: req.Graph.Clone(),
+					Nodes: map[string]*wfengine.NodeState{},
+				}
+				runs = append([]wfengine.RunRecord{rec}, runs...)
+				return rec, nil
+			},
+			RerunFromNode: func(_ context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error) {
+				rerunReqs = append(rerunReqs, req)
+				for _, r := range runs {
+					if r.ID == req.RunID {
+						cp := r.Clone()
+						cp.Status = wfengine.RunRunning
+						return cp, nil
+					}
+				}
+				return wfengine.RunRecord{}, nil
+			},
+		},
+	})
+
+	// 1. Pure X/Y layout change does NOT flag historical run as "Template updated".
+	moved := devV1.Clone()
+	moved.Nodes[4].X += 120
+	moved.Nodes[4].Y += 60
+	if _, err := wfStore.Save(moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, updated := m.latestWorkflowTemplateForRunFresh(doneDevRun); !found || updated {
+		t.Fatalf("expected X/Y move not to mark template updated, got found=%v updated=%v", found, updated)
+	}
+
+	// 2. Cache serves subsequent calls within TTL without re-reading external disk edits,
+	//    and refreshes once TTL elapses.
+	edited := devV1.Clone()
+	edited.Nodes[4].Prompt = "review-v2"
+	rawEdited, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{edited}}, "", "  ")
+	if err := os.WriteFile(wfPath, append(rawEdited, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Within TTL: cached result (updated=false) is returned without hitting disk.
+	if _, _, updated := m.latestWorkflowTemplateForRun(doneDevRun); updated {
+		t.Fatal("expected cached probe result within TTL")
+	}
+	// Advance clock past TTL: picks up external disk update.
+	now = now.Add(wfTemplateProbeTTL + time.Second)
+	if _, found, updated := m.latestWorkflowTemplateForRun(doneDevRun); !found || !updated {
+		t.Fatalf("expected probe to refresh after TTL, got found=%v updated=%v", found, updated)
+	}
+
+	// 3. On completed dev-loop where only review's prompt changed, "Rerun with latest"
+	//    defaults to review (NOT skipped fix!).
+	m.OpenWorkflowRun("run-dev-done")
+	m.openWorkflowRerunModalWithSync(doneDevRun, "", true)
+	if !m.wfCanvas.rerunOpen || !m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "review" {
+		t.Fatalf("expected completed dev-loop sync modal to select changed node review (not skipped fix), got open=%v useLatest=%v node=%q",
+			m.wfCanvas.rerunOpen, m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+
+	// Even when only WorkflowName changed (no node exec change), completed dev-loop picks ordered[0] ("in"), never skipped "fix".
+	renamed := devV1.Clone()
+	renamed.Name = "Dev Loop Renamed"
+	if _, err := wfStore.Save(renamed); err != nil {
+		t.Fatal(err)
+	}
+	m.openWorkflowRerunModalWithSync(doneDevRun, "", true)
+	if m.wfCanvas.rerunNodeID != "in" {
+		t.Fatalf("expected completed dev-loop rename-only sync to select first node in (not skipped fix), got %q", m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+
+	// 4. Dynamic GitHub CI Auto-Fix run is NOT flagged as "Template updated", Run Again preserves
+	//    npm test instead of clobbering with built-in go test ./..., and Retry Failed retries directly.
+	m.OpenWorkflowRun("run-ci-npm")
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRunsTemplateUpdatedTag()); ok {
+		t.Fatal("dynamic CI Auto-Fix run must not be flagged as Template updated")
+	}
+	if _, ok := tt.Find(locales.WfRunsFlowSnapshotNotice()); ok {
+		t.Fatal("dynamic CI Auto-Fix run must not show snapshot notice")
+	}
+	if err := tt.Click(locales.WfRunsRunAgain()); err != nil {
+		t.Fatalf("click Run again on CI Auto-Fix run: %v", err)
+	}
+	tt.Frame()
+	if len(startedReqs) != 1 || startedReqs[0].Graph.Nodes[2].Command != "npm test" || !startedReqs[0].CustomGraph {
+		t.Fatalf("Run again clobbered CI Auto-Fix custom graph: %+v", startedReqs)
+	}
+	m.OpenWorkflowRun("run-ci-npm")
+	tt.Frame()
+	if err := tt.Click(locales.WfRunsRetryFailed()); err != nil {
+		t.Fatalf("click Retry failed on CI Auto-Fix run: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.rerunOpen {
+		t.Fatal("Retry failed on dynamic CI Auto-Fix run should retry directly without opening template-sync modal")
+	}
+	if len(rerunReqs) != 1 || rerunReqs[0].Graph != nil {
+		t.Fatalf("expected direct retry with nil override Graph for CI Auto-Fix run, got %+v", rerunReqs)
+	}
+
+	// 5. Unsaved ad-hoc edits run directly from Template Canvas set CustomGraph=true, are NOT flagged,
+	//    and Run Again preserves the ad-hoc prompt.
+	m.loadWorkflowGraph(renamed)
+	m.wfCanvas.cwd = "/repo"
+	m.wfCanvas.task = "ad-hoc task"
+	m.wfCanvas.graph.Nodes[1].Prompt = "custom unsaved prompt"
+	if err := m.startWorkflowCanvas(); err != nil {
+		t.Fatalf("startWorkflowCanvas: %v", err)
+	}
+	if len(startedReqs) != 2 || !startedReqs[1].CustomGraph {
+		t.Fatalf("expected unsaved canvas run to set CustomGraph=true, got %+v", startedReqs)
+	}
+	adHocRun, ok := m.workflowRunByID(m.wfCanvas.selectedRunID)
+	if !ok {
+		t.Fatal("expected ad-hoc run in runs list")
+	}
+	if _, _, updated := m.latestWorkflowTemplateForRunFresh(adHocRun); updated {
+		t.Fatal("unsaved ad-hoc canvas run must not be flagged as Template updated")
+	}
+	m.rerunWorkflowRun(adHocRun)
+	if len(startedReqs) != 3 || startedReqs[2].Graph.Nodes[1].Prompt != "custom unsaved prompt" || !startedReqs[2].CustomGraph {
+		t.Fatalf("Run again must preserve unsaved ad-hoc canvas prompt, got %+v", startedReqs[2])
+	}
+}
+
 func ptrString(s string) *string { return &s }

@@ -28,7 +28,7 @@ type wfRerunKey string
 // template is pre-selected so the user can review or toggle it before starting.
 func (m *Model) openWorkflowRerunModal(r wfengine.RunRecord, nodeID string) {
 	useLatest := false
-	if latest, found, updated := m.latestWorkflowTemplateForRun(r); found && updated && m.canSyncTemplateOnRerun() {
+	if latest, found, updated := m.latestWorkflowTemplateForRunFresh(r); found && updated && m.canSyncTemplateOnRerun() {
 		chosen := strings.TrimSpace(nodeID)
 		if chosen == "" {
 			useLatest = true
@@ -50,7 +50,7 @@ func (m *Model) openWorkflowRerunModalWithSync(r wfengine.RunRecord, nodeID stri
 	}
 	graph := r.Graph
 	if useLatest {
-		if latest, found, updated := m.latestWorkflowTemplateForRun(r); found && updated && m.canSyncTemplateOnRerun() {
+		if latest, found, updated := m.latestWorkflowTemplateForRunFresh(r); found && updated && m.canSyncTemplateOnRerun() {
 			graph = latest
 		} else {
 			useLatest = false
@@ -60,7 +60,7 @@ func (m *Model) openWorkflowRerunModalWithSync(r wfengine.RunRecord, nodeID stri
 	if len(ordered) == 0 {
 		return
 	}
-	chosen := pickRerunDefaultNode(r, ordered, nodeID)
+	chosen := pickRerunDefaultNode(r, ordered, nodeID, graph)
 	m.wfCanvas.rerunRunID = r.ID
 	m.wfCanvas.rerunNodeID = chosen
 	m.wfCanvas.rerunNote = ""
@@ -69,7 +69,7 @@ func (m *Model) openWorkflowRerunModalWithSync(r wfengine.RunRecord, nodeID stri
 	m.wfCanvas.rerunOpen = true
 }
 
-func pickRerunDefaultNode(r wfengine.RunRecord, ordered []config.WorkflowNode, preferredID string) string {
+func pickRerunDefaultNode(r wfengine.RunRecord, ordered []config.WorkflowNode, preferredID string, targetGraph config.WorkflowGraph) string {
 	if len(ordered) == 0 {
 		return ""
 	}
@@ -82,10 +82,28 @@ func pickRerunDefaultNode(r wfengine.RunRecord, ordered []config.WorkflowNode, p
 		}
 	}
 	if r.Status == wfengine.RunDone {
+		// 1. Prefer newly added or non-terminal stages when syncing an updated template.
 		for _, n := range ordered {
 			if st := r.Nodes[n.ID]; st == nil || !st.Status.Terminal() {
 				return n.ID
 			}
+		}
+		// 2. Otherwise prefer the first previously executed stage whose definition or
+		//    incoming edges changed in targetGraph; never fall through to an untaken
+		//    conditional NodeSkipped branch (e.g. dev-loop's Fix node).
+		changedIDs := wfengine.ChangedNodeIDs(r.Graph, targetGraph)
+		for _, n := range ordered {
+			if st := r.Nodes[n.ID]; st != nil && st.Status == wfengine.NodeDone && changedIDs[n.ID] {
+				return n.ID
+			}
+		}
+		return ordered[0].ID
+	}
+	// On failed/active runs, prefer failed/running/waiting/new nodes over untaken
+	// conditional NodeSkipped branches before falling back to any non-done stage.
+	for _, n := range ordered {
+		if st := r.Nodes[n.ID]; st == nil || (st.Status != wfengine.NodeDone && st.Status != wfengine.NodeSkipped) {
+			return n.ID
 		}
 	}
 	for _, n := range ordered {
@@ -139,7 +157,7 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 		}
 	}
 	if chosenIdx < 0 {
-		fallbackID := pickRerunDefaultNode(r, ordered, "")
+		fallbackID := pickRerunDefaultNode(r, ordered, "", activeGraph)
 		for i, n := range ordered {
 			if n.ID == fallbackID {
 				chosenNode = n

@@ -407,7 +407,7 @@ func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 			} else {
 				if wfRunCanRetryFailed(r) && m.canRetryWorkflowFailed() {
 					if action.ActionIcon(c.Key(wfRunKey("list-retry:"+r.ID)), lucide.RotateCcw(), small(locales.WfRunsRetryFailed())).Label(locales.WfRunsRetryFailed() + " " + r.ID).Clicked() {
-						if _, _, updated := m.latestWorkflowTemplateForRun(r); updated && m.canSyncTemplateOnRerun() {
+						if _, _, updated := m.latestWorkflowTemplateForRunFresh(r); updated && m.canSyncTemplateOnRerun() {
 							m.wfCanvas.selectedRunID = r.ID
 							m.openWorkflowRerunModalWithSync(r, "", true)
 						} else {
@@ -486,7 +486,7 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 	done, total, currentTitle := workflowRunProgress(r)
 	approvals := m.workflowRunApprovals(r)
 	ordered := workflowRunOrderedNodes(r.Graph)
-	latestTpl, hasLatestTpl, tplUpdated := m.latestWorkflowTemplateForRun(r)
+	_, _, tplUpdated := m.latestWorkflowTemplateForRun(r)
 
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
 		// Header bar: editable Run/Requirement title, template tag, status badge, elapsed, actions.
@@ -598,7 +598,7 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 						Size:    theme.Small,
 						Variant: action.Primary,
 					}).Shrink(0).Clicked() {
-						if tplUpdated && m.canSyncTemplateOnRerun() {
+						if _, _, updated := m.latestWorkflowTemplateForRunFresh(r); updated && m.canSyncTemplateOnRerun() {
 							m.openWorkflowRerunModalWithSync(r, "", true)
 						} else {
 							m.retryWorkflowRunFromFailed(r, "")
@@ -651,8 +651,8 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 				if action.Button(c.Key(wfRunKey("edit:"+r.ID)), locales.WfRunsEditTemplate(), action.ButtonProps{
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
-					if hasLatestTpl {
-						m.loadWorkflowGraph(latestTpl)
+					if latest, found, _ := m.latestWorkflowTemplateForRunFresh(r); found {
+						m.loadWorkflowGraph(latest)
 					} else {
 						m.loadWorkflowGraph(r.Graph)
 					}
@@ -1420,12 +1420,15 @@ func (m *Model) rerunWorkflowRun(r wfengine.RunRecord) {
 	}
 	graph := r.Graph
 	worktree := r.Graph.Worktree || r.WorktreeDir != ""
-	if latest, found, _ := m.latestWorkflowTemplateForRun(r); found {
-		graph = latest
-		perRunOverride := !r.Graph.Worktree && r.WorktreeDir != ""
-		worktree = latest.Worktree || perRunOverride
+	customGraph := isDynamicWorkflowRun(r)
+	if !customGraph {
+		if latest, found, _ := m.latestWorkflowTemplateForRunFresh(r); found {
+			graph = latest
+			perRunOverride := !r.Graph.Worktree && r.WorktreeDir != ""
+			worktree = latest.Worktree || perRunOverride
+		}
 	}
-	rec, err := m.startWorkflowRun(graph, r.Cwd, r.Task, worktree, "rerun")
+	rec, err := m.startWorkflowRunWithOptions(graph, r.Cwd, "", r.Task, worktree, "rerun", customGraph)
 	if err == nil {
 		name := strings.TrimSpace(rec.WorkflowName)
 		if name == "" {

@@ -210,6 +210,7 @@ func (e *engine) triggerCIFix(ctx context.Context, req CIFixRequest) (workflow.R
 		Cwd:              dir,
 		Worktree:         req.Worktree || graph.Worktree,
 		Trigger:          trigger,
+		CustomGraph:      true,
 		AutoApproveGates: true,
 	})
 	return rec, target, err

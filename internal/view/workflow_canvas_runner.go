@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 
@@ -64,6 +65,21 @@ const (
 	wfFilterActive
 	wfFilterFinished
 )
+
+const wfTemplateProbeTTL = 2 * time.Second
+
+type wfTemplateProbeCache struct {
+	valid     bool
+	gen       uint64
+	runID     string
+	wfID      string
+	cwd       string
+	custom    bool
+	checkedAt time.Time
+	latest    config.WorkflowGraph
+	found     bool
+	updated   bool
+}
 
 type wfCanvasState struct {
 	open           bool
@@ -138,6 +154,12 @@ type wfCanvasState struct {
 	rerunNote         string
 	rerunUseLatest    bool
 	rerunningRunID    string
+
+	// Cached latest-template probe for Runs detail & Rerun modal so animated
+	// 60-120fps frames avoid repeating disk I/O, JSON decoding, and hashing.
+	tplProbeCache wfTemplateProbeCache
+	tplProbeGen   uint64
+	tplProbeNow   func() time.Time
 
 	// Legacy single-run fallback state (used only when headless engine hook is absent).
 	running   bool
@@ -275,6 +297,7 @@ func (m *Model) syncWorkflowRuns() {
 	if m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.List != nil {
 		m.wfCanvas.runs = m.settings.hooks.WorkflowsRun.List(100)
 	}
+	m.invalidateWorkflowTemplateCache()
 	if m.wfCanvas.runsUnsub == nil && m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Subscribe != nil {
 		m.initWorkflowRuns()
 	}
@@ -291,6 +314,7 @@ func (m *Model) upsertWorkflowRun(rec wfengine.RunRecord) {
 	} else {
 		m.wfCanvas.runs = append([]wfengine.RunRecord{snap}, m.wfCanvas.runs...)
 	}
+	m.invalidateWorkflowTemplateCache()
 }
 
 func (m *Model) workflowRunByID(id string) (wfengine.RunRecord, bool) {
@@ -302,28 +326,83 @@ func (m *Model) workflowRunByID(id string) (wfengine.RunRecord, bool) {
 	return wfengine.RunRecord{}, false
 }
 
+func (m *Model) invalidateWorkflowTemplateCache() {
+	m.wfCanvas.tplProbeGen++
+	m.wfCanvas.tplProbeCache.valid = false
+}
+
+func isDynamicWorkflowRun(r wfengine.RunRecord) bool {
+	return r.CustomGraph || r.Trigger == config.TriggerGitHubCIFailure || r.Trigger == "cli:ci-fix"
+}
+
 // latestWorkflowTemplateForRun resolves the current catalog template matching
 // r's workflow ID (including repository workflows under r.Cwd) and reports
-// whether its definition differs from the snapshot captured on r.Graph.
+// whether its executable definition differs from the snapshot captured on
+// r.Graph. Results are cached with a short TTL and invalidated on template /
+// run mutations so animated Live Flow frames avoid per-frame disk I/O.
 func (m *Model) latestWorkflowTemplateForRun(r wfengine.RunRecord) (latest config.WorkflowGraph, found bool, updated bool) {
+	return m.probeWorkflowTemplateForRun(r, false)
+}
+
+// latestWorkflowTemplateForRunFresh bypasses the TTL cache so explicit user
+// actions (Run Again, Edit Template, Retry, Rerun Modal open) always observe
+// the latest template on disk immediately.
+func (m *Model) latestWorkflowTemplateForRunFresh(r wfengine.RunRecord) (latest config.WorkflowGraph, found bool, updated bool) {
+	return m.probeWorkflowTemplateForRun(r, true)
+}
+
+func (m *Model) probeWorkflowTemplateForRun(r wfengine.RunRecord, force bool) (latest config.WorkflowGraph, found bool, updated bool) {
+	custom := isDynamicWorkflowRun(r)
 	id := strings.TrimSpace(r.WorkflowID)
 	if id == "" {
 		id = strings.TrimSpace(r.Graph.ID)
 	}
-	if id == "" {
+	if custom || id == "" {
 		return config.WorkflowGraph{}, false, false
 	}
 	cwd := strings.TrimSpace(r.Cwd)
 	if cwd == "" {
 		cwd = m.wfCanvas.cwd
 	}
+	nowFn := m.wfCanvas.tplProbeNow
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	cache := &m.wfCanvas.tplProbeCache
+	if !force && cache.valid &&
+		cache.gen == m.wfCanvas.tplProbeGen &&
+		cache.runID == r.ID &&
+		cache.wfID == id &&
+		cache.cwd == cwd &&
+		!cache.custom &&
+		now.Sub(cache.checkedAt) < wfTemplateProbeTTL {
+		return cache.latest, cache.found, cache.updated
+	}
+
+	var matched config.WorkflowGraph
+	var ok, changed bool
 	for _, g := range m.allWorkflowGraphs(cwd) {
 		if g.ID == id {
-			changed := config.WorkflowGraphFingerprint(g) != config.WorkflowGraphFingerprint(r.Graph)
-			return g.Clone(), true, changed
+			matched = g.Clone()
+			ok = true
+			changed = config.WorkflowGraphSemanticFingerprint(g) != config.WorkflowGraphSemanticFingerprint(r.Graph)
+			break
 		}
 	}
-	return config.WorkflowGraph{}, false, false
+	*cache = wfTemplateProbeCache{
+		valid:     true,
+		gen:       m.wfCanvas.tplProbeGen,
+		runID:     r.ID,
+		wfID:      id,
+		cwd:       cwd,
+		custom:    false,
+		checkedAt: now,
+		latest:    matched,
+		found:     ok,
+		updated:   changed,
+	}
+	return matched, ok, changed
 }
 
 // activeWorkflowRunCount returns how many workflow runs are currently active
@@ -634,6 +713,7 @@ func (m *Model) syncCanvasGraphFromDisk(graphs config.WorkflowCatalog) {
 		m.wfCanvas.loadedFingerprint = diskFP
 		m.wfCanvas.diskConflict = false
 		m.wfCanvas.loads++
+		m.invalidateWorkflowTemplateCache()
 		if m.wfCanvas.selectedNode != "" {
 			if _, idx := m.wfNodeByID(m.wfCanvas.selectedNode); idx < 0 && len(m.wfCanvas.graph.Nodes) > 0 {
 				m.wfCanvas.selectedNode = m.wfCanvas.graph.Nodes[0].ID
@@ -648,6 +728,7 @@ func (m *Model) reloadCurrentWorkflowFromDisk() {
 	if m.settings.hooks != nil && m.settings.hooks.Workflows != nil {
 		_ = m.settings.hooks.Workflows.Reload()
 	}
+	m.invalidateWorkflowTemplateCache()
 	graphs := m.allWorkflowGraphs(m.wfCanvas.cwd)
 	if g, ok := graphs.Find(m.wfCanvas.graph.ID); ok {
 		m.loadWorkflowGraph(g)
@@ -675,6 +756,7 @@ func (m *Model) saveCurrentWorkflowAsCopy() {
 	m.wfCanvas.graph = saved
 	m.wfCanvas.loadedFingerprint = config.WorkflowGraphFingerprint(saved)
 	m.wfCanvas.diskConflict = false
+	m.invalidateWorkflowTemplateCache()
 	m.toast(feedback.ToastProps{Title: locales.WfCanvasSavedToast(saved.Name), Type: feedback.ToastSuccess})
 }
 
@@ -696,6 +778,7 @@ func (m *Model) saveCurrentWorkflow() {
 	m.wfCanvas.graph = saved
 	m.wfCanvas.loadedFingerprint = config.WorkflowGraphFingerprint(saved)
 	m.wfCanvas.diskConflict = false
+	m.invalidateWorkflowTemplateCache()
 	m.toast(feedback.ToastProps{Title: locales.WfCanvasSavedToast(saved.Name), Type: feedback.ToastSuccess})
 }
 
@@ -708,6 +791,7 @@ func (m *Model) deleteCurrentWorkflow() {
 		slog.Warn("deleting visual workflow failed", "error", err)
 		return
 	}
+	m.invalidateWorkflowTemplateCache()
 	if builtIns := m.builtInWorkflowGraphs(); len(builtIns) > 0 {
 		m.loadWorkflowGraph(builtIns[0])
 	}
@@ -716,10 +800,14 @@ func (m *Model) deleteCurrentWorkflow() {
 // startWorkflowRun creates a new independent concurrent run from template g on
 // the headless workflow engine without stopping or locking any other runs.
 func (m *Model) startWorkflowRun(g config.WorkflowGraph, cwd, task string, worktree bool, trigger string) (wfengine.RunRecord, error) {
-	return m.startWorkflowRunWithTitle(g, cwd, "", task, worktree, trigger)
+	return m.startWorkflowRunWithOptions(g, cwd, "", task, worktree, trigger, false)
 }
 
 func (m *Model) startWorkflowRunWithTitle(g config.WorkflowGraph, cwd, title, task string, worktree bool, trigger string) (wfengine.RunRecord, error) {
+	return m.startWorkflowRunWithOptions(g, cwd, title, task, worktree, trigger, false)
+}
+
+func (m *Model) startWorkflowRunWithOptions(g config.WorkflowGraph, cwd, title, task string, worktree bool, trigger string, customGraph bool) (wfengine.RunRecord, error) {
 	task = strings.TrimSpace(task)
 	if task == "" {
 		m.toast(feedback.ToastProps{Title: locales.WfCanvasNeedTask(), Type: feedback.ToastWarning})
@@ -737,13 +825,14 @@ func (m *Model) startWorkflowRunWithTitle(g config.WorkflowGraph, cwd, title, ta
 		envVars = env.EnvList()
 	}
 	req := wfengine.RunRequest{
-		Graph:    g.Clone(),
-		Title:    strings.TrimSpace(title),
-		Task:     task,
-		Cwd:      cwd,
-		Worktree: worktree,
-		Env:      envVars,
-		Trigger:  trigger,
+		Graph:       g.Clone(),
+		Title:       strings.TrimSpace(title),
+		Task:        task,
+		Cwd:         cwd,
+		Worktree:    worktree,
+		Env:         envVars,
+		Trigger:     trigger,
+		CustomGraph: customGraph,
 	}
 	rec, err := m.settings.hooks.WorkflowsRun.Start(context.Background(), req)
 	if err != nil {
@@ -791,7 +880,16 @@ func (m *Model) startWorkflowCanvas() error {
 		if cwd == "" {
 			cwd = m.home
 		}
-		_, err := m.startWorkflowRun(m.wfCanvas.graph, cwd, task, m.wfCanvas.graph.Worktree, "canvas")
+		customGraph := true
+		if id := strings.TrimSpace(m.wfCanvas.graph.ID); id != "" {
+			for _, cat := range m.allWorkflowGraphs(cwd) {
+				if cat.ID == id {
+					customGraph = config.WorkflowGraphSemanticFingerprint(m.wfCanvas.graph) != config.WorkflowGraphSemanticFingerprint(cat)
+					break
+				}
+			}
+		}
+		_, err := m.startWorkflowRunWithOptions(m.wfCanvas.graph, cwd, "", task, m.wfCanvas.graph.Worktree, "canvas", customGraph)
 		return err
 	}
 
