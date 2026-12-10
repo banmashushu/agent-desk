@@ -533,3 +533,79 @@ func TestAutomationsBatchImportDedupAndOverwrite(t *testing.T) {
 		t.Fatalf("overwrite import lost runtime state: %+v", got)
 	}
 }
+
+func TestCronNextAfterHalfHourTimezone(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+30*60) // UTC+05:30
+	npt := time.FixedZone("NPT", 5*3600+45*60) // UTC+05:45
+
+	cs, err := ParseCron("0 9 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Starting at 08:40 IST (hour 8 doesn't match 9): advancing hour must land on 09:00 IST, NOT 09:30 IST.
+	afterIST := time.Date(2026, 12, 10, 8, 40, 0, 0, ist)
+	nextIST, ok := cs.NextAfter(afterIST)
+	if !ok {
+		t.Fatal("NextAfter IST returned ok=false")
+	}
+	wantIST := time.Date(2026, 12, 10, 9, 0, 0, 0, ist)
+	if !nextIST.Equal(wantIST) || nextIST.Hour() != 9 || nextIST.Minute() != 0 {
+		t.Fatalf("NextAfter(IST 08:40) = %v, want %v", nextIST, wantIST)
+	}
+
+	cs15, err := ParseCron("15 10 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterNPT := time.Date(2026, 12, 10, 9, 50, 0, 0, npt)
+	nextNPT, ok := cs15.NextAfter(afterNPT)
+	if !ok {
+		t.Fatal("NextAfter NPT returned ok=false")
+	}
+	wantNPT := time.Date(2026, 12, 10, 10, 15, 0, 0, npt)
+	if !nextNPT.Equal(wantNPT) || nextNPT.Hour() != 10 || nextNPT.Minute() != 15 {
+		t.Fatalf("NextAfter(NPT 09:50) = %v, want %v", nextNPT, wantNPT)
+	}
+}
+
+func TestParseAutomationsJSONRejectsEmptyObjects(t *testing.T) {
+	for _, raw := range []string{`{}`, `[{}]`, `{"unrelated": 123}`} {
+		if items, err := ParseAutomationsJSON([]byte(raw)); err == nil {
+			t.Fatalf("ParseAutomationsJSON(%s) = %+v, want error", raw, items)
+		}
+	}
+	for _, raw := range []string{`[]`, `{"automations": []}`} {
+		items, err := ParseAutomationsJSON([]byte(raw))
+		if err != nil || len(items) != 0 {
+			t.Fatalf("ParseAutomationsJSON(%s) = (%+v, %v), want empty nil err", raw, items, err)
+		}
+	}
+}
+
+func TestAutomationsReloadDuplicateIDCollisionLoop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.json")
+	raw := `[
+  {"id": "dup", "name": "A", "schedule": "0 9 * * *", "cwd": "/repo", "prompt": "p1"},
+  {"id": "dup-2", "name": "B", "schedule": "0 9 * * *", "cwd": "/repo", "prompt": "p2"},
+  {"id": "dup", "name": "C", "schedule": "0 9 * * *", "cwd": "/repo", "prompt": "p3"},
+  {"id": "dup", "name": "D", "schedule": "0 9 * * *", "cwd": "/repo", "prompt": "p4"}
+]`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatalf("OpenAutomations: %v", err)
+	}
+	list := st.List()
+	if len(list) != 4 {
+		t.Fatalf("len(list) = %d, want 4", len(list))
+	}
+	seen := map[string]bool{}
+	for _, item := range list {
+		if seen[item.ID] {
+			t.Fatalf("duplicate ID after reload dedup: %q in %+v", item.ID, list)
+		}
+		seen[item.ID] = true
+	}
+}

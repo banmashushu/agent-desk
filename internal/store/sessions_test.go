@@ -343,3 +343,45 @@ func TestStreamSpeedSurvivesReopen(t *testing.T) {
 		t.Fatalf("reloaded item questions = %+v", items[0].Questions)
 	}
 }
+
+func TestWorkflowFieldsSurviveReopen(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenSessions(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := meta("wf1", sessT0.Add(time.Minute))
+	wf.WorkflowRunID = "run-42"
+	wf.WorkflowNodeID = "node-lint"
+	plain := meta("plain1", sessT0)
+
+	if err := s.Put(wf); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(plain); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"workflowRunId": "run-42"`) || !strings.Contains(string(raw), `"workflowNodeId": "node-lint"`) {
+		t.Fatalf("sessions.json missing persisted workflow fields:\n%s", string(raw))
+	}
+
+	again, err := OpenSessions(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := again.List()
+	if len(got) != 2 {
+		t.Fatalf("list = %+v", got)
+	}
+	if got[0].ID != "wf1" || got[0].WorkflowRunID != "run-42" || got[0].WorkflowNodeID != "node-lint" {
+		t.Fatalf("reloaded workflow session = %+v", got[0])
+	}
+	if got[1].ID != "plain1" || got[1].WorkflowRunID != "" || got[1].WorkflowNodeID != "" {
+		t.Fatalf("reloaded plain session = %+v", got[1])
+	}
+}

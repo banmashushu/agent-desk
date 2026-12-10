@@ -139,6 +139,7 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 	}
 	s := newACPSession(c, res.SessionID, opts.OnEvent)
 	s.perm = current
+	s.brainDir = d.brainDir
 	if err := c.register(s); err != nil {
 		return nil, err
 	}

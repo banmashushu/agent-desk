@@ -20,9 +20,9 @@ import (
 const updateDownloadTimeout = 10 * time.Minute
 
 // DownloadAndApplyUpdate downloads res.AssetURL from GitHub Releases, verifies
-// its SHA256 digest against res.ChecksumURL when available, and installs the
-// update for the current platform:
-//   - macOS: unpacks the .zip and atomically replaces the running .app bundle
+// its SHA256 digest against res.ChecksumURL (failing closed if missing), and
+// installs the update for the current platform:
+//   - macOS: unpacks the .zip, verifies its code signature, and atomically replaces the running .app bundle
 //   - Windows: launches the downloaded NSIS setup .exe installer
 //   - Linux: unpacks the .tar.gz and atomically replaces the running executable
 //
@@ -31,6 +31,9 @@ const updateDownloadTimeout = 10 * time.Minute
 func DownloadAndApplyUpdate(ctx context.Context, res UpdateResult, onProgress func(done, total int64)) (needsRelaunch bool, err error) {
 	if strings.TrimSpace(res.AssetURL) == "" {
 		return false, fmt.Errorf("no downloadable release asset for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	if strings.TrimSpace(res.ChecksumURL) == "" {
+		return false, fmt.Errorf("refusing unverified update: release is missing SHA256SUMS.txt checksum URL")
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
 	defer cancel()
@@ -55,10 +58,8 @@ func DownloadAndApplyUpdate(ctx context.Context, res UpdateResult, onProgress fu
 	if err != nil {
 		return false, err
 	}
-	if res.ChecksumURL != "" {
-		if err := verifyChecksum(dlCtx, res.ChecksumURL, res.AssetName, gotHash); err != nil {
-			return false, err
-		}
+	if err := verifyChecksum(dlCtx, res.ChecksumURL, res.AssetName, gotHash); err != nil {
+		return false, err
 	}
 
 	switch runtime.GOOS {
@@ -168,10 +169,18 @@ func verifyChecksum(ctx context.Context, checksumURL, assetName, gotHex string) 
 	}
 	want, ok := parseChecksumFor(string(body), assetName)
 	if !ok {
-		return nil // checksum file did not list this asset
+		return fmt.Errorf("SHA256SUMS.txt does not list a valid checksum for %s", filepath.Base(assetName))
 	}
 	if !strings.EqualFold(want, gotHex) {
-		return fmt.Errorf("SHA256 mismatch for %s (got %s, want %s)", assetName, gotHex[:12], want[:12])
+		gotPrefix := gotHex
+		if len(gotPrefix) > 12 {
+			gotPrefix = gotPrefix[:12]
+		}
+		wantPrefix := want
+		if len(wantPrefix) > 12 {
+			wantPrefix = wantPrefix[:12]
+		}
+		return fmt.Errorf("SHA256 mismatch for %s (got %s, want %s)", assetName, gotPrefix, wantPrefix)
 	}
 	return nil
 }
@@ -184,7 +193,7 @@ func parseChecksumFor(sumsText, assetName string) (string, bool) {
 			continue
 		}
 		name := strings.TrimPrefix(fields[1], "*")
-		if filepath.Base(name) == target && len(fields[0]) == 64 {
+		if filepath.Base(name) == target && sha256HexRE.MatchString(fields[0]) {
 			return fields[0], true
 		}
 	}
@@ -232,6 +241,9 @@ func applyMacAppZip(ctx context.Context, zipPath, tmpDir string) error {
 		}
 		newApp = matches[0]
 	}
+	if err := verifyMacAppSignature(ctx, newApp); err != nil {
+		return err
+	}
 	// Clear quarantine attributes so Gatekeeper does not block relaunch.
 	_ = exec.CommandContext(ctx, "xattr", "-cr", newApp).Run()
 
@@ -254,6 +266,18 @@ func applyMacAppZip(ctx context.Context, zipPath, tmpDir string) error {
 		return fmt.Errorf("replace app bundle: %w", err)
 	}
 	_ = os.RemoveAll(backupApp)
+	return nil
+}
+
+func verifyMacAppSignature(ctx context.Context, appPath string) error {
+	out, err := exec.CommandContext(ctx, "codesign", "--verify", "--deep", "--strict", appPath).CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail != "" {
+			return fmt.Errorf("verify app code signature: %w (%s)", err, detail)
+		}
+		return fmt.Errorf("verify app code signature: %w", err)
+	}
 	return nil
 }
 

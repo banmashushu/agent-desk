@@ -362,3 +362,214 @@ func TestAutomationCircuitBreakerNotifiesAndRunNowStillWorks(t *testing.T) {
 		t.Fatalf("after successful RunNow: got = %+v", afterManual)
 	}
 }
+
+func TestAutomationCircuitBreakerTripsOnRuntimeSessionFailures(t *testing.T) {
+	st, err := config.OpenAutomations(filepath.Join(t.TempDir(), "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(config.Automation{
+		Name:     "Runtime failure test",
+		Schedule: "* * * * *",
+		Provider: agent.Claude,
+		Cwd:      "/repo",
+		Prompt:   "Run job",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core := &dotAutoCore{posted: make(chan string, 8)}
+	var (
+		mu      sync.Mutex
+		notices []notice
+	)
+	sched := newAutomationScheduler(st, core, nil, nil, nil).withNotifier(func(n notice) {
+		mu.Lock()
+		notices = append(notices, n)
+		mu.Unlock()
+	})
+	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+
+	for i := 1; i <= config.MaxConsecutiveFailures; i++ {
+		sched.now = func() time.Time { return base.Add(time.Duration(i) * time.Minute) }
+		core.update(agent.Snapshot{ID: "s-auto-1", Status: agent.StatusWorking})
+		if _, err := sched.RunJob(context.Background(), st.List()[0]); err != nil {
+			t.Fatalf("attempt %d launch failed: %v", i, err)
+		}
+		// Launching must NOT wipe previous consecutive failures before watcher completes.
+		if got := st.List()[0]; got.ConsecutiveFailures != i-1 {
+			t.Fatalf("attempt %d immediately after launch: ConsecutiveFailures = %d, want %d", i, got.ConsecutiveFailures, i-1)
+		}
+		core.update(agent.Snapshot{
+			ID:     "s-auto-1",
+			Status: agent.StatusFailed,
+			Items:  []agent.Item{{Kind: agent.ItemAgent, Text: "runtime error"}},
+		})
+		sched.waitWatchers()
+		got := st.List()[0]
+		if got.ConsecutiveFailures != i {
+			t.Fatalf("attempt %d after failure: ConsecutiveFailures = %d, want %d", i, got.ConsecutiveFailures, i)
+		}
+	}
+
+	paused := st.List()[0]
+	if paused.Enabled || paused.PausedReason == "" {
+		t.Fatalf("expected auto-paused after %d runtime failures, got %+v", config.MaxConsecutiveFailures, paused)
+	}
+	mu.Lock()
+	noticeCount := len(notices)
+	mu.Unlock()
+	if noticeCount != 1 {
+		t.Fatalf("expected 1 auto-pause notice, got %d", noticeCount)
+	}
+
+	// Subsequent successful manual run completes with StatusDone and resets circuit breaker.
+	core.update(agent.Snapshot{ID: "s-auto-1", Status: agent.StatusWorking})
+	if _, err := sched.RunNow(context.Background(), job.ID); err != nil {
+		t.Fatalf("RunNow after pause: %v", err)
+	}
+	core.update(agent.Snapshot{
+		ID:     "s-auto-1",
+		Status: agent.StatusDone,
+		Items:  []agent.Item{{Kind: agent.ItemAgent, Text: "recovered"}},
+	})
+	sched.waitWatchers()
+	recovered := st.List()[0]
+	if recovered.ConsecutiveFailures != 0 || recovered.PausedReason != "" || recovered.LastError != "" {
+		t.Fatalf("expected reset after successful completion, got %+v", recovered)
+	}
+}
+
+func TestAutomationReuseSessionDoesNotExitEarlyOnUserPrompt(t *testing.T) {
+	st, err := config.OpenAutomations(filepath.Join(t.TempDir(), "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(config.Automation{
+		Name:         "Reused session check",
+		Schedule:     "0 * * * *",
+		Provider:     agent.Claude,
+		Cwd:          "/repo",
+		Prompt:       "Check status",
+		ReuseSession: true,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core := &reuseAutoCore{dotAutoCore: dotAutoCore{posted: make(chan string, 4)}}
+	sched := newAutomationScheduler(st, core, nil, nil, nil)
+	sched.now = func() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }
+
+	// Run 1 finishes with [ItemUser, ItemAgent("run 1 summary")].
+	core.update(agent.Snapshot{ID: "s-auto-1", Status: agent.StatusWorking, Permission: agent.PermissionAuto})
+	if _, err := sched.RunJob(context.Background(), job); err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	core.update(agent.Snapshot{
+		ID:         "s-auto-1",
+		Status:     agent.StatusDone,
+		Permission: agent.PermissionAuto,
+		Items: []agent.Item{
+			{Kind: agent.ItemUser, Text: "Check status"},
+			{Kind: agent.ItemAgent, Text: "run 1 summary"},
+		},
+	})
+	sched.waitWatchers()
+
+	// Run 2 reuses the session; immediately after Send(), only the new ItemUser is appended
+	// while Status is still StatusDone from run 1. Watcher MUST NOT exit prematurely.
+	if _, err := sched.RunJob(context.Background(), st.List()[0]); err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	core.update(agent.Snapshot{
+		ID:         "s-auto-1",
+		Status:     agent.StatusDone,
+		Permission: agent.PermissionAuto,
+		Items: []agent.Item{
+			{Kind: agent.ItemUser, Text: "Check status"},
+			{Kind: agent.ItemAgent, Text: "run 1 summary"},
+			{Kind: agent.ItemUser, Text: "Check status"},
+		},
+	})
+	time.Sleep(40 * time.Millisecond)
+	mid := st.List()[0].History
+	if len(mid) != 2 || mid[0].Status != "running" {
+		t.Fatalf("run 2 exited prematurely on user prompt item: %+v", mid)
+	}
+
+	// Now the agent produces the new reply -> run 2 completes with run 2 summary.
+	core.update(agent.Snapshot{
+		ID:         "s-auto-1",
+		Status:     agent.StatusDone,
+		Permission: agent.PermissionAuto,
+		Items: []agent.Item{
+			{Kind: agent.ItemUser, Text: "Check status"},
+			{Kind: agent.ItemAgent, Text: "run 1 summary"},
+			{Kind: agent.ItemUser, Text: "Check status"},
+			{Kind: agent.ItemAgent, Text: "run 2 summary"},
+		},
+	})
+	sched.waitWatchers()
+	done := st.List()[0].History
+	if len(done) != 2 || done[0].Status != "done" || done[0].Summary != "run 2 summary" {
+		t.Fatalf("run 2 final history = %+v, want done with 'run 2 summary'", done)
+	}
+}
+
+func TestAutomationMissingSessionMarksInterruptedAndNilEnginesReturnErrors(t *testing.T) {
+	st, err := config.OpenAutomations(filepath.Join(t.TempDir(), "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(config.Automation{
+		Name:     "Disappearing session",
+		Schedule: "0 9 * * *",
+		Provider: agent.Claude,
+		Cwd:      "/repo",
+		Prompt:   "Run",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core := &dotAutoCore{posted: make(chan string, 4)}
+	sched := newAutomationScheduler(st, core, nil, nil, nil)
+	core.update(agent.Snapshot{ID: "s-auto-1", Status: agent.StatusWorking})
+	if _, err := sched.RunJob(context.Background(), job); err != nil {
+		t.Fatalf("RunJob: %v", err)
+	}
+	// Session vanishes mid-run -> history must be marked "interrupted", never stranded "running".
+	core.update()
+	sched.waitWatchers()
+	hist := st.List()[0].History
+	if len(hist) != 1 || hist[0].Status != "interrupted" {
+		t.Fatalf("expected interrupted history after session vanished, got %+v", hist)
+	}
+
+	// Nil workflow engine / CI source must return explicit errors instead of falling through to single session.
+	plainCore := &fakeAutoCore{}
+	noWfSched := newAutomationScheduler(st, plainCore, nil, nil, nil)
+	if _, err := noWfSched.RunJob(context.Background(), config.Automation{
+		Name:       "WF Job",
+		WorkflowID: "dev-loop",
+		Cwd:        "/repo",
+		Prompt:     "do work",
+	}); err == nil {
+		t.Fatal("expected explicit error when wfEngine is nil for WorkflowID job")
+	}
+	if _, err := noWfSched.RunJob(context.Background(), config.Automation{
+		Name:    "CI Job",
+		Trigger: config.TriggerGitHubCIFailure,
+		Cwd:     "/repo",
+	}); err == nil {
+		t.Fatal("expected explicit error when ciSource/wfEngine is nil for CI trigger job")
+	}
+	if len(plainCore.created) != 0 {
+		t.Fatalf("expected no single-session fallback when engines are nil, created=%+v", plainCore.created)
+	}
+}

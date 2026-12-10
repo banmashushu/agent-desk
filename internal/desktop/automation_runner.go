@@ -25,6 +25,25 @@ type ciRunSource interface {
 
 const ciPollInterval = 2 * time.Minute
 
+type mcpAutomationTriggerKey struct{}
+
+// withMCPAutomationTrigger marks ctx as originating from an MCP run_automation
+// tool call so workflow automations never bypass human approval gates.
+func withMCPAutomationTrigger(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, mcpAutomationTriggerKey{}, true)
+}
+
+func isMCPAutomationTrigger(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(mcpAutomationTriggerKey{}).(bool)
+	return v
+}
+
 type automationCore interface {
 	NewSession(req app.NewSessionRequest) (string, error)
 	Rename(sessionID, title string) error
@@ -297,21 +316,27 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 		Cwd:              job.Cwd,
 		Worktree:         true,
 		Trigger:          config.TriggerGitHubCIFailure,
-		AutoApproveGates: true,
+		AutoApproveGates: !isMCPAutomationTrigger(ctx),
 	})
 	if err != nil {
 		s.recordCIRun(job, target.DatabaseID, now, "", err)
 		return "", err
 	}
-	s.recordCIRun(job, target.DatabaseID, now, rec.ID, nil)
 	histID := s.recordRunStarted(job, config.AutomationRun{
 		StartedAt:  now,
 		Trigger:    config.TriggerGitHubCIFailure,
 		Status:     "running",
 		WorkflowID: graph.ID,
 		RunID:      rec.ID,
+		CIRunID:    target.DatabaseID,
 	})
-	s.watchWorkflowRun(job, rec.ID, histID)
+	if !s.watchWorkflowRun(job, rec.ID, histID) {
+		if histID != "" && s.store != nil {
+			_, _ = s.store.CompleteRunHistory(job.ID, histID, "done", "", "", now)
+		} else {
+			s.recordCIRun(job, target.DatabaseID, now, rec.ID, nil)
+		}
+	}
 	return rec.ID, nil
 }
 
@@ -402,7 +427,12 @@ func (s *automationScheduler) runJobWithTrigger(ctx context.Context, job config.
 	}
 	job = s.latestStoredJob(job)
 	now := s.now()
-	if job.EffectiveTrigger() == config.TriggerGitHubCIFailure && s.ciSource != nil && s.wfEngine != nil {
+	if job.EffectiveTrigger() == config.TriggerGitHubCIFailure {
+		if s.ciSource == nil || s.wfEngine == nil {
+			err := fmt.Errorf("GitHub CI auto-fix runner unavailable")
+			s.recordRun(job, now, "", err)
+			return "", err
+		}
 		runs, err := s.ciSource.ListCIRuns(ctx, job.Cwd, job.Branch, 10)
 		if err != nil {
 			s.recordRun(job, now, "", err)
@@ -417,34 +447,48 @@ func (s *automationScheduler) runJobWithTrigger(ctx context.Context, job config.
 		s.recordRun(job, now, "", err)
 		return "", err
 	}
-	if job.WorkflowID != "" && s.wfEngine != nil {
+	if job.WorkflowID != "" {
+		if s.wfEngine == nil {
+			err := fmt.Errorf("workflow engine unavailable for workflow %q", job.WorkflowID)
+			s.recordRun(job, now, "", err)
+			return "", err
+		}
 		graph, ok := s.resolveWorkflowGraph(job.WorkflowID, job.Cwd)
 		if !ok {
 			err := fmt.Errorf("workflow %q not found", job.WorkflowID)
 			s.recordRun(job, now, "", err)
 			return "", err
 		}
+		wfTrigger := trigger
+		if isMCPAutomationTrigger(ctx) {
+			wfTrigger = "mcp"
+		}
 		rec, err := s.wfEngine.Start(ctx, workflow.RunRequest{
 			Graph:            graph,
 			Task:             job.Prompt,
 			Cwd:              job.Cwd,
 			Worktree:         job.Worktree || graph.Worktree,
-			Trigger:          trigger,
-			AutoApproveGates: true,
+			Trigger:          wfTrigger,
+			AutoApproveGates: !isMCPAutomationTrigger(ctx),
 		})
 		if err != nil {
 			s.recordRun(job, now, "", err)
 			return "", err
 		}
-		s.recordRun(job, now, rec.ID, nil)
 		histID := s.recordRunStarted(job, config.AutomationRun{
 			StartedAt:  now,
-			Trigger:    trigger,
+			Trigger:    wfTrigger,
 			Status:     "running",
 			WorkflowID: graph.ID,
 			RunID:      rec.ID,
 		})
-		s.watchWorkflowRun(job, rec.ID, histID)
+		if !s.watchWorkflowRun(job, rec.ID, histID) {
+			if histID != "" && s.store != nil {
+				_, _ = s.store.CompleteRunHistory(job.ID, histID, "done", "", "", now)
+			} else {
+				s.recordRun(job, now, rec.ID, nil)
+			}
+		}
 		return rec.ID, nil
 	}
 	provider := job.Provider
@@ -500,14 +544,19 @@ func (s *automationScheduler) runJobWithTrigger(ctx context.Context, job config.
 		s.recordRun(job, now, sessionID, err)
 		return sessionID, err
 	}
-	s.recordRun(job, now, sessionID, nil)
 	histID := s.recordRunStarted(job, config.AutomationRun{
 		StartedAt: now,
 		Trigger:   trigger,
 		Status:    "running",
 		SessionID: sessionID,
 	})
-	s.watchSessionRun(job, sessionID, histID, prevItems)
+	if !s.watchSessionRun(job, sessionID, histID, prevItems, reused) {
+		if histID != "" && s.store != nil {
+			_, _ = s.store.CompleteRunHistory(job.ID, histID, "done", "", "", now)
+		} else {
+			s.recordRun(job, now, sessionID, nil)
+		}
+	}
 	return sessionID, nil
 }
 
@@ -523,8 +572,9 @@ func (s *automationScheduler) watcherContext() context.Context {
 
 // watchSessionRun tracks an automation session until both it and any delegated
 // children finish, updating persistent run history and optionally posting a
-// summary into the Companion ("Dot") timeline.
-func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionID, historyID string, prevItems int) {
+// summary into the Companion ("Dot") timeline. It returns true when a watcher
+// goroutine was attached.
+func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionID, historyID string, prevItems int, reused bool) bool {
 	deliverCompanion := false
 	companionSessionID := ""
 	if s.settings != nil {
@@ -535,11 +585,11 @@ func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionI
 		}
 	}
 	if !deliverCompanion && historyID == "" {
-		return
+		return false
 	}
 	rep, ok := s.core.(companionReporter)
 	if !ok {
-		return
+		return false
 	}
 	ctx := s.watcherContext()
 	s.watchWG.Add(1)
@@ -564,7 +614,7 @@ func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionI
 						sawWork = true
 						return sn, false
 					}
-					if prevItems > 0 && !sawWork && len(sn.Items) <= prevItems {
+					if reused && !sawWork && !hasNewAgentItem(sn.Items, prevItems) {
 						return sn, false
 					}
 					if sawWork || sn.Status == agent.StatusDone || sn.Status == agent.StatusFailed || sn.Status == agent.StatusInterrupted {
@@ -579,9 +629,17 @@ func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionI
 		for {
 			if sn, finished := check(); finished {
 				if sn.ID == "" {
+					if historyID != "" && s.store != nil {
+						if _, err := s.store.CompleteRunHistory(job.ID, historyID, "interrupted", "", "session ended unexpectedly", s.now()); err != nil {
+							s.logger.Warn("automation: completing interrupted run history failed", "id", job.ID, "error", err)
+						}
+					}
 					return
 				}
 				summary := lastAgentSummary(sn)
+				if reused {
+					summary = lastAgentSummaryFrom(sn, prevItems)
+				}
 				status := "done"
 				errMsg := ""
 				switch sn.Status {
@@ -633,10 +691,28 @@ func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionI
 			select {
 			case <-doneCh:
 			case <-ctx.Done():
+				if historyID != "" && s.store != nil {
+					if _, err := s.store.CompleteRunHistory(job.ID, historyID, "interrupted", "", "scheduler stopped", s.now()); err != nil {
+						s.logger.Warn("automation: completing cancelled run history failed", "id", job.ID, "error", err)
+					}
+				}
 				return
 			}
 		}
 	}()
+	return true
+}
+
+func hasNewAgentItem(items []agent.Item, startIdx int) bool {
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	for i := startIdx; i < len(items); i++ {
+		if items[i].Kind == agent.ItemAgent {
+			return true
+		}
+	}
+	return false
 }
 
 // treeBusyOrReporting reports whether any descendant of rootID is still
@@ -668,7 +744,14 @@ func treeBusyOrReporting(sessions []agent.Snapshot, rootID string) bool {
 }
 
 func lastAgentSummary(s agent.Snapshot) string {
-	for i := len(s.Items) - 1; i >= 0; i-- {
+	return lastAgentSummaryFrom(s, 0)
+}
+
+func lastAgentSummaryFrom(s agent.Snapshot, startIdx int) string {
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	for i := len(s.Items) - 1; i >= startIdx; i-- {
 		if s.Items[i].Kind == agent.ItemAgent {
 			if t := strings.TrimSpace(s.Items[i].Text); t != "" {
 				if r := []rune(t); len(r) > 600 {
@@ -689,9 +772,9 @@ func (s *automationScheduler) resolveWorkflowGraph(id, cwd string) (config.Workf
 	return s.wfStore.Catalog(cwd, providers).Find(id)
 }
 
-func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, historyID string) {
+func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, historyID string) bool {
 	if s.wfEngine == nil {
-		return
+		return false
 	}
 	deliverCompanion := false
 	companionSessionID := ""
@@ -703,7 +786,7 @@ func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, his
 		}
 	}
 	if !deliverCompanion && historyID == "" {
-		return
+		return false
 	}
 	ctx := s.watcherContext()
 	s.watchWG.Add(1)
@@ -711,6 +794,11 @@ func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, his
 		defer s.watchWG.Done()
 		rec, err := s.wfEngine.Wait(ctx, runID)
 		if err != nil {
+			if historyID != "" && s.store != nil {
+				if _, cerr := s.store.CompleteRunHistory(job.ID, historyID, "interrupted", "", err.Error(), s.now()); cerr != nil {
+					s.logger.Warn("automation: completing interrupted workflow run history failed", "id", job.ID, "error", cerr)
+				}
+			}
 			return
 		}
 		status := "done"
@@ -755,4 +843,5 @@ func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, his
 			}
 		}
 	}()
+	return true
 }

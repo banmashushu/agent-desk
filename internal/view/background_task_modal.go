@@ -22,6 +22,7 @@ const bgTaskPollInterval = 1500 * time.Millisecond
 
 type bgTaskModalState struct {
 	open         bool
+	openSeq      int
 	sessionID    string
 	sessionCwd   string
 	taskID       string
@@ -38,6 +39,7 @@ type bgTaskModalState struct {
 
 func (m *Model) openBackgroundTask(s agent.Snapshot, t agent.BackgroundTask) {
 	m.bgTaskModal.gen++
+	m.bgTaskModal.openSeq++
 	m.bgTaskModal.open = true
 	m.bgTaskModal.sessionID = s.ID
 	m.bgTaskModal.sessionCwd = s.Cwd
@@ -88,38 +90,52 @@ func (m *Model) fetchBackgroundTask(gen int, showLoading bool) {
 	sid, tid := m.bgTaskModal.sessionID, m.bgTaskModal.taskID
 	if m.post == nil {
 		detail, err := m.core.LoadBackgroundTask(context.Background(), sid, tid)
-		m.onBackgroundTaskLoaded(gen, detail, err)
+		m.onBackgroundTaskLoaded(gen, tid, detail, err)
 		return
 	}
 	if showLoading {
 		m.bgTaskModal.loading = true
 	}
 	core := m.core
+	post := m.post
 	m.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		detail, err := core.LoadBackgroundTask(ctx, sid, tid)
 		cancel()
-		m.relay.post(func() {
-			m.onBackgroundTaskLoaded(gen, detail, err)
+		m.toMain(post, func() {
+			m.onBackgroundTaskLoaded(gen, tid, detail, err)
 		})
 	})
 }
 
-func (m *Model) onBackgroundTaskLoaded(gen int, detail agent.BackgroundTaskDetail, err error) {
+func (m *Model) onBackgroundTaskLoaded(gen int, reqTaskID string, detail agent.BackgroundTaskDetail, err error) {
 	if !m.bgTaskModal.open || m.bgTaskModal.gen != gen {
 		return
 	}
 	m.bgTaskModal.loading = false
+	t, _ := m.currentBackgroundTask()
+	idUpgraded := t.ID != "" && reqTaskID != "" && t.ID != reqTaskID
 	if err != nil {
 		m.bgTaskModal.loadErr = err.Error()
 	} else {
 		m.bgTaskModal.loadErr = ""
-		m.bgTaskModal.detail = detail
+		hasNew := len(detail.Items) > 0 || detail.RawOutput != ""
+		hasPrev := len(m.bgTaskModal.detail.Items) > 0 || m.bgTaskModal.detail.RawOutput != ""
+		// Avoid blank-flashing when an in-flight poll returns empty (e.g. after
+		// task.ID upgraded from toolCallID to conversationId) while we already
+		// have loaded items.
+		if hasNew || !hasPrev {
+			m.bgTaskModal.detail = detail
+		}
+		if !hasNew && idUpgraded {
+			m.fetchBackgroundTask(gen, false)
+			return
+		}
 	}
-	t, _ := m.currentBackgroundTask()
 	if t.Running() && m.post != nil && m.after != nil {
+		post := m.post
 		m.after(bgTaskPollInterval, func() {
-			m.relay.post(func() {
+			m.toMain(post, func() {
 				if m.bgTaskModal.open && m.bgTaskModal.gen == gen {
 					m.fetchBackgroundTask(gen, false)
 				}
@@ -130,6 +146,7 @@ func (m *Model) onBackgroundTaskLoaded(gen int, detail agent.BackgroundTaskDetai
 
 func (m *Model) backgroundTaskModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.bgTaskModal.open {
+		closedDialog(c, &m.bgTaskModal.open)
 		return
 	}
 	t, _ := m.currentBackgroundTask()
@@ -176,10 +193,11 @@ func (m *Model) bgTaskModalBody(c *ui.Context, tk *theme.Tokens, t agent.Backgro
 			ui.Text(c, "· "+u).FontSize(12).TextColor(tk.TextDescription).SingleLine()
 		}
 		ui.Spacer(c).MinWidth(8)
+		instanceKey := "bg-task-" + strconv.Itoa(m.bgTaskModal.openSeq)
 		if copyText := formatBgTaskCopyText(t, detail); copyText != "" {
-			m.copyButton(c, "bg-task-copy:"+t.ID, copyText)
+			m.copyButton(c, "bg-task-copy:"+instanceKey, copyText)
 		}
-		if action.ActionIcon(c.Key(menuKey{"bg-task-refresh", t.ID}), lucide.RefreshCw(), small(locales.FileTreeRefresh())).
+		if action.ActionIcon(c.Key(menuKey{"bg-task-refresh", instanceKey}), lucide.RefreshCw(), small(locales.FileTreeRefresh())).
 			Label(locales.FileTreeRefresh()).Disabled(m.bgTaskModal.loading).Clicked() {
 			m.bgTaskModal.gen++
 			m.fetchBackgroundTask(m.bgTaskModal.gen, true)
@@ -244,11 +262,16 @@ func (m *Model) bgTaskPromptCard(c *ui.Context, tk *theme.Tokens, prompt string)
 
 func (m *Model) bgTaskItems(c *ui.Context, tk *theme.Tokens, items []agent.Item) {
 	pseudoSession := agent.Snapshot{ID: m.bgTaskModal.sessionID, Cwd: m.bgTaskModal.sessionCwd}
-	for _, it := range items {
-		key := m.bgTaskModal.taskID + ":" + it.ID
+	instancePrefix := "bg-task-" + strconv.Itoa(m.bgTaskModal.openSeq)
+	for i, it := range items {
+		itemID := it.ID
+		if itemID == "" {
+			itemID = strconv.Itoa(i)
+		}
+		widgetKey := instancePrefix + ":" + itemID
 		switch it.Kind {
 		case agent.ItemUser:
-			ui.Box(c.Key(itemKey(key))).FillWidth().Padding(8, 10).Radius(tk.BorderRadius).
+			ui.Box(c.Key(itemKey(widgetKey))).FillWidth().Padding(8, 10).Radius(tk.BorderRadius).
 				Background(tk.PrimaryBg).Children(func() {
 				ui.Text(c, it.Text).FontSize(tk.FontSizeSM).LineHeight(1.5).TextColor(tk.Text).Selectable()
 			})
@@ -256,19 +279,19 @@ func (m *Model) bgTaskItems(c *ui.Context, tk *theme.Tokens, items []agent.Item)
 			if m.bgTaskModal.openThinking == nil {
 				m.bgTaskModal.openThinking = map[string]bool{}
 			}
-			open := m.bgTaskModal.openThinking[key]
-			ui.Column(c.Key(itemKey(key))).FillWidth().Padding(6, 10).Radius(tk.BorderRadius).
+			open := m.bgTaskModal.openThinking[itemID]
+			ui.Column(c.Key(itemKey(widgetKey))).FillWidth().Padding(6, 10).Radius(tk.BorderRadius).
 				Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 				ui.Collapsible(c, locales.ThinkingLabel()+" · "+cleanThinkingSummary(it.Text), &open, func() {
 					ui.Text(c, it.Text).FontSize(12).LineHeight(1.5).TextColor(tk.TextDescription).Selectable()
 				}).FontSize(12).TextColor(tk.TextDescription)
 			})
-			m.bgTaskModal.openThinking[key] = open
+			m.bgTaskModal.openThinking[itemID] = open
 		case agent.ItemTool:
 			if m.bgTaskModal.openTools == nil {
 				m.bgTaskModal.openTools = map[string]bool{}
 			}
-			open := m.bgTaskModal.openTools[key]
+			open := m.bgTaskModal.openTools[itemID]
 			border := tk.BorderSecondary
 			if it.Failed {
 				border = tk.ErrorBorder
@@ -280,7 +303,7 @@ func (m *Model) bgTaskItems(c *ui.Context, tk *theme.Tokens, items []agent.Item)
 			if it.Failed {
 				label += " · " + locales.StatusFailed()
 			}
-			ui.Column(c.Key(itemKey(key))).FillWidth().Padding(6, 10).Radius(tk.BorderRadius).
+			ui.Column(c.Key(itemKey(widgetKey))).FillWidth().Padding(6, 10).Radius(tk.BorderRadius).
 				Border(1, border).Background(tk.FillQuaternary).Children(func() {
 				if strings.TrimSpace(it.Text) == "" {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -294,11 +317,11 @@ func (m *Model) bgTaskItems(c *ui.Context, tk *theme.Tokens, items []agent.Item)
 					}).FontSize(12).TextColor(tk.TextSecondary)
 				}
 			})
-			m.bgTaskModal.openTools[key] = open
+			m.bgTaskModal.openTools[itemID] = open
 		case agent.ItemAgent:
-			ui.Column(c.Key(itemKey(key))).FillWidth().Padding(8, 10).Gap(4).Radius(tk.BorderRadius).
+			ui.Column(c.Key(itemKey(widgetKey))).FillWidth().Padding(8, 10).Gap(4).Radius(tk.BorderRadius).
 				Border(1, tk.BorderSecondary).Background(tk.BgElevated).Children(func() {
-				m.agentReply(c, pseudoSession, it, key, false)
+				m.agentReply(c, pseudoSession, it, widgetKey, false)
 			})
 		}
 	}

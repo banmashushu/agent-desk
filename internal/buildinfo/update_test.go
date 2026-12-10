@@ -91,3 +91,53 @@ func TestNewResultNeverOffersOlder(t *testing.T) {
 		t.Errorf("rc to stable: %+v", r)
 	}
 }
+
+func TestSelectPlatformAssetExactArch(t *testing.T) {
+	const sumsURL = "https://example.invalid/SHA256SUMS.txt"
+	armOnlyMac := []ReleaseAsset{
+		{Name: "agent-desk-0.9.0-darwin-arm64.zip", URL: "https://example.invalid/darwin-arm64.zip"},
+		{Name: "agent-desk-0.9.0-darwin-arm64.dmg", URL: "https://example.invalid/darwin-arm64.dmg"},
+		{Name: "agent-desk-setup-0.9.0-windows-amd64.exe", URL: "https://example.invalid/win-amd64.exe"},
+		{Name: "agent-desk-0.9.0-windows-amd64.zip", URL: "https://example.invalid/win-amd64.zip"},
+		{Name: "agent-desk-0.9.0-linux-amd64.tar.gz", URL: "https://example.invalid/linux-amd64.tar.gz"},
+		{Name: "SHA256SUMS.txt", URL: sumsURL},
+	}
+
+	// darwin/amd64 must NOT fall back to darwin-arm64.zip.
+	if got, cs := selectPlatformAsset(armOnlyMac, "darwin", "amd64"); got.URL != "" || cs != sumsURL {
+		t.Fatalf("darwin/amd64 cross-arch matched %+v (checksum=%q), want empty asset", got, cs)
+	}
+	// darwin/arm64 matches exact arch.
+	if got, cs := selectPlatformAsset(armOnlyMac, "darwin", "arm64"); got.Name != "agent-desk-0.9.0-darwin-arm64.zip" || cs != sumsURL {
+		t.Fatalf("darwin/arm64 = %+v (checksum=%q)", got, cs)
+	}
+	// windows/arm64 must NOT match windows-amd64 setup .exe or .zip.
+	if got, cs := selectPlatformAsset(armOnlyMac, "windows", "arm64"); got.URL != "" || cs != sumsURL {
+		t.Fatalf("windows/arm64 cross-arch matched %+v (checksum=%q), want empty asset", got, cs)
+	}
+	// windows/amd64 prefers exact-arch setup .exe over .zip.
+	if got, cs := selectPlatformAsset(armOnlyMac, "windows", "amd64"); got.Name != "agent-desk-setup-0.9.0-windows-amd64.exe" || cs != sumsURL {
+		t.Fatalf("windows/amd64 = %+v (checksum=%q)", got, cs)
+	}
+	// windows/amd64 falls back to exact-arch .zip when no setup .exe exists.
+	winZipOnly := []ReleaseAsset{
+		{Name: "agent-desk-0.9.0-windows-amd64.zip", URL: "https://example.invalid/win-amd64.zip"},
+		{Name: "SHA256SUMS.txt", URL: sumsURL},
+	}
+	if got, _ := selectPlatformAsset(winZipOnly, "windows", "amd64"); got.Name != "agent-desk-0.9.0-windows-amd64.zip" {
+		t.Fatalf("windows/amd64 zip fallback = %+v", got)
+	}
+	// linux/arm64 must NOT match linux-amd64.tar.gz.
+	if got, _ := selectPlatformAsset(armOnlyMac, "linux", "arm64"); got.URL != "" {
+		t.Fatalf("linux/arm64 cross-arch matched %+v", got)
+	}
+	// linux/amd64 matches exact arch.
+	if got, _ := selectPlatformAsset(armOnlyMac, "linux", "amd64"); got.Name != "agent-desk-0.9.0-linux-amd64.tar.gz" {
+		t.Fatalf("linux/amd64 = %+v", got)
+	}
+	// darwin/amd64 matches when darwin-amd64.zip is present.
+	dualMac := append([]ReleaseAsset{{Name: "agent-desk-0.9.0-darwin-amd64.zip", URL: "https://example.invalid/darwin-amd64.zip"}}, armOnlyMac...)
+	if got, _ := selectPlatformAsset(dualMac, "darwin", "amd64"); got.Name != "agent-desk-0.9.0-darwin-amd64.zip" {
+		t.Fatalf("darwin/amd64 with matching asset = %+v", got)
+	}
+}

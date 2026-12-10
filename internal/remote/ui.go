@@ -1,5 +1,13 @@
 package remote
 
+import "strings"
+
+const mobileUINoncePlaceholder = "__AD_CSP_NONCE__"
+
+func renderMobileUI(nonce string) string {
+	return strings.Replace(mobileUIHTML, mobileUINoncePlaceholder, nonce, 1)
+}
+
 const mobileUIHTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -107,10 +115,10 @@ const mobileUIHTML = `<!doctype html>
 </head>
 <body>
 <header class="top" id="hdr">
-  <button id="backBtn" class="sm" style="display:none" onclick="goList()">← Back</button>
+  <button id="backBtn" class="sm" style="display:none">← Back</button>
   <h1 id="hdrTitle">Agent Desk</h1>
   <span id="hdrStatus" class="pill">Connecting…</span>
-  <button id="newBtn" class="sm pri" onclick="openNewModal()">+ New</button>
+  <button id="newBtn" class="sm pri">+ New</button>
 </header>
 
 <main id="main">
@@ -119,7 +127,7 @@ const mobileUIHTML = `<!doctype html>
     <div class="meta">Scan the QR code in Settings → Remote Approval, or paste the access token below.</div>
     <div class="row" style="margin-top:10px">
       <input id="tokInput" type="password" placeholder="Paste bearer token…"/>
-      <button class="pri" onclick="saveToken()">Connect</button>
+      <button id="connectBtn" class="pri">Connect</button>
     </div>
   </div>
   <div id="viewList"></div>
@@ -128,20 +136,20 @@ const mobileUIHTML = `<!doctype html>
 
 <div id="composerBar" class="composer" style="display:none">
   <textarea id="chatInput" rows="1" placeholder="Send instruction or follow-up…"></textarea>
-  <button id="sendBtn" class="pri" onclick="sendDetailMsg()">Send</button>
+  <button id="sendBtn" class="pri">Send</button>
 </div>
 
-<div id="newModal" class="backdrop" onclick="if(event.target===this)closeNewModal()">
+<div id="newModal" class="backdrop">
   <div class="sheet">
     <div class="row" style="margin-bottom:8px">
       <div class="title" style="font-size:16px">New Remote Task</div>
-      <button class="sm" onclick="closeNewModal()">Close</button>
+      <button class="sm" data-action="close-new-modal">Close</button>
     </div>
     <label class="fld">AI Engine</label>
     <div id="newProviders" class="chips"></div>
 
     <label class="fld">Project Workspace</label>
-    <select id="newWorkspaceSel" onchange="onWorkspacePick()"></select>
+    <select id="newWorkspaceSel"></select>
     <input id="newCwdInput" style="margin-top:6px" placeholder="/path/to/repository"/>
 
     <div class="row">
@@ -154,15 +162,15 @@ const mobileUIHTML = `<!doctype html>
     <div id="newErr" class="meta" style="color:var(--err);margin-top:6px"></div>
 
     <div class="row" style="margin-top:12px;justify-content:flex-end">
-      <button onclick="closeNewModal()">Cancel</button>
-      <button id="launchBtn" class="pri" onclick="launchNewTask()">Launch Task</button>
+      <button data-action="close-new-modal">Cancel</button>
+      <button id="launchBtn" class="pri">Launch Task</button>
     </div>
   </div>
 </div>
 
 <div id="toast" class="toast"></div>
 
-<script>
+<script nonce="__AD_CSP_NONCE__">
 const params = new URLSearchParams(location.search);
 if (params.get('token')) {
   sessionStorage.setItem('ad_token', params.get('token'));
@@ -194,7 +202,7 @@ function saveToken() {
   poll();
 }
 function esc(s) {
-  return (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 async function api(path, body) {
   const opts = { headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json' } };
@@ -280,12 +288,12 @@ function renderList() {
     html += '<div class="ap"><div class="title">Waiting for your input (' + waiting.length + ')</div>' +
       waiting.map(s => '<div class="row" style="margin-top:8px"><span class="pill">' + esc(s.provider) + '</span>' +
       '<span class="title">' + esc(s.title || s.id) + '</span>' +
-      '<button class="sm ok" onclick="openSession(\'' + esc(s.id) + '\')">Take Over</button></div>').join('') +
+      '<button class="sm ok" data-action="open-session" data-sid="' + esc(s.id) + '">Take Over</button></div>').join('') +
       '</div>';
   }
   html += state.sessions.map(s => {
     const apCount = (s.approvals || []).length;
-    return '<div class="card tap" onclick="openSession(\'' + esc(s.id) + '\')">' +
+    return '<div class="card tap" data-action="open-session" data-sid="' + esc(s.id) + '">' +
       '<div class="row">' +
       '<span class="pill">' + esc(s.provider) + '</span>' +
       (s.planMode ? '<span class="pill">Plan</span>' : '') +
@@ -332,13 +340,13 @@ function renderDetail(forceScroll) {
 
   let html = '<div class="row" style="margin-bottom:10px">' +
     '<span class="meta" style="flex:1;margin:0">' + esc(s.branch ? s.branch + ' · ' : '') + esc(s.cwd) + '</span>' +
-    (d.canControl ? '<button class="sm ' + (s.planMode ? 'active' : '') + '" onclick="togglePlanMode()">Plan ' + (s.planMode ? 'ON' : 'OFF') + '</button>' : '') +
-    (s.status === 'working' ? '<button class="sm err" onclick="stopActive()">Stop</button>' : '') +
+    (d.canControl ? '<button class="sm ' + (s.planMode ? 'active' : '') + '" data-action="toggle-plan">Plan ' + (s.planMode ? 'ON' : 'OFF') + '</button>' : '') +
+    (s.status === 'working' ? '<button class="sm err" data-action="stop-active">Stop</button>' : '') +
     '</div>';
 
   html += '<div class="tabs">' +
-    '<button class="sm ' + (state.tab === 'chat' ? 'active' : '') + '" onclick="setDetailTab(\'chat\')">Chat</button>' +
-    '<button class="sm ' + (state.tab === 'changes' ? 'active' : '') + '" onclick="setDetailTab(\'changes\')">Changes (' + files.length + ')</button>' +
+    '<button class="sm ' + (state.tab === 'chat' ? 'active' : '') + '" data-action="set-tab" data-tab="chat">Chat</button>' +
+    '<button class="sm ' + (state.tab === 'changes' ? 'active' : '') + '" data-action="set-tab" data-tab="changes">Changes (' + files.length + ')</button>' +
     '</div>';
 
   if (state.tab === 'changes') {
@@ -400,23 +408,23 @@ function renderApproval(sid, ap) {
   if (ap.kind === 'question' && ap.questions && ap.questions.length) {
     const qs = ap.questions.map(q => {
       const picked = (state.qAnswers[ap.id] && state.qAnswers[ap.id][q.id]) || [];
-      const opts = (q.options || []).map(o => {
+      const opts = (q.options || []).map((o, idx) => {
         const on = picked.includes(o.label);
-        return '<button class="q-opt sm ' + (on ? 'active' : '') + '" onclick="pickQOpt(\'' + esc(ap.id) + '\',\'' + esc(q.id) + '\',' + JSON.stringify(o.label) + ',' + (!!q.multiSelect) + ')">' +
+        return '<button class="q-opt sm ' + (on ? 'active' : '') + '" data-action="pick-q-opt" data-ap-id="' + esc(ap.id) + '" data-q-id="' + esc(q.id) + '" data-opt-idx="' + idx + '">' +
           '<strong>' + esc(o.label) + '</strong>' + (o.description ? ' — <span style="color:var(--sub)">' + esc(o.description) + '</span>' : '') + '</button>';
       }).join('');
-      const otherInput = q.allowOther ? '<input style="margin-top:6px" placeholder="Or type custom answer…" onchange="setQOther(\'' + esc(ap.id) + '\',\'' + esc(q.id) + '\',this.value)"/>' : '';
+      const otherInput = q.allowOther ? '<input style="margin-top:6px" placeholder="Or type custom answer…" data-action="q-other" data-ap-id="' + esc(ap.id) + '" data-q-id="' + esc(q.id) + '"/>' : '';
       return '<div style="margin-top:8px"><div style="font-size:13px;font-weight:600">' + esc(q.header ? q.header + ': ' : '') + esc(q.text) + '</div>' + opts + otherInput + '</div>';
     }).join('');
     return '<div class="ap"><div class="title">Agent Question</div>' + qs +
-      '<div class="row" style="margin-top:10px"><button class="pri" onclick="submitQuestion(\'' + esc(sid) + '\',\'' + esc(ap.id) + '\')">Submit Answer</button></div></div>';
+      '<div class="row" style="margin-top:10px"><button class="pri" data-action="submit-question" data-sid="' + esc(sid) + '" data-ap-id="' + esc(ap.id) + '">Submit Answer</button></div></div>';
   }
   return '<div class="ap"><div class="title">Approval: ' + esc(ap.title) + '</div>' +
     (ap.detail ? '<pre>' + esc(ap.detail) + '</pre>' : '') +
     '<div class="row">' +
-    '<button class="ok" onclick="approve(\'' + esc(sid) + '\',\'' + esc(ap.id) + '\',\'allow\')">Allow</button>' +
-    (ap.canSession ? '<button class="pri" onclick="approve(\'' + esc(sid) + '\',\'' + esc(ap.id) + '\',\'allow_session\')">Allow Session</button>' : '') +
-    '<button class="err" onclick="approve(\'' + esc(sid) + '\',\'' + esc(ap.id) + '\',\'deny\')">Deny</button>' +
+    '<button class="ok" data-action="approve" data-sid="' + esc(sid) + '" data-ap-id="' + esc(ap.id) + '" data-decision="allow">Allow</button>' +
+    (ap.canSession ? '<button class="pri" data-action="approve" data-sid="' + esc(sid) + '" data-ap-id="' + esc(ap.id) + '" data-decision="allow_session">Allow Session</button>' : '') +
+    '<button class="err" data-action="approve" data-sid="' + esc(sid) + '" data-ap-id="' + esc(ap.id) + '" data-decision="deny">Deny</button>' +
     '</div></div>';
 }
 
@@ -452,7 +460,7 @@ function renderChanges(ch) {
   }
   let html = ch.files.map(f =>
     '<div class="file-row"><span style="flex:1;overflow:hidden;text-overflow:ellipsis">' + esc(f.path) + '</span>' +
-    '<span style="color:var(--ok)">+' + f.added + '</span><span style="color:var(--err)">-' + f.deleted + '</span></div>'
+    '<span style="color:var(--ok)">+' + (Number(f.added) || 0) + '</span><span style="color:var(--err)">-' + (Number(f.deleted) || 0) + '</span></div>'
   ).join('');
   if (ch.patch) {
     const lines = ch.patch.split('\n').map(l => {
@@ -532,7 +540,7 @@ function onWorkspacePick() {
 function renderNewProviders() {
   const ps = (state.meta && state.meta.providers) || [];
   document.getElementById('newProviders').innerHTML = ps.map(p =>
-    '<button class="sm ' + (state.selectedProvider === p.id ? 'active' : '') + '" onclick="state.selectedProvider=\'' + esc(p.id) + '\';renderNewProviders()">' + esc(p.name) + '</button>'
+    '<button class="sm ' + (state.selectedProvider === p.id ? 'active' : '') + '" data-action="select-provider" data-provider-id="' + esc(p.id) + '">' + esc(p.name) + '</button>'
   ).join('');
 }
 async function launchNewTask() {
@@ -557,6 +565,68 @@ async function launchNewTask() {
     btn.disabled = false;
   }
 }
+
+document.getElementById('backBtn').addEventListener('click', goList);
+document.getElementById('newBtn').addEventListener('click', openNewModal);
+document.getElementById('connectBtn').addEventListener('click', saveToken);
+document.getElementById('sendBtn').addEventListener('click', sendDetailMsg);
+document.getElementById('launchBtn').addEventListener('click', launchNewTask);
+document.getElementById('newWorkspaceSel').addEventListener('change', onWorkspacePick);
+document.getElementById('newModal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeNewModal();
+});
+
+document.addEventListener('click', (e) => {
+  const target = e.target;
+  if (!target || typeof target.closest !== 'function') return;
+  const el = target.closest('[data-action]');
+  if (!el) return;
+  switch (el.dataset.action) {
+    case 'close-new-modal':
+      closeNewModal();
+      break;
+    case 'open-session':
+      openSession(el.dataset.sid || '');
+      break;
+    case 'toggle-plan':
+      togglePlanMode();
+      break;
+    case 'stop-active':
+      stopActive();
+      break;
+    case 'set-tab':
+      setDetailTab(el.dataset.tab || 'chat');
+      break;
+    case 'pick-q-opt': {
+      const aid = el.dataset.apId || '';
+      const qid = el.dataset.qId || '';
+      const idx = Number(el.dataset.optIdx);
+      const aps = (state.detail && state.detail.session && state.detail.session.approvals) || [];
+      const ap = aps.find(a => a.id === aid);
+      const q = ap && (ap.questions || []).find(x => x.id === qid);
+      const opt = q && Number.isInteger(idx) ? (q.options || [])[idx] : null;
+      if (opt) pickQOpt(ap.id, q.id, opt.label, !!q.multiSelect);
+      break;
+    }
+    case 'submit-question':
+      submitQuestion(el.dataset.sid || '', el.dataset.apId || '');
+      break;
+    case 'approve':
+      approve(el.dataset.sid || '', el.dataset.apId || '', el.dataset.decision || '');
+      break;
+    case 'select-provider':
+      state.selectedProvider = el.dataset.providerId || '';
+      renderNewProviders();
+      break;
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el && el.dataset && el.dataset.action === 'q-other') {
+    setQOther(el.dataset.apId || '', el.dataset.qId || '', el.value);
+  }
+});
 
 loadMeta();
 poll();

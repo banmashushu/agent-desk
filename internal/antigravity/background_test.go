@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 )
@@ -450,4 +452,404 @@ func mustJSONString(s string) string {
 	inner, _ := json.Marshal(s)
 	outer, _ := json.Marshal(string(inner))
 	return string(outer)
+}
+
+func TestPollerShutdownRaceDoesNotStrandNewSubagent(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	for iter := 0; iter < 15; iter++ {
+		log1 := filepath.Join(dir, fmt.Sprintf("sub1-%d.jsonl", iter))
+		log2 := filepath.Join(dir, fmt.Sprintf("sub2-%d.jsonl", iter))
+		doneLine := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"Finished."}` + "\n"
+		if err := os.WriteFile(log1, []byte(doneLine), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(log2, []byte(doneLine), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu   sync.Mutex
+			last agent.BackgroundTasks
+		)
+		s := newACPSession(nil, fmt.Sprintf("parent-race-%d", iter), func(ev agent.Event) {
+			if bg, ok := ev.(agent.BackgroundTasks); ok {
+				mu.Lock()
+				last = bg
+				mu.Unlock()
+			}
+		})
+		s.pollInterval = 5 * time.Millisecond
+
+		launch := func(callID, convID, logPath string) {
+			logURI := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(logPath), "/")}).String()
+			p, _ := json.Marshal(map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    callID,
+				"name":          "invoke_subagent",
+				"status":        "completed",
+				"rawInput":      map[string]any{"Role": convID, "TypeName": "research"},
+				"rawOutput":     map[string]any{"conversationId": convID, "logAbsoluteUri": logURI},
+			})
+			s.onUpdate(p)
+		}
+
+		// Launch sub1 (immediately completable so poller enters shutdown path)
+		// and concurrently launch sub2 right on top of it.
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			launch("c1", "sub-1", log1)
+		}()
+		go func() {
+			defer wg.Done()
+			launch("c2", "sub-2", log2)
+		}()
+		wg.Wait()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			mu.Lock()
+			tasks := append([]agent.BackgroundTask(nil), last.Tasks...)
+			mu.Unlock()
+			completed := 0
+			for _, tk := range tasks {
+				if tk.Status == "completed" {
+					completed++
+				}
+			}
+			if len(tasks) == 2 && completed == 2 {
+				break
+			}
+			if time.Now().After(deadline) {
+				s.mu.Lock()
+				s.closed = true
+				s.stopTaskPollerLocked()
+				s.mu.Unlock()
+				t.Fatalf("iter %d: poller stranded a subagent; tasks = %+v", iter, tasks)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		s.mu.Lock()
+		s.closed = true
+		s.stopTaskPollerLocked()
+		s.mu.Unlock()
+	}
+}
+
+func TestOversizedTranscriptLineSkippedCleanly(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC().Format(time.RFC3339)
+	hugeContent := strings.Repeat("x", maxTranscriptLineLen+2048)
+
+	// 1. Parent transcript with >4 MiB GENERIC line before a valid subagent launch.
+	parentLog := filepath.Join(dir, "parent.jsonl")
+	subLog := filepath.Join(dir, "sub.jsonl")
+	subURI := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(subLog), "/")}).String()
+	parentContent := strings.Join([]string{
+		`{"step_index":0,"type":"GENERIC","status":"DONE","content":"` + hugeContent + `"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Oversize Worker\"","TypeName":"\"research\"","Prompt":"\"Check huge lines\""}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"Created the following subagent:\n{\"conversationId\":\"sub-big-1\",\"logAbsoluteUri\":\"` + subURI + `\"}"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(parentLog, []byte(parentContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launches := parseParentSubagentLaunches(parentLog, dir)
+	if len(launches) != 1 || launches[0].convID != "sub-big-1" || launches[0].logPath != subLog {
+		t.Fatalf("parseParentSubagentLaunches after >4 MiB line = %+v", launches)
+	}
+
+	// 2. Subagent transcript with >4 MiB line before final DONE PLANNER_RESPONSE.
+	subContent := strings.Join([]string{
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"content=Check huge lines"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4","tool_calls":[{"name":"read_file","args":{"Path":"\"big.bin\""}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","content":"` + hugeContent + `"}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"Survived oversized line."}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(subLog, []byte(subContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, ok := probeSubagentTranscript(subLog)
+	if !ok || st.status != "completed" || st.toolUses != 1 || st.summary != "Survived oversized line." {
+		t.Fatalf("probeSubagentTranscript after >4 MiB line = %+v (ok=%v)", st, ok)
+	}
+
+	detail := loadAntigravitySubagentTranscript(subLog)
+	if detail.Prompt != "Check huge lines" || detail.Model != "gemini-4" || len(detail.Items) != 2 {
+		t.Fatalf("loadAntigravitySubagentTranscript after >4 MiB line = %+v", detail)
+	}
+	if detail.Items[1].Kind != agent.ItemAgent || detail.Items[1].Text != "Survived oversized line." {
+		t.Fatalf("final item after >4 MiB line = %+v", detail.Items[1])
+	}
+}
+
+func TestTranscriptStatCacheSkipsUnchangedFilesAndReloadsOnChange(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "sub.jsonl")
+	now := time.Now().UTC().Format(time.RFC3339)
+	initial := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Working step 1","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}` + "\n"
+	if err := os.WriteFile(logPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newACPSession(nil, "parent-cache", nil)
+	s.subagents["sub-1"] = subagentTask{
+		seq: 1,
+		info: agent.BackgroundTask{
+			ID:         "sub-1",
+			Status:     "running",
+			OutputFile: logPath,
+		},
+	}
+
+	if !s.syncSubagentTranscripts() {
+		t.Fatal("expected subagent still running after first sync")
+	}
+	s.mu.Lock()
+	cached, ok := s.subagentCache[logPath]
+	if !ok || cached.state.summary != "Working step 1" {
+		s.mu.Unlock()
+		t.Fatalf("unexpected cached entry after first sync: ok=%v entry=%+v", ok, cached)
+	}
+	// Put a sentinel in the cache entry; if the file is unchanged on disk, the
+	// next sync must reuse the cached entry rather than re-reading the file.
+	cached.state.summary = "from-stat-cache"
+	s.subagentCache[logPath] = cached
+	s.mu.Unlock()
+
+	if !s.syncSubagentTranscripts() {
+		t.Fatal("expected subagent still running after cached sync")
+	}
+	s.mu.Lock()
+	gotSummary := s.subagents["sub-1"].info.Summary
+	s.mu.Unlock()
+	if gotSummary != "from-stat-cache" {
+		t.Fatalf("summary = %q, want %q (stat cache was bypassed)", gotSummary, "from-stat-cache")
+	}
+
+	// Appending a completion line changes file size -> cache invalidates and reloads.
+	updated := initial + `{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"All done now."}` + "\n"
+	if err := os.WriteFile(logPath, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s.syncSubagentTranscripts() {
+		t.Fatal("expected subagent completed after file update")
+	}
+	s.mu.Lock()
+	gotTask := s.subagents["sub-1"].info
+	s.mu.Unlock()
+	if gotTask.Status != "completed" || gotTask.Summary != "All done now." {
+		t.Fatalf("after file update, task = %+v", gotTask)
+	}
+}
+
+func TestLoadSubagentTranscriptTruncatesUTF8OnRuneBoundary(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "utf8.jsonl")
+	// 6000 × 3-byte Chinese runes = 18000 bytes; 16<<10 = 16384 is 1 byte into a 3-byte rune.
+	cjk := strings.Repeat("中", 6000)
+	// 5000 × 4-byte emoji runes = 20000 bytes; prefix with 1 ASCII byte so 16384 falls mid-emoji.
+	emoji := "a" + strings.Repeat("🚀", 5000)
+
+	lines := []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"toolSummary":"\"CJK\""}},{"name":"run_command","args":{"toolSummary":"\"Emoji\""}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","content":` + string(mustMarshal(t, cjk)) + `}`,
+		`{"step_index":3,"type":"GENERIC","status":"DONE","content":` + string(mustMarshal(t, emoji)) + `}`,
+	}
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	detail := loadAntigravitySubagentTranscript(logPath)
+	if len(detail.Items) != 2 {
+		t.Fatalf("expected 2 tool items, got %d", len(detail.Items))
+	}
+	for i, it := range detail.Items {
+		if !utf8.ValidString(it.Text) {
+			t.Fatalf("item %d has invalid UTF-8 after truncation", i)
+		}
+		if !strings.HasSuffix(it.Text, "\n…") {
+			t.Fatalf("item %d missing truncation suffix", i)
+		}
+		body := strings.TrimSuffix(it.Text, "\n…")
+		if len(body) > 16<<10 {
+			t.Fatalf("item %d truncated body len = %d > %d", i, len(body), 16<<10)
+		}
+	}
+}
+
+func TestProbeSubagentTranscriptUpdatesSummaryToLatestResponse(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	// Case 1: Multiple PLANNER_RESPONSE records without send_message must update
+	// summary to the final response rather than latching onto the first one.
+	p1 := filepath.Join(dir, "planner.jsonl")
+	lines1 := []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Let me inspect the repository first.","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","content":"Now running the test suite.","tool_calls":[{"name":"run_command","args":{"toolSummary":"\"Run tests\""}}]}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"Fixed all 3 issues and verified tests pass."}`,
+	}
+	if err := os.WriteFile(p1, []byte(strings.Join(lines1, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st1, ok := probeSubagentTranscript(p1)
+	if !ok || st1.status != "completed" || st1.summary != "Fixed all 3 issues and verified tests pass." {
+		t.Fatalf("case 1 state = %+v (ok=%v)", st1, ok)
+	}
+
+	// Case 2: Multiple send_message calls update summary to the latest send_message,
+	// and a brief trailing closing content does not clobber the report.
+	p2 := filepath.Join(dir, "sendmsg.jsonl")
+	lines2 := []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Starting audit.","tool_calls":[{"name":"send_message","args":{"Message":"\"Intermediate progress update\""}}]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"send_message","args":{"Message":"\"## Final Summary\\nEverything verified.\""}}]}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"Done."}`,
+	}
+	if err := os.WriteFile(p2, []byte(strings.Join(lines2, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st2, ok := probeSubagentTranscript(p2)
+	if !ok || st2.status != "completed" || st2.summary != "Final Summary" {
+		t.Fatalf("case 2 state = %+v (ok=%v)", st2, ok)
+	}
+}
+
+func TestJSONNullFallbackInToolCallAndMerge(t *testing.T) {
+	var last agent.BackgroundTasks
+	s := newACPSession(nil, "parent-null", func(ev agent.Event) {
+		if bg, ok := ev.(agent.BackgroundTasks); ok {
+			last = bg
+		}
+	})
+
+	// 1. Initial tool_call has rawInput: null, args has actual input.
+	startPayload := []byte(`{
+		"sessionUpdate": "tool_call",
+		"toolCallId": "call-null-1",
+		"name": "invoke_subagent",
+		"title": "Run invoke_subagent",
+		"status": "in_progress",
+		"rawInput": null,
+		"args": {"Role": "Null Fallback Worker", "TypeName": "research", "Prompt": "Check null handling"}
+	}`)
+	s.onUpdate(startPayload)
+
+	if len(last.Tasks) != 1 {
+		t.Fatalf("expected 1 task after start, got %+v", last.Tasks)
+	}
+	if got := last.Tasks[0]; got.Description != "Null Fallback Worker" || got.Kind != "research" || got.Prompt != "Check null handling" {
+		t.Fatalf("rawInput:null did not fall back to args: %+v", got)
+	}
+
+	// 2. Sparse update has rawInput: null and rawOutput: null, with output in content.
+	donePayload := []byte(`{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId": "call-null-1",
+		"status": "completed",
+		"rawInput": null,
+		"rawOutput": null,
+		"content": [{"type":"content","content":{"type":"text","text":"Created the following subagent:\n{\"conversationId\":\"sub-null-1\"}"}}]
+	}`)
+	s.onUpdate(donePayload)
+
+	if len(last.Tasks) != 1 {
+		t.Fatalf("expected 1 task after update, got %+v", last.Tasks)
+	}
+	if got := last.Tasks[0]; got.ID != "sub-null-1" || got.Description != "Null Fallback Worker" || got.Kind != "research" || !got.Running() {
+		t.Fatalf("sparse null update failed to merge cached input or fallback to content: %+v", got)
+	}
+}
+
+func TestPathHardeningAndFileURIToPath(t *testing.T) {
+	for _, bad := range []string{"", " ", ".", "..", "a/b", `a\b`, "bad\x00id"} {
+		if got := antigravityTranscriptPath("/brain", bad); got != "" {
+			t.Errorf("antigravityTranscriptPath(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := antigravityTranscriptPath("/brain", "sub-123"); got == "" {
+		t.Error("antigravityTranscriptPath rejected valid convID")
+	}
+
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"file:///tmp/my%20dir/transcript.jsonl", filepath.FromSlash("/tmp/my dir/transcript.jsonl")},
+		{"file://localhost/tmp/transcript.jsonl", filepath.FromSlash("/tmp/transcript.jsonl")},
+		{"file:///C:/Users/alice/transcript.jsonl", filepath.FromSlash("C:/Users/alice/transcript.jsonl")},
+		{"file://C:/Users/alice/transcript.jsonl", filepath.FromSlash("C:/Users/alice/transcript.jsonl")},
+		{"file://fileserver/share/logs/transcript.jsonl", filepath.FromSlash("//fileserver/share/logs/transcript.jsonl")},
+	}
+	for _, tc := range cases {
+		if got := fileURIToPath(tc.in); got != tc.want {
+			t.Errorf("fileURIToPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// JSON-escaped logAbsoluteUri inside embedded text should unescape cleanly.
+	raw := json.RawMessage(`{"output":"Created:\n{\"conversationId\":\"sub-esc\",\"logAbsoluteUri\":\"file:\\/\\/\\/tmp\\/my\\u0020dir\\/transcript.jsonl\"}"}`)
+	convID, logPath := parseSubagentOutput(raw)
+	if convID != "sub-esc" || logPath != filepath.FromSlash("/tmp/my dir/transcript.jsonl") {
+		t.Fatalf("parseSubagentOutput escaped URI = (%q, %q)", convID, logPath)
+	}
+}
+
+func TestFinishTurnTasksForTurnIsolatesConcurrentTurnSubagents(t *testing.T) {
+	var last agent.BackgroundTasks
+	s := newACPSession(nil, "parent-turn", func(ev agent.Event) {
+		if bg, ok := ev.(agent.BackgroundTasks); ok {
+			last = bg
+		}
+	})
+
+	s.mu.Lock()
+	s.turnID = "turn-1"
+	s.mu.Unlock()
+	p1, _ := json.Marshal(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "c-t1",
+		"name":          "invoke_subagent",
+		"status":        "completed",
+		"rawInput":      map[string]any{"Role": "Turn 1 Worker"},
+	})
+	s.onUpdate(p1)
+
+	s.mu.Lock()
+	s.turnID = "turn-2"
+	s.mu.Unlock()
+	p2, _ := json.Marshal(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "c-t2",
+		"name":          "invoke_subagent",
+		"status":        "completed",
+		"rawInput":      map[string]any{"Role": "Turn 2 Worker"},
+	})
+	s.onUpdate(p2)
+
+	// Finishing turn-1 must close turn-1's unobservable task without touching turn-2's task.
+	s.finishTurnTasksForTurn("turn-1", agent.StatusDone)
+	if len(last.Tasks) != 2 {
+		t.Fatalf("tasks = %+v", last.Tasks)
+	}
+	if last.Tasks[0].Status != "completed" || !last.Tasks[1].Running() {
+		t.Fatalf("turn-1 finish affected turn-2 task: %+v", last.Tasks)
+	}
+
+	// Interrupting turn-1 must also leave turn-2's running task untouched.
+	s.finishTurnTasksForTurn("turn-1", agent.StatusInterrupted)
+	if !last.Tasks[1].Running() {
+		t.Fatalf("turn-1 interrupt cancelled turn-2 task: %+v", last.Tasks)
+	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

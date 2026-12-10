@@ -46,14 +46,36 @@ type AutomationInfo struct {
 	LastError           string              `json:"last_error,omitempty"`
 	ConsecutiveFailures int                 `json:"consecutive_failures,omitempty"`
 	PausedReason        string              `json:"paused_reason,omitempty"`
+	ExternalSource      string              `json:"external_source,omitempty"`
+	ExternalID          string              `json:"external_id,omitempty"`
 	HistoryCount        int                 `json:"history_count"`
 	History             []AutomationRunInfo `json:"history,omitempty"`
 }
 
+// ExternalAutomationInfo describes a native scheduled task discovered from
+// Codex (~/.codex/automations) or Claude (~/.claude/scheduled-tasks).
+type ExternalAutomationInfo struct {
+	Source      string              `json:"source"`
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Schedule    string              `json:"schedule,omitempty"`
+	RawSchedule string              `json:"raw_schedule,omitempty"`
+	Provider    string              `json:"provider"`
+	Cwd         string              `json:"cwd,omitempty"`
+	Enabled     bool                `json:"enabled"`
+	Status      string              `json:"status,omitempty"`
+	LastRunAt   string              `json:"last_run_at,omitempty"`
+	ThreadID    string              `json:"thread_id,omitempty"`
+	SourcePath  string              `json:"source_path,omitempty"`
+	RunCount    int                 `json:"run_count"`
+	Runs        []AutomationRunInfo `json:"runs,omitempty"`
+}
+
 // AutomationListOutput is returned by list_automations.
 type AutomationListOutput struct {
-	FilePath    string           `json:"file_path,omitempty"`
-	Automations []AutomationInfo `json:"automations"`
+	FilePath    string                   `json:"file_path,omitempty"`
+	Automations []AutomationInfo         `json:"automations"`
+	External    []ExternalAutomationInfo `json:"external,omitempty"`
 }
 
 // UpsertAutomationRequest creates or updates a single Agent Desk automation.
@@ -79,7 +101,7 @@ type UpsertAutomationRequest struct {
 type ImportAutomationsRequest struct {
 	Automations []UpsertAutomationRequest `json:"automations,omitempty" jsonschema:"inline list of automation objects to import"`
 	JSONText    string                    `json:"json_text,omitempty" jsonschema:"raw JSON string (array, single object, or {\"automations\": [...]}) to import"`
-	FilePath    string                    `json:"file_path,omitempty" jsonschema:"absolute or workspace-relative path to a .json file containing automation definitions"`
+	FilePath    string                    `json:"file_path,omitempty" jsonschema:"workspace-relative or in-workspace path to a regular .json file containing automation definitions"`
 	Overwrite   bool                      `json:"overwrite,omitempty" jsonschema:"when true, update matching existing automations in-place (preserving run history) instead of skipping duplicates"`
 }
 
@@ -104,7 +126,7 @@ type RunAutomationOutput struct {
 // management so external agents and scripts can inspect, create, import, toggle,
 // trigger, and delete Agent Desk automations directly via MCP.
 type AutomationControlPlane interface {
-	ListAutomations(callerID, cwdFilter string, includeHistory bool) (AutomationListOutput, error)
+	ListAutomations(callerID, cwdFilter string, includeHistory, includeExternal bool) (AutomationListOutput, error)
 	UpsertAutomation(callerID string, req UpsertAutomationRequest) (AutomationInfo, error)
 	ImportAutomations(callerID string, req ImportAutomationsRequest) (ImportAutomationsOutput, error)
 	ToggleAutomation(callerID, id string, enabled bool) (AutomationInfo, error)
@@ -113,8 +135,9 @@ type AutomationControlPlane interface {
 }
 
 type listAutomationsInput struct {
-	Cwd            string `json:"cwd,omitempty" jsonschema:"optional workspace directory filter; empty lists automations across all projects"`
-	IncludeHistory bool   `json:"include_history,omitempty" jsonschema:"when true, include recent execution history records for each automation"`
+	Cwd             string `json:"cwd,omitempty" jsonschema:"optional workspace directory filter (scoped to caller's workspace)"`
+	IncludeHistory  bool   `json:"include_history,omitempty" jsonschema:"when true, include recent execution history records for each automation"`
+	IncludeExternal bool   `json:"include_external,omitempty" jsonschema:"when true, also discover native scheduled tasks and execution logs from Codex (~/.codex/automations) and Claude (~/.claude/scheduled-tasks)"`
 }
 
 type toggleAutomationInput struct {
@@ -133,16 +156,16 @@ func (s *Server) addAutomationTools(srv *mcp.Server, sessionID string, policy Se
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_automations",
-		Description: "List Agent Desk's saved scheduled automations (cron jobs and GitHub CI auto-fix jobs), hot-reloaded from automations.json, along with the automations.json file path.",
+		Description: "List Agent Desk's saved scheduled automations (hot-reloaded from automations.json) and optionally discover external native scheduled tasks and run histories from Codex and Claude (include_external=true).",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in listAutomationsInput) (*mcp.CallToolResult, AutomationListOutput, error) {
 		if err := s.live(sessionID); err != nil {
 			return nil, AutomationListOutput{}, err
 		}
-		out, err := ap.ListAutomations(sessionID, in.Cwd, in.IncludeHistory)
+		out, err := ap.ListAutomations(sessionID, in.Cwd, in.IncludeHistory, in.IncludeExternal)
 		if err != nil {
 			return nil, AutomationListOutput{}, err
 		}
-		if len(out.Automations) == 0 {
+		if len(out.Automations) == 0 && len(out.External) == 0 {
 			msg := "No scheduled automations configured."
 			if out.FilePath != "" {
 				msg += " File: " + out.FilePath

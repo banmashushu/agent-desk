@@ -15,7 +15,7 @@ type fakeAutomationWorkspace struct {
 	ran     []string
 }
 
-func (f *fakeAutomationWorkspace) ListAutomations(_, _ string, _ bool) (AutomationListOutput, error) {
+func (f *fakeAutomationWorkspace) ListAutomations(_, _ string, _, _ bool) (AutomationListOutput, error) {
 	out := AutomationListOutput{FilePath: "/tmp/automations.json"}
 	for _, item := range f.items {
 		out.Automations = append(out.Automations, item)

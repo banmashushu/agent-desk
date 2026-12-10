@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -55,8 +57,9 @@ type workspaceControlPlane struct {
 	wfRunOwners map[string]string
 	// sessions lists the sessions, and gitOverride is the git, in place of
 	// the engine's, in tests.
-	sessions    func() []agent.Snapshot
-	gitOverride *gitx.Git
+	sessions         func() []agent.Snapshot
+	gitOverride      *gitx.Git
+	discoverExternal func() ([]config.ExternalAutomation, error)
 }
 
 func newWorkspaceControlPlane(eng *engine) *workspaceControlPlane {
@@ -805,6 +808,8 @@ func toMCPAutomationInfo(a config.Automation, includeHistory bool) mcpserver.Aut
 		LastError:           a.LastError,
 		ConsecutiveFailures: a.ConsecutiveFailures,
 		PausedReason:        a.PausedReason,
+		ExternalSource:      a.ExternalSource,
+		ExternalID:          a.ExternalID,
 		HistoryCount:        len(a.History),
 	}
 	if !a.LastRunAt.IsZero() {
@@ -840,7 +845,234 @@ func toMCPAutomationInfo(a config.Automation, includeHistory bool) mcpserver.Aut
 	return info
 }
 
-func (w *workspaceControlPlane) ListAutomations(_ string, cwdFilter string, includeHistory bool) (mcpserver.AutomationListOutput, error) {
+func toMCPExternalAutomationInfo(e config.ExternalAutomation, includeHistory bool) mcpserver.ExternalAutomationInfo {
+	info := mcpserver.ExternalAutomationInfo{
+		Source:      e.Source,
+		ID:          e.ID,
+		Name:        e.Name,
+		Schedule:    e.Schedule,
+		RawSchedule: e.RawSchedule,
+		Provider:    string(e.Provider),
+		Cwd:         e.Cwd,
+		Enabled:     e.Enabled,
+		Status:      e.Status,
+		ThreadID:    e.ThreadID,
+		SourcePath:  e.SourcePath,
+		RunCount:    len(e.Runs),
+	}
+	if !e.LastRunAt.IsZero() {
+		info.LastRunAt = e.LastRunAt.UTC().Format(time.RFC3339)
+	}
+	if includeHistory && len(e.Runs) > 0 {
+		info.Runs = make([]mcpserver.AutomationRunInfo, 0, len(e.Runs))
+		for _, r := range e.Runs {
+			rh := mcpserver.AutomationRunInfo{
+				ID:        r.ID,
+				StartedAt: r.StartedAt.UTC().Format(time.RFC3339),
+				Trigger:   e.Source,
+				Status:    r.Status,
+				SessionID: r.SessionID,
+				Summary:   r.Summary,
+			}
+			if !r.FinishedAt.IsZero() {
+				rh.FinishedAt = r.FinishedAt.UTC().Format(time.RFC3339)
+			}
+			info.Runs = append(info.Runs, rh)
+		}
+	}
+	return info
+}
+
+func (w *workspaceControlPlane) isKnownProvider(p agent.Provider) bool {
+	if !p.Valid() {
+		return false
+	}
+	if _, ok := agent.LookupProviderInfo(p); ok {
+		return true
+	}
+	if w.eng != nil && w.eng.sessions != nil {
+		for _, avail := range w.eng.sessions.Providers() {
+			if avail == p {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *workspaceControlPlane) callerAutomationCeiling(callerID string) (agent.Provider, agent.Permission, bool) {
+	sn, ok := w.sessionByID(callerID)
+	if !ok || sn.Permission == "" {
+		return "", "", false
+	}
+	return sn.Provider, sn.Permission, true
+}
+
+func defaultAutomationPermission(callerProv agent.Provider, callerPerm agent.Permission, hasCeiling bool, targetProv agent.Provider) agent.Permission {
+	if !hasCeiling {
+		return agent.PermissionAuto
+	}
+	limit := agent.Freedom(callerProv, callerPerm)
+	if limit >= agent.Freedom(targetProv, agent.PermissionAuto) {
+		return agent.PermissionAuto
+	}
+	return agent.Within(targetProv, limit)
+}
+
+func enforceAutomationCeiling(callerProv agent.Provider, callerPerm agent.Permission, hasCeiling bool, targetProv agent.Provider, perm agent.Permission, verifyCmd string) error {
+	if !hasCeiling {
+		return nil
+	}
+	limit := agent.Freedom(callerProv, callerPerm)
+	if agent.Freedom(targetProv, perm) > limit {
+		return fmt.Errorf("permission %q exceeds caller session permission %q", perm, callerPerm)
+	}
+	if strings.TrimSpace(verifyCmd) != "" && callerPerm != agent.PermissionAuto {
+		return fmt.Errorf("setting verify_command via MCP requires caller permission %q (caller has %q)", agent.PermissionAuto, callerPerm)
+	}
+	return nil
+}
+
+func sameWorkspacePath(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		if strings.EqualFold(ca, cb) {
+			return true
+		}
+	} else if ca == cb {
+		return true
+	}
+	ra, erra := filepath.EvalSymlinks(ca)
+	rb, errb := filepath.EvalSymlinks(cb)
+	if erra == nil && errb == nil {
+		ra = filepath.Clean(ra)
+		rb = filepath.Clean(rb)
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(ra, rb)
+		}
+		return ra == rb
+	}
+	return false
+}
+
+func isPathWithinRoot(root, target string) bool {
+	root = filepath.Clean(root)
+	target = filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		root = strings.ToLower(root)
+		target = strings.ToLower(target)
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
+}
+
+func evalSymlinksClosest(p string) string {
+	p = filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out)
+		}
+	}
+}
+
+func workspaceOwnsPath(callerCwd, target string) bool {
+	callerCwd = strings.TrimSpace(callerCwd)
+	target = strings.TrimSpace(target)
+	if callerCwd == "" || target == "" || !filepath.IsAbs(target) {
+		return false
+	}
+	if sameWorkspacePath(callerCwd, target) {
+		return true
+	}
+	return isPathWithinRoot(evalSymlinksClosest(callerCwd), evalSymlinksClosest(target))
+}
+
+func readWorkspaceImportFile(defaultCwd, rawPath string) ([]byte, error) {
+	if strings.TrimSpace(defaultCwd) == "" {
+		return nil, errors.New("cannot import from file_path without a workspace directory")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(defaultCwd)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace directory: %w", err)
+	}
+	resolvedRoot = filepath.Clean(resolvedRoot)
+
+	fp := strings.TrimSpace(rawPath)
+	if !filepath.IsAbs(fp) {
+		fp = filepath.Join(defaultCwd, fp)
+	}
+	resolvedPath, err := filepath.EvalSymlinks(fp)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rawPath, err)
+	}
+	resolvedPath = filepath.Clean(resolvedPath)
+	if !isPathWithinRoot(resolvedRoot, resolvedPath) {
+		return nil, fmt.Errorf("file_path %q escapes workspace %q", rawPath, defaultCwd)
+	}
+	// Stat before opening so FIFOs/named pipes cannot block os.Open.
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rawPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("import file %q must be a regular file", rawPath)
+	}
+	if info.Size() > maxImportAutomationsFileBytes {
+		return nil, fmt.Errorf("import file %q exceeds 2 MiB limit", rawPath)
+	}
+	f, err := os.Open(resolvedPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rawPath, err)
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rawPath, err)
+	}
+	if !finfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("import file %q must be a regular file", rawPath)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxImportAutomationsFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rawPath, err)
+	}
+	if len(data) > maxImportAutomationsFileBytes {
+		return nil, fmt.Errorf("import file %q exceeds 2 MiB limit", rawPath)
+	}
+	return data, nil
+}
+
+func (w *workspaceControlPlane) ListAutomations(callerID string, cwdFilter string, includeHistory, includeExternal bool) (mcpserver.AutomationListOutput, error) {
 	st, _, _ := w.automationDeps()
 	if st == nil {
 		return mcpserver.AutomationListOutput{}, errors.New("automations store unavailable")
@@ -848,29 +1080,44 @@ func (w *workspaceControlPlane) ListAutomations(_ string, cwdFilter string, incl
 	if err := st.Reload(); err != nil {
 		return mcpserver.AutomationListOutput{}, err
 	}
-	filter := filepath.Clean(strings.TrimSpace(cwdFilter))
-	if strings.TrimSpace(cwdFilter) == "" {
-		filter = ""
-	}
+	callerCwd := w.projectDir(callerID)
+	filter := strings.TrimSpace(cwdFilter)
 	all := st.List()
 	items := make([]mcpserver.AutomationInfo, 0, len(all))
 	for _, a := range all {
-		if filter != "" && filepath.Clean(a.Cwd) != filter {
+		if callerCwd != "" && !workspaceOwnsPath(callerCwd, a.Cwd) {
+			continue
+		}
+		if filter != "" && !sameWorkspacePath(a.Cwd, filter) {
 			continue
 		}
 		items = append(items, toMCPAutomationInfo(a, includeHistory))
 	}
-	return mcpserver.AutomationListOutput{
+	out := mcpserver.AutomationListOutput{
 		FilePath:    st.Path(),
 		Automations: items,
-	}, nil
+	}
+	if includeExternal {
+		discover := w.discoverExternal
+		if discover == nil {
+			discover = config.DiscoverExternalAutomations
+		}
+		if extList, err := discover(); err == nil {
+			for _, e := range extList {
+				if callerCwd != "" && !workspaceOwnsPath(callerCwd, e.Cwd) {
+					continue
+				}
+				if filter != "" && !sameWorkspacePath(e.Cwd, filter) {
+					continue
+				}
+				out.External = append(out.External, toMCPExternalAutomationInfo(e, includeHistory))
+			}
+		}
+	}
+	return out, nil
 }
 
-func (w *workspaceControlPlane) requestToAutomation(req mcpserver.UpsertAutomationRequest, defaultCwd string, defaultProvider agent.Provider, existing *config.Automation) (config.Automation, error) {
-	perm, err := parseAutomationPermission(req.Permission)
-	if err != nil {
-		return config.Automation{}, err
-	}
+func (w *workspaceControlPlane) requestToAutomation(req mcpserver.UpsertAutomationRequest, defaultCwd string, defaultProvider agent.Provider, callerProv agent.Provider, callerPerm agent.Permission, hasCeiling bool, existing *config.Automation) (config.Automation, error) {
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
 		if existing != nil && existing.Cwd != "" {
@@ -879,13 +1126,34 @@ func (w *workspaceControlPlane) requestToAutomation(req mcpserver.UpsertAutomati
 			cwd = defaultCwd
 		}
 	}
-	provider := agent.Provider(strings.TrimSpace(req.Provider))
-	if !provider.Valid() {
-		if existing != nil && existing.Provider.Valid() {
-			provider = existing.Provider
-		} else {
-			provider = defaultProvider
+	rawProvider := strings.TrimSpace(req.Provider)
+	var provider agent.Provider
+	if rawProvider != "" {
+		provider = agent.Provider(rawProvider)
+		if !w.isKnownProvider(provider) {
+			return config.Automation{}, fmt.Errorf("invalid provider %q", rawProvider)
 		}
+	} else if existing != nil && existing.Provider.Valid() {
+		provider = existing.Provider
+	} else {
+		provider = defaultProvider
+	}
+	var perm agent.Permission
+	if strings.TrimSpace(req.Permission) == "" {
+		if existing != nil {
+			perm = existing.EffectivePermission()
+		} else {
+			perm = defaultAutomationPermission(callerProv, callerPerm, hasCeiling, provider)
+		}
+	} else {
+		var err error
+		perm, err = parseAutomationPermission(req.Permission)
+		if err != nil {
+			return config.Automation{}, err
+		}
+	}
+	if err := enforceAutomationCeiling(callerProv, callerPerm, hasCeiling, provider, perm, req.VerifyCommand); err != nil {
+		return config.Automation{}, err
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -917,6 +1185,7 @@ func (w *workspaceControlPlane) UpsertAutomation(callerID string, req mcpserver.
 		return mcpserver.AutomationInfo{}, errors.New("automations store unavailable")
 	}
 	defaultCwd, defaultProvider := w.callerAutomationDefaults(callerID)
+	callerProv, callerPerm, hasCeiling := w.callerAutomationCeiling(callerID)
 	var existing *config.Automation
 	if id := strings.TrimSpace(req.ID); id != "" {
 		for _, a := range st.List() {
@@ -927,9 +1196,15 @@ func (w *workspaceControlPlane) UpsertAutomation(callerID string, req mcpserver.
 			}
 		}
 	}
-	item, err := w.requestToAutomation(req, defaultCwd, defaultProvider, existing)
+	if existing != nil && defaultCwd != "" && !workspaceOwnsPath(defaultCwd, existing.Cwd) {
+		return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q does not belong to this workspace", existing.ID)
+	}
+	item, err := w.requestToAutomation(req, defaultCwd, defaultProvider, callerProv, callerPerm, hasCeiling, existing)
 	if err != nil {
 		return mcpserver.AutomationInfo{}, err
+	}
+	if defaultCwd != "" && !workspaceOwnsPath(defaultCwd, item.Cwd) {
+		return mcpserver.AutomationInfo{}, fmt.Errorf("cwd %q is outside caller workspace %q", item.Cwd, defaultCwd)
 	}
 	saved, err := st.Upsert(item)
 	if err != nil {
@@ -949,58 +1224,83 @@ func (w *workspaceControlPlane) ImportAutomations(callerID string, req mcpserver
 		return mcpserver.ImportAutomationsOutput{}, errors.New("automations store unavailable")
 	}
 	defaultCwd, defaultProvider := w.callerAutomationDefaults(callerID)
+	callerProv, callerPerm, hasCeiling := w.callerAutomationCeiling(callerID)
 
 	var items []config.Automation
 	for _, r := range req.Automations {
-		a, err := w.requestToAutomation(r, defaultCwd, defaultProvider, nil)
+		a, err := w.requestToAutomation(r, defaultCwd, defaultProvider, callerProv, callerPerm, hasCeiling, nil)
 		if err != nil {
 			return mcpserver.ImportAutomationsOutput{}, err
 		}
 		items = append(items, a)
 	}
+	var rawParsed []config.Automation
 	if raw := strings.TrimSpace(req.JSONText); raw != "" {
 		parsed, err := config.ParseAutomationsJSON([]byte(raw))
 		if err != nil {
 			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("parse json_text: %w", err)
 		}
-		items = append(items, parsed...)
+		rawParsed = append(rawParsed, parsed...)
 	}
 	if fp := strings.TrimSpace(req.FilePath); fp != "" {
-		if !filepath.IsAbs(fp) && defaultCwd != "" {
-			fp = filepath.Join(defaultCwd, fp)
-		}
-		info, err := os.Stat(fp)
+		data, err := readWorkspaceImportFile(defaultCwd, fp)
 		if err != nil {
-			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("read %s: %w", fp, err)
-		}
-		if info.Size() > maxImportAutomationsFileBytes {
-			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("import file %s exceeds 2 MiB limit", fp)
-		}
-		data, err := os.ReadFile(fp)
-		if err != nil {
-			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("read %s: %w", fp, err)
+			return mcpserver.ImportAutomationsOutput{}, err
 		}
 		parsed, err := config.ParseAutomationsJSON(data)
 		if err != nil {
 			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("parse %s: %w", fp, err)
 		}
-		items = append(items, parsed...)
+		rawParsed = append(rawParsed, parsed...)
+	}
+	for i := range rawParsed {
+		item := rawParsed[i]
+		if strings.TrimSpace(item.Cwd) == "" {
+			item.Cwd = defaultCwd
+		}
+		rawProv := strings.TrimSpace(string(item.Provider))
+		if rawProv != "" {
+			prov := agent.Provider(rawProv)
+			if !w.isKnownProvider(prov) {
+				return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): invalid provider %q", len(items)+1, item.Name, rawProv)
+			}
+			item.Provider = prov
+		} else {
+			item.Provider = defaultProvider
+		}
+		if strings.TrimSpace(string(item.Permission)) == "" {
+			item.Permission = defaultAutomationPermission(callerProv, callerPerm, hasCeiling, item.Provider)
+		} else {
+			perm, err := parseAutomationPermission(string(item.Permission))
+			if err != nil {
+				return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): %w", len(items)+1, item.Name, err)
+			}
+			item.Permission = perm
+		}
+		if err := enforceAutomationCeiling(callerProv, callerPerm, hasCeiling, item.Provider, item.Permission, item.VerifyCommand); err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): %w", len(items)+1, item.Name, err)
+		}
+		items = append(items, item)
 	}
 	if len(items) == 0 {
 		return mcpserver.ImportAutomationsOutput{}, errors.New("provide at least one of automations, json_text, or file_path")
 	}
-	for i := range items {
-		if strings.TrimSpace(items[i].Cwd) == "" {
-			items[i].Cwd = defaultCwd
+	if defaultCwd != "" {
+		existing := st.List()
+		for i := range items {
+			if !workspaceOwnsPath(defaultCwd, items[i].Cwd) {
+				return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): cwd %q is outside caller workspace %q", i+1, items[i].Name, items[i].Cwd, defaultCwd)
+			}
+			if req.Overwrite {
+				for _, ex := range existing {
+					idMatch := items[i].ID != "" && ex.ID == items[i].ID
+					extMatch := items[i].ExternalSource != "" && items[i].ExternalID != "" && ex.ExternalSource == items[i].ExternalSource && ex.ExternalID == items[i].ExternalID
+					if (idMatch || extMatch) && !workspaceOwnsPath(defaultCwd, ex.Cwd) {
+						return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): existing automation %q does not belong to this workspace", i+1, items[i].Name, ex.ID)
+					}
+				}
+			}
 		}
-		if !items[i].Provider.Valid() {
-			items[i].Provider = defaultProvider
-		}
-		perm, err := parseAutomationPermission(string(items[i].Permission))
-		if err != nil {
-			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): %w", i+1, items[i].Name, err)
-		}
-		items[i].Permission = perm
 	}
 
 	res, err := st.Import(items, req.Overwrite)
@@ -1023,7 +1323,7 @@ func (w *workspaceControlPlane) ImportAutomations(callerID string, req mcpserver
 	}, nil
 }
 
-func (w *workspaceControlPlane) ToggleAutomation(_ string, id string, enabled bool) (mcpserver.AutomationInfo, error) {
+func (w *workspaceControlPlane) ToggleAutomation(callerID string, id string, enabled bool) (mcpserver.AutomationInfo, error) {
 	st, _, onChange := w.automationDeps()
 	if st == nil {
 		return mcpserver.AutomationInfo{}, errors.New("automations store unavailable")
@@ -1032,15 +1332,21 @@ func (w *workspaceControlPlane) ToggleAutomation(_ string, id string, enabled bo
 	if id == "" {
 		return mcpserver.AutomationInfo{}, errors.New("automation id is required")
 	}
+	callerCwd := w.projectDir(callerID)
+	var target config.Automation
 	found := false
 	for _, a := range st.List() {
 		if a.ID == id {
+			target = a
 			found = true
 			break
 		}
 	}
 	if !found {
 		return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q not found", id)
+	}
+	if callerCwd != "" && !workspaceOwnsPath(callerCwd, target.Cwd) {
+		return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q does not belong to this workspace", id)
 	}
 	if err := st.SetEnabled(id, enabled); err != nil {
 		return mcpserver.AutomationInfo{}, err
@@ -1056,7 +1362,7 @@ func (w *workspaceControlPlane) ToggleAutomation(_ string, id string, enabled bo
 	return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q not found", id)
 }
 
-func (w *workspaceControlPlane) DeleteAutomation(_ string, id string) error {
+func (w *workspaceControlPlane) DeleteAutomation(callerID string, id string) error {
 	st, _, onChange := w.automationDeps()
 	if st == nil {
 		return errors.New("automations store unavailable")
@@ -1065,15 +1371,21 @@ func (w *workspaceControlPlane) DeleteAutomation(_ string, id string) error {
 	if id == "" {
 		return errors.New("automation id is required")
 	}
+	callerCwd := w.projectDir(callerID)
+	var target config.Automation
 	found := false
 	for _, a := range st.List() {
 		if a.ID == id {
+			target = a
 			found = true
 			break
 		}
 	}
 	if !found {
 		return fmt.Errorf("automation %q not found", id)
+	}
+	if callerCwd != "" && !workspaceOwnsPath(callerCwd, target.Cwd) {
+		return fmt.Errorf("automation %q does not belong to this workspace", id)
 	}
 	if err := st.Delete(id); err != nil {
 		return err
@@ -1084,7 +1396,7 @@ func (w *workspaceControlPlane) DeleteAutomation(_ string, id string) error {
 	return nil
 }
 
-func (w *workspaceControlPlane) RunAutomation(ctx context.Context, _ string, id string) (mcpserver.RunAutomationOutput, error) {
+func (w *workspaceControlPlane) RunAutomation(ctx context.Context, callerID string, id string) (mcpserver.RunAutomationOutput, error) {
 	st, runNow, onChange := w.automationDeps()
 	if st == nil || runNow == nil {
 		return mcpserver.RunAutomationOutput{}, errors.New("automation runner unavailable")
@@ -1093,6 +1405,7 @@ func (w *workspaceControlPlane) RunAutomation(ctx context.Context, _ string, id 
 	if id == "" {
 		return mcpserver.RunAutomationOutput{}, errors.New("automation id is required")
 	}
+	callerCwd := w.projectDir(callerID)
 	var job config.Automation
 	found := false
 	for _, a := range st.List() {
@@ -1105,7 +1418,10 @@ func (w *workspaceControlPlane) RunAutomation(ctx context.Context, _ string, id 
 	if !found {
 		return mcpserver.RunAutomationOutput{}, fmt.Errorf("automation %q not found", id)
 	}
-	targetID, err := runNow(ctx, id)
+	if callerCwd != "" && !workspaceOwnsPath(callerCwd, job.Cwd) {
+		return mcpserver.RunAutomationOutput{}, fmt.Errorf("automation %q does not belong to this workspace", id)
+	}
+	targetID, err := runNow(withMCPAutomationTrigger(ctx), id)
 	if err != nil {
 		return mcpserver.RunAutomationOutput{}, err
 	}

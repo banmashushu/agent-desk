@@ -67,6 +67,8 @@ type acpSession struct {
 	pollRunning   bool
 	pollInterval  time.Duration
 	brainDir      string
+	parentCache   parentTranscriptCache
+	subagentCache map[string]subagentTranscriptCache
 
 	approvals       map[string]chan agent.Decision
 	pendingQuestion *acpPendingQuestion
@@ -148,25 +150,29 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 	}
 	s.emit(agent.TurnStarted{TurnID: turnID})
 
-	go s.runTurn(turnCtx, blocks)
+	go s.runTurn(turnCtx, turnID, blocks)
 	return nil
 }
 
-func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
-	finishTurn := func(status agent.Status, msg string) {
+func (s *acpSession) runTurn(ctx context.Context, turnID string, blocks []map[string]any) {
+	endTurn := func(status agent.Status, msg string, emitEnd bool) {
+		if emitEnd {
+			s.finishTurnTasksForTurn(turnID, status)
+		}
 		s.mu.Lock()
 		closed := s.closed
 		s.pendingQuestion = nil
-		s.turnActive = false
-		if s.turnCancel != nil {
-			s.turnCancel()
-			s.turnCancel = nil
+		if s.turnID == turnID {
+			s.turnActive = false
+			if s.turnCancel != nil {
+				s.turnCancel()
+				s.turnCancel = nil
+			}
 		}
 		s.mu.Unlock()
-		if closed {
+		if closed || !emitEnd {
 			return
 		}
-		s.finishTurnTasks(status)
 		s.emit(agent.TurnEnded{Status: status, Message: msg})
 	}
 
@@ -191,16 +197,10 @@ func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
 		pq := s.pendingQuestion
 		askNow := !closed && err == nil && res.StopReason != "cancelled" && pq != nil && len(pq.questions) > 0
 		s.pendingQuestion = nil
-		if !askNow {
-			s.turnActive = false
-			if s.turnCancel != nil {
-				s.turnCancel()
-				s.turnCancel = nil
-			}
-		}
 		s.mu.Unlock()
 
 		if closed {
+			endTurn(agent.StatusInterrupted, "", false)
 			return
 		}
 		if hasLive {
@@ -218,7 +218,7 @@ func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
 		if askNow {
 			answerText, decision, ok := s.awaitQuestion(ctx, pq.questions)
 			if !ok {
-				finishTurn(agent.StatusInterrupted, "")
+				endTurn(agent.StatusInterrupted, "", true)
 				return
 			}
 			if answerText == "" {
@@ -226,7 +226,7 @@ func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
 				if decision == agent.DenyAndStop {
 					status = agent.StatusInterrupted
 				}
-				finishTurn(status, "")
+				endTurn(status, "", true)
 				return
 			}
 			blocks = []map[string]any{{"type": "text", "text": answerText}}
@@ -235,21 +235,18 @@ func (s *acpSession) runTurn(ctx context.Context, blocks []map[string]any) {
 		switch {
 		case err != nil:
 			if errors.Is(err, context.Canceled) {
-				s.finishTurnTasks(agent.StatusInterrupted)
-				s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+				endTurn(agent.StatusInterrupted, "", true)
 				return
 			}
 			if errors.Is(err, agent.ErrClosed) {
+				endTurn(agent.StatusFailed, "", false)
 				return
 			}
-			s.finishTurnTasks(agent.StatusFailed)
-			s.emit(agent.TurnEnded{Status: agent.StatusFailed, Message: err.Error()})
+			endTurn(agent.StatusFailed, err.Error(), true)
 		case res.StopReason == "cancelled":
-			s.finishTurnTasks(agent.StatusInterrupted)
-			s.emit(agent.TurnEnded{Status: agent.StatusInterrupted})
+			endTurn(agent.StatusInterrupted, "", true)
 		default:
-			s.finishTurnTasks(agent.StatusDone)
-			s.emit(agent.TurnEnded{Status: agent.StatusDone})
+			endTurn(agent.StatusDone, "", true)
 		}
 		return
 	}
@@ -554,11 +551,11 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		return
 	}
 	rawInput := p.RawInput
-	if len(rawInput) == 0 {
+	if isEmptyJSON(rawInput) {
 		rawInput = p.Args
 	}
 	rawOutput := p.RawOutput
-	if len(rawOutput) == 0 {
+	if isEmptyJSON(rawOutput) {
 		rawOutput = p.Content
 	}
 	s.mu.Lock()
@@ -624,7 +621,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if needPoll {
 		s.ensureTaskPoller()
 	}
-	if isStepsTool(p.Name, p.Title) && len(rawInput) > 0 {
+	if isStepsTool(p.Name, p.Title) && !isEmptyJSON(rawInput) {
 		s.emitStepsFromToolInput(rawInput)
 	}
 }

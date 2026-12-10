@@ -1,12 +1,12 @@
 package antigravity
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 )
@@ -73,23 +73,16 @@ func loadAntigravitySubagentTranscript(path string) agent.BackgroundTaskDetail {
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16<<10), maxTranscriptLineLen)
-
 	var (
 		items          []agent.Item
 		pendingToolIdx []int
 		seq            int
 		usage          agent.Usage
 	)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
+	forEachBoundedLine(f, maxTranscriptLineLen, func(line []byte) {
 		var rec agyTranscriptRecord
 		if json.Unmarshal(line, &rec) != nil {
-			continue
+			return
 		}
 		switch rec.Type {
 		case "SYSTEM_MESSAGE":
@@ -158,7 +151,7 @@ func loadAntigravitySubagentTranscript(path string) agent.BackgroundTaskDetail {
 				if idx >= 0 && idx < len(items) {
 					out := strings.TrimSpace(rec.Content)
 					if len(out) > 16<<10 {
-						out = out[:16<<10] + "\n…"
+						out = truncateUTF8(out, 16<<10) + "\n…"
 					}
 					items[idx].Text = out
 					if strings.EqualFold(rec.Status, "FAILED") || strings.EqualFold(rec.Status, "ERROR") {
@@ -167,13 +160,24 @@ func loadAntigravitySubagentTranscript(path string) agent.BackgroundTaskDetail {
 				}
 			}
 		}
-	}
+	})
 	if len(items) > maxSubagentItems {
 		items = items[len(items)-maxSubagentItems:]
 	}
 	detail.Items = items
 	detail.Usage = usage
 	return detail
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func extractSubagentPrompt(content string) string {

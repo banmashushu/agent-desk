@@ -7,7 +7,9 @@ package remote
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,13 +71,13 @@ type Bridge struct {
 	backend Backend
 	logger  *slog.Logger
 
-	mu       sync.Mutex
-	cfg      config.RemoteSettings
-	settings *config.Store
-	envs     *config.Environments
-	srv      *http.Server
-	addr     string
-	unsub    func()
+	mu          sync.Mutex
+	cfg         config.RemoteSettings
+	settings    *config.Store
+	envs        *config.Environments
+	srv         *http.Server
+	addr        string
+	unsub       func()
 	seenAsk     map[string]bool
 	lastStat    map[string]agent.Status
 	channelJobs map[string]channelReplyJob
@@ -706,14 +708,30 @@ func (b *Bridge) handleInterrupt(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
+func generateCSPNonce() (string, error) {
+	var buf [18]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(buf[:]), nil
+}
+
 func (b *Bridge) handleUI(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
+	nonce, err := generateCSPNonce()
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(mobileUIHTML))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	_, _ = w.Write([]byte(renderMobileUI(nonce)))
 }
 
 func toAPISession(s agent.Snapshot) apiSession {

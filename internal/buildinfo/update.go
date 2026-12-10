@@ -667,16 +667,19 @@ func selectPlatformAsset(assets []ReleaseAsset, goos, goarch string) (best Relea
 		}
 		return ReleaseAsset{}, false
 	}
+	goarch = strings.ToLower(strings.TrimSpace(goarch))
+	if goarch == "" {
+		return ReleaseAsset{}, checksumURL
+	}
 	switch goos {
 	case "darwin":
 		if a, ok := pick(func(n string) bool { return strings.Contains(n, "darwin-"+goarch) && strings.HasSuffix(n, ".zip") }); ok {
 			return a, checksumURL
 		}
-		if a, ok := pick(func(n string) bool { return strings.Contains(n, "darwin") && strings.HasSuffix(n, ".zip") }); ok {
-			return a, checksumURL
-		}
 	case "windows":
-		if a, ok := pick(func(n string) bool { return strings.Contains(n, "setup") && strings.HasSuffix(n, ".exe") }); ok {
+		if a, ok := pick(func(n string) bool {
+			return strings.Contains(n, "setup") && strings.Contains(n, "windows-"+goarch) && strings.HasSuffix(n, ".exe")
+		}); ok {
 			return a, checksumURL
 		}
 		if a, ok := pick(func(n string) bool { return strings.Contains(n, "windows-"+goarch) && strings.HasSuffix(n, ".zip") }); ok {

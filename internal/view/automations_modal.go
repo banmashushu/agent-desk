@@ -28,27 +28,41 @@ type autoModalKey string
 type AutomationRunner func(ctx context.Context, job config.Automation) (string, error)
 
 type automationsModalState struct {
-	open         bool
-	adding       bool
-	editingID    string
-	editingEn    bool
-	name         string
-	trigger      string // config.TriggerCron or config.TriggerGitHubCIFailure
-	schedule     string
-	workflowID   string
-	branch       string
-	verifyCmd    string
-	provider     agent.Provider
-	permission   agent.Permission
-	cwd          string
-	prompt       string
-	worktree     bool
-	reuseSession bool
-	problem      string
-	running      map[string]bool
-	openHistory  map[string]bool
-	runner       AutomationRunner
-	box          modalBoxSize
+	open           bool
+	adding         bool
+	editingID      string
+	editingEn      bool
+	name           string
+	trigger        string // config.TriggerCron or config.TriggerGitHubCIFailure
+	schedule       string
+	workflowID     string
+	branch         string
+	verifyCmd      string
+	provider       agent.Provider
+	permission     agent.Permission
+	cwd            string
+	prompt         string
+	worktree       bool
+	reuseSession   bool
+	problem        string
+	running        map[string]bool
+	openHistory    map[string]bool
+	runner         AutomationRunner
+	box            modalBoxSize
+	tab            string
+	extLoader      ExternalAutomationsLoader
+	extLoaded      bool
+	extLoading     bool
+	extGen         int
+	extErr         string
+	extItems       []config.ExternalAutomation
+	openExtHist    map[string]bool
+	openExtRun     map[string]bool
+	openExtGen     int
+	managedStore   *config.Automations
+	managedItems   []config.Automation
+	managedVersion uint64
+	managedLoadErr string
 }
 
 // SetAutomationRunner installs the immediate-run callback used by the
@@ -64,21 +78,60 @@ func (m *Model) automationsStore() *config.Automations {
 	return nil
 }
 
+func (m *Model) refreshManagedAutomations(reload bool) error {
+	st := m.automationsStore()
+	if st == nil {
+		m.autoDlg.managedStore = nil
+		m.autoDlg.managedItems = nil
+		m.autoDlg.managedVersion = 0
+		m.autoDlg.managedLoadErr = ""
+		return nil
+	}
+	var err error
+	if reload {
+		err = st.Reload()
+	}
+	m.autoDlg.managedStore = st
+	m.autoDlg.managedItems = st.List()
+	m.autoDlg.managedVersion = st.Version()
+	m.autoDlg.managedLoadErr = st.LastLoadError()
+	return err
+}
+
+func (m *Model) cachedManagedAutomations(st *config.Automations) []config.Automation {
+	if st == nil {
+		return nil
+	}
+	if m.autoDlg.managedStore != st || m.autoDlg.managedVersion != st.Version() {
+		_ = m.refreshManagedAutomations(false)
+	}
+	return m.autoDlg.managedItems
+}
+
 // OpenAutomations opens the Scheduled Automations center.
 func (m *Model) OpenAutomations() {
 	m.autoDlg.open = true
 	m.autoDlg.adding = false
 	m.autoDlg.editingID = ""
 	m.autoDlg.problem = ""
-	if st := m.automationsStore(); st != nil {
-		_ = st.Reload()
-	}
+	m.autoDlg.openExtGen++
+	_ = m.refreshManagedAutomations(true)
 	if m.autoDlg.running == nil {
 		m.autoDlg.running = map[string]bool{}
 	}
 	if m.autoDlg.openHistory == nil {
 		m.autoDlg.openHistory = map[string]bool{}
 	}
+	if m.autoDlg.openExtHist == nil {
+		m.autoDlg.openExtHist = map[string]bool{}
+	}
+	if m.autoDlg.openExtRun == nil {
+		m.autoDlg.openExtRun = map[string]bool{}
+	}
+	if m.autoDlg.tab == "" {
+		m.autoDlg.tab = autoTabAll
+	}
+	m.refreshExternalAutomations()
 	if m.autoDlg.schedule == "" {
 		m.autoDlg.schedule = "0 9 * * 1-5"
 	}
@@ -161,11 +214,18 @@ func (m *Model) automationsModal(c *ui.Context, tk *theme.Tokens) {
 					if st != nil && st.Path() != "" {
 						if action.ActionIcon(c.Key(autoModalKey("reload")), lucide.RefreshCw(), small(locales.AutomationsReload())).
 							Label(locales.AutomationsReload()).Clicked() {
-							if err := st.Reload(); err != nil {
+							m.refreshExternalAutomations()
+							if err := m.refreshManagedAutomations(true); err != nil {
 								m.toast(feedback.ToastProps{Title: locales.AutomationsUnreadable(), Description: err.Error(), Type: feedback.ToastError})
 							} else {
 								m.toast(feedback.ToastProps{Title: locales.AutomationsReloaded(), Type: feedback.ToastSuccess})
 							}
+						}
+					} else {
+						if action.ActionIcon(c.Key(autoModalKey("reload")), lucide.RefreshCw(), small(locales.AutomationsReload())).
+							Label(locales.AutomationsReload()).Clicked() {
+							m.refreshExternalAutomations()
+							_ = m.refreshManagedAutomations(true)
 						}
 					}
 					btnLabel := locales.AutomationsNew()
@@ -186,32 +246,66 @@ func (m *Model) automationsModal(c *ui.Context, tk *theme.Tokens) {
 					}
 				})
 
-				if st != nil {
-					if loadErr := st.LastLoadError(); loadErr != "" {
-						feedback.Alert(c, locales.AutomationsUnreadable(), feedback.AlertProps{
-							Type:        feedback.Warning,
-							Description: loadErr,
-							Selectable:  true,
-						})
-					}
+				list := m.cachedManagedAutomations(st)
+				if m.autoDlg.managedLoadErr != "" {
+					feedback.Alert(c, locales.AutomationsUnreadable(), feedback.AlertProps{
+						Type:        feedback.Warning,
+						Description: m.autoDlg.managedLoadErr,
+						Selectable:  true,
+					})
+				}
+				if m.autoDlg.extErr != "" {
+					feedback.Alert(c, locales.AutomationsExternalSection(), feedback.AlertProps{
+						Type:        feedback.Warning,
+						Description: m.autoDlg.extErr,
+						Selectable:  true,
+					})
 				}
 
 				if m.autoDlg.adding {
 					m.automationAddForm(c, tk)
 				}
 
-				list := st.List()
-				if len(list) == 0 {
+				m.automationsFilterBar(c, tk, st, list)
+
+				showManaged := m.autoDlg.tab == "" || m.autoDlg.tab == autoTabAll || m.autoDlg.tab == autoTabManaged
+				showExternal := m.autoDlg.tab == "" || m.autoDlg.tab == autoTabAll || m.autoDlg.tab == autoTabExternal
+
+				hasManaged := showManaged && len(list) > 0
+				hasExternal := showExternal && len(m.autoDlg.extItems) > 0
+
+				if !hasManaged && !hasExternal {
+					emptyMsg := locales.AutomationsEmpty()
+					if m.autoDlg.tab == autoTabExternal {
+						if m.autoDlg.extLoading {
+							emptyMsg = locales.AutomationsExternalScanning()
+						} else {
+							emptyMsg = locales.AutomationsExternalEmpty()
+						}
+					}
 					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
 						Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-						ui.Text(c, locales.AutomationsEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+						ui.Text(c, emptyMsg).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 					})
 					return
 				}
 
 				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Gap(8).Children(func() {
-					for _, job := range list {
-						m.automationCard(c, tk, st, job)
+					if hasManaged {
+						for _, job := range list {
+							m.automationCard(c, tk, st, job)
+						}
+					}
+					if hasExternal {
+						if hasManaged {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(6, 2, 0, 2).Children(func() {
+								ui.Icon(c, lucide.Download()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+								ui.Text(c, locales.AutomationsExternalSection()).FontSize(11).FontWeight(600).TextColor(tk.TextDescription)
+							})
+						}
+						for _, ext := range m.autoDlg.extItems {
+							m.externalAutomationCard(c, tk, st, list, ext)
+						}
 					}
 				})
 			})
@@ -404,6 +498,7 @@ func (m *Model) saveAutomation() {
 	}
 	m.resetAutomationForm()
 	m.autoDlg.adding = false
+	_ = m.refreshManagedAutomations(false)
 	m.toast(feedback.ToastProps{Title: locales.AutomationsSaved(), Type: feedback.ToastSuccess})
 }
 
@@ -425,6 +520,9 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 				display.Tag(c, lbl, display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
 			} else {
 				display.Tag(c, job.Schedule, display.TagProps{Size: theme.Small}).Shrink(0)
+			}
+			if job.ExternalSource != "" {
+				display.Tag(c, locales.AutomationsFromSource(externalSourceDisplayName(job.ExternalSource)), display.TagProps{Size: theme.Small}).Shrink(0)
 			}
 			if job.WorkflowID != "" {
 				display.Tag(c, "workflow", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
@@ -478,12 +576,14 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 				if err := st.SetEnabled(job.ID, !job.Enabled); err != nil {
 					slog.Warn("toggling automation failed", "id", job.ID, "error", err)
 				}
+				_ = m.refreshManagedAutomations(false)
 			}
 			if action.ActionIcon(c, lucide.Pencil(), small(locales.AutomationsEdit())).Label("edit " + job.ID).Clicked() {
 				m.editAutomation(job)
 			}
 			if action.ActionIcon(c, lucide.Trash2(), small(locales.SnippetsDelete())).Label("delete " + job.ID).Clicked() {
 				_ = st.Delete(job.ID)
+				_ = m.refreshManagedAutomations(false)
 			}
 		})
 
@@ -630,6 +730,7 @@ func (m *Model) runAutomationNow(job config.Automation) {
 	m.autoDlg.running[job.ID] = true
 	finish := func(sessionID string, err error) {
 		delete(m.autoDlg.running, job.ID)
+		_ = m.refreshManagedAutomations(false)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.AutomationsRunFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return

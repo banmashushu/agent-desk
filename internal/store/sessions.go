@@ -226,36 +226,38 @@ type indexFile struct {
 }
 
 type indexMeta struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	Provider   string    `json:"provider"`
-	Model      string    `json:"model,omitempty"`
-	ProviderID string    `json:"providerId,omitempty"`
-	ForkFrom   string    `json:"forkFrom,omitempty"`
-	Skipped    int       `json:"historySkipped,omitempty"`
-	Cwd        string    `json:"cwd"`
-	ParentID   string    `json:"parentId,omitempty"`
-	Choice      string    `json:"modelChoice,omitempty"`
-	Effort      string    `json:"effort,omitempty"`
-	ServiceTier string    `json:"serviceTier,omitempty"`
-	Restricted bool      `json:"restricted,omitempty"` // before permissions: ask
-	Permission string    `json:"permission,omitempty"`
-	PlanMode   bool      `json:"planMode,omitempty"`
-	Reporting  bool      `json:"reporting,omitempty"`
+	ID                 string    `json:"id"`
+	Title              string    `json:"title"`
+	Provider           string    `json:"provider"`
+	Model              string    `json:"model,omitempty"`
+	ProviderID         string    `json:"providerId,omitempty"`
+	ForkFrom           string    `json:"forkFrom,omitempty"`
+	Skipped            int       `json:"historySkipped,omitempty"`
+	Cwd                string    `json:"cwd"`
+	ParentID           string    `json:"parentId,omitempty"`
+	WorkflowRunID      string    `json:"workflowRunId,omitempty"`
+	WorkflowNodeID     string    `json:"workflowNodeId,omitempty"`
+	Choice             string    `json:"modelChoice,omitempty"`
+	Effort             string    `json:"effort,omitempty"`
+	ServiceTier        string    `json:"serviceTier,omitempty"`
+	Restricted         bool      `json:"restricted,omitempty"` // before permissions: ask
+	Permission         string    `json:"permission,omitempty"`
+	PlanMode           bool      `json:"planMode,omitempty"`
+	Reporting          bool      `json:"reporting,omitempty"`
 	PendingReportsJSON string    `json:"pendingReportsJson,omitempty"`
 	ContextPending     bool      `json:"contextPending,omitempty"`
-	Worktree   string    `json:"worktree,omitempty"`
-	Branch     string    `json:"branch,omitempty"`
-	Base       string    `json:"base,omitempty"`
-	Repo       string    `json:"repo,omitempty"`
-	EnvText    string    `json:"envText,omitempty"`
-	Archived   bool      `json:"archived,omitempty"`
-	Pinned     bool      `json:"pinned,omitempty"`
-	StepsJSON  string    `json:"stepsJson,omitempty"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	Usage      *usage    `json:"usage,omitempty"`
+	Worktree           string    `json:"worktree,omitempty"`
+	Branch             string    `json:"branch,omitempty"`
+	Base               string    `json:"base,omitempty"`
+	Repo               string    `json:"repo,omitempty"`
+	EnvText            string    `json:"envText,omitempty"`
+	Archived           bool      `json:"archived,omitempty"`
+	Pinned             bool      `json:"pinned,omitempty"`
+	StepsJSON          string    `json:"stepsJson,omitempty"`
+	Status             string    `json:"status"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
+	Usage              *usage    `json:"usage,omitempty"`
 }
 
 // usage is a session's usage as the index keeps it.
@@ -318,7 +320,9 @@ func readIndex(path string) ([]SessionMeta, error) {
 	for _, m := range f.Sessions {
 		out = append(out, SessionMeta{
 			ID: m.ID, Title: m.Title, Provider: agent.Provider(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID, ModelChoice: m.Choice, Effort: m.Effort, ServiceTier: m.ServiceTier,
+			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, HistorySkipped: m.Skipped, Cwd: m.Cwd, ParentID: m.ParentID,
+			WorkflowRunID: m.WorkflowRunID, WorkflowNodeID: m.WorkflowNodeID,
+			ModelChoice: m.Choice, Effort: m.Effort, ServiceTier: m.ServiceTier,
 			Permission: readPermission(m), PlanMode: m.PlanMode, Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, ContextPending: m.ContextPending, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,
 			Status: parseStatus(m.Status), Usage: readUsage(m.Usage),
@@ -333,7 +337,9 @@ func writeIndex(path string, metas map[string]SessionMeta) error {
 	for _, m := range metas {
 		f.Sessions = append(f.Sessions, indexMeta{
 			ID: m.ID, Title: m.Title, Provider: string(m.Provider), Model: m.Model,
-			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID, Choice: m.ModelChoice, Effort: m.Effort, ServiceTier: m.ServiceTier,
+			ProviderID: m.ProviderID, ForkFrom: m.ForkFrom, Skipped: m.HistorySkipped, Cwd: m.Cwd, ParentID: m.ParentID,
+			WorkflowRunID: m.WorkflowRunID, WorkflowNodeID: m.WorkflowNodeID,
+			Choice: m.ModelChoice, Effort: m.Effort, ServiceTier: m.ServiceTier,
 			Permission: string(m.Permission), PlanMode: m.PlanMode, Restricted: m.Permission == agent.PermissionAsk || m.Permission == agent.PermissionPlan,
 			Reporting: m.Reporting, PendingReportsJSON: m.PendingReportsJSON, ContextPending: m.ContextPending, Worktree: m.Worktree, Branch: m.Branch, Base: m.Base,
 			Repo: m.Repo, EnvText: m.EnvText, Archived: m.Archived, Pinned: m.Pinned, StepsJSON: m.StepsJSON,

@@ -2,7 +2,9 @@ package antigravity
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,14 +31,115 @@ type subagentCall struct {
 
 type subagentTask struct {
 	seq        int
+	turnID     string
 	toolCallID string
 	info       agent.BackgroundTask
 }
 
+type transcriptStat struct {
+	size    int64
+	modTime time.Time
+}
+
+func (a transcriptStat) equal(b transcriptStat) bool {
+	return a.size == b.size && a.modTime.Equal(b.modTime)
+}
+
+type parentTranscriptCache struct {
+	path     string
+	stat     transcriptStat
+	launches []parentSubagentLaunch
+}
+
+type subagentTranscriptCache struct {
+	stat  transcriptStat
+	state subagentTranscriptState
+}
+
 var (
-	reConvID = regexp.MustCompile(`"conversationId"\s*:\s*"([^"]+)"`)
-	reLogURI = regexp.MustCompile(`"logAbsoluteUri"\s*:\s*"([^"]+)"`)
+	reConvID = regexp.MustCompile(`"conversationId"\s*:\s*"((?:[^"\\]|\\.)+)"`)
+	reLogURI = regexp.MustCompile(`"logAbsoluteUri"\s*:\s*"((?:[^"\\]|\\.)+)"`)
 )
+
+func isEmptyJSON(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+func unescapeJSONString(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var out string
+	if json.Unmarshal([]byte(`"`+s+`"`), &out) == nil {
+		return out
+	}
+	return s
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// forEachBoundedLine streams lines from r, calling fn for each non-empty line
+// whose length (excluding trailing \r\n) does not exceed maxLen. Lines larger
+// than maxLen are cleanly drained and skipped so subsequent records still parse.
+func forEachBoundedLine(r io.Reader, maxLen int, fn func(line []byte)) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if err == nil {
+			line := trimLineEnding(frag)
+			if len(line) > 0 && (maxLen <= 0 || len(line) <= maxLen) {
+				fn(line)
+			}
+			continue
+		}
+		if err == bufio.ErrBufferFull {
+			buf = append(buf[:0], frag...)
+			oversized := maxLen > 0 && len(buf) > maxLen+2
+			for err == bufio.ErrBufferFull {
+				frag, err = br.ReadSlice('\n')
+				if !oversized {
+					if maxLen > 0 && len(buf)+len(frag) > maxLen+2 {
+						oversized = true
+						buf = nil
+					} else {
+						buf = append(buf, frag...)
+					}
+				}
+			}
+			if !oversized && (err == nil || err == io.EOF) {
+				line := trimLineEnding(buf)
+				if len(line) > 0 && (maxLen <= 0 || len(line) <= maxLen) {
+					fn(line)
+				}
+			}
+			if err != nil {
+				return
+			}
+			continue
+		}
+		if err == io.EOF {
+			line := trimLineEnding(frag)
+			if len(line) > 0 && (maxLen <= 0 || len(line) <= maxLen) {
+				fn(line)
+			}
+		}
+		return
+	}
+}
+
+func trimLineEnding(b []byte) []byte {
+	if len(b) > 0 && b[len(b)-1] == '\n' {
+		b = b[:len(b)-1]
+	}
+	if len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
+	return b
+}
 
 func isInvokeSubagentTool(name, title string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
@@ -58,7 +161,7 @@ type invokeSubagentInput struct {
 }
 
 func parseInvokeSubagentInput(raw json.RawMessage) (role, kind, prompt string) {
-	if len(raw) == 0 {
+	if isEmptyJSON(raw) {
 		return "", "", ""
 	}
 	var in invokeSubagentInput
@@ -75,7 +178,7 @@ func parseInvokeSubagentInput(raw json.RawMessage) (role, kind, prompt string) {
 }
 
 func parseSubagentOutput(raw json.RawMessage) (convID, logPath string) {
-	if len(raw) == 0 {
+	if isEmptyJSON(raw) {
 		return "", ""
 	}
 	// 1. Direct JSON object.
@@ -94,10 +197,10 @@ func parseSubagentOutput(raw json.RawMessage) (convID, logPath string) {
 		text = string(raw)
 	}
 	if m := reConvID.FindStringSubmatch(text); len(m) == 2 {
-		convID = strings.TrimSpace(m[1])
+		convID = strings.TrimSpace(unescapeJSONString(m[1]))
 	}
 	if m := reLogURI.FindStringSubmatch(text); len(m) == 2 {
-		logPath = fileURIToPath(m[1])
+		logPath = fileURIToPath(unescapeJSONString(m[1]))
 	}
 	return convID, logPath
 }
@@ -115,8 +218,17 @@ func fileURIToPath(raw string) string {
 		return ""
 	}
 	p := u.Path
-	// Handle file:///C:/... on Windows.
-	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+	switch {
+	case u.Host != "" && !strings.EqualFold(u.Host, "localhost"):
+		if len(u.Host) == 2 && isASCIIAlpha(u.Host[0]) && u.Host[1] == ':' {
+			// Handle 2-slash Windows drive URIs like file://C:/Users/...
+			p = u.Host + p
+		} else {
+			// Preserve host for Windows UNC URIs like file://server/share/...
+			p = "//" + u.Host + p
+		}
+	case len(p) >= 3 && p[0] == '/' && isASCIIAlpha(p[1]) && p[2] == ':':
+		// Handle 3-slash Windows drive URIs like file:///C:/Users/...
 		p = p[1:]
 	}
 	return filepath.FromSlash(p)
@@ -135,7 +247,7 @@ func antigravityBrainDir(override string) string {
 
 func antigravityTranscriptPath(brainDir, convID string) string {
 	convID = strings.TrimSpace(convID)
-	if convID == "" || strings.ContainsAny(convID, `/\`) {
+	if convID == "" || convID == "." || convID == ".." || strings.ContainsAny(convID, "/\\\x00") {
 		return ""
 	}
 	root := antigravityBrainDir(brainDir)
@@ -164,14 +276,24 @@ type parentSubagentLaunch struct {
 // identity and transcript paths because `agy acp` omits rawOutput on
 // invoke_subagent tool_call / tool_call_update notifications.
 func parseParentSubagentLaunches(path, brainDir string) []parentSubagentLaunch {
+	launches, _, _ := parseParentSubagentLaunchesStamped(path, brainDir)
+	return launches
+}
+
+func parseParentSubagentLaunchesStamped(path, brainDir string) ([]parentSubagentLaunch, transcriptStat, bool) {
 	if path == "" {
-		return nil
+		return nil, transcriptStat{}, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, transcriptStat{}, false
 	}
 	defer f.Close()
+
+	var stamp transcriptStat
+	if fi, err := f.Stat(); err == nil {
+		stamp = transcriptStat{size: fi.Size(), modTime: fi.ModTime()}
+	}
 
 	type pendingCall struct {
 		isSubagent bool
@@ -183,16 +305,10 @@ func parseParentSubagentLaunches(path, brainDir string) []parentSubagentLaunch {
 		pending  []pendingCall
 		launches []parentSubagentLaunch
 	)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16<<10), maxTranscriptLineLen)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
+	forEachBoundedLine(f, maxTranscriptLineLen, func(line []byte) {
 		var rec agyTranscriptRecord
 		if json.Unmarshal(line, &rec) != nil {
-			continue
+			return
 		}
 		switch rec.Type {
 		case "PLANNER_RESPONSE":
@@ -215,16 +331,16 @@ func parseParentSubagentLaunches(path, brainDir string) []parentSubagentLaunch {
 			convID := ""
 			logPath := ""
 			if m := reConvID.FindStringSubmatch(rec.Content); len(m) == 2 {
-				convID = strings.TrimSpace(m[1])
+				convID = strings.TrimSpace(unescapeJSONString(m[1]))
 			}
 			if m := reLogURI.FindStringSubmatch(rec.Content); len(m) == 2 {
-				logPath = fileURIToPath(m[1])
+				logPath = fileURIToPath(unescapeJSONString(m[1]))
 			}
 			if convID == "" && logPath == "" {
-				continue
+				return
 			}
 			if !pc.isSubagent && !strings.Contains(rec.Content, "Created the following subagent") {
-				continue
+				return
 			}
 			if logPath == "" && convID != "" {
 				logPath = antigravityTranscriptPath(brainDir, convID)
@@ -238,8 +354,8 @@ func parseParentSubagentLaunches(path, brainDir string) []parentSubagentLaunch {
 				createdAt: rec.CreatedAt,
 			})
 		}
-	}
-	return launches
+	})
+	return launches, stamp, true
 }
 
 func firstNonEmptyArg(args map[string]any, keys ...string) string {
@@ -393,6 +509,7 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 		}
 		entry = subagentTask{
 			seq:        s.subagentSeq,
+			turnID:     s.turnID,
 			toolCallID: toolCallID,
 			info: agent.BackgroundTask{
 				ID:      key,
@@ -457,7 +574,7 @@ func (s *acpSession) mergeSubagentCallLocked(toolCallID, name, title, status str
 		if strings.TrimSpace(title) == "" {
 			title = prev.title
 		}
-		if len(rawInput) == 0 {
+		if isEmptyJSON(rawInput) {
 			rawInput = prev.input
 		}
 	}
@@ -476,7 +593,7 @@ func (s *acpSession) mergeSubagentCallLocked(toolCallID, name, title, status str
 }
 
 func (s *acpSession) applyManageSubagentsLocked(rawInput json.RawMessage) {
-	if len(rawInput) == 0 || len(s.subagents) == 0 {
+	if isEmptyJSON(rawInput) || len(s.subagents) == 0 {
 		return
 	}
 	var in struct {
@@ -518,6 +635,9 @@ func (s *acpSession) applyManageSubagentsLocked(rawInput json.RawMessage) {
 func (s *acpSession) forgetEndedTasksLocked() {
 	for id, t := range s.subagents {
 		if !t.info.Running() {
+			if t.info.OutputFile != "" {
+				delete(s.subagentCache, t.info.OutputFile)
+			}
 			delete(s.subagents, id)
 		}
 	}
@@ -528,6 +648,10 @@ func (s *acpSession) forgetEndedTasksLocked() {
 // polls live transcripts once synchronously, marks unobservable tasks done on
 // normal completion, and marks running tasks cancelled on interrupt/failure.
 func (s *acpSession) finishTurnTasks(endStatus agent.Status) {
+	s.finishTurnTasksForTurn("", endStatus)
+}
+
+func (s *acpSession) finishTurnTasksForTurn(turnID string, endStatus agent.Status) {
 	s.syncSubagentTranscripts()
 
 	s.mu.Lock()
@@ -538,6 +662,9 @@ func (s *acpSession) finishTurnTasks(endStatus agent.Status) {
 	now := time.Now()
 	for id, t := range s.subagents {
 		if !t.info.Running() {
+			continue
+		}
+		if turnID != "" && t.turnID != "" && t.turnID != turnID {
 			continue
 		}
 		switch endStatus {
@@ -595,6 +722,19 @@ func (s *acpSession) drainPendingEventsLocked() []agent.Event {
 	return evs
 }
 
+func (s *acpSession) hasObservableRunningSubagentLocked() bool {
+	if s.closed {
+		return false
+	}
+	parentPath := s.parentTranscriptPath()
+	for _, t := range s.subagents {
+		if t.info.Running() && (t.info.OutputFile != "" || parentPath != "") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *acpSession) ensureTaskPoller() {
 	s.mu.Lock()
 	if s.closed {
@@ -602,14 +742,13 @@ func (s *acpSession) ensureTaskPoller() {
 		return
 	}
 	if s.pollRunning {
-		kick := s.pollKick
-		s.mu.Unlock()
-		if kick != nil {
+		if s.pollKick != nil {
 			select {
-			case kick <- struct{}{}:
+			case s.pollKick <- struct{}{}:
 			default:
 			}
 		}
+		s.mu.Unlock()
 		return
 	}
 	stop := make(chan struct{})
@@ -626,16 +765,28 @@ func (s *acpSession) ensureTaskPoller() {
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+
+		shouldExit := func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.closed || s.pollStop != stop {
+				return true
+			}
+			// Re-check under s.mu before shutting down so a subagent launched
+			// or a kick queued right as syncSubagentTranscripts() returned is
+			// never stranded without a poller.
+			if s.hasObservableRunningSubagentLocked() || len(kick) > 0 {
+				return false
+			}
+			s.pollRunning = false
+			s.pollStop = nil
+			s.pollKick = nil
+			return true
+		}
+
 		// Probe once right away so subagents whose ACP tool_call omitted
 		// rawOutput bind to their parent transcript entry immediately.
-		if !s.syncSubagentTranscripts() {
-			s.mu.Lock()
-			if s.pollStop == stop {
-				s.pollRunning = false
-				s.pollStop = nil
-				s.pollKick = nil
-			}
-			s.mu.Unlock()
+		if !s.syncSubagentTranscripts() && shouldExit() {
 			return
 		}
 		for {
@@ -643,25 +794,11 @@ func (s *acpSession) ensureTaskPoller() {
 			case <-stop:
 				return
 			case <-kick:
-				if !s.syncSubagentTranscripts() {
-					s.mu.Lock()
-					if s.pollStop == stop {
-						s.pollRunning = false
-						s.pollStop = nil
-						s.pollKick = nil
-					}
-					s.mu.Unlock()
+				if !s.syncSubagentTranscripts() && shouldExit() {
 					return
 				}
 			case <-ticker.C:
-				if !s.syncSubagentTranscripts() {
-					s.mu.Lock()
-					if s.pollStop == stop {
-						s.pollRunning = false
-						s.pollStop = nil
-						s.pollKick = nil
-					}
-					s.mu.Unlock()
+				if !s.syncSubagentTranscripts() && shouldExit() {
 					return
 				}
 			}
@@ -685,8 +822,10 @@ func (s *acpSession) stopTaskPollerLocked() {
 // observable subagent is still running.
 func (s *acpSession) syncSubagentTranscripts() bool {
 	type target struct {
-		id   string
-		path string
+		id       string
+		path     string
+		hasCache bool
+		cached   subagentTranscriptCache
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -695,6 +834,7 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	}
 	parentPath := s.parentTranscriptPath()
 	brainDir := s.brainDir
+	cachedParent := s.parentCache
 	needParentLookup := false
 	for _, t := range s.subagents {
 		if t.info.Running() && t.info.OutputFile == "" {
@@ -704,15 +844,33 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	}
 	s.mu.Unlock()
 
-	var parentLaunches []parentSubagentLaunch
+	var (
+		parentLaunches []parentSubagentLaunch
+		updatedParent  *parentTranscriptCache
+	)
 	if needParentLookup && parentPath != "" {
-		parentLaunches = parseParentSubagentLaunches(parentPath, brainDir)
+		if fi, err := os.Stat(parentPath); err == nil {
+			stamp := transcriptStat{size: fi.Size(), modTime: fi.ModTime()}
+			if cachedParent.path == parentPath && cachedParent.stat.equal(stamp) {
+				parentLaunches = cachedParent.launches
+			} else if launches, parsedStamp, ok := parseParentSubagentLaunchesStamped(parentPath, brainDir); ok {
+				parentLaunches = launches
+				updatedParent = &parentTranscriptCache{
+					path:     parentPath,
+					stat:     parsedStamp,
+					launches: launches,
+				}
+			}
+		}
 	}
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return false
+	}
+	if updatedParent != nil {
+		s.parentCache = *updatedParent
 	}
 	if len(parentLaunches) > 0 {
 		claimed := make(map[string]bool, len(s.subagents))
@@ -754,7 +912,13 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 			continue
 		}
 		if t.info.OutputFile != "" {
-			targets = append(targets, target{id: id, path: t.info.OutputFile})
+			cached, hasCache := s.subagentCache[t.info.OutputFile]
+			targets = append(targets, target{
+				id:       id,
+				path:     t.info.OutputFile,
+				hasCache: hasCache,
+				cached:   cached,
+			})
 		} else if parentPath != "" {
 			hasUnresolved = true
 		}
@@ -765,13 +929,35 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	}
 
 	type probe struct {
-		id     string
-		status subagentTranscriptState
+		id           string
+		path         string
+		status       subagentTranscriptState
+		updateCache  bool
+		updatedStamp transcriptStat
 	}
 	results := make([]probe, 0, len(targets))
 	for _, tg := range targets {
-		if st, ok := probeSubagentTranscript(tg.path); ok {
-			results = append(results, probe{id: tg.id, status: st})
+		fi, err := os.Stat(tg.path)
+		if err != nil {
+			continue
+		}
+		stamp := transcriptStat{size: fi.Size(), modTime: fi.ModTime()}
+		if tg.hasCache && tg.cached.stat.equal(stamp) {
+			results = append(results, probe{
+				id:     tg.id,
+				path:   tg.path,
+				status: tg.cached.state,
+			})
+			continue
+		}
+		if st, parsedStamp, ok := probeSubagentTranscriptStamped(tg.path); ok {
+			results = append(results, probe{
+				id:           tg.id,
+				path:         tg.path,
+				status:       st,
+				updateCache:  true,
+				updatedStamp: parsedStamp,
+			})
 		}
 	}
 
@@ -782,6 +968,15 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	}
 	now := time.Now()
 	for _, r := range results {
+		if r.updateCache {
+			if s.subagentCache == nil {
+				s.subagentCache = map[string]subagentTranscriptCache{}
+			}
+			s.subagentCache[r.path] = subagentTranscriptCache{
+				stat:  r.updatedStamp,
+				state: r.status,
+			}
+		}
 		t, ok := s.subagents[r.id]
 		if !ok || !t.info.Running() {
 			continue
@@ -807,13 +1002,7 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	}
 	s.reportTasksLocked()
 	evs := s.drainPendingEventsLocked()
-	stillRunning := false
-	for _, t := range s.subagents {
-		if t.info.Running() && (t.info.OutputFile != "" || parentPath != "") {
-			stillRunning = true
-			break
-		}
-	}
+	stillRunning := s.hasObservableRunningSubagentLocked()
 	s.mu.Unlock()
 
 	for _, ev := range evs {
@@ -849,27 +1038,34 @@ type agyTranscriptRecord struct {
 }
 
 func probeSubagentTranscript(path string) (subagentTranscriptState, bool) {
+	st, _, ok := probeSubagentTranscriptStamped(path)
+	return st, ok
+}
+
+func probeSubagentTranscriptStamped(path string) (subagentTranscriptState, transcriptStat, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return subagentTranscriptState{}, false
+		return subagentTranscriptState{}, transcriptStat{}, false
 	}
 	defer f.Close()
 
+	var stamp transcriptStat
+	if fi, err := f.Stat(); err == nil {
+		stamp = transcriptStat{size: fi.Size(), modTime: fi.ModTime()}
+	}
+
 	st := subagentTranscriptState{status: "running"}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16<<10), maxTranscriptLineLen)
-	var lastPlanner *agyTranscriptRecord
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
+	var (
+		lastPlanner *agyTranscriptRecord
+		hasSendMsg  bool
+	)
+	forEachBoundedLine(f, maxTranscriptLineLen, func(line []byte) {
 		var rec agyTranscriptRecord
 		if json.Unmarshal(line, &rec) != nil {
-			continue
+			return
 		}
 		if rec.Type != "PLANNER_RESPONSE" {
-			continue
+			return
 		}
 		cp := rec
 		lastPlanner = &cp
@@ -880,16 +1076,23 @@ func probeSubagentTranscript(path string) (subagentTranscriptState, bool) {
 			}
 			if tc.Name == "send_message" {
 				if msg := unquoteTranscriptArg(tc.Args["Message"]); msg != "" {
-					st.summary = firstSummaryLine(msg)
+					if sum := firstSummaryLine(msg); sum != "" {
+						st.summary = sum
+						hasSendMsg = true
+					}
 				}
 			}
 		}
-		if txt := strings.TrimSpace(rec.Content); txt != "" && st.summary == "" {
-			st.summary = firstSummaryLine(txt)
+		if !hasSendMsg {
+			if txt := strings.TrimSpace(rec.Content); txt != "" {
+				if sum := firstSummaryLine(txt); sum != "" {
+					st.summary = sum
+				}
+			}
 		}
-	}
+	})
 	if lastPlanner == nil {
-		return st, true
+		return st, stamp, true
 	}
 	switch strings.ToUpper(strings.TrimSpace(lastPlanner.Status)) {
 	case "CANCELED", "CANCELLED":
@@ -904,12 +1107,9 @@ func probeSubagentTranscript(path string) (subagentTranscriptState, bool) {
 		if len(lastPlanner.ToolCalls) == 0 {
 			st.status = "completed"
 			st.stoppedAt = lastPlanner.CreatedAt
-			if txt := strings.TrimSpace(lastPlanner.Content); txt != "" && st.summary == "" {
-				st.summary = firstSummaryLine(txt)
-			}
 		}
 	}
-	return st, true
+	return st, stamp, true
 }
 
 func unquoteTranscriptArg(v any) string {

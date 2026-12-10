@@ -56,6 +56,7 @@ type AutomationRun struct {
 	SessionID  string    `json:"sessionId,omitempty"`
 	WorkflowID string    `json:"workflowId,omitempty"`
 	RunID      string    `json:"runId,omitempty"`
+	CIRunID    int64     `json:"ciRunId,omitempty"`
 	Summary    string    `json:"summary,omitempty"`
 	Error      string    `json:"error,omitempty"`
 }
@@ -83,6 +84,8 @@ type Automation struct {
 	LastError           string           `json:"lastError,omitempty"`
 	ConsecutiveFailures int              `json:"consecutiveFailures,omitempty"`
 	PausedReason        string           `json:"pausedReason,omitempty"`
+	ExternalSource      string           `json:"externalSource,omitempty"` // "codex" or "claude" when imported from an external agent
+	ExternalID          string           `json:"externalId,omitempty"`     // original automation ID in the external agent
 	History             []AutomationRun  `json:"history,omitempty"`
 }
 
@@ -125,6 +128,17 @@ type Automations struct {
 	modTime     time.Time
 	size        int64
 	contentHash [32]byte
+	version     atomic.Uint64
+}
+
+// Version returns a monotonically increasing counter bumped whenever the
+// in-memory automation list or load error state changes. UI render loops can
+// compare Version() lock-free to avoid calling List() / os.Stat() every frame.
+func (a *Automations) Version() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.version.Load()
 }
 
 // OpenAutomations loads scheduled automations from path; a missing file starts empty.
@@ -195,17 +209,23 @@ func ParseAutomationsJSON(data []byte) ([]Automation, error) {
 			return nil, err
 		}
 	case '{':
-		var envelope struct {
-			Automations json.RawMessage `json:"automations"`
-		}
-		if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
 			return nil, err
 		}
-		if len(bytes.TrimSpace(envelope.Automations)) > 0 {
-			if err := json.Unmarshal(envelope.Automations, &rawItems); err != nil {
-				return nil, err
+		if rawAuto, hasAuto := obj["automations"]; hasAuto {
+			if len(bytes.TrimSpace(rawAuto)) > 0 {
+				if err := json.Unmarshal(rawAuto, &rawItems); err != nil {
+					return nil, err
+				}
 			}
 		} else {
+			if len(obj) == 0 {
+				return nil, errors.New("config: empty automation object")
+			}
+			if !hasAutomationMeaningfulField(obj) {
+				return nil, errors.New("config: automation object has no recognized automation fields")
+			}
 			rawItems = []json.RawMessage{trimmed}
 		}
 	default:
@@ -214,19 +234,32 @@ func ParseAutomationsJSON(data []byte) ([]Automation, error) {
 
 	out := make([]Automation, 0, len(rawItems))
 	for _, raw := range rawItems {
+		var present map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &present); err != nil {
+			return nil, err
+		}
+		if len(present) == 0 {
+			return nil, errors.New("config: empty automation object")
+		}
 		var item Automation
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return nil, err
 		}
-		var present map[string]json.RawMessage
-		if json.Unmarshal(raw, &present) == nil {
-			if _, hasEnabled := present["enabled"]; !hasEnabled {
-				item.Enabled = true
-			}
+		if _, hasEnabled := present["enabled"]; !hasEnabled {
+			item.Enabled = true
 		}
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+func hasAutomationMeaningfulField(obj map[string]json.RawMessage) bool {
+	for _, k := range []string{"id", "name", "trigger", "schedule", "workflowId", "cwd", "prompt", "provider"} {
+		if _, ok := obj[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func externalAutomationFallbackID(item Automation) string {
@@ -266,6 +299,7 @@ func (a *Automations) reloadLocked(force bool) error {
 	}
 	fi, err := os.Stat(a.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		changed := len(a.list) > 0 || a.broken || a.fileExists
 		a.list = nil
 		a.broken = false
 		a.lastLoadErr = ""
@@ -273,11 +307,15 @@ func (a *Automations) reloadLocked(force bool) error {
 		a.modTime = time.Time{}
 		a.size = 0
 		a.contentHash = [32]byte{}
+		if changed {
+			a.version.Add(1)
+		}
 		return nil
 	}
 	if err != nil {
 		a.broken = true
 		a.lastLoadErr = err.Error()
+		a.version.Add(1)
 		return fmt.Errorf("config: read %s: %w", a.path, err)
 	}
 	if !force && a.fileExists && !a.broken && fi.ModTime().Equal(a.modTime) && fi.Size() == a.size {
@@ -285,6 +323,7 @@ func (a *Automations) reloadLocked(force bool) error {
 	}
 	data, err := os.ReadFile(a.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		changed := len(a.list) > 0 || a.broken || a.fileExists
 		a.list = nil
 		a.broken = false
 		a.lastLoadErr = ""
@@ -292,11 +331,15 @@ func (a *Automations) reloadLocked(force bool) error {
 		a.modTime = time.Time{}
 		a.size = 0
 		a.contentHash = [32]byte{}
+		if changed {
+			a.version.Add(1)
+		}
 		return nil
 	}
 	if err != nil {
 		a.broken = true
 		a.lastLoadErr = err.Error()
+		a.version.Add(1)
 		return fmt.Errorf("config: read %s: %w", a.path, err)
 	}
 	sum := sha256.Sum256(data)
@@ -311,6 +354,7 @@ func (a *Automations) reloadLocked(force bool) error {
 		if err != nil {
 			a.broken = true
 			a.lastLoadErr = err.Error()
+			a.version.Add(1)
 			return fmt.Errorf("config: %s is unreadable: %w", a.path, err)
 		}
 		loaded = make([]Automation, 0, len(parsed))
@@ -318,7 +362,14 @@ func (a *Automations) reloadLocked(force bool) error {
 		for _, item := range parsed {
 			item = normalizeLoadedAutomation(item)
 			if seenIDs[item.ID] {
-				item.ID = fmt.Sprintf("%s-%d", item.ID, len(loaded)+1)
+				base := item.ID
+				for suffix := 2; ; suffix++ {
+					cand := fmt.Sprintf("%s-%d", base, suffix)
+					if !seenIDs[cand] {
+						item.ID = cand
+						break
+					}
+				}
 			}
 			seenIDs[item.ID] = true
 			loaded = append(loaded, item)
@@ -331,6 +382,7 @@ func (a *Automations) reloadLocked(force bool) error {
 	a.contentHash = sum
 	a.broken = false
 	a.lastLoadErr = ""
+	a.version.Add(1)
 	return nil
 }
 
@@ -396,6 +448,12 @@ func mergeRuntimeState(prev, item Automation) Automation {
 	}
 	if item.PausedReason == "" {
 		item.PausedReason = prev.PausedReason
+	}
+	if item.ExternalSource == "" {
+		item.ExternalSource = prev.ExternalSource
+	}
+	if item.ExternalID == "" {
+		item.ExternalID = prev.ExternalID
 	}
 	if item.Enabled && !prev.Enabled && (prev.PausedReason != "" || item.PausedReason != "" || prev.ConsecutiveFailures > 0 || item.ConsecutiveFailures > 0) {
 		item.ConsecutiveFailures = 0
@@ -478,6 +536,11 @@ func (a *Automations) Import(items []Automation, overwrite bool) (ImportAutomati
 		matchIdx := -1
 		if item.ID != "" {
 			matchIdx = slices.IndexFunc(next, func(x Automation) bool { return x.ID == item.ID })
+		}
+		if matchIdx < 0 && item.ExternalSource != "" && item.ExternalID != "" {
+			matchIdx = slices.IndexFunc(next, func(x Automation) bool {
+				return x.ExternalSource == item.ExternalSource && x.ExternalID == item.ExternalID
+			})
 		}
 		if matchIdx < 0 {
 			sig := automationSignature(item)
@@ -603,6 +666,9 @@ func (a *Automations) RecordRunStarted(id string, run AutomationRun) (string, er
 	}
 	next := slices.Clone(a.list)
 	next[idx].LastRunAt = run.StartedAt
+	if run.CIRunID > 0 {
+		next[idx].LastCIRunID = run.CIRunID
+	}
 	if run.SessionID != "" {
 		next[idx].LastSessionID = run.SessionID
 	} else if run.RunID != "" {
@@ -806,6 +872,7 @@ func (a *Automations) commitLocked(next []Automation) error {
 		a.lastLoadErr = ""
 	}
 	a.list = next
+	a.version.Add(1)
 	return nil
 }
 
@@ -892,7 +959,7 @@ func (cs CronSchedule) NextAfter(after time.Time) (time.Time, bool) {
 			continue
 		}
 		if !cs.hour[cur.Hour()] {
-			cur = cur.Truncate(time.Hour).Add(time.Hour)
+			cur = time.Date(cur.Year(), cur.Month(), cur.Day(), cur.Hour()+1, 0, 0, 0, cur.Location())
 			continue
 		}
 		if cs.min[cur.Minute()] {

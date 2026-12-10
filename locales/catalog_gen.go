@@ -8716,6 +8716,210 @@ func (msgs Messages) AutomationsUnreadable() string {
 	return Catalog.Format(msgs.locale, "automationsUnreadable", nil)
 }
 
+// AutomationsTabAll says "All ({count})"
+// in the language the app shows.
+func AutomationsTabAll(count string) string { return In(i18n.Locale()).AutomationsTabAll(count) }
+
+// AutomationsTabAll says "All ({count})"
+// in the language of msgs.
+func (msgs Messages) AutomationsTabAll(count string) string {
+	return Catalog.Format(msgs.locale, "automationsTabAll", map[string]any{"count": count})
+}
+
+// AutomationsTabManaged says "Agent Desk ({count})"
+// in the language the app shows.
+func AutomationsTabManaged(count string) string {
+	return In(i18n.Locale()).AutomationsTabManaged(count)
+}
+
+// AutomationsTabManaged says "Agent Desk ({count})"
+// in the language of msgs.
+func (msgs Messages) AutomationsTabManaged(count string) string {
+	return Catalog.Format(msgs.locale, "automationsTabManaged", map[string]any{"count": count})
+}
+
+// AutomationsTabExternal says "External ({count})"
+// in the language the app shows.
+func AutomationsTabExternal(count string) string {
+	return In(i18n.Locale()).AutomationsTabExternal(count)
+}
+
+// AutomationsTabExternal says "External ({count})"
+// in the language of msgs.
+func (msgs Messages) AutomationsTabExternal(count string) string {
+	return Catalog.Format(msgs.locale, "automationsTabExternal", map[string]any{"count": count})
+}
+
+// AutomationsExternalSection says "External Agent Schedules (Codex / Claude)"
+// in the language the app shows.
+func AutomationsExternalSection() string { return In(i18n.Locale()).AutomationsExternalSection() }
+
+// AutomationsExternalSection says "External Agent Schedules (Codex / Claude)"
+// in the language of msgs.
+func (msgs Messages) AutomationsExternalSection() string {
+	return Catalog.Format(msgs.locale, "automationsExternalSection", nil)
+}
+
+// AutomationsExternalScanning says "Scanning Codex & Claude scheduled tasks…"
+// in the language the app shows.
+func AutomationsExternalScanning() string { return In(i18n.Locale()).AutomationsExternalScanning() }
+
+// AutomationsExternalScanning says "Scanning Codex & Claude scheduled tasks…"
+// in the language of msgs.
+func (msgs Messages) AutomationsExternalScanning() string {
+	return Catalog.Format(msgs.locale, "automationsExternalScanning", nil)
+}
+
+// AutomationsExternalEmpty says "No external scheduled tasks found in Codex (~/.codex/automations) or Claude (~/.claude/scheduled-tasks)."
+// in the language the app shows.
+func AutomationsExternalEmpty() string { return In(i18n.Locale()).AutomationsExternalEmpty() }
+
+// AutomationsExternalEmpty says "No external scheduled tasks found in Codex (~/.codex/automations) or Claude (~/.claude/scheduled-tasks)."
+// in the language of msgs.
+func (msgs Messages) AutomationsExternalEmpty() string {
+	return Catalog.Format(msgs.locale, "automationsExternalEmpty", nil)
+}
+
+// AutomationsImportOne says "Import to Agent Desk"
+// in the language the app shows.
+func AutomationsImportOne() string { return In(i18n.Locale()).AutomationsImportOne() }
+
+// AutomationsImportOne says "Import to Agent Desk"
+// in the language of msgs.
+func (msgs Messages) AutomationsImportOne() string {
+	return Catalog.Format(msgs.locale, "automationsImportOne", nil)
+}
+
+// AutomationsResync says "Re-sync"
+// in the language the app shows.
+func AutomationsResync() string { return In(i18n.Locale()).AutomationsResync() }
+
+// AutomationsResync says "Re-sync"
+// in the language of msgs.
+func (msgs Messages) AutomationsResync() string {
+	return Catalog.Format(msgs.locale, "automationsResync", nil)
+}
+
+// AutomationsImportedTag says "Imported"
+// in the language the app shows.
+func AutomationsImportedTag() string { return In(i18n.Locale()).AutomationsImportedTag() }
+
+// AutomationsImportedTag says "Imported"
+// in the language of msgs.
+func (msgs Messages) AutomationsImportedTag() string {
+	return Catalog.Format(msgs.locale, "automationsImportedTag", nil)
+}
+
+// AutomationsImportAll says "Import all ({count})"
+// in the language the app shows.
+func AutomationsImportAll(count string) string { return In(i18n.Locale()).AutomationsImportAll(count) }
+
+// AutomationsImportAll says "Import all ({count})"
+// in the language of msgs.
+func (msgs Messages) AutomationsImportAll(count string) string {
+	return Catalog.Format(msgs.locale, "automationsImportAll", map[string]any{"count": count})
+}
+
+// AutomationsImportedToast says "Imported \"{name}\" (paused by default to avoid double-running)"
+// in the language the app shows.
+func AutomationsImportedToast(name string) string {
+	return In(i18n.Locale()).AutomationsImportedToast(name)
+}
+
+// AutomationsImportedToast says "Imported \"{name}\" (paused by default to avoid double-running)"
+// in the language of msgs.
+func (msgs Messages) AutomationsImportedToast(name string) string {
+	return Catalog.Format(msgs.locale, "automationsImportedToast", map[string]any{"name": name})
+}
+
+// AutomationsResyncedToast says "Synced latest definition for \"{name}\""
+// in the language the app shows.
+func AutomationsResyncedToast(name string) string {
+	return In(i18n.Locale()).AutomationsResyncedToast(name)
+}
+
+// AutomationsResyncedToast says "Synced latest definition for \"{name}\""
+// in the language of msgs.
+func (msgs Messages) AutomationsResyncedToast(name string) string {
+	return Catalog.Format(msgs.locale, "automationsResyncedToast", map[string]any{"name": name})
+}
+
+// AutomationsImportAllToast says "Imported {added} external task(s) (paused by default), skipped {skipped}"
+// in the language the app shows.
+func AutomationsImportAllToast(added string, skipped string) string {
+	return In(i18n.Locale()).AutomationsImportAllToast(added, skipped)
+}
+
+// AutomationsImportAllToast says "Imported {added} external task(s) (paused by default), skipped {skipped}"
+// in the language of msgs.
+func (msgs Messages) AutomationsImportAllToast(added string, skipped string) string {
+	return Catalog.Format(msgs.locale, "automationsImportAllToast", map[string]any{"added": added, "skipped": skipped})
+}
+
+// AutomationsOpenExternalSession says "Open chat"
+// in the language the app shows.
+func AutomationsOpenExternalSession() string {
+	return In(i18n.Locale()).AutomationsOpenExternalSession()
+}
+
+// AutomationsOpenExternalSession says "Open chat"
+// in the language of msgs.
+func (msgs Messages) AutomationsOpenExternalSession() string {
+	return Catalog.Format(msgs.locale, "automationsOpenExternalSession", nil)
+}
+
+// AutomationsFromSource says "From {source}"
+// in the language the app shows.
+func AutomationsFromSource(source string) string {
+	return In(i18n.Locale()).AutomationsFromSource(source)
+}
+
+// AutomationsFromSource says "From {source}"
+// in the language of msgs.
+func (msgs Messages) AutomationsFromSource(source string) string {
+	return Catalog.Format(msgs.locale, "automationsFromSource", map[string]any{"source": source})
+}
+
+// AutomationsDecisionNotify says "Notified"
+// in the language the app shows.
+func AutomationsDecisionNotify() string { return In(i18n.Locale()).AutomationsDecisionNotify() }
+
+// AutomationsDecisionNotify says "Notified"
+// in the language of msgs.
+func (msgs Messages) AutomationsDecisionNotify() string {
+	return Catalog.Format(msgs.locale, "automationsDecisionNotify", nil)
+}
+
+// AutomationsDecisionSilent says "Silent"
+// in the language the app shows.
+func AutomationsDecisionSilent() string { return In(i18n.Locale()).AutomationsDecisionSilent() }
+
+// AutomationsDecisionSilent says "Silent"
+// in the language of msgs.
+func (msgs Messages) AutomationsDecisionSilent() string {
+	return Catalog.Format(msgs.locale, "automationsDecisionSilent", nil)
+}
+
+// AutomationsExpandDetail says "Details"
+// in the language the app shows.
+func AutomationsExpandDetail() string { return In(i18n.Locale()).AutomationsExpandDetail() }
+
+// AutomationsExpandDetail says "Details"
+// in the language of msgs.
+func (msgs Messages) AutomationsExpandDetail() string {
+	return Catalog.Format(msgs.locale, "automationsExpandDetail", nil)
+}
+
+// AutomationsCollapseDetail says "Hide"
+// in the language the app shows.
+func AutomationsCollapseDetail() string { return In(i18n.Locale()).AutomationsCollapseDetail() }
+
+// AutomationsCollapseDetail says "Hide"
+// in the language of msgs.
+func (msgs Messages) AutomationsCollapseDetail() string {
+	return Catalog.Format(msgs.locale, "automationsCollapseDetail", nil)
+}
+
 // VoiceStart says "Voice dictation"
 // in the language the app shows.
 func VoiceStart() string { return In(i18n.Locale()).VoiceStart() }
