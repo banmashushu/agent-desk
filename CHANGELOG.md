@@ -1,10 +1,30 @@
 # Changelog
 
+## v0.7.22 (2026-12-10)
+
+### Highlights
+- **Federated External Codex & Claude Scheduled Tasks (`internal/view/automations_external.go`, `settings_automation.go`)**:
+  - Automatically discovers native Codex (`~/.codex/automations/*/automation.toml` + rollout JSONL) and Claude (`scheduled-tasks.json` + `SKILL.md` + `projects/*/*.jsonl`) scheduled jobs, shows their external execution history in-app, and supports 1-click import and re-sync into Agent Desk automations.
+- **Persistent Sidebar Attention Triage, Grouped Archives & Workflow Worker Auto-Archiving (`internal/view/sidebar_attention.go`, `settings_archived.go`, `internal/workflow/engine.go`)**:
+  - Persists per-session seen timestamps, user-flagged "Follow up" sessions, and dismissed attention signals across restarts, adds inline per-project archived session drawers and searchable/grouped Archive management in Settings, propagates `WorkflowRunID`/`WorkflowNodeID` to delegated children, and auto-archives internal workflow worker sessions when runs finish, stop, or are deleted/cleared.
+- **Wave 1 Security & P0 Reliability Hardening**:
+  - Hardened MCP automation file import (`file_path` symlink confinement, regular-file & size limits, caller workspace scoping, permission ceiling, and human-gate approval guard), fixed automation circuit breaker & `ReuseSession` watcher races, fixed half-hour timezone cron scheduling, hardened `RRuleToCron`/`parseSimpleTOML` and external log scanning.
+  - Eliminated DOM XSS in Mobile Remote Companion (`internal/remote/ui.go`) with delegated `data-*` handlers, per-request CSP nonce, and `nosniff`; persisted `WorkflowRunID`/`WorkflowNodeID` in `store/sessions.go`; upgraded `buildinfo` self-update verification to fail-closed SHA-256 + macOS `codesign --verify --deep --strict` + exact-arch asset matching; hardened Antigravity subagent polling and modal main-thread dispatch.
+- **Wave 2 Threading, Workflow Engine, Gitx & Subprocess Reliability**:
+  - Enforced MyGo main-thread dispatch across settings/companion/MCP/Git tree/code search/workflow subscribers, capped `mainRelay.pending`, synchronized `desktop.shell.win` via `atomic.Pointer`, fixed Quick Ask closed-window wedge, added modal/window-close cancellation, and pruned stale per-session terminals/maps in `Model.Refresh`.
+  - Added monotonic `rev` ordering to `workflow.Engine.publish`, transactional clone-before-swap in `RunStore`, shell process-group cleanup & bounded 256 KiB output, per-node worktree conflict handling (`NodeFailed`) with clean loop retries and orphan cleanup, serialized `MergeRun`/`RerunFromNode`, and hardened `gitx` checkpoint/revert/staging commands.
+  - Prevented orphaned Codex/Antigravity server processes on JSON-RPC drop, added 30s `WriteTimeout` to shared `jsonrpc.Conn`, reaped Chrome processes, guarded `proc.Stop` against recycled PIDs, and fixed `session` archive/import/fork/compact races and `orchestrator` pending report delivery + transient flush retries.
+
+### Commits
+- feat(sidebar,workflow): persistent attention/follow-up triage, grouped archives & workflow worker auto-archiving (843dd22)
+- fix(runtime,workflow,ui): Wave 2 threading, workflow engine, gitx & subprocess reliability fixes (10fbd82)
+- feat(automations,security): federated Codex/Claude sync & Wave 1 P0 security/reliability fixes (d5a8a4b)
+
+
 ## v0.7.21 (2026-12-10)
 
 - feat(automations): default auto permission, run history, session reuse, hot-reload & MCP import (4832788)
 - fix(antigravity): resolve subagent transcript paths from parent log and poll completion (e6339f1)
-
 
 ## v0.7.20 (2026-12-09)
 
