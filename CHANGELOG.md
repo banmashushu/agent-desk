@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.23 (2026-12-10)
+
+### Highlights
+- **Security & Permission Depth Hardening (`internal/workflow`, `internal/mcpserver`, `internal/antigravity`, `internal/codex`, `internal/chromeuse`, `internal/computeruse`, `internal/remote`, `internal/desktop`)**:
+  - Enforced `PermissionCeiling` and `DisallowShell` for MCP-triggered workflows (preventing non-`Auto` agents from running arbitrary `NodeShell` commands via workspace workflows), and closed cross-session `get_workflow_status` IDOR via `WorkflowStatusForCaller`.
+  - Added loopback `Host` header validation to `mcpserver` against DNS rebinding and blocked `memory_save` / `shared_kv_set` while in `PlanMode`.
+  - Hardened Antigravity MCP tool identity resolution, split read-only vs mutating permission scopes, cleared `sessionAllowed` on permission downgrade, surfaced redacted argument summaries in approvals, capped inline image reads, and prevented Codex `allowedTools` bypass in `PlanMode`.
+  - Made ChromeUse `checkCurrentTabOrigin` fail closed, rolled back rejected `SelectTab` bindings, normalized host trailing dots / default ports, strictly parsed `isLoopbackWS`, enforced `32 MiB` fragmented WebSocket frame limits, checked Computer Use emergency stop on read-only tools, blocked `-` flag injection in MCP OAuth, stripped plaintext `?token=` from outbound webhooks, and routed CLI/daemon logs through `logx.NewHandler`.
+- **Per-Frame UI Rendering Performance Optimizations (`internal/view`)**:
+  - Skipped `paletteModal` item rebuilding and transcript scanning while closed (preserving exit animation), cached `detectEditor` filesystem probes (30s TTL) and allowlisted `.md` artifact path resolution (3s TTL), eliminated O(N²) `sidebarItems` subtree cloning with an O(N) busy-tree index and zero-copy slicing, and added a 24-entry LRU render cache for `diffModal` syntax highlighting and intraline diffs.
+- **Cross-Platform Packaging, Full CI Coverage & Core Cleanup (`.github/workflows`, `internal/desktop`, `internal/buildinfo`, `internal/store`, `internal/orchestrator`, `internal/gitx`)**:
+  - Bundled `extensions/chrome-bridge/` into macOS `.app`, Linux `.tar.gz`/`.deb`/`.rpm`, and Windows `.zip`/installer releases and expanded `chrome_extension.go` discovery paths so "Open Extension Directory" works out of the box in release builds.
+  - Added pre-flight install directory writability checks (`ErrReadOnlyInstall`) for self-update on read-only Linux package installs, expanded CI & release workflows to test all non-view packages with `-race`, hardened `WriteFileAtomic` temp cleanup, added `Orchestrator.Close()` timer teardown on shutdown, and added automatic Git checkpoint ref pruning (`PruneCheckpoints`).
+
+### Commits
+- feat(security,perf,ci): Wave 3 security hardening, UI per-frame perf, extension packaging & CI coverage (7eccef5)
+
+
 ## v0.7.22 (2026-12-10)
 
 ### Highlights
@@ -19,7 +37,6 @@
 - feat(sidebar,workflow): persistent attention/follow-up triage, grouped archives & workflow worker auto-archiving (843dd22)
 - fix(runtime,workflow,ui): Wave 2 threading, workflow engine, gitx & subprocess reliability fixes (10fbd82)
 - feat(automations,security): federated Codex/Claude sync & Wave 1 P0 security/reliability fixes (d5a8a4b)
-
 
 ## v0.7.21 (2026-12-10)
 
