@@ -335,6 +335,13 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 		s.automations.withWorkflows(workflows, eng.workflows, nil)
 	}
 	s.model.SetAutomationRunner(s.automations.RunJob)
+	if eng.workspace != nil {
+		eng.workspace.attachAutomations(automations, s.automations.RunNow, func() {
+			if win := s.win; win != nil {
+				win.Update(func() { s.model.Refresh() })
+			}
+		})
+	}
 	s.model.SetVoiceRecognizer(newNativeVoice())
 	s.model.SetWebPreviewFactory(newNativeWebPreview)
 	s.alerter = newAlerter(eng.desk.Sessions, settings.Get)

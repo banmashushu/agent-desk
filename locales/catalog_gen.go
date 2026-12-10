@@ -8576,6 +8576,146 @@ func (msgs Messages) AutomationsRunFailed() string {
 	return Catalog.Format(msgs.locale, "automationsRunFailed", nil)
 }
 
+// AutomationsEdit says "Edit automation"
+// in the language the app shows.
+func AutomationsEdit() string { return In(i18n.Locale()).AutomationsEdit() }
+
+// AutomationsEdit says "Edit automation"
+// in the language of msgs.
+func (msgs Messages) AutomationsEdit() string {
+	return Catalog.Format(msgs.locale, "automationsEdit", nil)
+}
+
+// AutomationsPermissionLabel says "Permission mode"
+// in the language the app shows.
+func AutomationsPermissionLabel() string { return In(i18n.Locale()).AutomationsPermissionLabel() }
+
+// AutomationsPermissionLabel says "Permission mode"
+// in the language of msgs.
+func (msgs Messages) AutomationsPermissionLabel() string {
+	return Catalog.Format(msgs.locale, "automationsPermissionLabel", nil)
+}
+
+// AutomationsReuseSession says "Reuse same session (continue history instead of creating a new chat)"
+// in the language the app shows.
+func AutomationsReuseSession() string { return In(i18n.Locale()).AutomationsReuseSession() }
+
+// AutomationsReuseSession says "Reuse same session (continue history instead of creating a new chat)"
+// in the language of msgs.
+func (msgs Messages) AutomationsReuseSession() string {
+	return Catalog.Format(msgs.locale, "automationsReuseSession", nil)
+}
+
+// AutomationsReuseBadge says "Reuse session"
+// in the language the app shows.
+func AutomationsReuseBadge() string { return In(i18n.Locale()).AutomationsReuseBadge() }
+
+// AutomationsReuseBadge says "Reuse session"
+// in the language of msgs.
+func (msgs Messages) AutomationsReuseBadge() string {
+	return Catalog.Format(msgs.locale, "automationsReuseBadge", nil)
+}
+
+// AutomationsHistory says "History ({count})"
+// in the language the app shows.
+func AutomationsHistory(count string) string { return In(i18n.Locale()).AutomationsHistory(count) }
+
+// AutomationsHistory says "History ({count})"
+// in the language of msgs.
+func (msgs Messages) AutomationsHistory(count string) string {
+	return Catalog.Format(msgs.locale, "automationsHistory", map[string]any{"count": count})
+}
+
+// AutomationsHistoryEmpty says "No run history yet."
+// in the language the app shows.
+func AutomationsHistoryEmpty() string { return In(i18n.Locale()).AutomationsHistoryEmpty() }
+
+// AutomationsHistoryEmpty says "No run history yet."
+// in the language of msgs.
+func (msgs Messages) AutomationsHistoryEmpty() string {
+	return Catalog.Format(msgs.locale, "automationsHistoryEmpty", nil)
+}
+
+// AutomationsTriggerManual says "Manual"
+// in the language the app shows.
+func AutomationsTriggerManual() string { return In(i18n.Locale()).AutomationsTriggerManual() }
+
+// AutomationsTriggerManual says "Manual"
+// in the language of msgs.
+func (msgs Messages) AutomationsTriggerManual() string {
+	return Catalog.Format(msgs.locale, "automationsTriggerManual", nil)
+}
+
+// AutomationsRunRunning says "Running"
+// in the language the app shows.
+func AutomationsRunRunning() string { return In(i18n.Locale()).AutomationsRunRunning() }
+
+// AutomationsRunRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunRunning() string {
+	return Catalog.Format(msgs.locale, "automationsRunRunning", nil)
+}
+
+// AutomationsRunDone says "Succeeded"
+// in the language the app shows.
+func AutomationsRunDone() string { return In(i18n.Locale()).AutomationsRunDone() }
+
+// AutomationsRunDone says "Succeeded"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunDone() string {
+	return Catalog.Format(msgs.locale, "automationsRunDone", nil)
+}
+
+// AutomationsRunFailedStatus says "Failed"
+// in the language the app shows.
+func AutomationsRunFailedStatus() string { return In(i18n.Locale()).AutomationsRunFailedStatus() }
+
+// AutomationsRunFailedStatus says "Failed"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunFailedStatus() string {
+	return Catalog.Format(msgs.locale, "automationsRunFailedStatus", nil)
+}
+
+// AutomationsRunInterrupted says "Interrupted"
+// in the language the app shows.
+func AutomationsRunInterrupted() string { return In(i18n.Locale()).AutomationsRunInterrupted() }
+
+// AutomationsRunInterrupted says "Interrupted"
+// in the language of msgs.
+func (msgs Messages) AutomationsRunInterrupted() string {
+	return Catalog.Format(msgs.locale, "automationsRunInterrupted", nil)
+}
+
+// AutomationsReload says "Reload automations.json"
+// in the language the app shows.
+func AutomationsReload() string { return In(i18n.Locale()).AutomationsReload() }
+
+// AutomationsReload says "Reload automations.json"
+// in the language of msgs.
+func (msgs Messages) AutomationsReload() string {
+	return Catalog.Format(msgs.locale, "automationsReload", nil)
+}
+
+// AutomationsReloaded says "Reloaded automations from disk"
+// in the language the app shows.
+func AutomationsReloaded() string { return In(i18n.Locale()).AutomationsReloaded() }
+
+// AutomationsReloaded says "Reloaded automations from disk"
+// in the language of msgs.
+func (msgs Messages) AutomationsReloaded() string {
+	return Catalog.Format(msgs.locale, "automationsReloaded", nil)
+}
+
+// AutomationsUnreadable says "automations.json could not be parsed; fix the file and reload before saving."
+// in the language the app shows.
+func AutomationsUnreadable() string { return In(i18n.Locale()).AutomationsUnreadable() }
+
+// AutomationsUnreadable says "automations.json could not be parsed; fix the file and reload before saving."
+// in the language of msgs.
+func (msgs Messages) AutomationsUnreadable() string {
+	return Catalog.Format(msgs.locale, "automationsUnreadable", nil)
+}
+
 // VoiceStart says "Voice dictation"
 // in the language the app shows.
 func VoiceStart() string { return In(i18n.Locale()).VoiceStart() }

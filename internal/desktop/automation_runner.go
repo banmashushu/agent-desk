@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,15 +37,23 @@ type companionReporter interface {
 	Record(sessionID string, notes []agent.Item) error
 }
 
+type automationSessionLookup interface {
+	Sessions() []agent.Snapshot
+}
+
+type automationPermissionSetter interface {
+	SetPermission(sessionID string, p agent.Permission) error
+}
+
 // automationScheduler periodically evaluates saved cron automations and runs
 // due jobs in isolated worktree sessions without blocking the UI thread.
 type automationScheduler struct {
-	store     *config.Automations
-	core      automationCore
-	logger    *slog.Logger
-	now       func() time.Time
-	settings  *config.Store        // the user's per-agent default permissions
-	envs      *config.Environments // saved projects, which may set their own
+	store    *config.Automations
+	core     automationCore
+	logger   *slog.Logger
+	now      func() time.Time
+	settings *config.Store        // the user's per-agent default permissions
+	envs     *config.Environments // saved projects, which may set their own
 	wfStore  *config.Workflows
 	wfEngine *workflow.Engine
 	ciSource ciRunSource
@@ -55,6 +64,14 @@ type automationScheduler struct {
 	lastFired  map[string]time.Time // automation ID -> minute truncated timestamp
 	lastCIPoll map[string]time.Time
 	watchCtx   context.Context // app/scheduler lifecycle context for Dot watchers
+	watchWG    sync.WaitGroup
+}
+
+func (s *automationScheduler) waitWatchers() {
+	if s == nil {
+		return
+	}
+	s.watchWG.Wait()
 }
 
 func newAutomationScheduler(store *config.Automations, core automationCore, logger *slog.Logger, settings *config.Store, envs *config.Environments) *automationScheduler {
@@ -151,15 +168,23 @@ func (s *automationScheduler) notifyAutoPaused(job config.Automation, runErr err
 	}
 }
 
-// permission is how freely job's session works: exactly what a session the
-// user made by hand for that agent and folder would get, so a scheduled
-// run never has more freedom than the user granted new sessions.
-func (s *automationScheduler) permission(job config.Automation) agent.Permission {
+// permission returns the permission level for job's unattended run:
+// job.EffectivePermission() (PermissionAuto by default so background tasks do
+// not block on interactive approval prompts), falling back to the user's
+// new-session permission only if the provider does not support that mode.
+func (s *automationScheduler) permission(job config.Automation, provider agent.Provider) agent.Permission {
+	if provider == "" {
+		provider = job.Provider
+	}
+	want := job.EffectivePermission()
+	if slices.Contains(agent.Permissions(provider), want) {
+		return want
+	}
 	settings := config.Defaults()
 	if s.settings != nil {
 		settings = s.settings.Get()
 	}
-	return config.NewSessionPermission(settings, s.envs, job.Provider, job.Cwd)
+	return config.NewSessionPermission(settings, s.envs, provider, job.Cwd)
 }
 
 func (s *automationScheduler) run(ctx context.Context) {
@@ -202,7 +227,7 @@ func (s *automationScheduler) tick(ctx context.Context, t time.Time) {
 			continue
 		}
 		go func(job config.Automation) {
-			if _, err := s.RunJob(ctx, job); err != nil {
+			if _, err := s.runJobWithTrigger(ctx, job, config.TriggerCron); err != nil {
 				s.logger.Warn("scheduled automation failed", "id", job.ID, "name", job.Name, "error", err)
 			}
 		}(item)
@@ -279,7 +304,14 @@ func (s *automationScheduler) runCIFixJob(ctx context.Context, job config.Automa
 		return "", err
 	}
 	s.recordCIRun(job, target.DatabaseID, now, rec.ID, nil)
-	s.watchWorkflowForCompanion(job, rec.ID)
+	histID := s.recordRunStarted(job, config.AutomationRun{
+		StartedAt:  now,
+		Trigger:    config.TriggerGitHubCIFailure,
+		Status:     "running",
+		WorkflowID: graph.ID,
+		RunID:      rec.ID,
+	})
+	s.watchWorkflowRun(job, rec.ID, histID)
 	return rec.ID, nil
 }
 
@@ -307,13 +339,68 @@ func (s *automationScheduler) RunNow(ctx context.Context, id string) (string, er
 	return "", fmt.Errorf("automation %q not found", id)
 }
 
-// RunJob launches a single automation immediately (used both by the cron ticker
-// and the UI "Run now" button) and records the result back to automations.json.
+// RunJob launches a single automation immediately (used by the UI "Run now"
+// button and manual triggers) and records the result back to automations.json.
 // Manual runs still execute even when job.Enabled is false (e.g. auto-paused).
 func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation) (string, error) {
+	return s.runJobWithTrigger(ctx, job, config.TriggerManual)
+}
+
+func (s *automationScheduler) latestStoredJob(job config.Automation) config.Automation {
+	if s.store == nil || job.ID == "" {
+		return job
+	}
+	for _, item := range s.store.List() {
+		if item.ID == job.ID {
+			// Keep caller's fields, but pick up fresh LastSessionID if empty on caller.
+			if job.LastSessionID == "" {
+				job.LastSessionID = item.LastSessionID
+			}
+			return job
+		}
+	}
+	return job
+}
+
+func (s *automationScheduler) recordRunStarted(job config.Automation, run config.AutomationRun) string {
+	if s.store == nil || job.ID == "" {
+		return ""
+	}
+	histID, err := s.store.RecordRunStarted(job.ID, run)
+	if err != nil {
+		s.logger.Warn("automation: recording run history start failed", "id", job.ID, "error", err)
+		return ""
+	}
+	return histID
+}
+
+func (s *automationScheduler) findReusableSession(job config.Automation, provider agent.Provider) (agent.Snapshot, bool) {
+	if job.LastSessionID == "" {
+		return agent.Snapshot{}, false
+	}
+	lookup, ok := s.core.(automationSessionLookup)
+	if !ok {
+		return agent.Snapshot{}, false
+	}
+	for _, sn := range lookup.Sessions() {
+		if sn.ID == job.LastSessionID && sn.WorkflowRunID == "" {
+			if provider != "" && sn.Provider != "" && sn.Provider != provider {
+				return agent.Snapshot{}, false
+			}
+			if job.Cwd != "" && sn.Cwd != "" && sn.Cwd != job.Cwd {
+				return agent.Snapshot{}, false
+			}
+			return sn, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
+func (s *automationScheduler) runJobWithTrigger(ctx context.Context, job config.Automation, trigger string) (string, error) {
 	if s == nil || s.core == nil {
 		return "", fmt.Errorf("automation runner unavailable")
 	}
+	job = s.latestStoredJob(job)
 	now := s.now()
 	if job.EffectiveTrigger() == config.TriggerGitHubCIFailure && s.ciSource != nil && s.wfEngine != nil {
 		runs, err := s.ciSource.ListCIRuns(ctx, job.Cwd, job.Branch, 10)
@@ -342,7 +429,7 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 			Task:             job.Prompt,
 			Cwd:              job.Cwd,
 			Worktree:         job.Worktree || graph.Worktree,
-			Trigger:          config.TriggerCron,
+			Trigger:          trigger,
 			AutoApproveGates: true,
 		})
 		if err != nil {
@@ -350,7 +437,14 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 			return "", err
 		}
 		s.recordRun(job, now, rec.ID, nil)
-		s.watchWorkflowForCompanion(job, rec.ID)
+		histID := s.recordRunStarted(job, config.AutomationRun{
+			StartedAt:  now,
+			Trigger:    trigger,
+			Status:     "running",
+			WorkflowID: graph.ID,
+			RunID:      rec.ID,
+		})
+		s.watchWorkflowRun(job, rec.ID, histID)
 		return rec.ID, nil
 	}
 	provider := job.Provider
@@ -365,25 +459,55 @@ func (s *automationScheduler) RunJob(ctx context.Context, job config.Automation)
 			s.logger.Info("automation quota-routed", "id", job.ID, "from", dec.FallbackFrom, "to", provider, "reason", dec.Reason)
 		}
 	}
-	sessionID, err := s.core.NewSession(app.NewSessionRequest{
-		Provider:   provider,
-		Cwd:        job.Cwd,
-		Worktree:   job.Worktree,
-		Permission: s.permission(job),
-	})
-	if err != nil {
-		s.recordRun(job, now, "", err)
-		return "", err
+
+	perm := s.permission(job, provider)
+	var (
+		sessionID string
+		prevItems int
+		reused    bool
+	)
+	if job.ReuseSession {
+		if existing, ok := s.findReusableSession(job, provider); ok {
+			sessionID = existing.ID
+			prevItems = len(existing.Items)
+			reused = true
+			if existing.Permission != perm {
+				if setter, ok := s.core.(automationPermissionSetter); ok {
+					if err := setter.SetPermission(sessionID, perm); err != nil {
+						s.logger.Debug("automation: updating reused session permission failed", "session", sessionID, "permission", perm, "error", err)
+					}
+				}
+			}
+		}
 	}
-	if job.Name != "" {
-		_ = s.core.Rename(sessionID, "[Auto] "+job.Name)
+	if !reused {
+		var err error
+		sessionID, err = s.core.NewSession(app.NewSessionRequest{
+			Provider:   provider,
+			Cwd:        job.Cwd,
+			Worktree:   job.Worktree,
+			Permission: perm,
+		})
+		if err != nil {
+			s.recordRun(job, now, "", err)
+			return "", err
+		}
+		if job.Name != "" {
+			_ = s.core.Rename(sessionID, "[Auto] "+job.Name)
+		}
 	}
 	if err := s.core.Send(sessionID, job.Prompt); err != nil {
 		s.recordRun(job, now, sessionID, err)
 		return sessionID, err
 	}
 	s.recordRun(job, now, sessionID, nil)
-	s.watchForCompanion(job, sessionID)
+	histID := s.recordRunStarted(job, config.AutomationRun{
+		StartedAt: now,
+		Trigger:   trigger,
+		Status:    "running",
+		SessionID: sessionID,
+	})
+	s.watchSessionRun(job, sessionID, histID, prevItems)
 	return sessionID, nil
 }
 
@@ -397,17 +521,20 @@ func (s *automationScheduler) watcherContext() context.Context {
 	return context.Background()
 }
 
-// watchForCompanion watches a scheduled automation run and posts its final
-// summary into the user's Companion ("Dot") timeline once both the automation
-// session and every delegated descendant under it have finished reporting.
-// The subscription follows the scheduler/app lifecycle rather than the
-// short-lived launch request context (such as a manual "Run Now" button click).
-func (s *automationScheduler) watchForCompanion(job config.Automation, runSessionID string) {
-	if s.settings == nil {
-		return
+// watchSessionRun tracks an automation session until both it and any delegated
+// children finish, updating persistent run history and optionally posting a
+// summary into the Companion ("Dot") timeline.
+func (s *automationScheduler) watchSessionRun(job config.Automation, runSessionID, historyID string, prevItems int) {
+	deliverCompanion := false
+	companionSessionID := ""
+	if s.settings != nil {
+		comp := s.settings.Get().Companion
+		if comp.DeliverAutomations && comp.SessionID != "" && comp.SessionID != runSessionID {
+			deliverCompanion = true
+			companionSessionID = comp.SessionID
+		}
 	}
-	comp := s.settings.Get().Companion
-	if !comp.DeliverAutomations || comp.SessionID == "" || comp.SessionID == runSessionID {
+	if !deliverCompanion && historyID == "" {
 		return
 	}
 	rep, ok := s.core.(companionReporter)
@@ -415,7 +542,9 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 		return
 	}
 	ctx := s.watcherContext()
+	s.watchWG.Add(1)
 	go func() {
+		defer s.watchWG.Done()
 		doneCh := make(chan struct{}, 1)
 		unsub := rep.Subscribe(func() {
 			select {
@@ -435,6 +564,9 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 						sawWork = true
 						return sn, false
 					}
+					if prevItems > 0 && !sawWork && len(sn.Items) <= prevItems {
+						return sn, false
+					}
 					if sawWork || sn.Status == agent.StatusDone || sn.Status == agent.StatusFailed || sn.Status == agent.StatusInterrupted {
 						return sn, true
 					}
@@ -450,29 +582,51 @@ func (s *automationScheduler) watchForCompanion(job config.Automation, runSessio
 					return
 				}
 				summary := lastAgentSummary(sn)
-				if summary == "" {
-					switch sn.Status {
-					case agent.StatusFailed:
-						summary = "failed"
-					case agent.StatusInterrupted:
-						summary = "interrupted"
-					default:
-						summary = "completed"
+				status := "done"
+				errMsg := ""
+				switch sn.Status {
+				case agent.StatusFailed:
+					status = "failed"
+					errMsg = summary
+					if errMsg == "" {
+						errMsg = "session failed"
+					}
+				case agent.StatusInterrupted:
+					status = "interrupted"
+				}
+				if historyID != "" && s.store != nil {
+					if autoPaused, err := s.store.CompleteRunHistory(job.ID, historyID, status, summary, errMsg, s.now()); err != nil {
+						s.logger.Warn("automation: completing run history failed", "id", job.ID, "error", err)
+					} else if autoPaused {
+						s.notifyAutoPaused(job, fmt.Errorf("%s", errMsg))
 					}
 				}
-				title := job.Name
-				if title == "" {
-					title = "Automation"
-				}
-				note := agent.Item{
-					Kind:  agent.ItemNote,
-					Code:  agent.NoteChildResult,
-					Title: "[Auto] " + title,
-					Text:  summary,
-					Ref:   runSessionID,
-				}
-				if err := rep.Record(comp.SessionID, []agent.Item{note}); err != nil {
-					s.logger.Debug("companion automation briefing failed", "error", err)
+				if deliverCompanion {
+					brief := summary
+					if brief == "" {
+						switch sn.Status {
+						case agent.StatusFailed:
+							brief = "failed"
+						case agent.StatusInterrupted:
+							brief = "interrupted"
+						default:
+							brief = "completed"
+						}
+					}
+					title := job.Name
+					if title == "" {
+						title = "Automation"
+					}
+					note := agent.Item{
+						Kind:  agent.ItemNote,
+						Code:  agent.NoteChildResult,
+						Title: "[Auto] " + title,
+						Text:  brief,
+						Ref:   runSessionID,
+					}
+					if err := rep.Record(companionSessionID, []agent.Item{note}); err != nil {
+						s.logger.Debug("companion automation briefing failed", "error", err)
+					}
 				}
 				return
 			}
@@ -535,23 +689,36 @@ func (s *automationScheduler) resolveWorkflowGraph(id, cwd string) (config.Workf
 	return s.wfStore.Catalog(cwd, providers).Find(id)
 }
 
-func (s *automationScheduler) watchWorkflowForCompanion(job config.Automation, runID string) {
-	if s.settings == nil || s.wfEngine == nil {
+func (s *automationScheduler) watchWorkflowRun(job config.Automation, runID, historyID string) {
+	if s.wfEngine == nil {
 		return
 	}
-	comp := s.settings.Get().Companion
-	if !comp.DeliverAutomations || comp.SessionID == "" {
-		return
+	deliverCompanion := false
+	companionSessionID := ""
+	if s.settings != nil {
+		comp := s.settings.Get().Companion
+		if comp.DeliverAutomations && comp.SessionID != "" {
+			deliverCompanion = true
+			companionSessionID = comp.SessionID
+		}
 	}
-	rep, ok := s.core.(companionReporter)
-	if !ok {
+	if !deliverCompanion && historyID == "" {
 		return
 	}
 	ctx := s.watcherContext()
+	s.watchWG.Add(1)
 	go func() {
+		defer s.watchWG.Done()
 		rec, err := s.wfEngine.Wait(ctx, runID)
 		if err != nil {
 			return
+		}
+		status := "done"
+		switch rec.Status {
+		case workflow.RunFailed:
+			status = "failed"
+		case workflow.RunStopped:
+			status = "interrupted"
 		}
 		summary := fmt.Sprintf("Workflow %s finished with status: %s", rec.WorkflowName, rec.Status)
 		if rec.WorktreeDir != "" {
@@ -560,19 +727,32 @@ func (s *automationScheduler) watchWorkflowForCompanion(job config.Automation, r
 		if rec.Error != "" {
 			summary += "\nError: " + rec.Error
 		}
-		title := job.Name
-		if title == "" {
-			title = rec.WorkflowName
+		if historyID != "" && s.store != nil {
+			if autoPaused, cerr := s.store.CompleteRunHistory(job.ID, historyID, status, summary, rec.Error, s.now()); cerr != nil {
+				s.logger.Warn("automation: completing workflow run history failed", "id", job.ID, "error", cerr)
+			} else if autoPaused {
+				s.notifyAutoPaused(job, fmt.Errorf("%s", rec.Error))
+			}
 		}
-		note := agent.Item{
-			Kind:  agent.ItemNote,
-			Code:  agent.NoteChildResult,
-			Title: "[WF] " + title,
-			Text:  summary,
-			Ref:   runID,
-		}
-		if err := rep.Record(comp.SessionID, []agent.Item{note}); err != nil {
-			s.logger.Debug("companion workflow briefing failed", "error", err)
+		if deliverCompanion {
+			rep, ok := s.core.(companionReporter)
+			if !ok {
+				return
+			}
+			title := job.Name
+			if title == "" {
+				title = rec.WorkflowName
+			}
+			note := agent.Item{
+				Kind:  agent.ItemNote,
+				Code:  agent.NoteChildResult,
+				Title: "[WF] " + title,
+				Text:  summary,
+				Ref:   runID,
+			}
+			if err := rep.Record(companionSessionID, []agent.Item{note}); err != nil {
+				s.logger.Debug("companion workflow briefing failed", "error", err)
+			}
 		}
 	}()
 }

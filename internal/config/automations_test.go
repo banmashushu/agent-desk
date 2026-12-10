@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +183,7 @@ func TestAutomationsFailedSaveKeepsTheOldList(t *testing.T) {
 		t.Fatal("Delete should fail")
 	}
 	after := st.List()
-	if len(after) != len(before) || after[0] != before[0] {
+	if len(after) != len(before) || !reflect.DeepEqual(after[0], before[0]) {
 		t.Fatalf("list after failed saves = %+v, want %+v", after, before)
 	}
 }
@@ -311,5 +312,224 @@ func TestAutomationsUniqueIDsOnRapidUpsert(t *testing.T) {
 			t.Fatalf("duplicate automation ID generated: %q", item.ID)
 		}
 		seen[item.ID] = true
+	}
+}
+
+func TestAutomationsHistoryCapAndUpsertPreservesState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.json")
+	st, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(Automation{
+		Name:         "Daily digest",
+		Schedule:     "0 9 * * *",
+		Cwd:          "/repo",
+		Prompt:       "summarize changes",
+		ReuseSession: true,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := job.EffectivePermission(); got != agent.PermissionAuto {
+		t.Fatalf("EffectivePermission = %q, want %q", got, agent.PermissionAuto)
+	}
+
+	var latestRunID string
+	for i := 0; i < MaxAutomationHistory+5; i++ {
+		runID, err := st.RecordRunStarted(job.ID, AutomationRun{
+			StartedAt: time.Date(2026, 12, 10, 9, i, 0, 0, time.UTC),
+			Trigger:   TriggerCron,
+			SessionID: "sess-reused",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		latestRunID = runID
+	}
+	if _, err := st.CompleteRunHistory(job.ID, latestRunID, "done", "All green", "", time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := st.List()[0]
+	if len(got.History) != MaxAutomationHistory {
+		t.Fatalf("History len = %d, want cap %d", len(got.History), MaxAutomationHistory)
+	}
+	if got.History[0].ID != latestRunID || got.History[0].Status != "done" || got.History[0].Summary != "All green" {
+		t.Fatalf("latest history entry = %+v", got.History[0])
+	}
+
+	// Editing the automation via Upsert must preserve History and LastSessionID.
+	edited, err := st.Upsert(Automation{
+		ID:           job.ID,
+		Name:         "Daily digest v2",
+		Schedule:     "30 9 * * *",
+		Cwd:          "/repo",
+		Prompt:       "summarize changes thoroughly",
+		Permission:   agent.PermissionEdit,
+		ReuseSession: true,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.LastSessionID != "sess-reused" {
+		t.Fatalf("Upsert lost LastSessionID = %q", edited.LastSessionID)
+	}
+	if len(edited.History) != MaxAutomationHistory {
+		t.Fatalf("Upsert lost History len = %d, want %d", len(edited.History), MaxAutomationHistory)
+	}
+	if edited.EffectivePermission() != agent.PermissionEdit {
+		t.Fatalf("edited EffectivePermission = %q, want edit", edited.EffectivePermission())
+	}
+}
+
+func TestAutomationsHotReloadExternalEditsAndCorruptProtection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.json")
+	st, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Upsert(Automation{
+		Name:     "Existing Job",
+		Schedule: "0 9 * * *",
+		Cwd:      "/repo-a",
+		Prompt:   "check repo-a",
+		Enabled:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an external script appending a job using {"automations": [...]}
+	// with omitted id and omitted enabled (should default to enabled=true and stable ext-* ID).
+	extJSON := `{
+  "automations": [
+    {"id": "keep-me", "name": "Existing Job", "schedule": "0 9 * * *", "cwd": "/repo-a", "prompt": "check repo-a", "enabled": true},
+    {"name": "External Script Job", "schedule": "*/15 * * * *", "cwd": "/repo-b", "prompt": "run audit"}
+  ]
+}`
+	if err := os.WriteFile(path, []byte(extJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	list := st.List()
+	if len(list) != 2 {
+		t.Fatalf("hot-reloaded List() len = %d, want 2: %+v", len(list), list)
+	}
+	extJob := list[1]
+	if extJob.Name != "External Script Job" || !extJob.Enabled || !strings.HasPrefix(extJob.ID, "ext-") {
+		t.Fatalf("unexpected externally loaded job: %+v", extJob)
+	}
+	// Reloading again without file changes must keep the exact same deterministic fallback ID.
+	if err := st.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if gotID := st.List()[1].ID; gotID != extJob.ID {
+		t.Fatalf("fallback ID drifted across reload: %q != %q", gotID, extJob.ID)
+	}
+
+	// Upserting another job from UI/MCP must NOT overwrite the externally added job.
+	if _, err := st.Upsert(Automation{
+		Name:     "UI Added Job",
+		Schedule: "0 18 * * 1-5",
+		Cwd:      "/repo-c",
+		Prompt:   "evening wrap-up",
+		Enabled:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.List(); len(got) != 3 {
+		t.Fatalf("after Upsert len = %d, want 3 (external job preserved)", len(got))
+	}
+
+	// Corrupting automations.json externally must block writes and preserve the file on disk.
+	corrupt := `{"automations": [ broken json`
+	if err := os.WriteFile(path, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.List()
+	if st.LastLoadError() == "" {
+		t.Fatal("expected LastLoadError to report malformed JSON")
+	}
+	if _, err := st.Upsert(Automation{
+		Name:     "Blocked Write",
+		Schedule: "0 10 * * *",
+		Cwd:      "/repo",
+		Prompt:   "nope",
+		Enabled:  true,
+	}); !errors.Is(err, ErrAutomationsUnreadable) {
+		t.Fatalf("Upsert on corrupt file err = %v, want ErrAutomationsUnreadable", err)
+	}
+	rawDisk, err := os.ReadFile(path)
+	if err != nil || string(rawDisk) != corrupt {
+		t.Fatalf("corrupt file was modified on disk: %q (err=%v)", string(rawDisk), err)
+	}
+
+	// Fixing the file externally recovers cleanly on Reload / List.
+	if err := os.WriteFile(path, []byte(extJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Reload(); err != nil {
+		t.Fatalf("Reload after fix: %v", err)
+	}
+	if st.LastLoadError() != "" {
+		t.Fatalf("expected cleared LastLoadError after fix, got %q", st.LastLoadError())
+	}
+}
+
+func TestAutomationsBatchImportDedupAndOverwrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "automations.json")
+	st, err := OpenAutomations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := st.Upsert(Automation{
+		ID:       "auto-1",
+		Name:     "Daily Check",
+		Schedule: "0 9 * * *",
+		Cwd:      "/repo",
+		Prompt:   "v1",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordRunStarted(initial.ID, AutomationRun{
+		StartedAt: time.Now().UTC(),
+		Trigger:   TriggerCron,
+		SessionID: "sess-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Import 1 duplicate (by name+schedule+cwd) and 1 new job with overwrite=false.
+	res, err := st.Import([]Automation{
+		{Name: "Daily Check", Schedule: "0 9 * * *", Cwd: "/repo", Prompt: "v2", Enabled: true},
+		{Name: "Weekly Audit", Schedule: "0 10 * * 1", Cwd: "/repo", Prompt: "audit", Enabled: true},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Added != 1 || res.Updated != 0 || res.Skipped != 1 {
+		t.Fatalf("Import(overwrite=false) = %+v, want added=1 updated=0 skipped=1", res)
+	}
+
+	// Re-import with overwrite=true: updates Daily Check in-place and preserves History & LastSessionID.
+	res2, err := st.Import([]Automation{
+		{Name: "Daily Check", Schedule: "0 9 * * *", Cwd: "/repo", Prompt: "v2-updated", ReuseSession: true, Enabled: true},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Added != 0 || res2.Updated != 1 || res2.Skipped != 0 {
+		t.Fatalf("Import(overwrite=true) = %+v, want added=0 updated=1 skipped=0", res2)
+	}
+	got := st.List()[0]
+	if got.ID != "auto-1" || got.Prompt != "v2-updated" || !got.ReuseSession {
+		t.Fatalf("updated job = %+v", got)
+	}
+	if got.LastSessionID != "sess-1" || len(got.History) != 1 {
+		t.Fatalf("overwrite import lost runtime state: %+v", got)
 	}
 }

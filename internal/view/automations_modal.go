@@ -28,22 +28,27 @@ type autoModalKey string
 type AutomationRunner func(ctx context.Context, job config.Automation) (string, error)
 
 type automationsModalState struct {
-	open       bool
-	adding     bool
-	name       string
-	trigger    string // config.TriggerCron or config.TriggerGitHubCIFailure
-	schedule   string
-	workflowID string
-	branch     string
-	verifyCmd  string
-	provider   agent.Provider
-	cwd        string
-	prompt     string
-	worktree   bool
-	problem    string
-	running    map[string]bool
-	runner     AutomationRunner
-	box        modalBoxSize
+	open         bool
+	adding       bool
+	editingID    string
+	editingEn    bool
+	name         string
+	trigger      string // config.TriggerCron or config.TriggerGitHubCIFailure
+	schedule     string
+	workflowID   string
+	branch       string
+	verifyCmd    string
+	provider     agent.Provider
+	permission   agent.Permission
+	cwd          string
+	prompt       string
+	worktree     bool
+	reuseSession bool
+	problem      string
+	running      map[string]bool
+	openHistory  map[string]bool
+	runner       AutomationRunner
+	box          modalBoxSize
 }
 
 // SetAutomationRunner installs the immediate-run callback used by the
@@ -63,9 +68,16 @@ func (m *Model) automationsStore() *config.Automations {
 func (m *Model) OpenAutomations() {
 	m.autoDlg.open = true
 	m.autoDlg.adding = false
+	m.autoDlg.editingID = ""
 	m.autoDlg.problem = ""
+	if st := m.automationsStore(); st != nil {
+		_ = st.Reload()
+	}
 	if m.autoDlg.running == nil {
 		m.autoDlg.running = map[string]bool{}
+	}
+	if m.autoDlg.openHistory == nil {
+		m.autoDlg.openHistory = map[string]bool{}
 	}
 	if m.autoDlg.schedule == "" {
 		m.autoDlg.schedule = "0 9 * * 1-5"
@@ -76,6 +88,9 @@ func (m *Model) OpenAutomations() {
 	if m.autoDlg.provider == "" {
 		m.autoDlg.provider = agent.Claude
 	}
+	if m.autoDlg.permission == "" {
+		m.autoDlg.permission = agent.PermissionAuto
+	}
 	if m.autoDlg.cwd == "" {
 		if s, ok := m.Selected(); ok && s.Cwd != "" {
 			m.autoDlg.cwd = s.Cwd
@@ -83,6 +98,47 @@ func (m *Model) OpenAutomations() {
 			m.autoDlg.cwd = m.home
 		}
 	}
+}
+
+func (m *Model) resetAutomationForm() {
+	m.autoDlg.editingID = ""
+	m.autoDlg.editingEn = true
+	m.autoDlg.name = ""
+	m.autoDlg.trigger = config.TriggerCron
+	m.autoDlg.schedule = "0 9 * * 1-5"
+	m.autoDlg.workflowID = ""
+	m.autoDlg.branch = ""
+	m.autoDlg.verifyCmd = ""
+	if m.autoDlg.provider == "" {
+		m.autoDlg.provider = agent.Claude
+	}
+	m.autoDlg.permission = agent.PermissionAuto
+	m.autoDlg.prompt = ""
+	m.autoDlg.worktree = true
+	m.autoDlg.reuseSession = false
+	m.autoDlg.problem = ""
+}
+
+func (m *Model) editAutomation(job config.Automation) {
+	m.autoDlg.adding = true
+	m.autoDlg.editingID = job.ID
+	m.autoDlg.editingEn = job.Enabled
+	m.autoDlg.name = job.Name
+	m.autoDlg.trigger = job.EffectiveTrigger()
+	m.autoDlg.schedule = job.Schedule
+	if m.autoDlg.schedule == "" {
+		m.autoDlg.schedule = "0 9 * * 1-5"
+	}
+	m.autoDlg.workflowID = job.WorkflowID
+	m.autoDlg.branch = job.Branch
+	m.autoDlg.verifyCmd = job.VerifyCommand
+	m.autoDlg.provider = job.Provider
+	m.autoDlg.permission = job.EffectivePermission()
+	m.autoDlg.cwd = job.Cwd
+	m.autoDlg.prompt = job.Prompt
+	m.autoDlg.worktree = job.Worktree
+	m.autoDlg.reuseSession = job.ReuseSession
+	m.autoDlg.problem = ""
 }
 
 func (m *Model) automationsModal(c *ui.Context, tk *theme.Tokens) {
@@ -99,8 +155,19 @@ func (m *Model) automationsModal(c *ui.Context, tk *theme.Tokens) {
 	}, func() {
 		m.autoDlg.box.resizeChrome(c, tk, width, height, func() {
 			ui.Column(c).Fill().Gap(10).Children(func() {
+				st := m.automationsStore()
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Text(c, locales.AutomationsDesc()).Grow(1).MinWidth(0).FontSize(12).TextColor(tk.TextDescription)
+					if st != nil && st.Path() != "" {
+						if action.ActionIcon(c.Key(autoModalKey("reload")), lucide.RefreshCw(), small(locales.AutomationsReload())).
+							Label(locales.AutomationsReload()).Clicked() {
+							if err := st.Reload(); err != nil {
+								m.toast(feedback.ToastProps{Title: locales.AutomationsUnreadable(), Description: err.Error(), Type: feedback.ToastError})
+							} else {
+								m.toast(feedback.ToastProps{Title: locales.AutomationsReloaded(), Type: feedback.ToastSuccess})
+							}
+						}
+					}
 					btnLabel := locales.AutomationsNew()
 					btnVar := action.Primary
 					if m.autoDlg.adding {
@@ -108,19 +175,31 @@ func (m *Model) automationsModal(c *ui.Context, tk *theme.Tokens) {
 						btnVar = 0
 					}
 					if action.Button(c, btnLabel, action.ButtonProps{Size: theme.Small, Variant: btnVar}).Shrink(0).Clicked() {
-						m.autoDlg.adding = !m.autoDlg.adding
-						m.autoDlg.problem = ""
 						if m.autoDlg.adding {
-							m.autoDlg.worktree = true
+							m.autoDlg.adding = false
+							m.autoDlg.editingID = ""
+							m.autoDlg.problem = ""
+						} else {
+							m.resetAutomationForm()
+							m.autoDlg.adding = true
 						}
 					}
 				})
+
+				if st != nil {
+					if loadErr := st.LastLoadError(); loadErr != "" {
+						feedback.Alert(c, locales.AutomationsUnreadable(), feedback.AlertProps{
+							Type:        feedback.Warning,
+							Description: loadErr,
+							Selectable:  true,
+						})
+					}
+				}
 
 				if m.autoDlg.adding {
 					m.automationAddForm(c, tk)
 				}
 
-				st := m.automationsStore()
 				list := st.List()
 				if len(list) == 0 {
 					ui.Column(c).Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).
@@ -144,7 +223,11 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 	ui.Column(c).Padding(10, 12).Gap(8).Shrink(0).Radius(tk.BorderRadius).Border(1, tk.Primary).Background(tk.BgElevated).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Clock()).FontSize(13).TextColor(tk.Primary).Shrink(0)
-			ui.Text(c, locales.AutomationsNew()).FontSize(12).FontWeight(600).TextColor(tk.Text)
+			formTitle := locales.AutomationsNew()
+			if m.autoDlg.editingID != "" {
+				formTitle = locales.AutomationsEdit()
+			}
+			ui.Text(c, formTitle).FontSize(12).FontWeight(600).TextColor(tk.Text)
 			ui.Spacer(c)
 			// Quick cron presets.
 			presets := []struct {
@@ -161,6 +244,7 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 			}
 			if action.ActionIcon(c, lucide.X(), small(locales.ChangesClose())).Clicked() {
 				m.autoDlg.adding = false
+				m.autoDlg.editingID = ""
 				m.autoDlg.problem = ""
 			}
 		})
@@ -246,10 +330,31 @@ func (m *Model) automationAddForm(c *ui.Context, tk *theme.Tokens) {
 					m.autoDlg.provider = p
 				}
 			}
+			if m.autoDlg.permission == "" {
+				m.autoDlg.permission = agent.PermissionAuto
+			}
+			permStr := string(m.autoDlg.permission)
+			permOpts := make([]field.SelectOption, 0, 4)
+			for _, perm := range agent.Permissions(m.autoDlg.provider) {
+				permOpts = append(permOpts, field.SelectOption{Value: string(perm), Label: permissionName(perm)})
+			}
+			if len(permOpts) > 0 {
+				ui.Box(c).Width(150).Shrink(0).Children(func() {
+					field.Select(c, &permStr, field.SelectProps{
+						Size:    theme.Small,
+						Options: permOpts,
+					}).Label(locales.AutomationsPermissionLabel())
+				})
+				m.autoDlg.permission = agent.Permission(permStr)
+			}
 			choice.Checkbox(c, &m.autoDlg.worktree, locales.NewSessionWorktree(), choice.CheckboxProps{})
+			if m.autoDlg.trigger != config.TriggerGitHubCIFailure && m.autoDlg.workflowID == "" {
+				choice.Checkbox(c, &m.autoDlg.reuseSession, locales.AutomationsReuseSession(), choice.CheckboxProps{})
+			}
 			ui.Spacer(c)
 			if action.Button(c, locales.ConfirmCancel(), action.ButtonProps{Size: theme.Small}).Clicked() {
 				m.autoDlg.adding = false
+				m.autoDlg.editingID = ""
 				m.autoDlg.problem = ""
 			}
 			if action.Button(c, locales.AutomationsSave(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
@@ -269,7 +374,16 @@ func (m *Model) saveAutomation() {
 		m.autoDlg.problem = locales.AutomationsSaveFailed()
 		return
 	}
+	enabled := true
+	if m.autoDlg.editingID != "" {
+		enabled = m.autoDlg.editingEn
+	}
+	perm := m.autoDlg.permission
+	if perm == "" {
+		perm = agent.PermissionAuto
+	}
 	_, err := st.Upsert(config.Automation{
+		ID:            m.autoDlg.editingID,
 		Name:          m.autoDlg.name,
 		Trigger:       m.autoDlg.trigger,
 		Schedule:      m.autoDlg.schedule,
@@ -277,21 +391,18 @@ func (m *Model) saveAutomation() {
 		Branch:        m.autoDlg.branch,
 		VerifyCommand: m.autoDlg.verifyCmd,
 		Provider:      m.autoDlg.provider,
+		Permission:    perm,
 		Cwd:           m.autoDlg.cwd,
 		Prompt:        m.autoDlg.prompt,
 		Worktree:      m.autoDlg.worktree,
-		Enabled:       true,
+		ReuseSession:  m.autoDlg.reuseSession,
+		Enabled:       enabled,
 	})
 	if err != nil {
 		m.autoDlg.problem = err.Error()
 		return
 	}
-	m.autoDlg.name = ""
-	m.autoDlg.prompt = ""
-	m.autoDlg.branch = ""
-	m.autoDlg.verifyCmd = ""
-	m.autoDlg.workflowID = ""
-	m.autoDlg.problem = ""
+	m.resetAutomationForm()
 	m.autoDlg.adding = false
 	m.toast(feedback.ToastProps{Title: locales.AutomationsSaved(), Type: feedback.ToastSuccess})
 }
@@ -321,6 +432,20 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 			if job.Worktree {
 				display.Tag(c, "worktree", display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 			}
+			if job.ReuseSession && job.WorkflowID == "" && job.EffectiveTrigger() != config.TriggerGitHubCIFailure {
+				display.Tag(c, locales.AutomationsReuseBadge(), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
+			}
+			if job.WorkflowID == "" && job.EffectiveTrigger() != config.TriggerGitHubCIFailure {
+				perm := job.EffectivePermission()
+				permCol := display.TagColor("")
+				switch perm {
+				case agent.PermissionAuto:
+					permCol = display.TagSuccess
+				case agent.PermissionAsk:
+					permCol = display.TagWarning
+				}
+				display.Tag(c, permissionName(perm), display.TagProps{Size: theme.Small, Color: permCol}).Shrink(0)
+			}
 			if job.Enabled {
 				display.Tag(c, locales.ConnectorsEnabled(), display.TagProps{Size: theme.Small, Color: display.TagSuccess}).Shrink(0)
 			} else if job.PausedReason != "" {
@@ -341,7 +466,7 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 			ui.Spacer(c)
 			running := m.autoDlg.running[job.ID]
 			if action.Button(c, locales.AutomationsRunNow(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).
-				Label(locales.AutomationsRunNow()+" "+job.ID).Disabled(running || m.autoDlg.runner == nil).Shrink(0).Clicked() {
+				Label(locales.AutomationsRunNow() + " " + job.ID).Disabled(running || m.autoDlg.runner == nil).Shrink(0).Clicked() {
 				m.runAutomationNow(job)
 			}
 			toggleLabel := locales.ConnectorsEnable()
@@ -349,10 +474,13 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 				toggleLabel = locales.ConnectorsDisable()
 			}
 			if action.Button(c, toggleLabel, action.ButtonProps{Size: theme.Small}).
-				Label(toggleLabel+" "+job.ID).Shrink(0).Clicked() {
+				Label(toggleLabel + " " + job.ID).Shrink(0).Clicked() {
 				if err := st.SetEnabled(job.ID, !job.Enabled); err != nil {
 					slog.Warn("toggling automation failed", "id", job.ID, "error", err)
 				}
+			}
+			if action.ActionIcon(c, lucide.Pencil(), small(locales.AutomationsEdit())).Label("edit " + job.ID).Clicked() {
+				m.editAutomation(job)
 			}
 			if action.ActionIcon(c, lucide.Trash2(), small(locales.SnippetsDelete())).Label("delete " + job.ID).Clicked() {
 				_ = st.Delete(job.ID)
@@ -361,21 +489,36 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 
 		ui.Text(c, strings.TrimSpace(job.Prompt)).FontSize(12).TextColor(tk.TextSecondary).MaxLines(2)
 
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, job.Cwd).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Grow(1).MinWidth(0)
-			if cs, err := config.ParseCron(job.Schedule); err == nil && job.Enabled {
+			if cs, err := config.ParseCron(job.Schedule); err == nil && job.Enabled && job.EffectiveTrigger() == config.TriggerCron {
 				if next, ok := cs.NextAfter(m.now()); ok {
 					ui.Text(c, locales.AutomationsNextRun(next.Format("01-02 15:04"))).FontSize(11).TextColor(tk.TextDescription).Shrink(0)
 				}
 			}
+			histOpen := m.autoDlg.openHistory[job.ID]
+			histLabel := locales.AutomationsHistory(fmt.Sprintf("%d", len(job.History)))
+			histVar := action.ButtonVariant(0)
+			if histOpen {
+				histVar = action.Primary
+			}
+			if action.Button(c, histLabel, action.ButtonProps{Size: theme.Small, Variant: histVar}).
+				Label("history " + job.ID).Shrink(0).Clicked() {
+				if m.autoDlg.openHistory == nil {
+					m.autoDlg.openHistory = map[string]bool{}
+				}
+				m.autoDlg.openHistory[job.ID] = !histOpen
+			}
 			if job.LastSessionID != "" {
 				if action.Button(c, locales.AutomationsOpenLast(), action.ButtonProps{Size: theme.Small}).
 					Label("open-last " + job.ID).Shrink(0).Clicked() {
-					m.autoDlg.open = false
-					m.OpenSession(job.LastSessionID)
+					m.openAutomationTarget(job, job.LastSessionID)
 				}
 			}
 		})
+		if m.autoDlg.openHistory[job.ID] {
+			m.automationHistoryList(c, tk, job)
+		}
 		if job.PausedReason != "" {
 			ui.Row(c).Gap(6).Padding(6, 10).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).
 				Background(tk.ErrorBg).Border(1, tk.ErrorBorder).Children(func() {
@@ -386,6 +529,97 @@ func (m *Model) automationCard(c *ui.Context, tk *theme.Tokens, st *config.Autom
 			ui.Text(c, job.LastError).FontSize(11).TextColor(tk.ErrorText).MaxLines(2)
 		}
 	})
+}
+
+func (m *Model) openAutomationTarget(job config.Automation, refID string) {
+	if refID == "" {
+		return
+	}
+	m.autoDlg.open = false
+	if job.WorkflowID != "" || job.EffectiveTrigger() == config.TriggerGitHubCIFailure {
+		m.OpenWorkflowRun(refID)
+		return
+	}
+	m.OpenSession(refID)
+}
+
+func (m *Model) automationHistoryList(c *ui.Context, tk *theme.Tokens, job config.Automation) {
+	ui.Column(c).Padding(8, 10).Gap(4).Radius(tk.BorderRadiusSM).
+		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		if len(job.History) == 0 {
+			ui.Text(c, locales.AutomationsHistoryEmpty()).FontSize(11).TextColor(tk.TextDescription)
+			return
+		}
+		for _, run := range job.History {
+			r := run
+			statusLabel, statusColor := automationRunStatusStyle(r.Status)
+			trigLabel := locales.AutomationsTriggerCron()
+			switch r.Trigger {
+			case config.TriggerManual:
+				trigLabel = locales.AutomationsTriggerManual()
+			case config.TriggerGitHubCIFailure:
+				trigLabel = locales.AutomationsTriggerCI()
+			}
+			when := r.StartedAt.Local().Format("01-02 15:04")
+			if !r.FinishedAt.IsZero() && r.FinishedAt.After(r.StartedAt) {
+				dur := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
+				when += " · " + dur.String()
+			}
+			preview := firstLine(strings.TrimSpace(r.Summary))
+			if preview == "" && r.Error != "" {
+				preview = firstLine(strings.TrimSpace(r.Error))
+			}
+			canOpen := r.SessionID != "" || r.RunID != ""
+			row := ui.ButtonBase(c.Key(autoModalKey("hist:"+job.ID+":"+r.ID))).
+				Label("open-run "+r.ID).
+				Row().FillWidth().Gap(8).Padding(5, 6).AlignItems(ui.Center).
+				Radius(tk.BorderRadiusSM).Disabled(!canOpen)
+			if canOpen {
+				row.Cursor(ui.CursorPointer)
+				if row.Hovered() {
+					row.Background(tk.FillQuaternary)
+				}
+			}
+			row.Children(func() {
+				display.Tag(c, statusLabel, display.TagProps{Size: theme.Small, Color: statusColor}).Shrink(0)
+				ui.Text(c, when).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
+				display.Tag(c, trigLabel, display.TagProps{Size: theme.Small}).Shrink(0)
+				if preview != "" {
+					pCol := tk.TextSecondary
+					if r.Status == "failed" {
+						pCol = tk.ErrorText
+					}
+					ui.Text(c, preview).FontSize(11).TextColor(pCol).SingleLine().Grow(1).MinWidth(0)
+				} else {
+					ui.Spacer(c)
+				}
+				if canOpen {
+					ui.Icon(c, lucide.ChevronRight()).FontSize(12).TextColor(tk.TextDescription).Shrink(0)
+				}
+			})
+			if row.Clicked() && canOpen {
+				m.autoDlg.open = false
+				if r.RunID != "" {
+					m.OpenWorkflowRun(r.RunID)
+				} else {
+					m.OpenSession(r.SessionID)
+				}
+			}
+		}
+	})
+}
+
+func automationRunStatusStyle(status string) (string, display.TagColor) {
+	switch status {
+	case "done":
+		return locales.AutomationsRunDone(), display.TagSuccess
+	case "failed":
+		return locales.AutomationsRunFailedStatus(), display.TagError
+	case "interrupted":
+		return locales.AutomationsRunInterrupted(), display.TagWarning
+	default:
+		return locales.AutomationsRunRunning(), display.TagProcessing
+	}
 }
 
 func (m *Model) runAutomationNow(job config.Automation) {
@@ -403,8 +637,7 @@ func (m *Model) runAutomationNow(job config.Automation) {
 		m.Refresh()
 		m.toast(feedback.ToastProps{Title: locales.AutomationsStarted(job.Name), Type: feedback.ToastSuccess})
 		if sessionID != "" {
-			m.autoDlg.open = false
-			m.OpenSession(sessionID)
+			m.openAutomationTarget(job, sessionID)
 		}
 	}
 	if m.post == nil {

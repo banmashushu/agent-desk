@@ -394,7 +394,8 @@ var noisyNonBuildToolCues = []string{
 	"mcp_", "mcp__", "agent_desk.", "github_ci_", "chrome_", "computer_",
 	"shared_kv_", "memory_search", "memory_save",
 	"create_agent", "send_agent_prompt", "get_agent_", "list_agents", "cancel_agent",
-	"run_workflow", "get_workflow_", "cancel_workflow",
+	"run_workflow", "rerun_workflow", "get_workflow_", "cancel_workflow",
+	"list_automations", "upsert_automation", "import_automations", "toggle_automation", "delete_automation", "run_automation",
 	"search_web", "web_search", "web_fetch", "fetch_url",
 }
 

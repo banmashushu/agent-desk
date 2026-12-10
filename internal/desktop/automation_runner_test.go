@@ -99,10 +99,11 @@ func TestAutomationSchedulerFiresOncePerMatchingMinute(t *testing.T) {
 	}
 }
 
-// TestAutomationRunUsesTheNewSessionPermission starts scheduled and
-// "Run now" sessions with the permission a manually created session for
-// that provider and folder gets: the project's, else the settings'.
-func TestAutomationRunUsesTheNewSessionPermission(t *testing.T) {
+// TestAutomationRunDefaultsToAutoAndRespectsExplicitPermission verifies that
+// unattended scheduled jobs default to PermissionAuto even when interactive
+// settings/projects default to Ask/Plan, while still honoring an explicit
+// per-automation permission override.
+func TestAutomationRunDefaultsToAutoAndRespectsExplicitPermission(t *testing.T) {
 	dir := t.TempDir()
 	settings, err := config.Open(filepath.Join(dir, "settings.json"))
 	if err != nil {
@@ -130,8 +131,10 @@ func TestAutomationRunUsesTheNewSessionPermission(t *testing.T) {
 		job  config.Automation
 		want agent.Permission
 	}{
-		{"codex follows the settings", config.Automation{ID: "a", Provider: agent.Codex, Cwd: "/repo", Prompt: "p"}, agent.PermissionAsk},
-		{"claude in a plan project", config.Automation{ID: "b", Provider: agent.Claude, Cwd: "/plan-project", Prompt: "p"}, agent.PermissionPlan},
+		{"codex defaults to auto for unattended run", config.Automation{ID: "a", Provider: agent.Codex, Cwd: "/repo", Prompt: "p"}, agent.PermissionAuto},
+		{"claude defaults to auto even in plan project", config.Automation{ID: "b", Provider: agent.Claude, Cwd: "/plan-project", Prompt: "p"}, agent.PermissionAuto},
+		{"explicit plan override is honored", config.Automation{ID: "c", Provider: agent.Claude, Cwd: "/repo", Prompt: "p", Permission: agent.PermissionPlan}, agent.PermissionPlan},
+		{"explicit ask override is honored", config.Automation{ID: "d", Provider: agent.Codex, Cwd: "/repo", Prompt: "p", Permission: agent.PermissionAsk}, agent.PermissionAsk},
 	}
 	for _, tc := range cases {
 		core := &fakeAutoCore{}
@@ -142,6 +145,130 @@ func TestAutomationRunUsesTheNewSessionPermission(t *testing.T) {
 		if len(core.created) != 1 || core.created[0].Permission != tc.want {
 			t.Fatalf("%s: created = %+v, want permission %q", tc.name, core.created, tc.want)
 		}
+	}
+}
+
+type reuseAutoCore struct {
+	dotAutoCore
+	permUpdates []agent.Permission
+}
+
+func (c *reuseAutoCore) SetPermission(_ string, p agent.Permission) error {
+	c.mu.Lock()
+	c.permUpdates = append(c.permUpdates, p)
+	c.mu.Unlock()
+	return nil
+}
+
+func TestAutomationReuseSessionAndPersistentRunHistory(t *testing.T) {
+	st, err := config.OpenAutomations(filepath.Join(t.TempDir(), "automations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Upsert(config.Automation{
+		Name:         "Hourly health check",
+		Schedule:     "0 * * * *",
+		Provider:     agent.Claude,
+		Cwd:          "/repo",
+		Prompt:       "Check service health",
+		ReuseSession: true,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core := &reuseAutoCore{dotAutoCore: dotAutoCore{posted: make(chan string, 4)}}
+	sched := newAutomationScheduler(st, core, nil, nil, nil)
+	t1 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	sched.now = func() time.Time { return t1 }
+
+	// Run #1 creates the dedicated session and records history.
+	core.update(agent.Snapshot{ID: "s-auto-1", Status: agent.StatusWorking, Permission: agent.PermissionAuto})
+	sid1, err := sched.RunJob(context.Background(), job)
+	if err != nil || sid1 != "s-auto-1" {
+		t.Fatalf("run 1: sid=%q err=%v", sid1, err)
+	}
+	// Finish run #1 and verify history transitions running -> done with summary.
+	t1Done := t1.Add(45 * time.Second)
+	sched.now = func() time.Time { return t1Done }
+	core.update(agent.Snapshot{
+		ID:         "s-auto-1",
+		Status:     agent.StatusDone,
+		Permission: agent.PermissionEdit, // simulate user changing permission later
+		Items:      []agent.Item{{Kind: agent.ItemAgent, Text: "All services healthy (run 1)"}},
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hist := st.List()[0].History
+		if len(hist) == 1 && hist[0].Status == "done" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hist1 := st.List()[0].History
+	if len(hist1) != 1 || hist1[0].Status != "done" || hist1[0].Summary != "All services healthy (run 1)" {
+		t.Fatalf("history after run 1 = %+v", hist1)
+	}
+
+	// Run #2 reuses the SAME session, restores PermissionAuto, and appends a 2nd history entry.
+	t2 := t1.Add(time.Hour)
+	sched.now = func() time.Time { return t2 }
+	sid2, err := sched.RunJob(context.Background(), st.List()[0])
+	if err != nil || sid2 != "s-auto-1" {
+		t.Fatalf("run 2: sid=%q err=%v", sid2, err)
+	}
+	core.fakeAutoCore.mu.Lock()
+	createdCount := len(core.created)
+	sentCount := len(core.sent)
+	core.fakeAutoCore.mu.Unlock()
+	if createdCount != 1 {
+		t.Fatalf("expected reused session (createdCount=1), got %d", createdCount)
+	}
+	if sentCount != 2 {
+		t.Fatalf("expected 2 sent prompts, got %d", sentCount)
+	}
+	core.mu.Lock()
+	perms := append([]agent.Permission(nil), core.permUpdates...)
+	core.mu.Unlock()
+	if len(perms) != 1 || perms[0] != agent.PermissionAuto {
+		t.Fatalf("expected reused session permission upgraded to auto, got %v", perms)
+	}
+
+	// Complete run #2 with a new assistant item.
+	core.update(agent.Snapshot{
+		ID:         "s-auto-1",
+		Status:     agent.StatusDone,
+		Permission: agent.PermissionAuto,
+		Items: []agent.Item{
+			{Kind: agent.ItemAgent, Text: "All services healthy (run 1)"},
+			{Kind: agent.ItemAgent, Text: "All services healthy (run 2)"},
+		},
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hist := st.List()[0].History
+		if len(hist) == 2 && hist[0].Status == "done" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hist2 := st.List()[0].History
+	if len(hist2) != 2 || hist2[0].Summary != "All services healthy (run 2)" || hist2[1].Summary != "All services healthy (run 1)" {
+		t.Fatalf("history after run 2 = %+v", hist2)
+	}
+
+	// Editing the automation must preserve run history and LastSessionID.
+	edited := st.List()[0]
+	edited.Prompt = "Updated prompt"
+	edited.History = nil
+	edited.LastSessionID = ""
+	if _, err := st.Upsert(edited); err != nil {
+		t.Fatalf("Upsert edit: %v", err)
+	}
+	afterEdit := st.List()[0]
+	if afterEdit.Prompt != "Updated prompt" || afterEdit.LastSessionID != "s-auto-1" || len(afterEdit.History) != 2 {
+		t.Fatalf("edit lost runtime state: %+v", afterEdit)
 	}
 }
 

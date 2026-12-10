@@ -912,6 +912,7 @@ var agentDeskReadOnlyTools = map[string]bool{
 	"get_agent_result":       true,
 	"get_agent_diff":         true,
 	"get_workflow_status":    true,
+	"list_automations":       true,
 	"github_ci_runs":         true,
 	"github_ci_logs":         true,
 }
@@ -937,7 +938,13 @@ var agentDeskMutatingTools = map[string]bool{
 	"send_agent_prompt":     true,
 	"cancel_agent":          true,
 	"run_workflow":          true,
+	"rerun_workflow":        true,
 	"cancel_workflow":       true,
+	"upsert_automation":     true,
+	"import_automations":    true,
+	"toggle_automation":     true,
+	"delete_automation":     true,
+	"run_automation":        true,
 }
 
 func isKnownAgentDeskTool(tool string) bool {

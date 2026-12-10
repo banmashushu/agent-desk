@@ -38,10 +38,13 @@ type blackboardRecord struct {
 type workspaceControlPlane struct {
 	eng *engine
 
-	mu        sync.RWMutex
-	memories  *config.MemoryStore
-	wfCatalog *config.Workflows
-	boardPath string
+	mu                   sync.RWMutex
+	memories             *config.MemoryStore
+	wfCatalog            *config.Workflows
+	automations          *config.Automations
+	runAutomation        func(ctx context.Context, id string) (string, error)
+	onAutomationsChanged func()
+	boardPath            string
 	// boardErr is why the file at boardPath could not be read: until it
 	// reads, no write goes to it, so a file this did not understand is
 	// never replaced with what little the process holds.
@@ -68,6 +71,14 @@ func (w *workspaceControlPlane) attachStores(memories *config.MemoryStore, wfCat
 	w.mu.Lock()
 	w.memories = memories
 	w.wfCatalog = wfCatalog
+	w.mu.Unlock()
+}
+
+func (w *workspaceControlPlane) attachAutomations(st *config.Automations, runNow func(ctx context.Context, id string) (string, error), onChange func()) {
+	w.mu.Lock()
+	w.automations = st
+	w.runAutomation = runNow
+	w.onAutomationsChanged = onChange
 	w.mu.Unlock()
 }
 
@@ -737,4 +748,374 @@ func toMCPWorkflowInfo(rec workflow.RunRecord) mcpserver.WorkflowRunInfo {
 		Error:        rec.Error,
 		NodeStatuses: nodes,
 	}
+}
+
+func (w *workspaceControlPlane) automationDeps() (*config.Automations, func(context.Context, string) (string, error), func()) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.automations, w.runAutomation, w.onAutomationsChanged
+}
+
+func (w *workspaceControlPlane) callerAutomationDefaults(callerID string) (cwd string, provider agent.Provider) {
+	cwd = w.projectDir(callerID)
+	if sn, ok := w.sessionByID(callerID); ok && sn.Provider.Valid() {
+		provider = sn.Provider
+	}
+	if !provider.Valid() {
+		provider = agent.Claude
+	}
+	return cwd, provider
+}
+
+func parseAutomationPermission(raw string) (agent.Permission, error) {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	switch p {
+	case "":
+		return agent.PermissionAuto, nil
+	case string(agent.PermissionAuto):
+		return agent.PermissionAuto, nil
+	case string(agent.PermissionEdit):
+		return agent.PermissionEdit, nil
+	case string(agent.PermissionPlan):
+		return agent.PermissionPlan, nil
+	case string(agent.PermissionAsk):
+		return agent.PermissionAsk, nil
+	default:
+		return "", fmt.Errorf("invalid permission %q (want auto, edit, plan, or ask)", raw)
+	}
+}
+
+func toMCPAutomationInfo(a config.Automation, includeHistory bool) mcpserver.AutomationInfo {
+	info := mcpserver.AutomationInfo{
+		ID:                  a.ID,
+		Name:                a.Name,
+		Trigger:             a.EffectiveTrigger(),
+		Schedule:            a.Schedule,
+		WorkflowID:          a.WorkflowID,
+		Branch:              a.Branch,
+		VerifyCommand:       a.VerifyCommand,
+		Provider:            string(a.Provider),
+		Permission:          string(a.EffectivePermission()),
+		Cwd:                 a.Cwd,
+		Prompt:              a.Prompt,
+		Worktree:            a.Worktree,
+		ReuseSession:        a.ReuseSession,
+		Enabled:             a.Enabled,
+		LastSessionID:       a.LastSessionID,
+		LastError:           a.LastError,
+		ConsecutiveFailures: a.ConsecutiveFailures,
+		PausedReason:        a.PausedReason,
+		HistoryCount:        len(a.History),
+	}
+	if !a.LastRunAt.IsZero() {
+		info.LastRunAt = a.LastRunAt.UTC().Format(time.RFC3339)
+	}
+	if a.Enabled && a.EffectiveTrigger() == config.TriggerCron {
+		if cs, err := config.ParseCron(a.Schedule); err == nil {
+			if next, ok := cs.NextAfter(time.Now()); ok {
+				info.NextRunAt = next.Format(time.RFC3339)
+			}
+		}
+	}
+	if includeHistory && len(a.History) > 0 {
+		info.History = make([]mcpserver.AutomationRunInfo, 0, len(a.History))
+		for _, h := range a.History {
+			rh := mcpserver.AutomationRunInfo{
+				ID:         h.ID,
+				StartedAt:  h.StartedAt.UTC().Format(time.RFC3339),
+				Trigger:    h.Trigger,
+				Status:     h.Status,
+				SessionID:  h.SessionID,
+				WorkflowID: h.WorkflowID,
+				RunID:      h.RunID,
+				Summary:    h.Summary,
+				Error:      h.Error,
+			}
+			if !h.FinishedAt.IsZero() {
+				rh.FinishedAt = h.FinishedAt.UTC().Format(time.RFC3339)
+			}
+			info.History = append(info.History, rh)
+		}
+	}
+	return info
+}
+
+func (w *workspaceControlPlane) ListAutomations(_ string, cwdFilter string, includeHistory bool) (mcpserver.AutomationListOutput, error) {
+	st, _, _ := w.automationDeps()
+	if st == nil {
+		return mcpserver.AutomationListOutput{}, errors.New("automations store unavailable")
+	}
+	if err := st.Reload(); err != nil {
+		return mcpserver.AutomationListOutput{}, err
+	}
+	filter := filepath.Clean(strings.TrimSpace(cwdFilter))
+	if strings.TrimSpace(cwdFilter) == "" {
+		filter = ""
+	}
+	all := st.List()
+	items := make([]mcpserver.AutomationInfo, 0, len(all))
+	for _, a := range all {
+		if filter != "" && filepath.Clean(a.Cwd) != filter {
+			continue
+		}
+		items = append(items, toMCPAutomationInfo(a, includeHistory))
+	}
+	return mcpserver.AutomationListOutput{
+		FilePath:    st.Path(),
+		Automations: items,
+	}, nil
+}
+
+func (w *workspaceControlPlane) requestToAutomation(req mcpserver.UpsertAutomationRequest, defaultCwd string, defaultProvider agent.Provider, existing *config.Automation) (config.Automation, error) {
+	perm, err := parseAutomationPermission(req.Permission)
+	if err != nil {
+		return config.Automation{}, err
+	}
+	cwd := strings.TrimSpace(req.Cwd)
+	if cwd == "" {
+		if existing != nil && existing.Cwd != "" {
+			cwd = existing.Cwd
+		} else {
+			cwd = defaultCwd
+		}
+	}
+	provider := agent.Provider(strings.TrimSpace(req.Provider))
+	if !provider.Valid() {
+		if existing != nil && existing.Provider.Valid() {
+			provider = existing.Provider
+		} else {
+			provider = defaultProvider
+		}
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	} else if existing != nil {
+		enabled = existing.Enabled
+	}
+	return config.Automation{
+		ID:            strings.TrimSpace(req.ID),
+		Name:          req.Name,
+		Trigger:       req.Trigger,
+		Schedule:      req.Schedule,
+		WorkflowID:    req.WorkflowID,
+		Branch:        req.Branch,
+		VerifyCommand: req.VerifyCommand,
+		Provider:      provider,
+		Permission:    perm,
+		Cwd:           cwd,
+		Prompt:        req.Prompt,
+		Worktree:      req.Worktree,
+		ReuseSession:  req.ReuseSession,
+		Enabled:       enabled,
+	}, nil
+}
+
+func (w *workspaceControlPlane) UpsertAutomation(callerID string, req mcpserver.UpsertAutomationRequest) (mcpserver.AutomationInfo, error) {
+	st, _, onChange := w.automationDeps()
+	if st == nil {
+		return mcpserver.AutomationInfo{}, errors.New("automations store unavailable")
+	}
+	defaultCwd, defaultProvider := w.callerAutomationDefaults(callerID)
+	var existing *config.Automation
+	if id := strings.TrimSpace(req.ID); id != "" {
+		for _, a := range st.List() {
+			if a.ID == id {
+				cp := a
+				existing = &cp
+				break
+			}
+		}
+	}
+	item, err := w.requestToAutomation(req, defaultCwd, defaultProvider, existing)
+	if err != nil {
+		return mcpserver.AutomationInfo{}, err
+	}
+	saved, err := st.Upsert(item)
+	if err != nil {
+		return mcpserver.AutomationInfo{}, err
+	}
+	if onChange != nil {
+		onChange()
+	}
+	return toMCPAutomationInfo(saved, false), nil
+}
+
+const maxImportAutomationsFileBytes = 2 << 20
+
+func (w *workspaceControlPlane) ImportAutomations(callerID string, req mcpserver.ImportAutomationsRequest) (mcpserver.ImportAutomationsOutput, error) {
+	st, _, onChange := w.automationDeps()
+	if st == nil {
+		return mcpserver.ImportAutomationsOutput{}, errors.New("automations store unavailable")
+	}
+	defaultCwd, defaultProvider := w.callerAutomationDefaults(callerID)
+
+	var items []config.Automation
+	for _, r := range req.Automations {
+		a, err := w.requestToAutomation(r, defaultCwd, defaultProvider, nil)
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, err
+		}
+		items = append(items, a)
+	}
+	if raw := strings.TrimSpace(req.JSONText); raw != "" {
+		parsed, err := config.ParseAutomationsJSON([]byte(raw))
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("parse json_text: %w", err)
+		}
+		items = append(items, parsed...)
+	}
+	if fp := strings.TrimSpace(req.FilePath); fp != "" {
+		if !filepath.IsAbs(fp) && defaultCwd != "" {
+			fp = filepath.Join(defaultCwd, fp)
+		}
+		info, err := os.Stat(fp)
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("read %s: %w", fp, err)
+		}
+		if info.Size() > maxImportAutomationsFileBytes {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("import file %s exceeds 2 MiB limit", fp)
+		}
+		data, err := os.ReadFile(fp)
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("read %s: %w", fp, err)
+		}
+		parsed, err := config.ParseAutomationsJSON(data)
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("parse %s: %w", fp, err)
+		}
+		items = append(items, parsed...)
+	}
+	if len(items) == 0 {
+		return mcpserver.ImportAutomationsOutput{}, errors.New("provide at least one of automations, json_text, or file_path")
+	}
+	for i := range items {
+		if strings.TrimSpace(items[i].Cwd) == "" {
+			items[i].Cwd = defaultCwd
+		}
+		if !items[i].Provider.Valid() {
+			items[i].Provider = defaultProvider
+		}
+		perm, err := parseAutomationPermission(string(items[i].Permission))
+		if err != nil {
+			return mcpserver.ImportAutomationsOutput{}, fmt.Errorf("item %d (%q): %w", i+1, items[i].Name, err)
+		}
+		items[i].Permission = perm
+	}
+
+	res, err := st.Import(items, req.Overwrite)
+	if err != nil {
+		return mcpserver.ImportAutomationsOutput{}, err
+	}
+	if (res.Added > 0 || res.Updated > 0) && onChange != nil {
+		onChange()
+	}
+	outItems := make([]mcpserver.AutomationInfo, 0, len(res.Automations))
+	for _, a := range res.Automations {
+		outItems = append(outItems, toMCPAutomationInfo(a, false))
+	}
+	return mcpserver.ImportAutomationsOutput{
+		Added:       res.Added,
+		Updated:     res.Updated,
+		Skipped:     res.Skipped,
+		FilePath:    st.Path(),
+		Automations: outItems,
+	}, nil
+}
+
+func (w *workspaceControlPlane) ToggleAutomation(_ string, id string, enabled bool) (mcpserver.AutomationInfo, error) {
+	st, _, onChange := w.automationDeps()
+	if st == nil {
+		return mcpserver.AutomationInfo{}, errors.New("automations store unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return mcpserver.AutomationInfo{}, errors.New("automation id is required")
+	}
+	found := false
+	for _, a := range st.List() {
+		if a.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q not found", id)
+	}
+	if err := st.SetEnabled(id, enabled); err != nil {
+		return mcpserver.AutomationInfo{}, err
+	}
+	if onChange != nil {
+		onChange()
+	}
+	for _, a := range st.List() {
+		if a.ID == id {
+			return toMCPAutomationInfo(a, false), nil
+		}
+	}
+	return mcpserver.AutomationInfo{}, fmt.Errorf("automation %q not found", id)
+}
+
+func (w *workspaceControlPlane) DeleteAutomation(_ string, id string) error {
+	st, _, onChange := w.automationDeps()
+	if st == nil {
+		return errors.New("automations store unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("automation id is required")
+	}
+	found := false
+	for _, a := range st.List() {
+		if a.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("automation %q not found", id)
+	}
+	if err := st.Delete(id); err != nil {
+		return err
+	}
+	if onChange != nil {
+		onChange()
+	}
+	return nil
+}
+
+func (w *workspaceControlPlane) RunAutomation(ctx context.Context, _ string, id string) (mcpserver.RunAutomationOutput, error) {
+	st, runNow, onChange := w.automationDeps()
+	if st == nil || runNow == nil {
+		return mcpserver.RunAutomationOutput{}, errors.New("automation runner unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return mcpserver.RunAutomationOutput{}, errors.New("automation id is required")
+	}
+	var job config.Automation
+	found := false
+	for _, a := range st.List() {
+		if a.ID == id {
+			job = a
+			found = true
+			break
+		}
+	}
+	if !found {
+		return mcpserver.RunAutomationOutput{}, fmt.Errorf("automation %q not found", id)
+	}
+	targetID, err := runNow(ctx, id)
+	if err != nil {
+		return mcpserver.RunAutomationOutput{}, err
+	}
+	if onChange != nil {
+		onChange()
+	}
+	return mcpserver.RunAutomationOutput{
+		AutomationID: job.ID,
+		Name:         job.Name,
+		TargetID:     targetID,
+		IsWorkflow:   job.WorkflowID != "" || job.EffectiveTrigger() == config.TriggerGitHubCIFailure,
+	}, nil
 }

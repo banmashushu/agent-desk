@@ -89,6 +89,7 @@ func TestDetectVerifyCommandAndCIAutoFixScheduler(t *testing.T) {
 		logs: "--- FAIL: TestCI (0.01s)\n    expected 2, got 1",
 	}
 	sched := newAutomationScheduler(autoStore, desk, nil, nil, nil).withWorkflows(nil, wfEng, ciSrc)
+	defer sched.waitWatchers()
 
 	runID, err := sched.RunJob(context.Background(), job)
 	if err != nil {
