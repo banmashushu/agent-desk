@@ -39,7 +39,7 @@ func (b *Bridge) onBackendChange() {
 	webhookURL := strings.TrimSpace(b.cfg.WebhookURL)
 	notifyAsk := b.cfg.NotifyAsk
 	notifyDone := b.cfg.NotifyDone
-	_, bridgeURL := b.statusLocked()
+	bridgeURL := b.baseURLForWebhookLocked()
 
 	if webhookURL != "" {
 		for _, s := range sessions {
@@ -90,8 +90,19 @@ func (b *Bridge) onBackendChange() {
 }
 
 func (b *Bridge) statusLocked() (bool, string) {
-	if b.srv == nil || b.addr == "" {
+	base := b.baseURLForWebhookLocked()
+	if base == "" {
 		return false, ""
+	}
+	return true, fmt.Sprintf("%s?token=%s", base, b.cfg.Token)
+}
+
+// baseURLForWebhookLocked returns the bridge's base URL without any secret
+// query token so outbound Feishu/DingTalk/Slack/Discord notifications never
+// leak the bearer token into chat logs or third-party webhooks.
+func (b *Bridge) baseURLForWebhookLocked() string {
+	if b.srv == nil || b.addr == "" {
+		return ""
 	}
 	host := "127.0.0.1"
 	if b.cfg.BindLAN {
@@ -104,7 +115,7 @@ func (b *Bridge) statusLocked() (bool, string) {
 	if idx >= 0 {
 		port = b.addr[idx+1:]
 	}
-	return true, fmt.Sprintf("http://%s:%s/?token=%s", host, port, b.cfg.Token)
+	return fmt.Sprintf("http://%s:%s/", host, port)
 }
 
 // SendWebhook posts text to a Slack, Feishu/Lark, DingTalk, Discord, or generic

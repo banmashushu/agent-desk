@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -321,5 +322,10 @@ func copyToClipboard(text string) {
 }
 
 func isLoopbackWS(wsURL string) bool {
-	return strings.HasPrefix(wsURL, "ws://127.0.0.1:") || strings.HasPrefix(wsURL, "ws://localhost:") || strings.HasPrefix(wsURL, "ws://[::1]:")
+	u, err := url.Parse(strings.TrimSpace(wsURL))
+	if err != nil || u.Scheme != "ws" || u.User != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }

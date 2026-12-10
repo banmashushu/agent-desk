@@ -1272,10 +1272,76 @@ func (m *Manager) tabMeta(ctx context.Context, st *tabState) (title, curURL stri
 
 func (m *Manager) checkCurrentTabOrigin(ctx context.Context, st *tabState, cfg config.BrowserUseSettings) error {
 	_, curURL := m.tabMeta(ctx, st)
-	if curURL == "" || curURL == "about:blank" {
+	curURL = strings.TrimSpace(curURL)
+	if curURL == "" {
+		return errors.New("chromeuse: unable to determine current tab origin (fail-closed)")
+	}
+	if curURL == "about:blank" {
 		return nil
 	}
 	return CheckURL(curURL, cfg)
+}
+
+func (m *Manager) rollbackTabBinding(sessionID string, st, prev *tabState) {
+	if st == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.sessions[sessionID] == st {
+		delete(m.sessions, sessionID)
+	}
+	if m.lastTab == st {
+		m.lastTab = nil
+	}
+	if owned := m.history[sessionID]; len(owned) > 0 {
+		kept := owned[:0]
+		for _, item := range owned {
+			if !sameBinding(item, st) {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) == 0 {
+			delete(m.history, sessionID)
+		} else {
+			m.history[sessionID] = kept
+		}
+	}
+	m.unindexLocked(sessionID, st)
+	// Restore the session's previous binding if it was still owned before this rejected SelectTab.
+	if prev != nil && !sameBinding(prev, st) && m.sessions[sessionID] == nil {
+		for _, item := range m.history[sessionID] {
+			if sameBinding(item, prev) {
+				m.sessions[sessionID] = prev
+				if prev.viaBridge {
+					m.byBridgeTab[prev.targetID] = prev
+				} else if prev.cdpSessionID != "" {
+					m.byCDP[prev.cdpSessionID] = prev
+				}
+				break
+			}
+		}
+	}
+	held := m.heldByOtherLocked(sessionID, st)
+	b := m.bridge
+	conn := m.conn
+	m.mu.Unlock()
+
+	if held {
+		return
+	}
+	if st.viaBridge {
+		if b != nil {
+			if bc := b.activeConn(); bc != nil {
+				m.detachBridgeTabs(bc, []string{st.targetID})
+			}
+		}
+		return
+	}
+	if st.cdpSessionID != "" && conn != nil {
+		dctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = conn.Call(dctx, "", "Target.detachFromTarget", map[string]any{"sessionId": st.cdpSessionID})
+	}
 }
 
 func (m *Manager) capturePreviewThumb(ctx context.Context, st *tabState) []byte {
@@ -1443,6 +1509,10 @@ func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mc
 	cfg := m.settings()
 	tid := strings.TrimSpace(targetID)
 
+	m.mu.Lock()
+	prev := m.sessions[sessionID]
+	m.mu.Unlock()
+
 	var st *tabState
 	var err error
 	if bc := m.activeBridge(); bc != nil {
@@ -1461,6 +1531,7 @@ func (m *Manager) SelectTab(ctx context.Context, sessionID, targetID string) (mc
 		}
 	}
 	if err := m.checkCurrentTabOrigin(ctx, st, cfg); err != nil {
+		m.rollbackTabBinding(sessionID, st, prev)
 		return mcpserver.BrowserTab{}, err
 	}
 	title, curURL := m.tabMeta(ctx, st)
@@ -1910,17 +1981,29 @@ func (m *Manager) Scroll(ctx context.Context, sessionID string, dx, dy float64) 
 	return fmt.Sprintf("Scrolled background tab by (%.0f, %.0f).", dx, dy), nil
 }
 
-func (m *Manager) ConsoleAndNetwork(_ context.Context, sessionID string, limit int) (string, error) {
-	if err := m.checkNotStopped(sessionID); err != nil {
-		return "", err
+func (m *Manager) ConsoleAndNetwork(ctx context.Context, sessionID string, limit int) (string, error) {
+	ctx, opDone, stopErr := m.startOp(ctx, sessionID)
+	if stopErr != nil {
+		return "", stopErr
 	}
+	defer opDone()
 	if limit <= 0 {
 		limit = 40
 	}
 	m.mu.Lock()
 	st := m.sessions[sessionID]
+	m.mu.Unlock()
+	if st == nil {
+		return "No console or failed network entries recorded yet for this tab.", nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, cdpCallTimeout)
+	defer cancel()
+	if err := m.checkCurrentTabOrigin(tctx, st, m.settings()); err != nil {
+		return "", err
+	}
+	m.mu.Lock()
 	var out []string
-	if st != nil && len(st.logs) > 0 {
+	if len(st.logs) > 0 {
 		start := 0
 		if len(st.logs) > limit {
 			start = len(st.logs) - limit

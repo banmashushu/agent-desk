@@ -51,6 +51,9 @@ func newMCPOAuthRunnerWithOpener(tools config.Tools, env []string, openURL func(
 		if serverName == "" {
 			return errors.New("server name is required")
 		}
+		if strings.HasPrefix(serverName, "-") {
+			return fmt.Errorf("invalid MCP server name %q: must not start with '-'", serverName)
+		}
 		bin, args, err := mcpOAuthCommand(provider, tools, serverName)
 		if err != nil {
 			return err
@@ -61,9 +64,13 @@ func newMCPOAuthRunnerWithOpener(tools config.Tools, env []string, openURL func(
 		cmd.WaitDelay = mcpOAuthWaitDelay
 
 		out := newOAuthOutputWatcher(mcpOAuthMaxOutput, func(authURL string) {
-			view.NotifyMCPOAuthURL(ctx, authURL)
+			cleanURL := strings.TrimSpace(authURL)
+			if strings.HasPrefix(cleanURL, "-") || (!strings.HasPrefix(cleanURL, "https://") && !strings.HasPrefix(cleanURL, "http://")) {
+				return
+			}
+			view.NotifyMCPOAuthURL(ctx, cleanURL)
 			if openURL != nil {
-				_ = openURL(authURL)
+				_ = openURL(cleanURL)
 			}
 		})
 		cmd.Stdout = out
@@ -86,6 +93,13 @@ func newMCPOAuthRunnerWithOpener(tools config.Tools, env []string, openURL func(
 }
 
 func mcpOAuthCommand(provider agent.Provider, tools config.Tools, serverName string) (string, []string, error) {
+	serverName = strings.TrimSpace(serverName)
+	if serverName == "" {
+		return "", nil, errors.New("server name is required")
+	}
+	if strings.HasPrefix(serverName, "-") {
+		return "", nil, fmt.Errorf("invalid MCP server name %q: must not start with '-'", serverName)
+	}
 	switch provider {
 	case agent.Claude:
 		bin := strings.TrimSpace(tools.Claude)

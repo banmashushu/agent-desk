@@ -352,9 +352,11 @@ func (t *thread) awaitApproval(ctx context.Context, kind agent.ApprovalKind, p a
 				t.mu.Unlock()
 				return approvalAnswer(kind, p, agent.Allow), nil
 			}
-			if key := p.toolKey(); key != "" && t.allowedTools[key] {
-				t.mu.Unlock()
-				return approvalAnswer(kind, p, agent.AllowForSession), nil
+			if !t.planMode {
+				if key := p.toolKey(); key != "" && t.allowedTools[key] {
+					t.mu.Unlock()
+					return approvalAnswer(kind, p, agent.AllowForSession), nil
+				}
 			}
 		}
 	}

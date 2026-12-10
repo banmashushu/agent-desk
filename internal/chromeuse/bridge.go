@@ -160,6 +160,7 @@ func (c *bridgeConn) readLoop() {
 	}()
 
 	var frag []byte
+	var inFrag bool
 	for {
 		fin, op, data, err := c.readClientFrame()
 		if err != nil {
@@ -174,17 +175,33 @@ func (c *bridgeConn) readLoop() {
 		case 0xA:
 			continue
 		case 0x0:
+			if !inFrag {
+				_ = c.conn.Close()
+				return
+			}
+			if uint64(len(frag))+uint64(len(data)) > maxWSFrameSize {
+				_ = c.conn.Close()
+				return
+			}
 			frag = append(frag, data...)
 			if !fin {
 				continue
 			}
 			data = frag
 			frag = nil
+			inFrag = false
 		case 0x1, 0x2:
 			if !fin {
+				if uint64(len(data)) > maxWSFrameSize {
+					_ = c.conn.Close()
+					return
+				}
 				frag = append(frag[:0], data...)
+				inFrag = true
 				continue
 			}
+			frag = nil
+			inFrag = false
 		default:
 			continue
 		}

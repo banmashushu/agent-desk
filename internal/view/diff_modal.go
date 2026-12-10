@@ -1,12 +1,14 @@
 package view
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -23,11 +25,358 @@ import (
 )
 
 const (
-	diffModalWidth     = 980
-	diffModalHeight    = 560
-	diffSidebarWidth   = 250
-	maxModalPatchLines = 2000
+	diffModalWidth            = 980
+	diffModalHeight           = 560
+	diffSidebarWidth          = 250
+	maxModalPatchLines        = 2000
+	diffRenderCacheMaxEntries = 24
 )
+
+type diffThemeSig struct {
+	purple          ui.Color
+	primaryText     ui.Color
+	successText     ui.Color
+	successBorder   ui.Color
+	errorText       ui.Color
+	errorBorder     ui.Color
+	textDescription ui.Color
+	warningText     ui.Color
+	cyan            ui.Color
+	infoText        ui.Color
+	text            ui.Color
+}
+
+func diffThemeSigOf(tk *theme.Tokens) diffThemeSig {
+	if tk == nil {
+		return diffThemeSig{}
+	}
+	return diffThemeSig{
+		purple:          tk.Purple,
+		primaryText:     tk.PrimaryText,
+		successText:     tk.SuccessText,
+		successBorder:   tk.SuccessBorder,
+		errorText:       tk.ErrorText,
+		errorBorder:     tk.ErrorBorder,
+		textDescription: tk.TextDescription,
+		warningText:     tk.WarningText,
+		cyan:            tk.Cyan,
+		infoText:        tk.InfoText,
+		text:            tk.Text,
+	}
+}
+
+type diffRenderCacheKey struct {
+	file           string
+	patchHash      [32]byte
+	theme          diffThemeSig
+	unified        bool
+	patchTruncated bool
+	fileTruncated  bool
+	splitChanges   bool
+	inStaged       bool
+	inUnstaged     bool
+}
+
+const (
+	diffRowNeutral uint8 = iota
+	diffRowAdded
+	diffRowDeleted
+)
+
+type cachedUnifiedLine struct {
+	dl        numberedDiffLine
+	hunk      hunkAction
+	lineKey   string
+	oldNumStr string
+	newNumStr string
+	label     string
+	code      string
+	isMeta    bool
+	rowKind   uint8
+	spans     []ui.Span
+}
+
+type cachedSplitCell struct {
+	cell    splitCell
+	numStr  string
+	label   string
+	lineKey string
+	spans   []ui.Span
+}
+
+type cachedSplitRow struct {
+	banner     string
+	hunkKeyIdx int
+	hunk       hunkAction
+	left       cachedSplitCell
+	right      cachedSplitCell
+}
+
+type cachedDiffRender struct {
+	hasLines bool
+	copyText string
+	more     int
+	unified  []cachedUnifiedLine
+	split    []cachedSplitRow
+	lastUsed uint64
+}
+
+var (
+	diffRenderMu        sync.Mutex
+	diffRenderEntries   map[diffRenderCacheKey]*cachedDiffRender
+	diffRenderSeq       uint64
+	diffPatchLastRaw    string
+	diffPatchLastStaged string
+	diffPatchLastUnst   string
+	diffPatchLastHash   [32]byte
+	diffPatchLastValid  bool
+	diffRenderBuilds    atomic.Int64
+)
+
+// invalidateDiffRenderCache clears the diff modal syntax/intraline cache.
+func invalidateDiffRenderCache() {
+	diffRenderMu.Lock()
+	diffRenderEntries = nil
+	diffRenderSeq = 0
+	diffPatchLastRaw = ""
+	diffPatchLastStaged = ""
+	diffPatchLastUnst = ""
+	diffPatchLastHash = [32]byte{}
+	diffPatchLastValid = false
+	diffRenderMu.Unlock()
+}
+
+func diffPatchHash(raw, staged, unstaged string) [32]byte {
+	diffRenderMu.Lock()
+	if diffPatchLastValid && diffPatchLastRaw == raw && diffPatchLastStaged == staged && diffPatchLastUnst == unstaged {
+		h := diffPatchLastHash
+		diffRenderMu.Unlock()
+		return h
+	}
+	diffRenderMu.Unlock()
+
+	h := sha256.New()
+	var lenBuf [8]byte
+	writePart := func(s string) {
+		n := uint64(len(s))
+		lenBuf[0], lenBuf[1], lenBuf[2], lenBuf[3] = byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32)
+		lenBuf[4], lenBuf[5], lenBuf[6], lenBuf[7] = byte(n>>24), byte(n>>16), byte(n>>8), byte(n)
+		_, _ = h.Write(lenBuf[:])
+		_, _ = h.Write([]byte(s))
+	}
+	writePart(raw)
+	writePart(staged)
+	writePart(unstaged)
+	var sum [32]byte
+	h.Sum(sum[:0])
+
+	diffRenderMu.Lock()
+	diffPatchLastRaw = raw
+	diffPatchLastStaged = staged
+	diffPatchLastUnst = unstaged
+	diffPatchLastHash = sum
+	diffPatchLastValid = true
+	diffRenderMu.Unlock()
+	return sum
+}
+
+func (m *Model) cachedDiffView(sessionID string, ch gitx.Changes, fc gitx.FileChange, tk *theme.Tokens, unified bool) *cachedDiffRender {
+	file := fc.Path
+	inStaged := false
+	inUnstaged := false
+	if ch.Split {
+		inStaged = slices.ContainsFunc(ch.Staged, func(f gitx.FileChange) bool { return f.Path == file })
+		inUnstaged = slices.ContainsFunc(ch.Unstaged, func(f gitx.FileChange) bool { return f.Path == file })
+	}
+	key := diffRenderCacheKey{
+		file:           file,
+		patchHash:      diffPatchHash(ch.Patch, ch.StagedPatch, ch.UnstagedPatch),
+		theme:          diffThemeSigOf(tk),
+		unified:        unified,
+		patchTruncated: ch.Truncated,
+		fileTruncated:  fc.PatchTruncated,
+		splitChanges:   ch.Split,
+		inStaged:       inStaged,
+		inUnstaged:     inUnstaged,
+	}
+
+	diffRenderMu.Lock()
+	if ent, ok := diffRenderEntries[key]; ok {
+		diffRenderSeq++
+		ent.lastUsed = diffRenderSeq
+		diffRenderMu.Unlock()
+		return ent
+	}
+	diffRenderMu.Unlock()
+
+	diffRenderBuilds.Add(1)
+	parsed := m.parsedPatch(sessionID, ch.Patch)
+	lines, more := linesOfLimit(parsed, file, maxModalPatchLines)
+	var rawHunks []string
+	if !fc.PatchTruncated {
+		rawHunks = extractRawHunkPatches(ch.Patch, file, ch.Truncated)
+	}
+	hunkActions := buildHunkActions(ch, file, rawHunks)
+	lang := diffLangForFile(file)
+
+	ent := &cachedDiffRender{
+		hasLines: len(lines) > 0,
+		more:     more,
+	}
+	if len(lines) > 0 {
+		ent.copyText = strings.Join(lines, "\n")
+	}
+	if unified {
+		ent.unified = buildCachedUnifiedLines(tk, file, lang, lines, hunkActions)
+	} else {
+		ent.split = buildCachedSplitRows(tk, file, lang, lines, hunkActions)
+	}
+
+	diffRenderMu.Lock()
+	if diffRenderEntries == nil {
+		diffRenderEntries = make(map[diffRenderCacheKey]*cachedDiffRender, diffRenderCacheMaxEntries)
+	}
+	if _, exists := diffRenderEntries[key]; !exists && len(diffRenderEntries) >= diffRenderCacheMaxEntries {
+		var oldestKey diffRenderCacheKey
+		var oldestSeq uint64
+		first := true
+		for k, v := range diffRenderEntries {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.lastUsed
+				first = false
+			}
+		}
+		if !first {
+			delete(diffRenderEntries, oldestKey)
+		}
+	}
+	diffRenderSeq++
+	ent.lastUsed = diffRenderSeq
+	diffRenderEntries[key] = ent
+	diffRenderMu.Unlock()
+	return ent
+}
+
+func buildCachedUnifiedLines(tk *theme.Tokens, file string, lang diffLang, lines []string, hunkActions []hunkAction) []cachedUnifiedLine {
+	numbered := numberDiffLines(lines)
+	intraline := computeUnifiedIntraline(lines)
+	out := make([]cachedUnifiedLine, len(numbered))
+	hunkPos := 0
+	for i, dl := range numbered {
+		cl := cachedUnifiedLine{dl: dl}
+		if dl.isHunk {
+			if strings.HasPrefix(dl.text, "@@") {
+				if hunkPos < len(hunkActions) {
+					cl.hunk = hunkActions[hunkPos]
+				}
+				hunkPos++
+			}
+			out[i] = cl
+			continue
+		}
+		cl.lineKey = diffLineID(file, i, dl)
+		var (
+			mark        ui.Color
+			prefix      string
+			prefixColor ui.Color
+			code        string
+		)
+		switch {
+		case strings.HasPrefix(dl.text, "+") && !strings.HasPrefix(dl.text, "+++"):
+			cl.rowKind = diffRowAdded
+			if tk != nil {
+				mark = tk.SuccessBorder
+				prefixColor = tk.SuccessText
+			}
+			prefix = "+"
+			code = dl.text[1:]
+		case strings.HasPrefix(dl.text, "-") && !strings.HasPrefix(dl.text, "---"):
+			cl.rowKind = diffRowDeleted
+			if tk != nil {
+				mark = tk.ErrorBorder
+				prefixColor = tk.ErrorText
+			}
+			prefix = "-"
+			code = dl.text[1:]
+		case strings.HasPrefix(dl.text, " "):
+			prefix = " "
+			if tk != nil {
+				prefixColor = tk.TextDescription
+			}
+			code = dl.text[1:]
+		default:
+			cl.isMeta = true
+			code = dl.text
+		}
+		cl.code = code
+		if dl.oldNum > 0 {
+			cl.oldNumStr = strconv.Itoa(dl.oldNum)
+		}
+		if dl.newNum > 0 {
+			cl.newNumStr = strconv.Itoa(dl.newNum)
+		}
+		if dl.lineNum > 0 {
+			cl.label = diffLineLabel(dl)
+		}
+		if !cl.isMeta {
+			hl := intraline[i]
+			cl.spans = buildDiffSpans(tk, lang, prefix, prefixColor, code, hl[0], hl[1], mark)
+		}
+		out[i] = cl
+	}
+	return out
+}
+
+func buildCachedSplitCell(tk *theme.Tokens, file string, lang diffLang, cell splitCell) cachedSplitCell {
+	cc := cachedSplitCell{cell: cell}
+	if cell.kind == cellEmpty {
+		return cc
+	}
+	var mark ui.Color
+	if tk != nil {
+		switch cell.kind {
+		case cellDeleted:
+			mark = tk.ErrorBorder
+		case cellAdded:
+			mark = tk.SuccessBorder
+		}
+	}
+	cc.numStr = strconv.Itoa(cell.num)
+	cc.label = diffLineLabel(cell.dl)
+	cc.lineKey = diffLineID(file, cell.idx, cell.dl)
+	cc.spans = cellSyntaxSpans(tk, lang, cell, mark)
+	return cc
+}
+
+func buildCachedSplitRows(tk *theme.Tokens, file string, lang diffLang, lines []string, hunks []hunkAction) []cachedSplitRow {
+	rows := splitRows(lines)
+	out := make([]cachedSplitRow, len(rows))
+	hunkPos := 0
+	for i, r := range rows {
+		if r.banner != "" {
+			cr := cachedSplitRow{
+				banner:     r.banner,
+				hunkKeyIdx: -1,
+			}
+			if strings.HasPrefix(r.banner, "@@") {
+				cr.hunkKeyIdx = hunkPos
+				if hunkPos < len(hunks) {
+					cr.hunk = hunks[hunkPos]
+				}
+				hunkPos++
+			}
+			out[i] = cr
+			continue
+		}
+		out[i] = cachedSplitRow{
+			hunkKeyIdx: -1,
+			left:       buildCachedSplitCell(tk, file, lang, r.left),
+			right:      buildCachedSplitCell(tk, file, lang, r.right),
+		}
+	}
+	return out
+}
 
 type diffFileKey string
 type diffLineKey struct {
@@ -108,16 +457,7 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 			curIdx = 0
 			m.diffFile = files[0].Path
 		}
-		parsed := m.parsedPatch(s.ID, res.Changes.Patch)
-		lines, more := linesOfLimit(parsed, m.diffFile, maxModalPatchLines)
-		var rawHunks []string
-		if !files[curIdx].PatchTruncated {
-			rawHunks = extractRawHunkPatches(res.Changes.Patch, m.diffFile, res.Changes.Truncated)
-		}
-		hunkActions := buildHunkActions(res.Changes, m.diffFile, rawHunks)
-		numbered := numberDiffLines(lines)
-		intraline := computeUnifiedIntraline(lines)
-		lang := diffLangForFile(m.diffFile)
+		rendered := m.cachedDiffView(s.ID, res.Changes, files[curIdx], tk, m.diffUnified)
 		comments := m.diffComments[s.ID]
 
 		m.diffModalBox.resizeChrome(c, tk, width, height, func() {
@@ -155,8 +495,8 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 							if action.ActionIcon(c, lucide.Undo2(), small(locales.ChangesRevertFile(m.diffFile))).Label(locales.ChangesRevertFile(m.diffFile)).Clicked() {
 								m.requestRevert(s.ID, m.diffFile)
 							}
-							if len(lines) > 0 {
-								m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, strings.Join(lines, "\n"))
+							if rendered.hasLines {
+								m.copyButton(c, "diff:"+s.ID+":"+m.diffFile, rendered.copyText)
 							}
 							m.diffViewToggle(c)
 						})
@@ -166,22 +506,14 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 						ui.Scroll(c).Grow(1).Basis(0).Padding(8, 10).Gap(1).Radius(tk.BorderRadius).
 							Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
 							if m.diffUnified {
-								hunkPos := 0
-								for i, dl := range numbered {
-									var ha hunkAction
-									if dl.isHunk && strings.HasPrefix(dl.text, "@@") {
-										if hunkPos < len(hunkActions) {
-											ha = hunkActions[hunkPos]
-										}
-										hunkPos++
-									}
-									m.diffPatchLine(c, tk, s.ID, m.diffFile, lang, i, dl, intraline[i], ha)
+								for i, cl := range rendered.unified {
+									m.diffCachedUnifiedLine(c, tk, s.ID, m.diffFile, i, cl)
 								}
 							} else {
-								m.splitDiffView(c, tk, s.ID, m.diffFile, lines, hunkActions)
+								m.renderCachedSplitDiff(c, tk, s.ID, m.diffFile, rendered.split)
 							}
-							if more > 0 {
-								ui.Text(c, locales.ChangesMore(strconv.Itoa(more))).FontSize(12).TextColor(tk.TextDescription)
+							if rendered.more > 0 {
+								ui.Text(c, locales.ChangesMore(strconv.Itoa(rendered.more))).FontSize(12).TextColor(tk.TextDescription)
 							}
 						})
 						m.diffReviewBar(c, tk, s.ID)
@@ -192,59 +524,25 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
-func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, lang diffLang, idx int, dl numberedDiffLine, hl [2]int, ha hunkAction) {
+func (m *Model) diffCachedUnifiedLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, cl cachedUnifiedLine) {
+	dl := cl.dl
 	if dl.isHunk {
 		ui.Row(c.Key(diffLineKey{file, idx})).Margin(4, 0).Padding(2, 8).Gap(6).AlignItems(ui.Center).
 			Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
 			ui.Text(c, dl.text).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
 				TextColor(tk.TextDescription).SingleLine()
-			m.diffHunkActions(c, tk, sessionID, file+":hunk", idx, ha)
+			m.diffHunkActions(c, tk, sessionID, file+":hunk", idx, cl.hunk)
 		})
 		return
 	}
 
-	lineKey := diffLineID(file, idx, dl)
 	canComment := dl.lineNum > 0
-	var (
-		rowBg       ui.Color
-		mark        ui.Color
-		prefix      string
-		prefixColor ui.Color
-		code        string
-		isMeta      bool
-	)
-	switch {
-	case strings.HasPrefix(dl.text, "+") && !strings.HasPrefix(dl.text, "+++"):
+	var rowBg ui.Color
+	switch cl.rowKind {
+	case diffRowAdded:
 		rowBg = tk.SuccessBg
-		mark = tk.SuccessBorder
-		prefix = "+"
-		prefixColor = tk.SuccessText
-		code = dl.text[1:]
-	case strings.HasPrefix(dl.text, "-") && !strings.HasPrefix(dl.text, "---"):
+	case diffRowDeleted:
 		rowBg = tk.ErrorBg
-		mark = tk.ErrorBorder
-		prefix = "-"
-		prefixColor = tk.ErrorText
-		code = dl.text[1:]
-	case strings.HasPrefix(dl.text, " "):
-		prefix = " "
-		prefixColor = tk.TextDescription
-		code = dl.text[1:]
-	default:
-		isMeta = true
-		code = dl.text
-	}
-
-	oldNumStr, newNumStr := "", ""
-	if dl.oldNum > 0 {
-		oldNumStr = strconv.Itoa(dl.oldNum)
-	}
-	if dl.newNum > 0 {
-		newNumStr = strconv.Itoa(dl.newNum)
-	}
-	label := ""
-	if canComment {
-		label = diffLineLabel(dl)
 	}
 
 	row := ui.Row(c.Key(diffLineKey{file, idx})).Gap(6).AlignItems(ui.Start).Padding(1, 6, 1, 0)
@@ -252,17 +550,64 @@ func (m *Model) diffPatchLine(c *ui.Context, tk *theme.Tokens, sessionID, file s
 		row.Background(rowBg)
 	}
 	row.Children(func() {
-		m.diffDualGutter(c, tk, oldNumStr, newNumStr, label, lineKey, canComment)
-		if isMeta {
-			ui.Text(c, code).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextDescription).Selectable()
+		m.diffDualGutter(c, tk, cl.oldNumStr, cl.newNumStr, cl.label, cl.lineKey, canComment)
+		if cl.isMeta {
+			ui.Text(c, cl.code).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.TextDescription).Selectable()
 			return
 		}
-		spans := buildDiffSpans(tk, lang, prefix, prefixColor, code, hl[0], hl[1], mark)
-		ui.RichText(c, spans...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
+		ui.RichText(c, cl.spans...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
 	})
 	if canComment {
-		m.diffLineExtras(c, tk, sessionID, file, lineKey, dl)
+		m.diffLineExtras(c, tk, sessionID, file, cl.lineKey, dl)
 	}
+}
+
+func (m *Model) renderCachedSplitDiff(c *ui.Context, tk *theme.Tokens, sessionID, file string, rows []cachedSplitRow) {
+	for i, r := range rows {
+		if r.banner != "" {
+			ui.Row(c.Key(diffLineKey{file, -1 - i})).Margin(4, 0).Padding(2, 8).Gap(6).AlignItems(ui.Center).
+				Background(tk.FillTertiary).Radius(tk.BorderRadiusSM).Children(func() {
+				ui.Text(c, r.banner).Grow(1).MinWidth(0).Font("monospace").FontSize(11).
+					TextColor(tk.TextDescription).SingleLine()
+				if r.hunkKeyIdx >= 0 {
+					m.diffHunkActions(c, tk, sessionID, file+":shunk", r.hunkKeyIdx, r.hunk)
+				}
+			})
+			continue
+		}
+		ui.Row(c.Key(diffLineKey{file, -1 - i})).AlignItems(ui.Stretch).Gap(1).Children(func() {
+			m.renderCachedSplitCell(c, tk, r.left)
+			m.renderCachedSplitCell(c, tk, r.right)
+		})
+		for _, cc := range []cachedSplitCell{r.left, r.right} {
+			if cc.cell.comment {
+				m.diffLineExtras(c, tk, sessionID, file, cc.lineKey, cc.cell.dl)
+			}
+		}
+	}
+}
+
+func (m *Model) renderCachedSplitCell(c *ui.Context, tk *theme.Tokens, cc cachedSplitCell) {
+	half := ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Start).Padding(1, 6, 1, 0)
+	line := tk.FillQuaternary
+	switch cc.cell.kind {
+	case cellDeleted:
+		line = tk.ErrorBgHover
+	case cellAdded:
+		line = tk.SuccessBgHover
+	case cellContext:
+		line = ui.Color{}
+	}
+	if line != (ui.Color{}) {
+		half.Background(line)
+	}
+	half.Children(func() {
+		if cc.cell.kind == cellEmpty {
+			return
+		}
+		m.diffGutter(c, tk, cc.numStr, cc.label, cc.lineKey, cc.cell.comment)
+		ui.RichText(c, cc.spans...).Grow(1).MinWidth(0).Font("monospace").FontSize(12).TextColor(tk.Text).Selectable()
+	})
 }
 
 // diffHunkActions renders Stage/Unstage Hunk (when core supports HunkStaging)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/logx"
 )
 
 const (
@@ -315,6 +317,9 @@ func (s *acpSession) SetPermission(ctx context.Context, p agent.Permission) erro
 	}
 	s.mu.Lock()
 	s.perm = p
+	if p == agent.PermissionAsk || p == agent.PermissionPlan {
+		clear(s.sessionAllowed)
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -471,6 +476,9 @@ func (s *acpSession) onUpdate(raw json.RawMessage) {
 			if perm, ok := modeToPermission(m.CurrentModeID); ok {
 				s.mu.Lock()
 				s.perm = perm
+				if perm == agent.PermissionAsk || perm == agent.PermissionPlan {
+					clear(s.sessionAllowed)
+				}
 				s.mu.Unlock()
 				s.emit(agent.PermissionChanged{Permission: perm, Allowed: true})
 			}
@@ -795,7 +803,7 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 		s.mu.Unlock()
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
-	allowedBySession := scope != "" && s.sessionAllowed[scope]
+	allowedBySession := scope != "" && s.perm != agent.PermissionPlan && s.sessionAllowed[scope]
 	autoAllowed := isAutoAllowedAgentDeskToolFor(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput, s.perm)
 	s.mu.Unlock()
 
@@ -847,6 +855,13 @@ func (s *acpSession) awaitPermission(ctx context.Context, req permissionRequest)
 			detail = id.server + "." + id.tool
 		} else if id.tool != "" {
 			detail = id.tool
+		}
+	}
+	if summary := summarizeApprovalInput(req.ToolCall.RawInput); summary != "" {
+		if detail != "" {
+			detail += "\n" + summary
+		} else {
+			detail = summary
 		}
 	}
 	opts := approvalDecisions(req.Options)
@@ -948,37 +963,45 @@ func isKnownAgentDeskTool(tool string) bool {
 	return agentDeskReadOnlyTools[tool] || agentDeskMutatingTools[tool]
 }
 
-// resolveMCPToolIdentity extracts the MCP server and tool name across all ACP
-// shapes Antigravity sends: direct prefixed names (mcp_agent_desk_...),
-// lazy call_mcp_tool wrappers (RawInput ServerName/ToolName), and title-only
-// permission requests ("MCP Tool computer_ax_action").
+func isAgentDeskServerName(srv string) bool {
+	if srv == "" || strings.ContainsAny(srv, " \t\r\n/\\:") {
+		return false
+	}
+	return srv == "agent_desk" || strings.HasPrefix(srv, "agent_desk_")
+}
+
+// resolveMCPToolIdentity extracts the MCP server and tool name across the ACP
+// shapes Antigravity sends: direct prefixed names (mcp_agent_desk_...,
+// mcp__agent_desk_...__..., agent_desk_....tool), lazy call_mcp_tool wrappers
+// (ServerName/ToolName in RawInput), and title-only permission requests when
+// Name is omitted ("MCP Tool computer_ax_action").
+//
+// Untrusted rawInput fields and arbitrary title substrings are never used to
+// classify non-MCP tools as Agent Desk tools.
 func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToolIdentity {
 	var id mcpToolIdentity
 	normName := strings.ToLower(strings.TrimSpace(name))
 	normTitle := strings.ToLower(strings.TrimSpace(title))
 
-	if len(rawInput) > 0 {
-		var m map[string]any
-		if json.Unmarshal(rawInput, &m) == nil {
-			for _, k := range []string{"ServerName", "serverName", "server_name", "server", "mcpServer", "mcp_server"} {
-				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
-					id.server = strings.ToLower(strings.TrimSpace(v))
-					id.isMCP = true
-					break
+	if normName == "call_mcp_tool" {
+		id.isMCP = true
+		if len(rawInput) > 0 {
+			var m map[string]any
+			if json.Unmarshal(rawInput, &m) == nil {
+				for _, k := range []string{"ServerName", "serverName", "server_name", "mcpServer", "mcp_server"} {
+					if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+						id.server = strings.ToLower(strings.TrimSpace(v))
+						break
+					}
 				}
-			}
-			for _, k := range []string{"ToolName", "toolName", "tool_name", "tool"} {
-				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
-					id.tool = strings.ToLower(strings.TrimSpace(v))
-					id.isMCP = true
-					break
+				for _, k := range []string{"ToolName", "toolName", "tool_name"} {
+					if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+						id.tool = strings.ToLower(strings.TrimSpace(v))
+						break
+					}
 				}
 			}
 		}
-	}
-
-	if normName == "call_mcp_tool" {
-		id.isMCP = true
 	}
 
 	// Parse direct prefixed names such as:
@@ -986,7 +1009,7 @@ func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToo
 	//   mcp__agent_desk_faf3fea9__computer_ax_action
 	//   agent_desk_faf3fea9.computer_screenshot
 	if normName != "" && normName != "call_mcp_tool" {
-		if strings.HasPrefix(normName, "mcp_") || strings.HasPrefix(normName, "mcp__") || strings.Contains(normName, "agent_desk") {
+		if strings.HasPrefix(normName, "mcp_") || strings.HasPrefix(normName, "mcp__") || strings.HasPrefix(normName, "agent_desk.") || strings.HasPrefix(normName, "agent_desk_") {
 			id.isMCP = true
 			if srv, tool := splitPrefixedMCPName(normName); tool != "" {
 				if id.server == "" && srv != "" {
@@ -1000,32 +1023,33 @@ func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToo
 	}
 
 	// Parse Antigravity's title-based MCP labels ("MCP Tool computer_ax_action"
-	// or "MCP Tool agent_desk_faf3fea9/computer_ax_action").
-	if rest, ok := strings.CutPrefix(normTitle, "mcp tool "); ok {
-		id.isMCP = true
-		rest = strings.TrimSpace(rest)
-		if rest != "" {
-			if srv, tool := splitTitleMCPTarget(rest); tool != "" {
-				if id.server == "" && srv != "" {
-					id.server = srv
-				}
-				if id.tool == "" {
-					id.tool = tool
+	// or "MCP Tool agent_desk_faf3fea9/computer_ax_action") ONLY when the ACP
+	// request omitted the tool name or used the call_mcp_tool wrapper.
+	if normName == "" || normName == "call_mcp_tool" {
+		if rest, ok := strings.CutPrefix(normTitle, "mcp tool "); ok {
+			id.isMCP = true
+			rest = strings.TrimSpace(rest)
+			if rest != "" {
+				if srv, tool := splitTitleMCPTarget(rest); tool != "" {
+					if id.server == "" && srv != "" {
+						id.server = srv
+					}
+					if id.tool == "" {
+						id.tool = tool
+					}
 				}
 			}
 		}
 	}
 
 	// Determine whether this call targets Agent Desk's own MCP server:
-	// - Explicit server name starting with "agent_desk" -> true.
+	// - Explicit server name matching agent_desk / agent_desk_* -> true.
 	// - Explicit non-agent_desk server name -> false (never auto-allow 3rd-party MCP).
-	// - Server omitted by ACP (title-only request) -> true only when the tool
-	//   matches an exact built-in Agent Desk MCP tool name.
+	// - Server omitted by ACP (title-only request with empty Name) -> true only
+	//   when the tool matches an exact built-in Agent Desk MCP tool name.
 	if id.server != "" {
-		id.isAgentDesk = id.server == "agent_desk" || strings.HasPrefix(id.server, "agent_desk_")
-	} else if strings.Contains(normName, "agent_desk") || strings.Contains(normTitle, "agent_desk") {
-		id.isAgentDesk = true
-	} else if id.isMCP && isKnownAgentDeskTool(id.tool) {
+		id.isAgentDesk = isAgentDeskServerName(id.server)
+	} else if normName == "" && id.isMCP && isKnownAgentDeskTool(id.tool) {
 		id.isAgentDesk = true
 	}
 
@@ -1034,28 +1058,25 @@ func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToo
 
 func splitPrefixedMCPName(norm string) (server, tool string) {
 	if s, ok := strings.CutPrefix(norm, "mcp__"); ok {
-		if srv, rest, ok := strings.Cut(s, "__"); ok && rest != "" {
+		if srv, rest, ok := strings.Cut(s, "__"); ok && srv != "" && rest != "" {
 			return srv, rest
 		}
 	}
-	if srv, rest, ok := strings.Cut(norm, "."); ok && rest != "" && strings.Contains(srv, "agent_desk") {
+	if srv, rest, ok := strings.Cut(norm, "."); ok && rest != "" && isAgentDeskServerName(srv) {
 		return srv, rest
 	}
-	if strings.Contains(norm, "agent_desk") {
+	if rest, ok := strings.CutPrefix(norm, "mcp_agent_desk_"); ok && rest != "" {
 		for known := range agentDeskReadOnlyTools {
-			if strings.HasSuffix(norm, "_"+known) || norm == known {
+			if rest == known || strings.HasSuffix(rest, "_"+known) {
 				return "agent_desk", known
 			}
 		}
 		for known := range agentDeskMutatingTools {
-			if strings.HasSuffix(norm, "_"+known) || norm == known {
+			if rest == known || strings.HasSuffix(rest, "_"+known) {
 				return "agent_desk", known
 			}
 		}
-		if idx := strings.Index(norm, "agent_desk"); idx >= 0 {
-			rest := strings.TrimPrefix(norm[idx+len("agent_desk"):], "_")
-			return "agent_desk", rest
-		}
+		return "agent_desk", rest
 	}
 	return "", strings.TrimPrefix(norm, "mcp_")
 }
@@ -1071,7 +1092,7 @@ func splitTitleMCPTarget(rest string) (server, tool string) {
 			return srv, t
 		}
 	}
-	if strings.Contains(token, "agent_desk") {
+	if strings.HasPrefix(token, "mcp_") || strings.HasPrefix(token, "mcp__") || strings.HasPrefix(token, "agent_desk.") || strings.HasPrefix(token, "agent_desk_") {
 		return splitPrefixedMCPName(token)
 	}
 	return "", token
@@ -1083,14 +1104,23 @@ func toolPermissionScope(name string) string {
 
 func toolPermissionScopeFor(name, title string, rawInput json.RawMessage) string {
 	id := resolveMCPToolIdentity(name, title, rawInput)
-	if id.isAgentDesk {
+	if id.isAgentDesk && id.tool != "" {
+		group := "workspace"
 		switch {
-		case strings.HasPrefix(id.tool, "chrome_") || strings.Contains(strings.ToLower(name), "chrome_"):
-			return "agent_desk:chrome"
-		case strings.HasPrefix(id.tool, "computer_") || strings.Contains(strings.ToLower(name), "computer_"):
-			return "agent_desk:computer"
-		case id.tool != "":
-			return "agent_desk:workspace"
+		case strings.HasPrefix(id.tool, "chrome_"):
+			group = "chrome"
+		case strings.HasPrefix(id.tool, "computer_"):
+			group = "computer"
+		}
+		switch {
+		case agentDeskReadOnlyTools[id.tool]:
+			return "agent_desk:" + group + ":read"
+		case id.tool == "chrome_eval_js":
+			return "agent_desk:chrome:eval_js"
+		case agentDeskMutatingTools[id.tool]:
+			return "agent_desk:" + group + ":write"
+		default:
+			return "agent_desk:tool:" + id.tool
 		}
 	}
 	if id.isMCP && id.tool != "" {
@@ -1103,6 +1133,82 @@ func toolPermissionScopeFor(name, title string, rawInput json.RawMessage) string
 		return norm
 	}
 	return strings.ToLower(strings.TrimSpace(title))
+}
+
+const maxApprovalSummaryRunes = 240
+
+func summarizeApprovalInput(raw json.RawMessage) string {
+	if isEmptyJSON(raw) {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ""
+	}
+	if m, ok := v.(map[string]any); ok {
+		// For call_mcp_tool wrappers, summarize Arguments rather than repeating ServerName/ToolName.
+		if _, hasSrv := m["ServerName"]; hasSrv {
+			v = m["Arguments"]
+		} else if _, hasSrv := m["serverName"]; hasSrv {
+			v = m["arguments"]
+		} else if _, hasSrv := m["server_name"]; hasSrv {
+			v = m["arguments"]
+		}
+		if v == nil {
+			return ""
+		}
+		if sub, ok := v.(map[string]any); ok && len(sub) == 0 {
+			return ""
+		}
+	}
+	redacted := redactApprovalValue(v)
+	b, err := json.Marshal(redacted)
+	if err != nil {
+		return ""
+	}
+	s := strings.TrimSpace(logx.Redact(string(b)))
+	if s == "" || s == "{}" || s == "null" {
+		return ""
+	}
+	if runes := []rune(s); len(runes) > maxApprovalSummaryRunes {
+		return string(runes[:maxApprovalSummaryRunes]) + "…"
+	}
+	return s
+}
+
+func redactApprovalValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if isSensitiveApprovalKey(k) {
+				out[k] = "[redacted]"
+			} else {
+				out[k] = redactApprovalValue(val)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = redactApprovalValue(val)
+		}
+		return out
+	case string:
+		return logx.Redact(x)
+	default:
+		return v
+	}
+}
+
+func isSensitiveApprovalKey(k string) bool {
+	low := strings.ToLower(strings.TrimSpace(k))
+	for _, kw := range []string{"token", "secret", "password", "passwd", "authorization", "cookie", "apikey", "api_key", "private_key", "privatekey", "credential", "bearer"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isAutoAllowedAgentDeskTool(name string, perm agent.Permission) bool {
@@ -1286,8 +1392,8 @@ func buildPromptBlocks(text string, files []string) ([]map[string]any, error) {
 	var extraPaths []string
 	for _, f := range files {
 		if mime := imageMIME(f); mime != "" {
-			data, err := os.ReadFile(f)
-			if err == nil && len(data) > 0 && len(data) <= maxInlineImageBytes {
+			data, err := readInlineImage(f, maxInlineImageBytes)
+			if err == nil && len(data) > 0 {
 				blocks = append(blocks, map[string]any{
 					"type":     "image",
 					"mimeType": mime,
@@ -1320,6 +1426,39 @@ func buildPromptBlocks(text string, files []string) ([]map[string]any, error) {
 		return nil, agent.ErrEmptyMessage
 	}
 	return blocks, nil
+}
+
+func readInlineImage(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("antigravity: attachment is not a regular file")
+	}
+	if info.Size() <= 0 || info.Size() > maxBytes {
+		return nil, errors.New("antigravity: attachment exceeds inline size limit")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || finfo.Size() > maxBytes {
+		return nil, errors.New("antigravity: attachment exceeds inline size limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || int64(len(data)) > maxBytes {
+		return nil, errors.New("antigravity: attachment exceeds inline size limit")
+	}
+	return data, nil
 }
 
 func imageMIME(path string) string {

@@ -199,6 +199,9 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 	if config.WorkflowHasCycle(graph) {
 		return RunRecord{}, config.ErrBadWorkflow
 	}
+	if err := validateShellPolicy(graph, req.DisallowShell); err != nil {
+		return RunRecord{}, err
+	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
 		return RunRecord{}, errors.New("workflow: working directory is required")
@@ -275,6 +278,8 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		runHasWorktree:   wtDir != "",
 		env:              cloneStrings(req.Env),
 		autoApproveGates: req.AutoApproveGates,
+		permCeiling:      req.PermissionCeiling,
+		disallowShell:    req.DisallowShell,
 		runCtx:           runCtx,
 		runCancel:        runCancel,
 		nodeByID:         nodeByID,
@@ -1197,6 +1202,9 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		return RunRecord{}, err
 	}
 	graph := prev.Graph.Clone()
+	if err := validateShellPolicy(graph, req.DisallowShell); err != nil {
+		return RunRecord{}, err
+	}
 	cwd := strings.TrimSpace(prev.Cwd)
 
 	// Reuse the prior worktree directory when it still exists on disk so
@@ -1380,6 +1388,8 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		runHasWorktree:   wtDir != "",
 		env:              cloneStrings(req.Env),
 		autoApproveGates: req.AutoApproveGates,
+		permCeiling:      req.PermissionCeiling,
+		disallowShell:    req.DisallowShell,
 		runCtx:           runCtx,
 		runCancel:        runCancel,
 		forceReadyNode:   forceReady,
@@ -1617,6 +1627,8 @@ type activeRun struct {
 	runHasWorktree   bool
 	env              []string
 	autoApproveGates bool
+	permCeiling      agent.Permission
+	disallowShell    bool
 	runCtx           context.Context
 	runCancel        context.CancelFunc
 	// wtMu serializes git worktree create/carry/merge operations on this run so
@@ -2195,6 +2207,15 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, uint64, RunRecord) {
 				}
 
 			case config.NodeShell:
+				if r.disallowShell {
+					st.Status = NodeFailed
+					st.ErrText = "shell nodes are disallowed without auto permission"
+					st.Output = st.ErrText
+					st.FinishedAt = r.eng.now().UTC()
+					r.onNodeCompletedLocked(n.ID)
+					changed = true
+					continue
+				}
 				if strings.TrimSpace(n.Command) == "" {
 					st.ExitCode = 0
 					st.HasExit = true
@@ -2651,7 +2672,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		Provider:       p,
 		Cwd:            cwd,
 		Worktree:       delegateWT,
-		Permission:     op.node.AgentPermission(p, r.eng.permFn),
+		Permission:     clampPermission(op.node.AgentPermission(p, r.eng.permFn), r.permCeiling),
 		Env:            r.env,
 		WorkflowRunID:  r.id,
 		WorkflowNodeID: op.node.ID,
@@ -2987,4 +3008,34 @@ func newRunID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	return "run-" + hex.EncodeToString(b[:])
+}
+
+func validateShellPolicy(graph config.WorkflowGraph, disallowShell bool) error {
+	if !disallowShell {
+		return nil
+	}
+	for _, n := range graph.Nodes {
+		if n.Kind == config.NodeShell {
+			return fmt.Errorf("workflow: shell node %q is disallowed without auto permission", n.ID)
+		}
+	}
+	return nil
+}
+
+// clampPermission enforces that an agent node's requested permission never
+// exceeds ceiling under Plan < Ask < Edit < Auto ordering.
+func clampPermission(requested, ceiling agent.Permission) agent.Permission {
+	if ceiling == "" {
+		return requested
+	}
+	if !ceiling.Valid() {
+		return agent.PermissionPlan
+	}
+	if requested == "" {
+		return ceiling
+	}
+	if !requested.Valid() {
+		return agent.PermissionPlan
+	}
+	return requested.Stricter(ceiling)
 }

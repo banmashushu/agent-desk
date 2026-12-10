@@ -32,28 +32,13 @@ jobs:
 
       - name: Run core & desktop tests with race detector
         run: |
-          go test -race -count=1 \
-            ./internal/agent/... \
-            ./internal/alerts/... \
-            ./internal/antigravity/... \
-            ./internal/app/... \
-            ./internal/buildinfo/... \
-            ./internal/changes/... \
-            ./internal/claude/... \
-            ./internal/codex/... \
-            ./internal/config/... \
-            ./internal/desktop/... \
-            ./internal/gitx/... \
-            ./internal/jsonrpc/... \
-            ./internal/logx/... \
-            ./internal/mcpserver/... \
-            ./internal/notify/... \
-            ./internal/orchestrator/... \
-            ./internal/proc/... \
-            ./internal/quota/... \
-            ./internal/session/... \
-            ./internal/store/... \
-            .
+          set -euo pipefail
+          PKGS=()
+          while IFS= read -r pkg; do
+            [[ -n "$pkg" ]] && PKGS+=("$pkg")
+          done < <(go list ./... | grep -Ev '/internal/view(/|$)')
+          echo "ci: running race tests for ${#PKGS[@]} non-view packages"
+          go test -race -count=1 "${PKGS[@]}"
 
   linux:
     name: Linux (amd64) Build & Tests
@@ -73,8 +58,14 @@ jobs:
 
       - name: Run view & core tests
         run: |
+          set -euo pipefail
           CGO_ENABLED=0 go test -count=1 ./internal/view/...
-          go test -race -count=1 ./internal/agent/... ./internal/buildinfo/... ./internal/config/... ./internal/gitx/... ./internal/orchestrator/... ./internal/proc/... ./internal/session/... ./internal/store/...
+          PKGS=()
+          while IFS= read -r pkg; do
+            [[ -n "$pkg" ]] && PKGS+=("$pkg")
+          done < <(go list ./... | grep -Ev '/internal/view(/|$)')
+          echo "ci: running Linux race tests for ${#PKGS[@]} non-view packages"
+          go test -race -count=1 "${PKGS[@]}"
 
       - name: Verify MyGo Linux build
         run: go tool mygo build -platform linux/amd64
@@ -102,7 +93,26 @@ jobs:
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "0"
-          go test -count=1 ./internal/agent/... ./internal/buildinfo/... ./internal/config/... ./internal/store/... ./internal/view/...
+          go test -count=1 `
+            ./internal/agent/... `
+            ./internal/alerts/... `
+            ./internal/app/... `
+            ./internal/buildinfo/... `
+            ./internal/changes/... `
+            ./internal/checks/... `
+            ./internal/config/... `
+            ./internal/jsonrpc/... `
+            ./internal/logx/... `
+            ./internal/notify/... `
+            ./internal/ports/... `
+            ./internal/quota/... `
+            ./internal/router/... `
+            ./internal/schedule/... `
+            ./internal/store/... `
+            ./internal/tasks/... `
+            ./internal/textfold/... `
+            ./internal/view/... `
+            ./internal/workflow/...
 
       - name: Verify MyGo Windows build
         shell: pwsh

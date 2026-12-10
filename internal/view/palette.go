@@ -3,6 +3,7 @@ package view
 import (
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/display"
@@ -54,7 +55,12 @@ func (m *Model) closePalette() {
 	m.palette.idx = 0
 }
 
+// paletteItemsCalls counts how many times paletteItems builds the palette
+// row list (used by performance regression tests).
+var paletteItemsCalls atomic.Int64
+
 func (m *Model) paletteItems() []paletteItem {
+	paletteItemsCalls.Add(1)
 	q := strings.ToLower(strings.TrimSpace(m.palette.query))
 	var actions, sessions, envs []paletteItem
 
@@ -345,19 +351,20 @@ func (m *Model) paletteModal(c *ui.Context, tk *theme.Tokens) {
 		m.palette.focusInput = false
 		m.palette.input.Focus(c)
 	}
-	items := m.paletteItems()
-	if m.palette.idx >= len(items) {
-		m.palette.idx = 0
-	}
-	if m.palette.idx < 0 {
-		m.palette.idx = 0
-	}
 
 	feedback.Modal(c, &m.palette.open, feedback.ModalProps{
 		Title:    locales.PaletteTitle(),
 		Width:    paletteWidth,
 		NoFooter: true,
 	}, func() {
+		var items []paletteItem
+		if m.palette.open {
+			items = m.paletteItems()
+		}
+		items = linger(m, "palette-items", items, m.palette.open)
+		if m.palette.idx >= len(items) || m.palette.idx < 0 {
+			m.palette.idx = 0
+		}
 		ui.Column(c).Gap(10).Children(func() {
 			prev := m.palette.query
 			field.Input(c, &m.palette.query, field.InputProps{

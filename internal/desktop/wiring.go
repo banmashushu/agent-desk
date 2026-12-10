@@ -609,7 +609,14 @@ func (e *engine) shutdown() {
 		}
 	})
 	run(func() { e.sessions.Close() })
-	run(func() { e.agents.close(e.logger) })
+	run(func() {
+		if e.agents != nil {
+			if orch := e.agents.orch.Load(); orch != nil {
+				orch.Close()
+			}
+			e.agents.close(e.logger)
+		}
+	})
 	if e.chrome != nil {
 		run(e.chrome.Close)
 	}

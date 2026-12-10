@@ -165,18 +165,24 @@ jobs:
         run: |
           set -euo pipefail
           go tool mygo vet .
-          # The core packages, and the app's own package where the checkout
-          # keeps it: internal/desktop since c39de55, the root package in
-          # older tags such as v0.3.0.
-          PKGS=(./internal/buildinfo/... ./internal/gitx/... ./internal/orchestrator/... ./internal/session/... ./internal/store/...)
-          if [[ -d internal/desktop ]]; then
-            PKGS+=(./internal/desktop/...)
-          else
-            PKGS+=(.)
+          if [[ -d internal/view ]]; then
+            CGO_ENABLED=0 go test -count=1 ./internal/view/...
           fi
-          echo "release: pre-release tests of ${PKGS[*]}"
-          go list "${PKGS[@]}" > /dev/null
+          PKGS=()
+          while IFS= read -r pkg; do
+            [[ -n "$pkg" ]] && PKGS+=("$pkg")
+          done < <(go list ./... | grep -Ev '/internal/view(/|$)')
+          echo "release: pre-release race tests of ${#PKGS[@]} non-view packages"
           go test -race -count=1 "${PKGS[@]}"
+
+      - name: Stage Chrome bridge extension
+        run: |
+          set -euo pipefail
+          if [[ -d extensions/chrome-bridge ]]; then
+            mkdir -p resources/extensions
+            rm -rf resources/extensions/chrome-bridge
+            cp -R extensions/chrome-bridge resources/extensions/chrome-bridge
+          fi
 
       - name: Import macOS signing certificate (optional)
         id: sign
@@ -316,6 +322,9 @@ jobs:
               go tool mygo build -platform darwin/arm64
               ;;
           esac
+          if [[ -d extensions/chrome-bridge ]]; then
+            test -f build/darwin-arm64/agent-desk.app/Contents/Resources/extensions/chrome-bridge/manifest.json
+          fi
 
       - name: Notarize macOS app & DMG (optional)
         id: notarize
@@ -437,16 +446,31 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Stage Chrome bridge extension
+        run: |
+          set -euo pipefail
+          if [[ -d extensions/chrome-bridge ]]; then
+            mkdir -p resources/extensions
+            rm -rf resources/extensions/chrome-bridge
+            cp -R extensions/chrome-bridge resources/extensions/chrome-bridge
+          fi
+
       - name: Build Linux packages
         run: go tool mygo build -platform linux/amd64
 
       - name: Package Linux artifacts
         run: |
+          set -euo pipefail
           mkdir -p dist
           shopt -s nullglob
           for f in build/linux-amd64/*.tar.gz build/linux-amd64/*.deb build/linux-amd64/*.rpm; do
             cp "$f" dist/
           done
+          if [[ -d extensions/chrome-bridge ]]; then
+            for tgz in dist/*.tar.gz; do
+              tar -tzf "$tgz" | grep -q 'extensions/chrome-bridge/manifest.json'
+            done
+          fi
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
@@ -496,6 +520,17 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Stage Chrome bridge extension
+        shell: pwsh
+        run: |
+          if (Test-Path "extensions/chrome-bridge") {
+            New-Item -ItemType Directory -Force -Path "resources/extensions" | Out-Null
+            if (Test-Path "resources/extensions/chrome-bridge") {
+              Remove-Item -Recurse -Force "resources/extensions/chrome-bridge"
+            }
+            Copy-Item -Recurse -Force "extensions/chrome-bridge" -Destination "resources/extensions/chrome-bridge"
+          }
+
       - name: Build Windows binary & installer
         shell: pwsh
         run: go tool mygo build -platform windows/amd64
@@ -515,6 +550,13 @@ jobs:
           }
           if (Test-Path "build/windows-amd64/icon.png") {
             Copy-Item "build/windows-amd64/icon.png" -Destination $portable
+          }
+          if (Test-Path "build/windows-amd64/extensions/chrome-bridge") {
+            New-Item -ItemType Directory -Force -Path "dist/portable/agent-desk/extensions" | Out-Null
+            Copy-Item -Recurse -Force "build/windows-amd64/extensions/chrome-bridge" -Destination "dist/portable/agent-desk/extensions/chrome-bridge"
+          } elseif (Test-Path "extensions/chrome-bridge") {
+            New-Item -ItemType Directory -Force -Path "dist/portable/agent-desk/extensions" | Out-Null
+            Copy-Item -Recurse -Force "extensions/chrome-bridge" -Destination "dist/portable/agent-desk/extensions/chrome-bridge"
           }
           Compress-Archive -Path "dist/portable/agent-desk" -DestinationPath "dist/agent-desk-$ver-windows-amd64.zip" -Force
           Remove-Item -Recurse -Force "dist/portable"

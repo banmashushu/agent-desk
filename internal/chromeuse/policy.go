@@ -2,6 +2,7 @@ package chromeuse
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -25,21 +26,20 @@ func CheckURL(rawURL string, cfg config.BrowserUseSettings) error {
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("chromeuse: scheme %q is blocked by browser policy (only http/https allowed)", scheme)
 	}
-	host := strings.ToLower(u.Hostname())
+	host, origin := normalizeOriginHost(scheme, u.Hostname(), u.Port())
 	if host == "" {
 		return fmt.Errorf("chromeuse: URL %q has no host", rawURL)
 	}
-	origin := strings.ToLower(u.Scheme + "://" + u.Host)
 
 	for _, rule := range cfg.DeniedOriginList() {
-		if matchOriginRule(rule, origin, host) {
+		if matchOriginRule(rule, scheme, origin, host) {
 			return fmt.Errorf("chromeuse: origin %q is blocked by deniedOrigins rule %q", origin, rule)
 		}
 	}
 	allowed := cfg.AllowedOriginList()
 	if len(allowed) > 0 {
 		for _, rule := range allowed {
-			if matchOriginRule(rule, origin, host) {
+			if matchOriginRule(rule, scheme, origin, host) {
 				return nil
 			}
 		}
@@ -48,7 +48,28 @@ func CheckURL(rawURL string, cfg config.BrowserUseSettings) error {
 	return nil
 }
 
-func matchOriginRule(rule, origin, host string) bool {
+// normalizeOriginHost strips trailing DNS dots and default ports (:80 for http,
+// :443 for https) so equivalent host/origin representations cannot bypass
+// allowlist/denylist rules.
+func normalizeOriginHost(scheme, rawHost, rawPort string) (normHost, normOrigin string) {
+	normHost = strings.TrimRight(strings.ToLower(strings.TrimSpace(rawHost)), ".")
+	if normHost == "" {
+		return "", ""
+	}
+	port := strings.TrimSpace(rawPort)
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	hostPort := normHost
+	if port != "" {
+		hostPort = net.JoinHostPort(normHost, port)
+	} else if strings.Contains(normHost, ":") {
+		hostPort = "[" + normHost + "]"
+	}
+	return normHost, scheme + "://" + hostPort
+}
+
+func matchOriginRule(rule, scheme, origin, host string) bool {
 	r := strings.ToLower(strings.TrimSpace(rule))
 	if r == "" {
 		return false
@@ -58,11 +79,33 @@ func matchOriginRule(rule, origin, host string) bool {
 	}
 	if strings.Contains(r, "://") {
 		r = strings.TrimRight(r, "/")
+		if strings.HasSuffix(r, ":*") {
+			base := strings.TrimSuffix(r, ":*")
+			if ru, err := url.Parse(base); err == nil {
+				rScheme := strings.ToLower(ru.Scheme)
+				rHost, _ := normalizeOriginHost(rScheme, ru.Hostname(), "")
+				return rScheme == scheme && rHost != "" && rHost == host
+			}
+		}
+		if ru, err := url.Parse(r); err == nil {
+			rScheme := strings.ToLower(ru.Scheme)
+			_, rOrigin := normalizeOriginHost(rScheme, ru.Hostname(), ru.Port())
+			if rOrigin != "" {
+				return origin == rOrigin
+			}
+		}
 		return origin == r
 	}
+	r = strings.TrimRight(r, ".")
+	if r == "" {
+		return false
+	}
 	if strings.HasPrefix(r, "*.") {
-		suffix := r[1:] // ".example.com"
-		return host == r[2:] || strings.HasSuffix(host, suffix)
+		base := strings.TrimPrefix(r, "*.")
+		if base == "" {
+			return false
+		}
+		return host == base || strings.HasSuffix(host, "."+base)
 	}
 	return host == r
 }

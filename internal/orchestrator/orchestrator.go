@@ -156,6 +156,12 @@ type Orchestrator struct {
 	// handed are the tasks the user handed to children, by child, until
 	// their result goes up with the task it answers.
 	handed map[string]string
+
+	// timerMu protects closed and timers so Close() can stop all scheduled
+	// time.AfterFunc timers (including 2h MaxTreeTime budget timers) cleanly.
+	timerMu sync.Mutex
+	closed  bool
+	timers  map[*time.Timer]struct{}
 }
 
 type report struct {
@@ -186,15 +192,79 @@ func New(opts Options) *Orchestrator {
 		unheld: map[string]bool{}, lastReady: map[string]agent.Snapshot{},
 		inFlight: map[string]map[string]bool{},
 		tasks:    map[string]int{}, waits: map[string]int{}, handed: map[string]string{},
+		timers: map[*time.Timer]struct{}{},
 	}
 	if o.log == nil {
 		o.log = slog.Default()
 	}
-	if o.after == nil {
-		o.after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	if opts.After == nil {
+		o.after = func(d time.Duration, f func()) {
+			o.timerMu.Lock()
+			if o.closed {
+				o.timerMu.Unlock()
+				return
+			}
+			var t *time.Timer
+			t = time.AfterFunc(d, func() {
+				o.timerMu.Lock()
+				closed := o.closed
+				delete(o.timers, t)
+				o.timerMu.Unlock()
+				if closed {
+					return
+				}
+				f()
+			})
+			o.timers[t] = struct{}{}
+			o.timerMu.Unlock()
+		}
+	} else {
+		customAfter := opts.After
+		o.after = func(d time.Duration, f func()) {
+			o.timerMu.Lock()
+			if o.closed {
+				o.timerMu.Unlock()
+				return
+			}
+			o.timerMu.Unlock()
+			customAfter(d, func() {
+				o.timerMu.Lock()
+				closed := o.closed
+				o.timerMu.Unlock()
+				if closed {
+					return
+				}
+				f()
+			})
+		}
 	}
 	o.adopt()
 	return o
+}
+
+// Close stops all pending background timers (including 2h tree budget timers
+// and settle/flush timers) and prevents any future timer callbacks from
+// running. It is safe to call more than once.
+func (o *Orchestrator) Close() {
+	if o == nil {
+		return
+	}
+	o.timerMu.Lock()
+	if o.closed {
+		o.timerMu.Unlock()
+		return
+	}
+	o.closed = true
+	active := make([]*time.Timer, 0, len(o.timers))
+	for t := range o.timers {
+		active = append(active, t)
+	}
+	clear(o.timers)
+	o.timerMu.Unlock()
+
+	for _, t := range active {
+		t.Stop()
+	}
 }
 
 // adopt takes up children that still owe a report, as after a restart:

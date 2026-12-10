@@ -314,6 +314,8 @@ func attachFakeExtensionFn(t *testing.T, m *Manager, hook func(action, tab strin
 					resp["error"] = errMsg
 				} else if action == "list_tabs" {
 					resp["result"] = []bridgeTabInfo{{TargetID: "fixture-B", Title: "fixture", URL: "https://example.invalid/b"}}
+				} else if action == "cdp_command" {
+					resp["result"] = map[string]any{"result": map[string]any{"type": "string", "value": `{"title":"fixture","url":"https://example.invalid/"}`}}
 				} else {
 					resp["result"] = map[string]any{"ok": true}
 				}
@@ -429,8 +431,8 @@ func TestCanceledSessionEveryEntryRefusedBeforeSideEffects(t *testing.T) {
 	if _, err := m.ListTabs(ctx, "task-B"); err == nil {
 		t.Fatalf("global stop must block task-B too")
 	}
-	if got := ext.seen(); len(got) != 1 || got[0] != "list_tabs" {
-		t.Fatalf("only task-B's single list_tabs expected, got %v", got)
+	if got := ext.seen(); len(got) != 2 || got[0] != "list_tabs" || got[1] != "cdp_command" {
+		t.Fatalf("only task-B's list_tabs and ConsoleAndNetwork origin check expected, got %v", got)
 	}
 }
 

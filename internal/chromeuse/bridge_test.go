@@ -201,12 +201,19 @@ func TestReleaseSessionDetachesTabAndEmitsReleasedStatus(t *testing.T) {
 			detachedTab, _ = params["tabId"].(string)
 			mu.Unlock()
 			return map[string]any{"ok": true}, nil
-		case "cdp":
+		case "cdp_command":
 			method, _ := params["method"].(string)
-			if method == "Page.captureScreenshot" {
+			switch method {
+			case "Runtime.evaluate":
+				return map[string]any{"result": map[string]any{
+					"type":  "string",
+					"value": `{"title":"Local App","url":"http://127.0.0.1:8766/"}`,
+				}}, nil
+			case "Page.captureScreenshot":
 				return map[string]any{"data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="}, nil
+			default:
+				return map[string]any{}, nil
 			}
-			return map[string]any{}, nil
 		default:
 			return map[string]any{"ok": true}, nil
 		}

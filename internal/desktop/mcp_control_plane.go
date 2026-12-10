@@ -588,6 +588,13 @@ func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workf
 	if !ok {
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow %q not found", workflowID)
 	}
+	_, callerPerm, hasCeiling := w.callerAutomationCeiling(callerID)
+	var permCeiling agent.Permission
+	var disallowShell bool
+	if hasCeiling {
+		permCeiling = callerPerm
+		disallowShell = callerPerm != agent.PermissionAuto
+	}
 	rec, err := w.eng.workflows.Start(ctx, workflow.RunRequest{
 		Graph:    graph,
 		Task:     strings.TrimSpace(task),
@@ -596,7 +603,9 @@ func (w *workspaceControlPlane) RunWorkflow(ctx context.Context, callerID, workf
 		Trigger:  "mcp",
 		// Never auto-approve human gate nodes when triggered by an agent over MCP:
 		// deployment/release gates exist specifically for human review in the UI.
-		AutoApproveGates: false,
+		AutoApproveGates:  false,
+		PermissionCeiling: permCeiling,
+		DisallowShell:     disallowShell,
 	})
 	if err != nil {
 		return mcpserver.WorkflowRunInfo{}, err
@@ -627,12 +636,21 @@ func (w *workspaceControlPlane) RerunWorkflow(ctx context.Context, callerID, run
 	if owner == "" || owner != w.rootSessionID(callerID) {
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q was not started by this session tree", runID)
 	}
+	_, callerPerm, hasCeiling := w.callerAutomationCeiling(callerID)
+	var permCeiling agent.Permission
+	var disallowShell bool
+	if hasCeiling {
+		permCeiling = callerPerm
+		disallowShell = callerPerm != agent.PermissionAuto
+	}
 	rec, err := w.eng.workflows.RerunFromNode(ctx, workflow.RerunRequest{
 		RunID:      runID,
 		FromNodeID: strings.TrimSpace(fromNodeID),
 		Note:       strings.TrimSpace(note),
 		// Never auto-approve human gate nodes when triggered by an agent over MCP.
-		AutoApproveGates: false,
+		AutoApproveGates:  false,
+		PermissionCeiling: permCeiling,
+		DisallowShell:     disallowShell,
 	})
 	if err != nil {
 		return mcpserver.WorkflowRunInfo{}, err
@@ -647,6 +665,27 @@ func (w *workspaceControlPlane) WorkflowStatus(runID string) (mcpserver.Workflow
 	rec, ok := w.eng.workflows.Get(strings.TrimSpace(runID))
 	if !ok {
 		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	return toMCPWorkflowInfo(rec), nil
+}
+
+func (w *workspaceControlPlane) WorkflowStatusForCaller(callerID, runID string) (mcpserver.WorkflowRunInfo, error) {
+	if w.eng == nil || w.eng.workflows == nil {
+		return mcpserver.WorkflowRunInfo{}, errors.New("workflow engine unavailable")
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return mcpserver.WorkflowRunInfo{}, errors.New("run_id is required")
+	}
+	rec, ok := w.eng.workflows.Get(runID)
+	if !ok {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	w.mu.RLock()
+	owner := w.wfRunOwners[runID]
+	w.mu.RUnlock()
+	if owner == "" || owner != w.rootSessionID(callerID) {
+		return mcpserver.WorkflowRunInfo{}, fmt.Errorf("workflow run %q was not started by this session tree", runID)
 	}
 	return toMCPWorkflowInfo(rec), nil
 }

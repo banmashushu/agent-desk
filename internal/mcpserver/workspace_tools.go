@@ -145,6 +145,9 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 		if err := s.live(sessionID); err != nil {
 			return nil, MemoryHit{}, err
 		}
+		if policy.PlanMode {
+			return nil, MemoryHit{}, errors.New("memory_save is disabled while Plan mode is active")
+		}
 		hit, err := ws.SaveMemory(sessionID, in.Category, in.Title, in.Content)
 		if err != nil {
 			return nil, MemoryHit{}, err
@@ -175,6 +178,9 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in kvSetInput) (*mcp.CallToolResult, map[string]any, error) {
 		if err := s.live(sessionID); err != nil {
 			return nil, nil, err
+		}
+		if policy.PlanMode {
+			return nil, nil, errors.New("shared_kv_set is disabled while Plan mode is active")
 		}
 		if err := ws.KVSet(sessionID, in.Key, in.Value); err != nil {
 			return nil, nil, err
@@ -265,7 +271,17 @@ func (s *Server) addWorkspaceTools(srv *mcp.Server, sessionID string, policy Ses
 		if err := s.live(sessionID); err != nil {
 			return nil, WorkflowRunInfo{}, err
 		}
-		info, err := ws.WorkflowStatus(in.RunID)
+		var (
+			info WorkflowRunInfo
+			err  error
+		)
+		if scoped, ok := ws.(interface {
+			WorkflowStatusForCaller(callerID, runID string) (WorkflowRunInfo, error)
+		}); ok {
+			info, err = scoped.WorkflowStatusForCaller(sessionID, in.RunID)
+		} else {
+			info, err = ws.WorkflowStatus(in.RunID)
+		}
 		if err != nil {
 			return nil, WorkflowRunInfo{}, err
 		}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
 	"agent-desk/internal/session"
 )
@@ -142,14 +143,16 @@ func (r RunRecord) DisplayTitle() string {
 
 // RunRequest configures a new headless or interactive workflow execution.
 type RunRequest struct {
-	Graph            config.WorkflowGraph
-	Title            string
-	Task             string
-	Cwd              string
-	Worktree         bool
-	Env              []string
-	Trigger          string
-	AutoApproveGates bool
+	Graph             config.WorkflowGraph
+	Title             string
+	Task              string
+	Cwd               string
+	Worktree          bool
+	Env               []string
+	Trigger           string
+	AutoApproveGates  bool
+	PermissionCeiling agent.Permission
+	DisallowShell     bool
 }
 
 // RerunRequest configures an in-place rerun of an existing workflow run
@@ -157,11 +160,13 @@ type RunRequest struct {
 // FromNodeID is empty), preserving the same RunRecord ID, completed upstream
 // outputs, and isolated git worktree.
 type RerunRequest struct {
-	RunID            string
-	FromNodeID       string
-	Note             string
-	Env              []string
-	AutoApproveGates bool
+	RunID             string
+	FromNodeID        string
+	Note              string
+	Env               []string
+	AutoApproveGates  bool
+	PermissionCeiling agent.Permission
+	DisallowShell     bool
 }
 
 // RerunPlan previews which nodes will be preserved, which will be reset and

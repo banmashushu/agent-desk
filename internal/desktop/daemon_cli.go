@@ -17,6 +17,7 @@ import (
 	"agent-desk/internal/app"
 	"agent-desk/internal/buildinfo"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/logx"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/schedule"
 )
@@ -25,14 +26,18 @@ type engineDaemonHost struct {
 	desk app.Core
 }
 
-func (h engineDaemonHost) Sessions() []agent.Snapshot                       { return h.desk.Sessions() }
-func (h engineDaemonHost) Providers() []agent.Provider                      { return h.desk.Providers() }
-func (h engineDaemonHost) Quotas() []quota.Snapshot                         { return h.desk.Quotas() }
-func (h engineDaemonHost) NewSession(req app.NewSessionRequest) (string, error) { return h.desk.NewSession(req) }
-func (h engineDaemonHost) Send(id, text string) error                       { return h.desk.Send(id, text) }
-func (h engineDaemonHost) Interrupt(id string) error                        { return h.desk.Interrupt(id) }
-func (h engineDaemonHost) Respond(id, aid string, d agent.Decision) error   { return h.desk.Respond(id, aid, d) }
-func (h engineDaemonHost) Subscribe(fn func()) func()                       { return h.desk.Subscribe(fn) }
+func (h engineDaemonHost) Sessions() []agent.Snapshot  { return h.desk.Sessions() }
+func (h engineDaemonHost) Providers() []agent.Provider { return h.desk.Providers() }
+func (h engineDaemonHost) Quotas() []quota.Snapshot    { return h.desk.Quotas() }
+func (h engineDaemonHost) NewSession(req app.NewSessionRequest) (string, error) {
+	return h.desk.NewSession(req)
+}
+func (h engineDaemonHost) Send(id, text string) error { return h.desk.Send(id, text) }
+func (h engineDaemonHost) Interrupt(id string) error  { return h.desk.Interrupt(id) }
+func (h engineDaemonHost) Respond(id, aid string, d agent.Decision) error {
+	return h.desk.Respond(id, aid, d)
+}
+func (h engineDaemonHost) Subscribe(fn func()) func() { return h.desk.Subscribe(fn) }
 
 func defaultDaemonDir() (string, error) {
 	dir, err := dataDir()
@@ -101,7 +106,7 @@ func runCLIDaemonStart(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Foreground daemon mode: host the full agent engine + scheduled runner.
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(logx.NewHandler(stderr, slog.LevelInfo))
 	dataRoot, err := dataDir()
 	if err != nil {
 		fmt.Fprintf(stderr, "resolve data dir: %v\n", err)

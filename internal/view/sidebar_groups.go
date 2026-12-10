@@ -258,6 +258,49 @@ func (m *Model) archiveCompletedInProject(project string, ids []string) {
 	}
 }
 
+// buildBusyTreeIndex computes in O(N) the set of session IDs whose subtree
+// (the session itself or any descendant in sessions) is currently AtWork.
+// When no session is busy it returns nil with zero heap allocations.
+func buildBusyTreeIndex(sessions []agent.Snapshot) map[string]bool {
+	anyBusy := false
+	for i := range sessions {
+		if sessions[i].AtWork() {
+			anyBusy = true
+			break
+		}
+	}
+	if !anyBusy {
+		return nil
+	}
+	parent := make(map[string]string, len(sessions))
+	for i := range sessions {
+		s := &sessions[i]
+		if s.ID == "" {
+			continue
+		}
+		if s.ParentID != "" && s.ParentID != s.ID {
+			parent[s.ID] = s.ParentID
+		} else {
+			parent[s.ID] = ""
+		}
+	}
+	busy := make(map[string]bool)
+	for i := range sessions {
+		if !sessions[i].AtWork() || sessions[i].ID == "" {
+			continue
+		}
+		for cur := sessions[i].ID; cur != "" && !busy[cur]; {
+			p, ok := parent[cur]
+			if !ok {
+				break
+			}
+			busy[cur] = true
+			cur = p
+		}
+	}
+	return busy
+}
+
 // archivableRoot reports whether a project's "Archive finished" may put s
 // away: a top-level session, not pinned, not the personal assistant, and
 // nothing in its tree at work.
@@ -269,6 +312,16 @@ func (m *Model) archivableRoot(s agent.Snapshot) bool {
 		return false
 	}
 	return !treeBusy(m.sessions, s.ID)
+}
+
+func (m *Model) archivableRootWith(s agent.Snapshot, compID string, busyTrees map[string]bool) bool {
+	if s.ParentID != "" || s.Pinned {
+		return false
+	}
+	if compID != "" && s.ID == compID {
+		return false
+	}
+	return !busyTrees[s.ID]
 }
 
 // allSidebarProjects returns all known project folders currently represented by
@@ -339,13 +392,30 @@ func (m *Model) shownRows() []sessionRow {
 }
 
 func partitionTrees(rows []sessionRow) []projectTree {
-	var trees []projectTree
-	for _, r := range rows {
-		if r.depth == 0 || len(trees) == 0 {
-			trees = append(trees, projectTree{root: r})
-		} else {
-			trees[len(trees)-1].children = append(trees[len(trees)-1].children, r)
+	if len(rows) == 0 {
+		return nil
+	}
+	rootCount := 0
+	for i := range rows {
+		if rows[i].depth == 0 || i == 0 {
+			rootCount++
 		}
+	}
+	trees := make([]projectTree, 0, rootCount)
+	for i := 0; i < len(rows); {
+		j := i + 1
+		for j < len(rows) && rows[j].depth != 0 {
+			j++
+		}
+		var children []sessionRow
+		if j > i+1 {
+			children = rows[i+1 : j]
+		}
+		trees = append(trees, projectTree{
+			root:     rows[i],
+			children: children,
+		})
+		i = j
 	}
 	return trees
 }
@@ -457,8 +527,11 @@ func treeActivePriority(t projectTree) int {
 }
 
 func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
+	return m.computeProjectStatsWith(rows, m.now(), m.companionSessionID(), buildBusyTreeIndex(m.sessions))
+}
+
+func (m *Model) computeProjectStatsWith(rows []sessionRow, now time.Time, compID string, busyTrees map[string]bool) projectGroupStats {
 	var st projectGroupStats
-	now := m.now()
 	for _, r := range rows {
 		if isDraftSession(r.ID) {
 			continue
@@ -468,7 +541,7 @@ func (m *Model) computeProjectStats(rows []sessionRow) projectGroupStats {
 			if sessionFreshness(r.Snapshot, now) == freshJustRan {
 				st.recent++
 			}
-			if m.archivableRoot(r.Snapshot) {
+			if m.archivableRootWith(r.Snapshot, compID, busyTrees) {
 				st.archivable++
 				st.archivableIDs = append(st.archivableIDs, r.ID)
 			}
@@ -502,9 +575,10 @@ func (m *Model) sidebarItems() []sidebarItem {
 	if m.sidebarFilter == filterAll {
 		archByProj, archOrder, _ = m.archivedByProject(false)
 	}
+	statsCompID := m.companionSessionID()
 	compID := ""
 	if !searching && m.sidebarFilter == filterAll {
-		compID = m.companionSessionID()
+		compID = statsCompID
 	}
 	var order []string
 	groups := map[string][]sessionRow{}
@@ -585,11 +659,13 @@ func (m *Model) sidebarItems() []sidebarItem {
 		}
 	}
 
+	now := m.now()
+	busyTrees := buildBusyTreeIndex(m.sessions)
 	query := strings.ToLower(strings.TrimSpace(m.sidebarQuery))
 	out := make([]sidebarItem, 0, len(rows)+len(order))
 	for _, p := range order {
 		sortedRows := sortPinnedTrees(groups[p])
-		stats := m.computeProjectStats(sortedRows)
+		stats := m.computeProjectStatsWith(sortedRows, now, statsCompID, busyTrees)
 		var archList []archivedRootEntry
 		if m.sidebarFilter == filterAll && len(archByProj[p]) > 0 {
 			for _, entry := range archByProj[p] {
@@ -697,8 +773,13 @@ func (m *Model) recentSidebarItems(rows []sessionRow, searching bool) []sidebarI
 		}
 	}
 
+	type recentTree struct {
+		tree           projectTree
+		lastActiveAt   time.Time
+		activePriority int
+	}
 	now := m.now()
-	var buckets [6][]projectTree
+	var buckets [6][]recentTree
 	for _, t := range trees {
 		if compID != "" && t.root.ID == compID {
 			continue
@@ -707,18 +788,25 @@ func (m *Model) recentSidebarItems(rows []sessionRow, searching bool) []sidebarI
 			continue
 		}
 		tier := treeFreshness(t, now)
-		buckets[tier] = append(buckets[tier], t)
+		rt := recentTree{
+			tree:         t,
+			lastActiveAt: treeLastActiveAt(t),
+		}
+		if tier == freshActive {
+			rt.activePriority = treeActivePriority(t)
+		}
+		buckets[tier] = append(buckets[tier], rt)
 	}
 
-	slices.SortStableFunc(buckets[freshActive], func(a, b projectTree) int {
-		if pa, pb := treeActivePriority(a), treeActivePriority(b); pa != pb {
-			return pa - pb
+	slices.SortStableFunc(buckets[freshActive], func(a, b recentTree) int {
+		if a.activePriority != b.activePriority {
+			return a.activePriority - b.activePriority
 		}
-		return treeLastActiveAt(b).Compare(treeLastActiveAt(a))
+		return b.lastActiveAt.Compare(a.lastActiveAt)
 	})
 	for tier := freshJustRan; tier <= freshNeverRun; tier++ {
-		slices.SortStableFunc(buckets[tier], func(a, b projectTree) int {
-			return treeLastActiveAt(b).Compare(treeLastActiveAt(a))
+		slices.SortStableFunc(buckets[tier], func(a, b recentTree) int {
+			return b.lastActiveAt.Compare(a.lastActiveAt)
 		})
 	}
 
@@ -750,7 +838,8 @@ func (m *Model) recentSidebarItems(rows []sessionRow, searching bool) []sidebarI
 			timeBucketCount: len(list),
 			timeBucketTier:  b.tier,
 		})
-		for _, t := range list {
+		for _, rt := range list {
+			t := rt.tree
 			childBusy := 0
 			for _, ch := range t.children {
 				if ch.Status.Busy() {

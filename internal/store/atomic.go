@@ -26,6 +26,9 @@ func WriteFileAtomic(path string, data []byte) error {
 	return err
 }
 
+// syncDirFn is overridden in unit tests to simulate post-rename directory sync failures.
+var syncDirFn = syncDir
+
 // writeFileAtomic also reports whether the rename committed the new file.
 // A subsequent directory sync can fail after the new file is already visible.
 func writeFileAtomic(path string, write func(*os.File) error) (bool, error) {
@@ -38,10 +41,13 @@ func writeFileAtomic(path string, write func(*os.File) error) (bool, error) {
 		return false, fmt.Errorf("store: temp file in %s: %w", dir, err)
 	}
 	name := tmp.Name()
-	ok := false
+	closed := false
+	committed := false
 	defer func() {
-		if !ok {
+		if !closed {
 			_ = tmp.Close()
+		}
+		if !committed {
 			_ = os.Remove(name)
 		}
 	}()
@@ -54,14 +60,16 @@ func writeFileAtomic(path string, write func(*os.File) error) (bool, error) {
 	if err := tmp.Sync(); err != nil {
 		return false, fmt.Errorf("store: sync %s: %w", name, err)
 	}
-	if err := tmp.Close(); err != nil {
-		return false, fmt.Errorf("store: close %s: %w", name, err)
+	closeErr := tmp.Close()
+	closed = true
+	if closeErr != nil {
+		return false, fmt.Errorf("store: close %s: %w", name, closeErr)
 	}
 	if err := os.Rename(name, path); err != nil {
 		return false, fmt.Errorf("store: rename to %s: %w", path, err)
 	}
-	ok = true
-	return true, syncDir(dir)
+	committed = true
+	return true, syncDirFn(dir)
 }
 
 // syncDir makes a rename in dir durable: without it a crash can undo the

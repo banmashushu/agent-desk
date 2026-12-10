@@ -45,11 +45,11 @@ func TestAutoAllowReadOnlyAgentDeskMCPToolsAndGroupScope(t *testing.T) {
 	if isAutoAllowedAgentDeskTool("mcp_agent_desk_chrome_click", agent.PermissionEdit) {
 		t.Fatalf("expected mutating chrome_click to require first-time approval")
 	}
-	if got := toolPermissionScope("mcp_agent_desk_chrome_click"); got != "agent_desk:chrome" {
-		t.Fatalf("expected chrome group scope, got %q", got)
+	if got := toolPermissionScope("mcp_agent_desk_chrome_click"); got != "agent_desk:chrome:write" {
+		t.Fatalf("expected chrome write scope, got %q", got)
 	}
-	if got := toolPermissionScope("mcp_agent_desk_computer_click"); got != "agent_desk:computer" {
-		t.Fatalf("expected computer group scope, got %q", got)
+	if got := toolPermissionScope("mcp_agent_desk_computer_click"); got != "agent_desk:computer:write" {
+		t.Fatalf("expected computer write scope, got %q", got)
 	}
 }
 
@@ -74,7 +74,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "call_mcp_tool",
 			title:     "MCP Tool computer_ax_action",
 			rawInput:  rawAgentDeskAX,
-			wantScope: "agent_desk:computer",
+			wantScope: "agent_desk:computer:write",
 			wantAsk:   false,
 			wantPlan:  false,
 			wantEdit:  false,
@@ -85,7 +85,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "call_mcp_tool",
 			title:     "MCP Tool computer_screenshot",
 			rawInput:  rawAgentDeskShot,
-			wantScope: "agent_desk:computer",
+			wantScope: "agent_desk:computer:read",
 			wantAsk:   false,
 			wantPlan:  true,
 			wantEdit:  true,
@@ -96,7 +96,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "",
 			title:     "MCP Tool computer_screenshot",
 			rawInput:  nil,
-			wantScope: "agent_desk:computer",
+			wantScope: "agent_desk:computer:read",
 			wantAsk:   false,
 			wantPlan:  true,
 			wantEdit:  true,
@@ -107,7 +107,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "",
 			title:     "MCP Tool computer_ax_action",
 			rawInput:  nil,
-			wantScope: "agent_desk:computer",
+			wantScope: "agent_desk:computer:write",
 			wantAsk:   false,
 			wantPlan:  false,
 			wantEdit:  false,
@@ -118,7 +118,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "mcp__agent_desk_faf3fea9__chrome_click",
 			title:     "",
 			rawInput:  nil,
-			wantScope: "agent_desk:chrome",
+			wantScope: "agent_desk:chrome:write",
 			wantAsk:   false,
 			wantPlan:  false,
 			wantEdit:  false,
@@ -129,7 +129,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			toolName:  "agent_desk_faf3fea9.memory_search",
 			title:     "",
 			rawInput:  nil,
-			wantScope: "agent_desk:workspace",
+			wantScope: "agent_desk:workspace:read",
 			wantAsk:   false,
 			wantPlan:  true,
 			wantEdit:  true,

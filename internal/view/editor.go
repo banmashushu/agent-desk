@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
@@ -38,6 +40,35 @@ func editorByID(id string) (editorInfo, bool) {
 	return editorInfo{}, false
 }
 
+const (
+	editorDetectCacheTTL        = 30 * time.Second
+	editorDetectCacheMaxEntries = 64
+)
+
+type editorDetectCacheKey struct {
+	home    string
+	pathEnv string
+}
+
+type editorDetectCacheEntry struct {
+	editor    editorInfo
+	checkedAt time.Time
+}
+
+var (
+	editorDetectMu    sync.RWMutex
+	editorDetectCache map[editorDetectCacheKey]editorDetectCacheEntry
+	editorStatFn      = os.Stat
+	editorNowFn       = time.Now
+)
+
+// invalidateEditorCache clears the cached auto-detected editor entries.
+func invalidateEditorCache() {
+	editorDetectMu.Lock()
+	editorDetectCache = nil
+	editorDetectMu.Unlock()
+}
+
 func appBundleExists(home, appName string) bool {
 	bundle := appName + ".app"
 	candidates := []string{
@@ -51,20 +82,45 @@ func appBundleExists(home, appName string) bool {
 		)
 	}
 	for _, p := range candidates {
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
+		if st, err := editorStatFn(p); err == nil && st.IsDir() {
 			return true
 		}
 	}
 	return false
 }
 
-func detectEditor(home string) editorInfo {
+func probeEditor(home string) editorInfo {
 	for _, ed := range knownEditors {
 		if appBundleExists(home, ed.AppName) {
 			return ed
 		}
 	}
 	return knownEditors[0]
+}
+
+func detectEditor(home string) editorInfo {
+	key := editorDetectCacheKey{home: home, pathEnv: os.Getenv("PATH")}
+	now := editorNowFn()
+
+	editorDetectMu.RLock()
+	if ent, ok := editorDetectCache[key]; ok && now.Sub(ent.checkedAt) < editorDetectCacheTTL {
+		editorDetectMu.RUnlock()
+		return ent.editor
+	}
+	editorDetectMu.RUnlock()
+
+	ed := probeEditor(home)
+
+	editorDetectMu.Lock()
+	if editorDetectCache == nil || len(editorDetectCache) >= editorDetectCacheMaxEntries {
+		editorDetectCache = make(map[editorDetectCacheKey]editorDetectCacheEntry)
+	}
+	editorDetectCache[key] = editorDetectCacheEntry{
+		editor:    ed,
+		checkedAt: editorNowFn(),
+	}
+	editorDetectMu.Unlock()
+	return ed
 }
 
 func editorOptions() []field.SelectOption {

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -33,9 +35,46 @@ type artifactPreviewState struct {
 	problem   string
 }
 
+const (
+	artifactPathCacheMaxEntries = 512
+	artifactPathCacheTTL        = 3 * time.Second
+)
+
+type artifactPathCacheKey struct {
+	cleanPath  string
+	home       string
+	extraRoots string
+}
+
+type artifactPathCacheEntry struct {
+	realPath  string
+	ok        bool
+	checkedAt time.Time
+}
+
+var (
+	artifactPathMu       sync.RWMutex
+	artifactPathCache    map[artifactPathCacheKey]artifactPathCacheEntry
+	artifactEvalSymlinks = filepath.EvalSymlinks
+	artifactStatFn       = os.Stat
+	artifactNowFn        = time.Now
+)
+
+// invalidateArtifactPathCache clears cached artifact path resolution results.
+func invalidateArtifactPathCache() {
+	artifactPathMu.Lock()
+	artifactPathCache = nil
+	artifactPathMu.Unlock()
+}
+
 func artifactAllowedRoots() []string {
+	home, _ := os.UserHomeDir()
+	return artifactAllowedRootsForHome(home)
+}
+
+func artifactAllowedRootsForHome(home string) []string {
 	var roots []string
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home != "" {
 		roots = append(roots,
 			filepath.Join(home, ".gemini", "antigravity-cli", "brain"),
 			filepath.Join(home, ".claude", "plans"),
@@ -45,18 +84,22 @@ func artifactAllowedRoots() []string {
 	return roots
 }
 
-// resolveAllowlistedArtifactPath validates that candidate refers to an existing
-// regular Markdown file inside one of the allowlisted agent artifact
-// directories (resolving symlinks so path traversal is impossible).
-func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
+func artifactExtraRootsKey() string {
+	if len(artifactExtraRoots) == 0 {
+		return ""
+	}
+	return strings.Join(artifactExtraRoots, "\x00")
+}
+
+func normalizeArtifactCandidate(candidate string) (cleanPath, home string, ok bool) {
 	candidate = strings.TrimSpace(candidate)
 	if candidate == "" {
-		return "", false
+		return "", "", false
 	}
 	if strings.HasPrefix(strings.ToLower(candidate), "file://") {
 		u, err := url.Parse(candidate)
 		if err != nil {
-			return "", false
+			return "", "", false
 		}
 		candidate = u.Path
 		if len(u.Host) == 2 && u.Host[1] == ':' {
@@ -71,9 +114,10 @@ func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
 	}
 	candidate = strings.TrimSpace(candidate)
 	if !strings.HasSuffix(strings.ToLower(candidate), ".md") {
-		return "", false
+		return "", "", false
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		home = h
 		switch {
 		case strings.HasPrefix(candidate, "~/"):
 			candidate = filepath.Join(home, candidate[2:])
@@ -82,18 +126,22 @@ func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
 		}
 	}
 	if !filepath.IsAbs(candidate) {
-		return "", false
+		return "", "", false
 	}
-	realPath, err := filepath.EvalSymlinks(filepath.Clean(candidate))
+	return filepath.Clean(candidate), home, true
+}
+
+func resolveAllowlistedArtifactPathUncached(cleanPath, home string) (string, bool) {
+	realPath, err := artifactEvalSymlinks(cleanPath)
 	if err != nil {
 		return "", false
 	}
-	info, err := os.Stat(realPath)
+	info, err := artifactStatFn(realPath)
 	if err != nil || info.IsDir() {
 		return "", false
 	}
-	for _, root := range artifactAllowedRoots() {
-		realRoot, err := filepath.EvalSymlinks(root)
+	for _, root := range artifactAllowedRootsForHome(home) {
+		realRoot, err := artifactEvalSymlinks(root)
 		if err != nil {
 			continue
 		}
@@ -103,6 +151,87 @@ func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func putArtifactPathCache(key artifactPathCacheKey, realPath string, ok bool, now time.Time) {
+	artifactPathMu.Lock()
+	if artifactPathCache == nil {
+		artifactPathCache = make(map[artifactPathCacheKey]artifactPathCacheEntry)
+	}
+	if _, exists := artifactPathCache[key]; !exists && len(artifactPathCache) >= artifactPathCacheMaxEntries {
+		for k, ent := range artifactPathCache {
+			if now.Sub(ent.checkedAt) >= artifactPathCacheTTL {
+				delete(artifactPathCache, k)
+			}
+		}
+		if len(artifactPathCache) >= artifactPathCacheMaxEntries {
+			var oldestKey artifactPathCacheKey
+			var oldestTime time.Time
+			first := true
+			for k, ent := range artifactPathCache {
+				if first || ent.checkedAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = ent.checkedAt
+					first = false
+				}
+			}
+			if !first {
+				delete(artifactPathCache, oldestKey)
+			}
+		}
+	}
+	artifactPathCache[key] = artifactPathCacheEntry{
+		realPath:  realPath,
+		ok:        ok,
+		checkedAt: now,
+	}
+	artifactPathMu.Unlock()
+}
+
+// resolveAllowlistedArtifactPath validates that candidate refers to an existing
+// regular Markdown file inside one of the allowlisted agent artifact
+// directories (resolving symlinks so path traversal is impossible).
+// Results are cached with a bounded TTL so per-frame transcript rendering
+// avoids repeated filesystem syscalls.
+func resolveAllowlistedArtifactPath(candidate string) (string, bool) {
+	cleanPath, home, ok := normalizeArtifactCandidate(candidate)
+	if !ok {
+		return "", false
+	}
+	key := artifactPathCacheKey{
+		cleanPath:  cleanPath,
+		home:       home,
+		extraRoots: artifactExtraRootsKey(),
+	}
+	now := artifactNowFn()
+
+	artifactPathMu.RLock()
+	if ent, found := artifactPathCache[key]; found && now.Sub(ent.checkedAt) < artifactPathCacheTTL {
+		artifactPathMu.RUnlock()
+		return ent.realPath, ent.ok
+	}
+	artifactPathMu.RUnlock()
+
+	realPath, resolved := resolveAllowlistedArtifactPathUncached(cleanPath, home)
+	putArtifactPathCache(key, realPath, resolved, artifactNowFn())
+	return realPath, resolved
+}
+
+// resolveAllowlistedArtifactPathFresh bypasses cached results and refreshes the
+// cache entry, used when the user explicitly opens an artifact preview.
+func resolveAllowlistedArtifactPathFresh(candidate string) (string, bool) {
+	cleanPath, home, ok := normalizeArtifactCandidate(candidate)
+	if !ok {
+		return "", false
+	}
+	key := artifactPathCacheKey{
+		cleanPath:  cleanPath,
+		home:       home,
+		extraRoots: artifactExtraRootsKey(),
+	}
+	realPath, resolved := resolveAllowlistedArtifactPathUncached(cleanPath, home)
+	putArtifactPathCache(key, realPath, resolved, artifactNowFn())
+	return realPath, resolved
 }
 
 func isPlanArtifactPath(path string) bool {
@@ -147,7 +276,7 @@ func (m *Model) OpenArtifactPreview(sessionID, path string) {
 		title:     filepath.Base(path),
 		isPlan:    isPlanArtifactPath(path),
 	}
-	realPath, ok := resolveAllowlistedArtifactPath(path)
+	realPath, ok := resolveAllowlistedArtifactPathFresh(path)
 	if !ok {
 		st.problem = locales.ArtifactReadFailed()
 		m.artifactPreview = st

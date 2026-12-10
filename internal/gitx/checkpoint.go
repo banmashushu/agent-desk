@@ -11,15 +11,33 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
-const checkpointRefPrefix = "refs/agent-desk/checkpoints/"
+const (
+	checkpointRefPrefix = "refs/agent-desk/checkpoints/"
+
+	defaultCheckpointKeepMax = 200
+	defaultCheckpointMaxAge  = 30 * 24 * time.Hour
+	autoPruneInterval        = 5 * time.Minute
+	autoPruneEvery           = 25
+)
+
+type checkpointPruneTracker struct {
+	lastPrune time.Time
+	saves     int
+}
 
 var (
 	// ErrBadCheckpointRef is returned when a checkpoint reference is malformed.
 	ErrBadCheckpointRef = errors.New("gitx: invalid checkpoint ref")
 	checkpointPartRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`)
 	checkpointRefRE     = regexp.MustCompile(`^refs/agent-desk/checkpoints/[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`)
+
+	checkpointPruneMu    sync.Mutex
+	checkpointPruneState = map[string]checkpointPruneTracker{}
+	checkpointNow        = time.Now
 )
 
 // SaveCheckpoint snapshots the working tree (tracked and untracked non-ignored
@@ -80,7 +98,121 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 	if _, err := s.run(ctx, root, "update-ref", ref, commit); err != nil {
 		return "", err
 	}
+	s.maybeAutoPruneCheckpoints(ctx, root)
 	return ref, nil
+}
+
+// PruneCheckpoints deletes stale hidden checkpoint refs under
+// refs/agent-desk/checkpoints/ in dir's repository so old snapshots do not
+// accumulate unboundedly and block git gc.
+//
+// Refs are ordered newest-first by committer timestamp. Any ref beyond
+// keepMax (when keepMax > 0) or older than maxAge (when maxAge > 0) is
+// deleted. Passing keepMax <= 0 and maxAge <= 0 is a no-op.
+// Returns the number of pruned refs.
+func (g Git) PruneCheckpoints(ctx context.Context, dir string, keepMax int, maxAge time.Duration) (int, error) {
+	if keepMax <= 0 && maxAge <= 0 {
+		return 0, nil
+	}
+	root, err := g.Root(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	s, err := g.sealed(ctx, root)
+	if err != nil {
+		return 0, err
+	}
+	return s.pruneCheckpointsInRoot(ctx, root, keepMax, maxAge)
+}
+
+func (s Git) maybeAutoPruneCheckpoints(ctx context.Context, root string) {
+	now := checkpointNow()
+	checkpointPruneMu.Lock()
+	st := checkpointPruneState[root]
+	st.saves++
+	run := st.lastPrune.IsZero() || st.saves >= autoPruneEvery || now.Sub(st.lastPrune) >= autoPruneInterval
+	if run {
+		st.lastPrune = now
+		st.saves = 0
+	}
+	checkpointPruneState[root] = st
+	checkpointPruneMu.Unlock()
+	if !run {
+		return
+	}
+	_, _ = s.pruneCheckpointsInRoot(ctx, root, defaultCheckpointKeepMax, defaultCheckpointMaxAge)
+}
+
+func (s Git) pruneCheckpointsInRoot(ctx context.Context, root string, keepMax int, maxAge time.Duration) (int, error) {
+	out, err := s.run(
+		ctx,
+		root,
+		"for-each-ref",
+		"--sort=-committerdate",
+		"--sort=-refname",
+		"--format=%(refname)\t%(committerdate:unix)\t%(objectname)",
+		checkpointRefPrefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	type candidate struct {
+		ref string
+		oid string
+	}
+	now := checkpointNow()
+	var cutoff time.Time
+	if maxAge > 0 {
+		cutoff = now.Add(-maxAge)
+	}
+	var stale []candidate
+	kept := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 3 {
+			continue
+		}
+		ref := strings.TrimSpace(parts[0])
+		oid := strings.TrimSpace(parts[2])
+		if !checkpointRefRE.MatchString(ref) || !revRE.MatchString(oid) {
+			continue
+		}
+		tooOld := false
+		if maxAge > 0 {
+			if unixSec, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64); err == nil {
+				if time.Unix(unixSec, 0).Before(cutoff) {
+					tooOld = true
+				}
+			}
+		}
+		overLimit := keepMax > 0 && kept >= keepMax
+		if tooOld || overLimit {
+			stale = append(stale, candidate{ref: ref, oid: oid})
+			continue
+		}
+		kept++
+	}
+	if len(stale) == 0 {
+		return 0, nil
+	}
+	var batch strings.Builder
+	for _, c := range stale {
+		fmt.Fprintf(&batch, "delete %s %s\n", c.ref, c.oid)
+	}
+	if err := s.runWithStdin(ctx, root, batch.String(), "update-ref", "--stdin"); err == nil {
+		return len(stale), nil
+	}
+	// Fallback: delete individually if a concurrent ref update raced with the batch transaction.
+	pruned := 0
+	for _, c := range stale {
+		if _, err := s.run(ctx, root, "update-ref", "-d", c.ref, c.oid); err == nil {
+			pruned++
+		}
+	}
+	return pruned, nil
 }
 
 // RestoreCheckpoint restores dir's working tree to the snapshot stored at ref
@@ -311,4 +443,9 @@ func (w *Worktrees) RestoreCheckpoint(ctx context.Context, dir, ref string) erro
 // DiffCheckpoint lists the files changed between ref and dir's working tree.
 func (w *Worktrees) DiffCheckpoint(ctx context.Context, dir, ref string) ([]FileChange, error) {
 	return w.Git.DiffCheckpoint(ctx, dir, ref)
+}
+
+// PruneCheckpoints deletes stale hidden checkpoint refs in dir's repository.
+func (w *Worktrees) PruneCheckpoints(ctx context.Context, dir string, keepMax int, maxAge time.Duration) (int, error) {
+	return w.Git.PruneCheckpoints(ctx, dir, keepMax, maxAge)
 }

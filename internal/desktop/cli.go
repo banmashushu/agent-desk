@@ -19,6 +19,7 @@ import (
 	"agent-desk/internal/buildinfo"
 	"agent-desk/internal/config"
 	"agent-desk/internal/discovery"
+	"agent-desk/internal/logx"
 	"agent-desk/internal/workflow"
 )
 
@@ -91,7 +92,7 @@ func runCLIAgents(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(logx.NewHandler(io.Discard, slog.LevelInfo))
 	env := agentEnv(logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -167,7 +168,7 @@ func runCLIWorkflows(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(logx.NewHandler(io.Discard, slog.LevelInfo))
 	var workflows *config.Workflows
 	if dir, err := dataDir(); err == nil {
 		workflows = openWorkflows(dir, logger)
@@ -263,7 +264,7 @@ func runCLIRuns(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(logx.NewHandler(io.Discard, slog.LevelInfo))
 	runs := []workflow.RunRecord{}
 	if dir, err := dataDir(); err == nil {
 		if st := openWorkflowRuns(dir, logger); st != nil {
@@ -438,9 +439,9 @@ func bootHeadlessEngine(stderr io.Writer) (*engine, string, func(), error) {
 	if err != nil {
 		return nil, "", nil, err
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(logx.NewHandler(io.Discard, slog.LevelInfo))
 	if os.Getenv("AGENT_DESK_DEBUG") == "1" {
-		logger = slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		logger = slog.New(logx.NewHandler(stderr, slog.LevelDebug))
 	}
 	settings := openSettings(dir, logger)
 	eng, err := newEngine(logger, settings)
@@ -475,7 +476,7 @@ func loadWorkflowByRef(ref, dir, cwd string, providers []agent.Provider) (config
 	}
 	var workflows *config.Workflows
 	if dir != "" {
-		workflows = openWorkflows(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		workflows = openWorkflows(dir, slog.New(logx.NewHandler(io.Discard, slog.LevelInfo)))
 	}
 	if g, ok := workflows.Catalog(cwd, providers).Find(ref); ok {
 		return g, nil

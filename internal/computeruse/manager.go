@@ -181,17 +181,24 @@ func (m *Manager) ClearEmergencyStop() {
 	m.mu.Unlock()
 }
 
+func (m *Manager) checkNotStopped() error {
+	m.mu.Lock()
+	stopped := m.stopped
+	m.mu.Unlock()
+	if stopped {
+		return errors.New("computeruse: halted by user emergency stop; wait for the user's next instruction")
+	}
+	return nil
+}
+
 func (m *Manager) beginAction(sessionID, bundleID, actionDesc string) (nativecu.Controller, config.ComputerUseSettings, error) {
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return nil, cfg, err
 	}
-	m.mu.Lock()
-	if m.stopped {
-		m.mu.Unlock()
-		return nil, cfg, errors.New("computeruse: halted by user emergency stop; wait for the user's next instruction")
+	if err := m.checkNotStopped(); err != nil {
+		return nil, cfg, err
 	}
-	m.mu.Unlock()
 
 	c, err := m.controller()
 	if err != nil {
@@ -203,6 +210,10 @@ func (m *Manager) beginAction(sessionID, bundleID, actionDesc string) (nativecu.
 
 func (m *Manager) markActive(sessionID, bundleID, actionDesc string) {
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return
+	}
 	m.active = true
 	m.activeSession = sessionID
 	m.activeBundle = bundleID
@@ -247,6 +258,9 @@ func shortBundleName(bundleID string) string {
 }
 
 func (m *Manager) ListApps(_ context.Context, _ string) ([]mcpserver.DesktopApp, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return nil, err
+	}
 	c, err := m.controller()
 	if err != nil {
 		return nil, err
@@ -272,6 +286,9 @@ func (m *Manager) ListApps(_ context.Context, _ string) ([]mcpserver.DesktopApp,
 }
 
 func (m *Manager) ListWindows(_ context.Context, _ string, bundleID string) ([]mcpserver.DesktopWindow, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return nil, err
+	}
 	cfg := m.settings()
 	if bundleID != "" {
 		if err := CheckBundleID(bundleID, cfg); err != nil {
@@ -307,6 +324,9 @@ func (m *Manager) ListWindows(_ context.Context, _ string, bundleID string) ([]m
 }
 
 func (m *Manager) UITree(_ context.Context, sessionID string, bundleID string, maxDepth int) (string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return "", err
+	}
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return "", err
@@ -320,6 +340,9 @@ func (m *Manager) UITree(_ context.Context, sessionID string, bundleID string, m
 }
 
 func (m *Manager) Screenshot(_ context.Context, sessionID string, bundleID string, windowID int) ([]byte, string, error) {
+	if err := m.checkNotStopped(); err != nil {
+		return nil, "", err
+	}
 	cfg := m.settings()
 	if err := CheckBundleID(bundleID, cfg); err != nil {
 		return nil, "", err

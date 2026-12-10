@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,16 @@ import (
 )
 
 const updateDownloadTimeout = 10 * time.Minute
+
+// ErrReadOnlyInstall is returned when the running installation directory is
+// read-only for the current user (for example, a Linux .deb/.rpm package
+// installed under /usr/bin or /opt/agent-desk), so in-app self-update cannot
+// replace the binary in place.
+var ErrReadOnlyInstall = errors.New("installation directory is read-only")
+
+// executablePath is overridden in unit tests to simulate installations in
+// arbitrary directories.
+var executablePath = os.Executable
 
 // DownloadAndApplyUpdate downloads res.AssetURL from GitHub Releases, verifies
 // its SHA256 digest against res.ChecksumURL (failing closed if missing), and
@@ -34,6 +45,9 @@ func DownloadAndApplyUpdate(ctx context.Context, res UpdateResult, onProgress fu
 	}
 	if strings.TrimSpace(res.ChecksumURL) == "" {
 		return false, fmt.Errorf("refusing unverified update: release is missing SHA256SUMS.txt checksum URL")
+	}
+	if err := preflightUpdateWritable(runtime.GOOS, executablePath); err != nil {
+		return false, err
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
 	defer cancel()
@@ -281,13 +295,78 @@ func verifyMacAppSignature(ctx context.Context, appPath string) error {
 	return nil
 }
 
+func preflightUpdateWritable(goos string, getExe func() (string, error)) error {
+	if getExe == nil {
+		return nil
+	}
+	switch goos {
+	case "linux":
+		exe, err := getExe()
+		if err != nil {
+			return err
+		}
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		return checkInstallWritable(filepath.Dir(exe), goos)
+	case "darwin":
+		exe, err := getExe()
+		if err != nil {
+			return err
+		}
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		if targetApp, ok := findMacAppBundle(exe); ok {
+			return checkInstallWritable(filepath.Dir(targetApp), goos)
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func checkInstallWritable(targetDir, goos string) error {
+	f, err := os.CreateTemp(targetDir, ".agent-desk-update-probe-*")
+	if err != nil {
+		if isReadOnlyInstallErr(err) {
+			if goos == "linux" {
+				return fmt.Errorf("%w (%s): Agent Desk appears to be installed in a system or package-managed directory; update via your package manager (.deb/.rpm) or download the latest release manually from GitHub Releases", ErrReadOnlyInstall, targetDir)
+			}
+			return fmt.Errorf("%w (%s): cannot write to the installation directory; download and install the latest release manually from GitHub Releases", ErrReadOnlyInstall, targetDir)
+		}
+		return fmt.Errorf("check update target directory %s: %w", targetDir, err)
+	}
+	probePath := f.Name()
+	_ = f.Close()
+	_ = os.Remove(probePath)
+	return nil
+}
+
+func isReadOnlyInstallErr(err error) bool {
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "permission denied") ||
+		strings.Contains(msg, "read-only file system") ||
+		strings.Contains(msg, "access is denied")
+}
+
 func applyLinuxTarGz(tarGzPath string) error {
-	exe, err := os.Executable()
+	exe, err := executablePath()
 	if err != nil {
 		return err
 	}
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
+	}
+	return applyLinuxTarGzTo(tarGzPath, exe)
+}
+
+func applyLinuxTarGzTo(tarGzPath, exe string) error {
+	if err := checkInstallWritable(filepath.Dir(exe), "linux"); err != nil {
+		return err
 	}
 	f, err := os.Open(tarGzPath)
 	if err != nil {

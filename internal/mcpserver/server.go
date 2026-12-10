@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -165,14 +166,38 @@ func (s *Server) alive(sessionID string) bool {
 	return false
 }
 
-// refuseBrowsers turns away requests a web page makes: agents never send an
-// Origin header.
+// refuseBrowsers turns away requests a web page makes (agents never send an
+// Origin header) and non-loopback Host headers (preventing DNS rebinding).
 func refuseBrowsers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
 			http.Error(w, "browsers may not call this server", http.StatusForbidden)
 			return
 		}
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "" {
+		return false
+	}
+	if strings.HasPrefix(h, "[") {
+		if stripped, _, err := net.SplitHostPort(h); err == nil {
+			h = stripped
+		} else if strings.HasSuffix(h, "]") {
+			h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+		} else {
+			return false
+		}
+	} else if stripped, _, err := net.SplitHostPort(h); err == nil {
+		h = stripped
+	}
+	h = strings.ToLower(h)
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
