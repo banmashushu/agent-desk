@@ -970,10 +970,32 @@ func TestEngineParallelNodeWorktreesConflictPreservesBothAndSurfacesDiff(t *test
 	wtRoot := filepath.Join(t.TempDir(), "worktrees")
 	wts := &gitx.Worktrees{Git: gitx.Git{Path: gitPath}, Root: wtRoot}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
 	var mu sync.Mutex
 	sessionCwds := map[string]string{}
 	var reconcilePrompt string
 	var reconcileFile string
+
+	// Wait until both parallel branches have created their isolated worktrees
+	// and entered execution before either finishes and merges into the run
+	// worktree; otherwise the slower branch can carry the faster branch's
+	// merged edit via CarryDirty and avoid the intended merge conflict.
+	bothStarted := make(chan struct{})
+	var startedCount atomic.Int32
+	waitBothBranchesStarted := func() bool {
+		if startedCount.Add(1) == 2 {
+			close(bothStarted)
+			return true
+		}
+		select {
+		case <-bothStarted:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
 
 	agents := newFakeAgentRunner(func(sid, prompt string) (string, agent.Status) {
 		mu.Lock()
@@ -981,11 +1003,17 @@ func TestEngineParallelNodeWorktreesConflictPreservesBothAndSurfacesDiff(t *test
 		mu.Unlock()
 		switch {
 		case strings.HasPrefix(prompt, "EDIT_A"):
+			if !waitBothBranchesStarted() {
+				return "timed out waiting for parallel branch B", agent.StatusFailed
+			}
 			if err := os.WriteFile(filepath.Join(cwd, "conflict.txt"), []byte("line1\nfrom-A\nline3\n"), 0o600); err != nil {
 				return err.Error(), agent.StatusFailed
 			}
 			return "edited conflict.txt to from-A", agent.StatusDone
 		case strings.HasPrefix(prompt, "EDIT_B"):
+			if !waitBothBranchesStarted() {
+				return "timed out waiting for parallel branch A", agent.StatusFailed
+			}
 			if err := os.WriteFile(filepath.Join(cwd, "conflict.txt"), []byte("line1\nfrom-B\nline3\n"), 0o600); err != nil {
 				return err.Error(), agent.StatusFailed
 			}
@@ -1027,9 +1055,6 @@ func TestEngineParallelNodeWorktreesConflictPreservesBothAndSurfacesDiff(t *test
 			{ID: "e4", From: "b", To: "rec"},
 		},
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
 	started, err := eng.Start(ctx, RunRequest{Graph: graph, Task: "conflict test", Cwd: repoDir, Worktree: true})
 	if err != nil {
