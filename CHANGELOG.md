@@ -1,9 +1,14 @@
 # Changelog
 
+## v0.7.21 (2026-12-10)
+
+- feat(automations): default auto permission, run history, session reuse, hot-reload & MCP import (4832788)
+- fix(antigravity): resolve subagent transcript paths from parent log and poll completion (e6339f1)
+
+
 ## v0.7.20 (2026-12-09)
 
 - fix(sidebar): compact footer into single row and remove duplicate settings icon (ed3715e)
-
 
 ## v0.7.19 (2026-12-09)
 
