@@ -126,6 +126,25 @@ func (m *Manager) Archived() []agent.Snapshot {
 	return out
 }
 
+// ArchivedSnapshot loads a single archived session together with its saved
+// transcript items for read-only inspection without restoring it or starting an actor.
+func (m *Manager) ArchivedSnapshot(id string) (agent.Snapshot, bool) {
+	if id == "" {
+		return agent.Snapshot{}, false
+	}
+	for _, meta := range m.opts.Store.List() {
+		if meta.ID == id && meta.Archived {
+			snap := metaSnapshot(meta)
+			items, _, err := m.opts.Store.Items(id)
+			if err == nil {
+				snap.Items = items
+			}
+			return snap, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
 // Unarchive brings back an archived session the user started, with every
 // session under it, as they were put away; their agents start again on
 // their next message. A session whose parent is not archived comes back

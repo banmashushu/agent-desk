@@ -33,6 +33,91 @@ func (m *Model) canMergeWorkflowRun() bool {
 	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Merge != nil
 }
 
+func (m *Model) canCreateWorkflowPR() bool {
+	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.CreatePR != nil
+}
+
+func (m *Model) createWorkflowRunPR(r wfengine.RunRecord) {
+	if !m.canCreateWorkflowPR() || m.wfCanvas.creatingPRRunID != "" {
+		return
+	}
+	createFn := m.settings.hooks.WorkflowsRun.CreatePR
+	runID := r.ID
+	m.wfCanvas.creatingPRRunID = runID
+	req := gitx.CreatePRRequest{
+		Title: r.DisplayTitle(),
+		Body:  buildWorkflowRunSummary(r),
+	}
+	finish := func(url string, err error) {
+		if m.wfCanvas.creatingPRRunID == runID {
+			m.wfCanvas.creatingPRRunID = ""
+		}
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.WfRunsCreatePRFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		for i := range m.wfCanvas.runs {
+			if m.wfCanvas.runs[i].ID == runID {
+				m.wfCanvas.runs[i].PRURL = url
+				break
+			}
+		}
+		m.syncWorkflowRuns()
+		m.toast(feedback.ToastProps{Title: locales.WfRunsCreatedPRToast(), Description: url, Type: feedback.ToastSuccess})
+	}
+	if m.background == nil || m.post == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), wfRunGitTimeout)
+		url, err := createFn(ctx, runID, req)
+		cancel()
+		finish(url, err)
+		return
+	}
+	post := m.post
+	m.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), wfRunGitTimeout)
+		url, err := createFn(ctx, runID, req)
+		cancel()
+		m.toMain(post, func() { finish(url, err) })
+	})
+}
+
+func buildWorkflowRunSummary(r wfengine.RunRecord) string {
+	var b strings.Builder
+	b.WriteString("## Workflow Run: ")
+	b.WriteString(r.DisplayTitle())
+	b.WriteByte('\n')
+	if t := strings.TrimSpace(r.Task); t != "" {
+		b.WriteString("\n### Task\n")
+		b.WriteString(t)
+		b.WriteByte('\n')
+	}
+	ordered := workflowRunOrderedNodes(r.Graph)
+	for _, n := range ordered {
+		st := r.Nodes[n.ID]
+		if st == nil || st.Status == wfengine.NodeIdle || st.Status == wfengine.NodeSkipped {
+			continue
+		}
+		txt := strings.TrimSpace(st.Output)
+		if txt == "" {
+			txt = strings.TrimSpace(st.ErrText)
+		}
+		if txt == "" {
+			continue
+		}
+		if runes := []rune(txt); len(runes) > 1200 {
+			txt = string(runes[:1200]) + "…"
+		}
+		b.WriteString("\n### ")
+		b.WriteString(n.Title)
+		b.WriteString(" (")
+		b.WriteString(string(st.Status))
+		b.WriteString(")\n")
+		b.WriteString(txt)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 func (m *Model) openWorkflowRunDiff(r wfengine.RunRecord) {
 	if !m.canInspectWorkflowDiff() {
 		return
@@ -171,6 +256,27 @@ func (m *Model) wfRunDiffModal(c *ui.Context, tk *theme.Tokens) {
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
 					m.reloadWorkflowRunDiff(r.ID)
+				}
+				if r.Status.Terminal() && (r.WorktreePath != "" || r.WorktreeDir != "") && m.canCreateWorkflowPR() {
+					if r.PRURL != "" {
+						if action.Button(c.Key(wfDiffKey("open-pr")), locales.WfRunsOpenPR(), action.ButtonProps{
+							Size: theme.Small,
+						}).Shrink(0).Clicked() && m.openExternal != nil {
+							_ = m.openExternal(r.PRURL)
+						}
+					} else {
+						lbl := locales.WfRunsCreatePR()
+						disabled := false
+						if m.wfCanvas.creatingPRRunID == r.ID {
+							lbl = locales.WfRunsCreatingPR()
+							disabled = true
+						}
+						if action.Button(c.Key(wfDiffKey("create-pr")), lbl, action.ButtonProps{
+							Size: theme.Small,
+						}).Disabled(disabled).Shrink(0).Clicked() {
+							m.createWorkflowRunPR(r)
+						}
+					}
 				}
 				if r.Status.Terminal() && !r.WorktreeMerged && (r.WorktreePath != "" || r.WorktreeDir != "") && m.canMergeWorkflowRun() {
 					lbl := locales.WfRunsMergeToMain()

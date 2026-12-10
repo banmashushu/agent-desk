@@ -34,6 +34,10 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip()
 	m.takeDroppedFiles(card, tk)
 	card.Children(func() {
+		if m.previewArchived != nil {
+			m.archivedPreviewContent(c, tk, *m.previewArchived)
+			return
+		}
 		s, ok := m.Selected()
 		if !ok {
 			m.emptyContent(c, tk)

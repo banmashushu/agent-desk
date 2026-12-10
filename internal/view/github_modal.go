@@ -22,6 +22,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/tasks"
 	"agent-desk/locales"
 )
 
@@ -221,6 +222,10 @@ func (m *Model) githubIssueCard(c *ui.Context, tk *theme.Tokens, s agent.Snapsho
 				ui.Text(c, "@"+issue.Author).FontSize(11).TextColor(tk.TextDescription)
 			}
 			ui.Spacer(c)
+			if action.Button(c, locales.GhAddToTaskBoard(), action.ButtonProps{Size: theme.Small}).
+				Label(locales.GhAddToTaskBoard() + " #" + strconv.Itoa(issue.Number)).Clicked() {
+				m.importIssueToTaskBoard(s, issue)
+			}
 			if action.Button(c, locales.GhSendToCurrent(), action.ButtonProps{Size: theme.Small}).
 				Label(locales.GhSendToCurrent() + " #" + strconv.Itoa(issue.Number)).Clicked() {
 				m.sendIssueToSession(s.ID, issue)
@@ -322,6 +327,43 @@ func formatIssuePrompt(issue gitx.GitHubIssue) string {
 	}
 	fmt.Fprintf(&b, "\nImplement the fix cleanly, add/update tests to verify it, and note `Fixes #%d` for the PR.", issue.Number)
 	return b.String()
+}
+
+func (m *Model) importIssueToTaskBoard(s agent.Snapshot, issue gitx.GitHubIssue) {
+	proj := projectOf(s)
+	if proj == "" {
+		proj = m.home
+	}
+	for _, existing := range m.taskStore().List() {
+		if existing.IssueNumber == issue.Number && existing.ProjectDir == proj && existing.Status != tasks.StatusDone {
+			m.toast(feedback.ToastProps{
+				Title: locales.GhIssueAlreadyOnBoard(strconv.Itoa(issue.Number)),
+				Type:  feedback.ToastInfo,
+			})
+			return
+		}
+	}
+	desc := strings.TrimSpace(issue.Body)
+	if u := strings.TrimSpace(issue.URL); u != "" {
+		if desc != "" {
+			desc += "\n\n" + u
+		} else {
+			desc = u
+		}
+	}
+	_, _ = m.taskStore().Save(tasks.Task{
+		Title:       fmt.Sprintf("#%d %s", issue.Number, issue.Title),
+		Description: desc,
+		ProjectDir:  proj,
+		Provider:    s.Provider,
+		IssueNumber: issue.Number,
+		Worktree:    true,
+		Status:      tasks.StatusTodo,
+	})
+	m.toast(feedback.ToastProps{
+		Title: locales.GhIssueAddedToBoard(strconv.Itoa(issue.Number)),
+		Type:  feedback.ToastSuccess,
+	})
 }
 
 func (m *Model) sendIssueToSession(sessionID string, issue gitx.GitHubIssue) {

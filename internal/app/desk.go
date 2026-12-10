@@ -174,6 +174,16 @@ func NewDesk(sessions SessionSource, quotas QuotaSource) *Desk {
 
 func (d *Desk) Sessions() []agent.Snapshot { return d.sessions.Sessions() }
 
+// EnsureLoaded triggers lazy transcript loading for an older active session.
+func (d *Desk) EnsureLoaded(sessionID string) {
+	type loader interface {
+		EnsureLoaded(sessionID string)
+	}
+	if l, ok := d.sessions.(loader); ok {
+		l.EnsureLoaded(sessionID)
+	}
+}
+
 func (d *Desk) Providers() []agent.Provider { return d.sessions.Providers() }
 
 func (d *Desk) Models(p agent.Provider) []agent.Model { return d.sessions.Models(p) }

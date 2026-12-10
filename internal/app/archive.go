@@ -92,6 +92,23 @@ func (d *Desk) forgetPlaces(tree []agent.Snapshot) {
 
 func (d *Desk) ArchivedSessions() []agent.Snapshot { return d.sessions.Archived() }
 
+// ArchivedSnapshot loads a single archived session together with its transcript
+// items for read-only preview without unarchiving or touching git worktrees.
+func (d *Desk) ArchivedSnapshot(sessionID string) (agent.Snapshot, bool) {
+	type reader interface {
+		ArchivedSnapshot(id string) (agent.Snapshot, bool)
+	}
+	if r, ok := d.sessions.(reader); ok {
+		return r.ArchivedSnapshot(sessionID)
+	}
+	for _, s := range d.sessions.Archived() {
+		if s.ID == sessionID {
+			return s, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
 // Unarchive makes the cleaned worktrees of the archived tree again before
 // the sessions come back, so none starts in a folder that is gone. The
 // sessions come back even when a worktree does not.

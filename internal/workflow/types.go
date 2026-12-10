@@ -50,27 +50,29 @@ func (s NodeStatus) Terminal() bool {
 
 // NodeState captures the live and persisted execution state of one node.
 type NodeState struct {
-	NodeID                string     `json:"nodeId"`
-	Status                NodeStatus `json:"status"`
-	Attempts              int        `json:"attempts,omitempty"`
-	SessionID             string     `json:"sessionId,omitempty"`
-	WorktreeDir           string     `json:"worktreeDir,omitempty"`
-	WorktreePath          string     `json:"worktreePath,omitempty"`
-	WorktreeRepo          string     `json:"worktreeRepo,omitempty"`
-	WorktreeRef           string     `json:"worktreeRef,omitempty"`
-	WorktreeBase          string     `json:"worktreeBase,omitempty"`
-	WorktreeCarriedDirty  bool       `json:"worktreeCarriedDirty,omitempty"`
-	WorktreeMerged        bool       `json:"worktreeMerged,omitempty"`
-	WorktreeMergeFiles    int        `json:"worktreeMergeFiles,omitempty"`
-	WorktreeMergeErr      string     `json:"worktreeMergeErr,omitempty"`
-	WorktreeMergeConflict string     `json:"worktreeMergeConflict,omitempty"`
-	Output                string     `json:"output,omitempty"`
-	ExitCode              int        `json:"exitCode,omitempty"`
-	HasExit               bool       `json:"hasExit,omitempty"`
-	GateNote              string     `json:"gateNote,omitempty"`
-	ErrText               string     `json:"errText,omitempty"`
-	StartedAt             time.Time  `json:"startedAt,omitempty"`
-	FinishedAt            time.Time  `json:"finishedAt,omitempty"`
+	NodeID                string      `json:"nodeId"`
+	Status                NodeStatus  `json:"status"`
+	Attempts              int         `json:"attempts,omitempty"`
+	SessionID             string      `json:"sessionId,omitempty"`
+	WorktreeDir           string      `json:"worktreeDir,omitempty"`
+	WorktreePath          string      `json:"worktreePath,omitempty"`
+	WorktreeRepo          string      `json:"worktreeRepo,omitempty"`
+	WorktreeRef           string      `json:"worktreeRef,omitempty"`
+	WorktreeBase          string      `json:"worktreeBase,omitempty"`
+	WorktreeCarriedDirty  bool        `json:"worktreeCarriedDirty,omitempty"`
+	WorktreeMerged        bool        `json:"worktreeMerged,omitempty"`
+	WorktreeMergeFiles    int         `json:"worktreeMergeFiles,omitempty"`
+	WorktreeMergeErr      string      `json:"worktreeMergeErr,omitempty"`
+	WorktreeMergeConflict string      `json:"worktreeMergeConflict,omitempty"`
+	Output                string      `json:"output,omitempty"`
+	ExitCode              int         `json:"exitCode,omitempty"`
+	HasExit               bool        `json:"hasExit,omitempty"`
+	GateNote              string      `json:"gateNote,omitempty"`
+	ErrText               string      `json:"errText,omitempty"`
+	Usage                 agent.Usage `json:"usage,omitempty"`
+	CostUSD               float64     `json:"costUsd,omitempty"`
+	StartedAt             time.Time   `json:"startedAt,omitempty"`
+	FinishedAt            time.Time   `json:"finishedAt,omitempty"`
 }
 
 // Clone returns a copy of n.
@@ -96,6 +98,7 @@ type RunRecord struct {
 	WorktreeCarriedDirty bool                  `json:"worktreeCarriedDirty,omitempty"`
 	WorktreeMerged       bool                  `json:"worktreeMerged,omitempty"`
 	WorktreeMergeFiles   int                   `json:"worktreeMergeFiles,omitempty"`
+	PRURL                string                `json:"prUrl,omitempty"`
 	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
 	Status               RunStatus             `json:"status"`
 	Error                string                `json:"error,omitempty"`
@@ -123,6 +126,20 @@ func (r RunRecord) Clone() RunRecord {
 		}
 	}
 	return out
+}
+
+// TotalUsage sums recorded token usage and estimated USD cost across all nodes in r.
+func (r RunRecord) TotalUsage() (agent.Usage, float64) {
+	var total agent.Usage
+	var cost float64
+	for _, st := range r.Nodes {
+		if st == nil {
+			continue
+		}
+		total = total.Plus(st.Usage)
+		cost += st.CostUSD
+	}
+	return total, cost
 }
 
 // DisplayTitle returns the concise human-facing requirement title for this run,

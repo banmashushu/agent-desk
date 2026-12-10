@@ -222,7 +222,10 @@ func TestSidebarAndSettingsArchivedGroupedByDirectory(t *testing.T) {
 		{ID: "a-live", Title: "Shop live", Cwd: "/src/shop", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now},
 	})
 	core.archived = []agent.Snapshot{
-		{ID: "a-arch-1", Title: "Shop archived fix", Cwd: "/src/shop", Provider: agent.Codex, Status: agent.StatusDone, UpdatedAt: now.Add(-time.Hour)},
+		{
+			ID: "a-arch-1", Title: "Shop archived fix", Cwd: "/src/shop", Provider: agent.Codex, Status: agent.StatusDone, UpdatedAt: now.Add(-time.Hour),
+			Items: []agent.Item{{ID: "i1", Kind: agent.ItemAgent, Text: "Fixed the checkout rounding bug"}},
+		},
 		{ID: "a-arch-kid", ParentID: "a-arch-1", Title: "Shop kid", Cwd: "/src/shop", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now.Add(-time.Hour)},
 		{ID: "b-arch-1", Title: "Blog archived post", Cwd: "/src/blog", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now.Add(-2 * time.Hour)},
 		{ID: "wf-arch-1", Title: "[WF] Node", Cwd: "/src/shop", WorkflowRunID: "run-1", Provider: agent.Codex, Status: agent.StatusDone, UpdatedAt: now.Add(-30 * time.Minute)},
@@ -269,18 +272,39 @@ func TestSidebarAndSettingsArchivedGroupedByDirectory(t *testing.T) {
 		t.Fatalf("expanded /src/shop archived IDs = %v, want [a-arch-1]", expandedIDs)
 	}
 
-	// Clicking an archived session under its directory restores and selects it.
+	// Clicking an archived session opens read-only preview first without restoring it.
 	tt := newTester(t, m)
 	tt.Frame()
 	if err := tt.Click(locales.SidebarArchivedOpen("Shop archived fix")); err != nil {
 		t.Fatalf("click archived row: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
+	if m.previewArchived == nil || m.previewArchived.ID != "a-arch-1" {
+		t.Fatalf("expected read-only preview for a-arch-1, got %+v", m.previewArchived)
+	}
+	if inSnapshotList(core.Sessions(), "a-arch-1") {
+		t.Fatalf("archived session should not be restored merely by previewing")
+	}
+	for _, want := range []string{locales.ArchivedPreviewBadge(), "Fixed the checkout rounding bug", locales.ArchivedPreviewRestore()} {
+		if !tt.HasText(want) {
+			t.Errorf("archived preview missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	// Clicking Restore inside the read-only preview restores and selects it.
+	if err := tt.Click(locales.ArchivedPreviewRestore()); err != nil {
+		t.Fatalf("click restore in preview: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if m.previewArchived != nil {
+		t.Fatalf("preview should close after restore, got %+v", m.previewArchived)
+	}
 	if m.selected != "a-arch-1" || !inSnapshotList(core.Sessions(), "a-arch-1") {
 		t.Fatalf("expected a-arch-1 restored and selected, got selected=%q live=%v", m.selected, core.Sessions())
 	}
 
-	// Settings -> Archived groups remaining archived sessions by directory and offers workflow worker toggle.
+	// Settings -> Archived groups remaining archived sessions by directory,
+	// offers workflow worker toggle, and supports 1-click clearing all workflow archives.
 	r := newSettingsRig(t)
 	r.core.archived = []agent.Snapshot{
 		{ID: "s-arch", Title: "Alpha task", Cwd: "/src/alpha", Provider: agent.Codex, UpdatedAt: now},
@@ -288,13 +312,25 @@ func TestSidebarAndSettingsArchivedGroupedByDirectory(t *testing.T) {
 		{ID: "w-arch", Title: "[WF] Hidden worker", Cwd: "/src/alpha", WorkflowRunID: "run-9", Provider: agent.Codex, UpdatedAt: now},
 	}
 	stt := openSettingsPage(t, r)
-	for _, want := range []string{"alpha", "beta", "Alpha task", "Beta task", locales.SettingsArchivedShowWF("1")} {
+	for _, want := range []string{"alpha", "beta", "Alpha task", "Beta task", locales.SettingsArchivedShowWF("1"), locales.SettingsArchivedClearWF("1")} {
 		if !stt.HasText(want) {
 			t.Errorf("settings archived missing %q; texts=%q", want, stt.Texts())
 		}
 	}
 	if stt.HasText("[WF] Hidden worker") {
 		t.Fatal("workflow worker should be hidden by default in settings archived")
+	}
+	if err := stt.Click(locales.SettingsArchivedClearWF("1")); err != nil {
+		t.Fatalf("click clear workflow archives: %v; texts=%q", err, stt.Texts())
+	}
+	stt.Frame()
+	if len(r.core.archived) != 2 {
+		t.Fatalf("expected only workflow archive removed, remaining=%+v", r.core.archived)
+	}
+	for _, s := range r.core.archived {
+		if s.ID == "w-arch" {
+			t.Fatal("workflow archive w-arch should have been deleted")
+		}
 	}
 }
 

@@ -97,6 +97,8 @@ type (
 	cmdClose struct{}
 	// cmdArchive stops the session for good: it is being archived.
 	cmdArchive struct{}
+	// cmdLoadTranscript hydrates a lazily loaded session's transcript from disk.
+	cmdLoadTranscript struct{}
 	// event is a driver's event, tagged with the connection it came from.
 	event struct {
 		gen int
@@ -119,9 +121,10 @@ type actor struct {
 	done      chan struct{}
 	published atomic.Pointer[agent.Snapshot]
 
-	meta, saved store.SessionMeta
-	items       []agent.Item
-	ids         map[string]bool
+	meta, saved   store.SessionMeta
+	items         []agent.Item
+	itemsUnloaded bool
+	ids           map[string]bool
 	// unlogged are items shown (in ids) that the transcript could not be
 	// written with: appending one again tries to write it again.
 	unlogged map[string]bool
@@ -331,9 +334,36 @@ func (a *actor) closing(ctx context.Context) {
 	a.shutdown()
 }
 
+func (a *actor) ensureTranscriptLoaded() {
+	if !a.itemsUnloaded {
+		return
+	}
+	a.itemsUnloaded = false
+	items, skipped, err := a.m.opts.Store.Items(a.id)
+	if err != nil {
+		a.m.opts.Logger.Warn("session: could not read a transcript", "session", a.id, "error", err)
+	}
+	if skipped > 0 {
+		a.m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", a.id, "lines", skipped)
+	}
+	a.items = items
+	for _, it := range items {
+		if it.ID != "" {
+			a.ids[it.ID] = true
+		}
+	}
+}
+
 // handle runs one message and reports whether the actor is done.
 func (a *actor) handle(ctx context.Context, msg any) bool {
+	switch msg.(type) {
+	case cmdClose, cmdArchive:
+	default:
+		a.ensureTranscriptLoaded()
+	}
 	switch m := msg.(type) {
+	case cmdLoadTranscript:
+		// ensureTranscriptLoaded above hydrated items; run() publishes after batch.
 	case cmdSend:
 		a.userSend(ctx, outgoing(m))
 	case cmdInterruptAndSend:

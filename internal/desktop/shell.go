@@ -237,6 +237,12 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 				}
 				return eng.workflows.MergeRun(ctx, runID)
 			},
+			CreatePR: func(ctx context.Context, runID string, req gitx.CreatePRRequest) (string, error) {
+				if eng.workflows == nil {
+					return "", errors.New("workflow engine unavailable")
+				}
+				return eng.workflows.CreateRunPR(ctx, runID, req)
+			},
 			TriggerCIFix: func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (workflow.RunRecord, error) {
 				rec, _, err := eng.triggerCIFix(ctx, CIFixRequest{
 					Dir:      dir,

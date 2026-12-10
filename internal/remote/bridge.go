@@ -66,6 +66,25 @@ type ChangeInspector interface {
 	RefreshChanges(s agent.Snapshot)
 }
 
+// WorkflowGate describes a paused human-gate node inside a running workflow
+// awaiting remote approval.
+type WorkflowGate struct {
+	RunID        string `json:"runId"`
+	RunTitle     string `json:"runTitle"`
+	WorkflowName string `json:"workflowName,omitempty"`
+	NodeID       string `json:"nodeId"`
+	NodeTitle    string `json:"nodeTitle"`
+	Summary      string `json:"summary,omitempty"`
+	StartedAt    int64  `json:"startedAt,omitempty"`
+}
+
+// WorkflowGateBackend exposes pending workflow human gates and lets the remote
+// companion approve them without tying internal/remote to internal/workflow.
+type WorkflowGateBackend interface {
+	PendingWorkflowGates() []WorkflowGate
+	ApproveWorkflowGate(runID, nodeID, note string) error
+}
+
 // Bridge manages the lifecycle of the remote task-takeover HTTP server and webhook dispatcher.
 type Bridge struct {
 	backend Backend
@@ -75,6 +94,7 @@ type Bridge struct {
 	cfg         config.RemoteSettings
 	settings    *config.Store
 	envs        *config.Environments
+	workflows   WorkflowGateBackend
 	srv         *http.Server
 	addr        string
 	unsub       func()
@@ -104,6 +124,14 @@ func (b *Bridge) AttachStores(settings *config.Store, envs *config.Environments)
 	b.mu.Lock()
 	b.settings = settings
 	b.envs = envs
+	b.mu.Unlock()
+}
+
+// AttachWorkflows connects a workflow engine adapter so the remote companion
+// can surface paused human gates and approve them from mobile/web.
+func (b *Bridge) AttachWorkflows(wf WorkflowGateBackend) {
+	b.mu.Lock()
+	b.workflows = wf
 	b.mu.Unlock()
 }
 
@@ -139,6 +167,7 @@ func (b *Bridge) Apply(cfg config.RemoteSettings) error {
 	mux.HandleFunc("/api/session", b.requireAuth(b.handleSessionDetail))
 	mux.HandleFunc("/api/session/new", b.requireAuth(b.handleNewSession))
 	mux.HandleFunc("/api/approve", b.requireAuth(b.handleApprove))
+	mux.HandleFunc("/api/workflow/approve-gate", b.requireAuth(b.handleApproveWorkflowGate))
 	mux.HandleFunc("/api/answer", b.requireAuth(b.handleAnswer))
 	mux.HandleFunc("/api/mode", b.requireAuth(b.handleMode))
 	mux.HandleFunc("/api/send", b.requireAuth(b.handleSend))
@@ -380,11 +409,25 @@ func (b *Bridge) handleSessions(w http.ResponseWriter, r *http.Request) {
 			return snaps[i].UpdatedAt.After(snaps[j].UpdatedAt)
 		})
 		for _, s := range snaps {
+			// Skip internal workflow worker sessions unless they actively need approval.
+			if strings.TrimSpace(s.WorkflowRunID) != "" && len(s.Approvals) == 0 {
+				continue
+			}
 			out = append(out, toAPISession(s))
 		}
 	}
+	b.mu.Lock()
+	wf := b.workflows
+	b.mu.Unlock()
+	var gates []WorkflowGate
+	if wf != nil {
+		gates = wf.PendingWorkflowGates()
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"sessions": out})
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"sessions":      out,
+		"workflowGates": gates,
+	})
 }
 
 func (b *Bridge) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
@@ -586,6 +629,41 @@ func (b *Bridge) handleApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := b.backend.Respond(req.SessionID, req.ApprovalID, dec); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+func (b *Bridge) handleApproveWorkflowGate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	b.mu.Lock()
+	wf := b.workflows
+	b.mu.Unlock()
+	if wf == nil {
+		http.Error(w, "workflow engine unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		RunID  string `json:"runId"`
+		NodeID string `json:"nodeId"`
+		Note   string `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	req.RunID = strings.TrimSpace(req.RunID)
+	req.NodeID = strings.TrimSpace(req.NodeID)
+	if req.RunID == "" || req.NodeID == "" {
+		http.Error(w, "runId and nodeId are required", http.StatusBadRequest)
+		return
+	}
+	if err := wf.ApproveWorkflowGate(req.RunID, req.NodeID, strings.TrimSpace(req.Note)); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

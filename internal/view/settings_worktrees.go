@@ -27,8 +27,42 @@ func (m *Model) worktreeSettings(c *ui.Context, tk *theme.Tokens) {
 		case len(m.settings.worktrees) == 0:
 			ui.Text(c, locales.SettingsWorktreesEmpty()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 		}
+		if len(m.settings.worktrees) > 0 {
+			inUse, cleanable, dirty := 0, m.unusedWorktrees(), 0
+			for _, w := range m.settings.worktrees {
+				if w.SessionID != "" && !w.Archived {
+					inUse++
+				} else if w.Dirty || w.Stray {
+					dirty++
+				}
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				display.Tag(c, locales.SettingsWorktreesSummary(strconv.Itoa(len(m.settings.worktrees)), strconv.Itoa(inUse), strconv.Itoa(cleanable)), display.TagProps{Size: theme.Small})
+				if dirty > 0 {
+					display.Tag(c, locales.SettingsWorktreesDirtyCount(strconv.Itoa(dirty)), display.TagProps{Size: theme.Small, Color: display.TagOrange})
+				}
+			})
+		}
+		// Group worktrees by repository so multi-repo users see which project owns each worktree.
+		var repoOrder []string
+		byRepo := map[string][]app.WorktreeInfo{}
 		for _, w := range m.settings.worktrees {
-			worktreeRow(c, tk, w)
+			repo := filepath.Clean(w.Repo)
+			if w.Repo == "" {
+				repo = ""
+			}
+			if _, ok := byRepo[repo]; !ok {
+				repoOrder = append(repoOrder, repo)
+			}
+			byRepo[repo] = append(byRepo[repo], w)
+		}
+		for _, repo := range repoOrder {
+			if len(repoOrder) > 1 && repo != "" {
+				ui.Text(c, m.projectDisplayName(repo)).FontSize(11.5).FontWeight(600).TextColor(tk.TextDescription).Padding(4, 0, 0, 0)
+			}
+			for _, w := range byRepo[repo] {
+				worktreeRow(c, tk, w)
+			}
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			refresh := action.Button(c, locales.SettingsWorktreesRefresh(), action.ButtonProps{}).Disabled(m.settings.loading)

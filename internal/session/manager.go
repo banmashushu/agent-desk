@@ -24,10 +24,11 @@ import (
 
 // closeWait bounds how long Close waits for sessions to wind down.
 const (
-	closeWait                    = 2 * time.Second
-	defaultIdleTimeout           = 20 * time.Minute
-	defaultMaxActiveSubprocesses = 12
-	evictSlotTimeout             = 2 * time.Second
+	closeWait                      = 2 * time.Second
+	defaultIdleTimeout             = 20 * time.Minute
+	defaultMaxActiveSubprocesses   = 12
+	defaultEagerStartupTranscripts = 12
+	evictSlotTimeout               = 2 * time.Second
 )
 
 // Options configures a Manager.
@@ -48,6 +49,11 @@ type Options struct {
 	// while keeping its transcript and ProviderID intact for seamless resume.
 	// Zero uses defaultMaxActiveSubprocesses; negative disables cap eviction.
 	MaxActiveSubprocesses int
+	// EagerStartupTranscripts bounds how many of the most recently active
+	// sessions read their full JSONL transcript eagerly at startup; older
+	// sessions load their transcript lazily on first selection or message.
+	// Zero uses defaultEagerStartupTranscripts; negative loads all eagerly.
+	EagerStartupTranscripts int
 	// MCP gives a session, each time its agent starts, its own way to
 	// agent-desk's MCP server, and a function that ends it. It may return
 	// nil.
@@ -233,15 +239,37 @@ func (m *Manager) loadActiveClamped(active []store.SessionMeta) {
 			ordered = append(ordered, sm)
 		}
 	}
+	eagerLimit := m.opts.EagerStartupTranscripts
+	if eagerLimit == 0 {
+		eagerLimit = defaultEagerStartupTranscripts
+	}
+	eager := make(map[string]bool, len(active))
+	if eagerLimit < 0 {
+		for _, sm := range active {
+			eager[sm.ID] = true
+		}
+	} else {
+		// active is already sorted newest UpdatedAt first; eagerly load the
+		// top recent sessions, plus pinned or interrupted sessions and any
+		// children of eager roots.
+		recent := 0
+		for _, sm := range active {
+			if sm.Pinned || sm.Status.Busy() || recent < eagerLimit {
+				eager[sm.ID] = true
+				if sm.ParentID == "" {
+					recent++
+				}
+			}
+		}
+		for _, sm := range ordered {
+			if sm.ParentID != "" && eager[sm.ParentID] {
+				eager[sm.ID] = true
+			}
+		}
+	}
+
 	limit := make(map[string]int, len(ordered))
 	for _, saved := range ordered {
-		items, skipped, err := m.opts.Store.Items(saved.ID)
-		if err != nil {
-			m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
-		}
-		if skipped > 0 {
-			m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
-		}
 		meta := saved
 		if meta.Status.Busy() {
 			meta.Status = agent.StatusInterrupted
@@ -257,8 +285,28 @@ func (m *Manager) loadActiveClamped(active []store.SessionMeta) {
 		}
 		meta.Permission = perm
 		limit[meta.ID] = free
-		m.add(meta, saved, items)
+		if eager[saved.ID] {
+			items, skipped, err := m.opts.Store.Items(saved.ID)
+			if err != nil {
+				m.opts.Logger.Warn("session: could not read a transcript", "session", saved.ID, "error", err)
+			}
+			if skipped > 0 {
+				m.opts.Logger.Warn("session: skipped unreadable transcript lines", "session", saved.ID, "lines", skipped)
+			}
+			m.add(meta, saved, items)
+		} else {
+			m.addLazy(meta, saved)
+		}
 	}
+}
+
+// EnsureLoaded triggers on-demand transcript loading for a lazily initialized
+// session actor and publishes its full snapshot once read.
+func (m *Manager) EnsureLoaded(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	_ = m.queue(sessionID, cmdLoadTranscript{})
 }
 
 // load starts the actor of a stored session, with its transcript. Turns
@@ -401,6 +449,25 @@ func (m *Manager) add(meta, saved store.SessionMeta, items []agent.Item) *actor 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.addLocked(meta, saved, items)
+}
+
+func (m *Manager) addLazy(meta, saved store.SessionMeta) *actor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
+	a := newActor(m, meta, saved, nil)
+	a.itemsUnloaded = true
+	m.plans[meta.ID] = meta.PlanMode
+	if parent, ok := m.actors[meta.ParentID]; ok && m.inPlanLocked(parent) {
+		a.inheritedPlan = true
+		snap := a.snapshot()
+		a.published.Store(&snap)
+	}
+	m.actors[meta.ID] = a
+	go a.run(m.ctx)
+	return a
 }
 
 // addLocked is add with m.mu held.

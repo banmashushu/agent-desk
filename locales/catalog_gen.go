@@ -19001,3 +19001,283 @@ func CodePreviewTableParseFailed() string { return In(i18n.Locale()).CodePreview
 func (msgs Messages) CodePreviewTableParseFailed() string {
 	return Catalog.Format(msgs.locale, "codePreviewTableParseFailed", nil)
 }
+
+// SidebarArchivedPreview says "Preview"
+// in the language the app shows.
+func SidebarArchivedPreview() string { return In(i18n.Locale()).SidebarArchivedPreview() }
+
+// SidebarArchivedPreview says "Preview"
+// in the language of msgs.
+func (msgs Messages) SidebarArchivedPreview() string {
+	return Catalog.Format(msgs.locale, "sidebarArchivedPreview", nil)
+}
+
+// ArchivedPreviewBadge says "Archived · Read-only"
+// in the language the app shows.
+func ArchivedPreviewBadge() string { return In(i18n.Locale()).ArchivedPreviewBadge() }
+
+// ArchivedPreviewBadge says "Archived · Read-only"
+// in the language of msgs.
+func (msgs Messages) ArchivedPreviewBadge() string {
+	return Catalog.Format(msgs.locale, "archivedPreviewBadge", nil)
+}
+
+// ArchivedPreviewRestore says "Restore & Continue"
+// in the language the app shows.
+func ArchivedPreviewRestore() string { return In(i18n.Locale()).ArchivedPreviewRestore() }
+
+// ArchivedPreviewRestore says "Restore & Continue"
+// in the language of msgs.
+func (msgs Messages) ArchivedPreviewRestore() string {
+	return Catalog.Format(msgs.locale, "archivedPreviewRestore", nil)
+}
+
+// ArchivedPreviewLoading says "Loading archived transcript…"
+// in the language the app shows.
+func ArchivedPreviewLoading() string { return In(i18n.Locale()).ArchivedPreviewLoading() }
+
+// ArchivedPreviewLoading says "Loading archived transcript…"
+// in the language of msgs.
+func (msgs Messages) ArchivedPreviewLoading() string {
+	return Catalog.Format(msgs.locale, "archivedPreviewLoading", nil)
+}
+
+// ArchivedPreviewNotice says "This session is archived (read-only preview). Restore it to continue chatting."
+// in the language the app shows.
+func ArchivedPreviewNotice() string { return In(i18n.Locale()).ArchivedPreviewNotice() }
+
+// ArchivedPreviewNotice says "This session is archived (read-only preview). Restore it to continue chatting."
+// in the language of msgs.
+func (msgs Messages) ArchivedPreviewNotice() string {
+	return Catalog.Format(msgs.locale, "archivedPreviewNotice", nil)
+}
+
+// SettingsArchivedClearWF says "Clear workflow archives ({count})"
+// in the language the app shows.
+func SettingsArchivedClearWF(count string) string {
+	return In(i18n.Locale()).SettingsArchivedClearWF(count)
+}
+
+// SettingsArchivedClearWF says "Clear workflow archives ({count})"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedClearWF(count string) string {
+	return Catalog.Format(msgs.locale, "settingsArchivedClearWF", map[string]any{"count": count})
+}
+
+// SettingsArchivedClearedWF says "Cleared {count} workflow archives"
+// in the language the app shows.
+func SettingsArchivedClearedWF(count string) string {
+	return In(i18n.Locale()).SettingsArchivedClearedWF(count)
+}
+
+// SettingsArchivedClearedWF says "Cleared {count} workflow archives"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedClearedWF(count string) string {
+	return Catalog.Format(msgs.locale, "settingsArchivedClearedWF", map[string]any{"count": count})
+}
+
+// SettingsWorktreesSummary says "{total} total · {inUse} active · {cleanable} cleanable"
+// in the language the app shows.
+func SettingsWorktreesSummary(total string, inUse string, cleanable string) string {
+	return In(i18n.Locale()).SettingsWorktreesSummary(total, inUse, cleanable)
+}
+
+// SettingsWorktreesSummary says "{total} total · {inUse} active · {cleanable} cleanable"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesSummary(total string, inUse string, cleanable string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesSummary", map[string]any{"total": total, "inUse": inUse, "cleanable": cleanable})
+}
+
+// SettingsWorktreesDirtyCount says "{count} with local changes"
+// in the language the app shows.
+func SettingsWorktreesDirtyCount(count string) string {
+	return In(i18n.Locale()).SettingsWorktreesDirtyCount(count)
+}
+
+// SettingsWorktreesDirtyCount says "{count} with local changes"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreesDirtyCount(count string) string {
+	return Catalog.Format(msgs.locale, "settingsWorktreesDirtyCount", map[string]any{"count": count})
+}
+
+// WfCanvasNodeProfile says "Agent Profile"
+// in the language the app shows.
+func WfCanvasNodeProfile() string { return In(i18n.Locale()).WfCanvasNodeProfile() }
+
+// WfCanvasNodeProfile says "Agent Profile"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeProfile() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeProfile", nil)
+}
+
+// WfCanvasNodeProfileNone says "None (custom)"
+// in the language the app shows.
+func WfCanvasNodeProfileNone() string { return In(i18n.Locale()).WfCanvasNodeProfileNone() }
+
+// WfCanvasNodeProfileNone says "None (custom)"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeProfileNone() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeProfileNone", nil)
+}
+
+// WfCanvasNodeModel says "Model"
+// in the language the app shows.
+func WfCanvasNodeModel() string { return In(i18n.Locale()).WfCanvasNodeModel() }
+
+// WfCanvasNodeModel says "Model"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeModel() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeModel", nil)
+}
+
+// WfCanvasNodeEffort says "Reasoning effort"
+// in the language the app shows.
+func WfCanvasNodeEffort() string { return In(i18n.Locale()).WfCanvasNodeEffort() }
+
+// WfCanvasNodeEffort says "Reasoning effort"
+// in the language of msgs.
+func (msgs Messages) WfCanvasNodeEffort() string {
+	return Catalog.Format(msgs.locale, "wfCanvasNodeEffort", nil)
+}
+
+// WfRunsCreatePR says "Create PR"
+// in the language the app shows.
+func WfRunsCreatePR() string { return In(i18n.Locale()).WfRunsCreatePR() }
+
+// WfRunsCreatePR says "Create PR"
+// in the language of msgs.
+func (msgs Messages) WfRunsCreatePR() string {
+	return Catalog.Format(msgs.locale, "wfRunsCreatePR", nil)
+}
+
+// WfRunsCreatingPR says "Creating PR…"
+// in the language the app shows.
+func WfRunsCreatingPR() string { return In(i18n.Locale()).WfRunsCreatingPR() }
+
+// WfRunsCreatingPR says "Creating PR…"
+// in the language of msgs.
+func (msgs Messages) WfRunsCreatingPR() string {
+	return Catalog.Format(msgs.locale, "wfRunsCreatingPR", nil)
+}
+
+// WfRunsOpenPR says "Open PR"
+// in the language the app shows.
+func WfRunsOpenPR() string { return In(i18n.Locale()).WfRunsOpenPR() }
+
+// WfRunsOpenPR says "Open PR"
+// in the language of msgs.
+func (msgs Messages) WfRunsOpenPR() string {
+	return Catalog.Format(msgs.locale, "wfRunsOpenPR", nil)
+}
+
+// WfRunsCreatePRFailed says "Creating PR failed"
+// in the language the app shows.
+func WfRunsCreatePRFailed() string { return In(i18n.Locale()).WfRunsCreatePRFailed() }
+
+// WfRunsCreatePRFailed says "Creating PR failed"
+// in the language of msgs.
+func (msgs Messages) WfRunsCreatePRFailed() string {
+	return Catalog.Format(msgs.locale, "wfRunsCreatePRFailed", nil)
+}
+
+// WfRunsCreatedPRToast says "Pull request created"
+// in the language the app shows.
+func WfRunsCreatedPRToast() string { return In(i18n.Locale()).WfRunsCreatedPRToast() }
+
+// WfRunsCreatedPRToast says "Pull request created"
+// in the language of msgs.
+func (msgs Messages) WfRunsCreatedPRToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsCreatedPRToast", nil)
+}
+
+// WfRunsContinueInChat says "Continue in Chat"
+// in the language the app shows.
+func WfRunsContinueInChat() string { return In(i18n.Locale()).WfRunsContinueInChat() }
+
+// WfRunsContinueInChat says "Continue in Chat"
+// in the language of msgs.
+func (msgs Messages) WfRunsContinueInChat() string {
+	return Catalog.Format(msgs.locale, "wfRunsContinueInChat", nil)
+}
+
+// WfRunsHandoffPrompt says "Please continue from the workflow run above."
+// in the language the app shows.
+func WfRunsHandoffPrompt() string { return In(i18n.Locale()).WfRunsHandoffPrompt() }
+
+// WfRunsHandoffPrompt says "Please continue from the workflow run above."
+// in the language of msgs.
+func (msgs Messages) WfRunsHandoffPrompt() string {
+	return Catalog.Format(msgs.locale, "wfRunsHandoffPrompt", nil)
+}
+
+// TasksImportGitHub says "Import GitHub Issues"
+// in the language the app shows.
+func TasksImportGitHub() string { return In(i18n.Locale()).TasksImportGitHub() }
+
+// TasksImportGitHub says "Import GitHub Issues"
+// in the language of msgs.
+func (msgs Messages) TasksImportGitHub() string {
+	return Catalog.Format(msgs.locale, "tasksImportGitHub", nil)
+}
+
+// TasksModeSingleAgent says "Single Agent"
+// in the language the app shows.
+func TasksModeSingleAgent() string { return In(i18n.Locale()).TasksModeSingleAgent() }
+
+// TasksModeSingleAgent says "Single Agent"
+// in the language of msgs.
+func (msgs Messages) TasksModeSingleAgent() string {
+	return Catalog.Format(msgs.locale, "tasksModeSingleAgent", nil)
+}
+
+// TasksFieldWorkflow says "Workflow template"
+// in the language the app shows.
+func TasksFieldWorkflow() string { return In(i18n.Locale()).TasksFieldWorkflow() }
+
+// TasksFieldWorkflow says "Workflow template"
+// in the language of msgs.
+func (msgs Messages) TasksFieldWorkflow() string {
+	return Catalog.Format(msgs.locale, "tasksFieldWorkflow", nil)
+}
+
+// TasksOpenWorkflowRun says "Open Run"
+// in the language the app shows.
+func TasksOpenWorkflowRun() string { return In(i18n.Locale()).TasksOpenWorkflowRun() }
+
+// TasksOpenWorkflowRun says "Open Run"
+// in the language of msgs.
+func (msgs Messages) TasksOpenWorkflowRun() string {
+	return Catalog.Format(msgs.locale, "tasksOpenWorkflowRun", nil)
+}
+
+// GhAddToTaskBoard says "Add to Board"
+// in the language the app shows.
+func GhAddToTaskBoard() string { return In(i18n.Locale()).GhAddToTaskBoard() }
+
+// GhAddToTaskBoard says "Add to Board"
+// in the language of msgs.
+func (msgs Messages) GhAddToTaskBoard() string {
+	return Catalog.Format(msgs.locale, "ghAddToTaskBoard", nil)
+}
+
+// GhIssueAlreadyOnBoard says "Issue #{number} is already on the Task Board"
+// in the language the app shows.
+func GhIssueAlreadyOnBoard(number string) string {
+	return In(i18n.Locale()).GhIssueAlreadyOnBoard(number)
+}
+
+// GhIssueAlreadyOnBoard says "Issue #{number} is already on the Task Board"
+// in the language of msgs.
+func (msgs Messages) GhIssueAlreadyOnBoard(number string) string {
+	return Catalog.Format(msgs.locale, "ghIssueAlreadyOnBoard", map[string]any{"number": number})
+}
+
+// GhIssueAddedToBoard says "Added Issue #{number} to Task Board"
+// in the language the app shows.
+func GhIssueAddedToBoard(number string) string { return In(i18n.Locale()).GhIssueAddedToBoard(number) }
+
+// GhIssueAddedToBoard says "Added Issue #{number} to Task Board"
+// in the language of msgs.
+func (msgs Messages) GhIssueAddedToBoard(number string) string {
+	return Catalog.Format(msgs.locale, "ghIssueAddedToBoard", map[string]any{"number": number})
+}

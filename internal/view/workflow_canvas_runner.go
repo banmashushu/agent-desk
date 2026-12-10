@@ -110,13 +110,14 @@ type wfCanvasState struct {
 	confirmClearHistory  bool
 
 	// Run Diff modal & merge-to-main state.
-	diffOpen     bool
-	diffRunID    string
-	diffLoading  bool
-	diffErr      string
-	diffChanges  gitx.Changes
-	diffFile     string
-	mergingRunID string
+	diffOpen        bool
+	diffRunID       string
+	diffLoading     bool
+	diffErr         string
+	diffChanges     gitx.Changes
+	diffFile        string
+	mergingRunID    string
+	creatingPRRunID string
 
 	// Lightweight Launch Workflow modal state.
 	launchOpen             bool
@@ -1036,6 +1037,8 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 	req := app.NewSessionRequest{
 		Provider:       p,
 		Cwd:            cwd,
+		Model:          strings.TrimSpace(n.Model),
+		Effort:         strings.TrimSpace(n.Effort),
 		Worktree:       n.Worktree,
 		Permission:     perm,
 		Env:            envVars,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -321,10 +322,88 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 		Route: func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error) {
 			return e.routeProvider(preferred, true, background, exclude)
 		},
+		ProfileLookup: func(nameOrID string) (config.AgentProfile, bool) {
+			st := e.agents.profiles.Load()
+			if st == nil {
+				st = config.NewMemoryProfilesStore()
+			}
+			q := strings.TrimSpace(nameOrID)
+			for _, p := range st.Profiles() {
+				if p.ID == q || strings.EqualFold(strings.TrimSpace(p.Name), q) {
+					return p, true
+				}
+			}
+			return config.AgentProfile{}, false
+		},
 		Logger: logger,
 	})
 	e.remote = remote.NewBridge(e.desk, logger)
+	e.remote.AttachWorkflows(remoteWorkflowAdapter{eng: e.workflows})
 	return e, nil
+}
+
+type remoteWorkflowAdapter struct {
+	eng *workflow.Engine
+}
+
+func (a remoteWorkflowAdapter) PendingWorkflowGates() []remote.WorkflowGate {
+	if a.eng == nil {
+		return nil
+	}
+	runs := a.eng.List(50)
+	var out []remote.WorkflowGate
+	for _, r := range runs {
+		if r.Status != workflow.RunWaitingGate && r.Status != workflow.RunRunning {
+			continue
+		}
+		nodeTitles := make(map[string]string, len(r.Graph.Nodes))
+		for _, n := range r.Graph.Nodes {
+			title := strings.TrimSpace(n.Title)
+			if title == "" {
+				title = n.ID
+			}
+			nodeTitles[n.ID] = title
+		}
+		for id, st := range r.Nodes {
+			if st == nil || st.Status != workflow.NodeWaitingGate {
+				continue
+			}
+			runTitle := strings.TrimSpace(r.Title)
+			if runTitle == "" {
+				runTitle = strings.TrimSpace(r.WorkflowName)
+			}
+			summary := strings.TrimSpace(st.Output)
+			if summary == "" {
+				summary = strings.TrimSpace(r.Task)
+			}
+			if len(summary) > 240 {
+				summary = summary[:240] + "…"
+			}
+			var started int64
+			if !st.StartedAt.IsZero() {
+				started = st.StartedAt.Unix()
+			} else if !r.StartedAt.IsZero() {
+				started = r.StartedAt.Unix()
+			}
+			out = append(out, remote.WorkflowGate{
+				RunID:        r.ID,
+				RunTitle:     runTitle,
+				WorkflowName: r.WorkflowName,
+				NodeID:       id,
+				NodeTitle:    nodeTitles[id],
+				Summary:      summary,
+				StartedAt:    started,
+			})
+		}
+	}
+	return out
+}
+
+func (a remoteWorkflowAdapter) ApproveWorkflowGate(runID, nodeID, note string) error {
+	if a.eng == nil {
+		return errors.New("workflow engine unavailable")
+	}
+	return a.eng.ApproveGate(runID, nodeID, note)
 }
 
 // routeProvider resolves the healthiest eligible provider using live quotas,

@@ -45,6 +45,9 @@ type WorkflowNode struct {
 	Kind       string  `json:"kind"` // "input", "agent", "shell", "gate"
 	Title      string  `json:"title"`
 	Provider   string  `json:"provider,omitempty"`   // any registered provider slug
+	Model      string  `json:"model,omitempty"`      // optional per-node model override
+	Effort     string  `json:"effort,omitempty"`     // optional per-node reasoning effort override
+	Profile    string  `json:"profile,omitempty"`    // optional AgentProfile ID or name
 	Permission string  `json:"permission,omitempty"` // "plan", "ask", "edit", "auto"
 	Prompt     string  `json:"prompt,omitempty"`     // supports {{task}}, {{upstream}}, {{iteration}}, {{exit_code}}
 	Command    string  `json:"command,omitempty"`    // for "shell" nodes
