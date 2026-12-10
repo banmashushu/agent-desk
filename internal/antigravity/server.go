@@ -101,6 +101,7 @@ func (s *Server) watch() {
 	case <-s.process.Done():
 		_ = s.client.Close()
 	case <-s.client.Done():
+		s.process.Stop(stopGrace)
 	}
 	close(s.done)
 }

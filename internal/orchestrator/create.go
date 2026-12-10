@@ -167,6 +167,9 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 	}
 	if err := o.s.Deliver(id, []agent.Item{task}, taskMessage(caller, deliverPrompt, newNonce(), wt, byUser)); err != nil {
 		o.unassign(id)
+		if rerr := o.s.Reported(id); rerr != nil {
+			o.log.Debug("orchestrator: clearing debt after failed initial delivery failed", "session", id, "error", rerr)
+		}
 		return CreateResult{}, err
 	}
 	return CreateResult{ID: id, Provider: provider, RoutedFrom: dec.FallbackFrom, Worktree: wt.Path, Branch: wt.Branch, SourceDirty: wt.SourceDirty}, nil

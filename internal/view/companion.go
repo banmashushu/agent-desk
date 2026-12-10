@@ -199,7 +199,7 @@ func (m *Model) companionAvatar(c *ui.Context, tk *theme.Tokens, cfg config.Comp
 			}
 		}
 		if !rendered {
-			ui.Box(c).Size(size, size).Radius(size / 2).Center().
+			ui.Box(c).Size(size, size).Radius(size/2).Center().
 				Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder).Children(func() {
 				ui.Icon(c, lucide.Sparkles()).FontSize(size * 0.52).TextColor(tk.Primary)
 			})
@@ -342,14 +342,14 @@ func (m *Model) pickCompanionAvatar() {
 		}
 		return
 	}
-	pick := m.pickFiles
+	pick, post := m.pickFiles, m.post
 	m.background(func() {
 		paths, err := pick()
 		if err != nil || len(paths) == 0 || agent.ImageType(paths[0]) == "" {
 			return
 		}
 		chosen := paths[0]
-		m.relay.post(func() {
+		m.toMain(post, func() {
 			m.companionDlg.avatarPath = chosen
 		})
 	})
@@ -374,9 +374,10 @@ func (m *Model) importCompanionPet(petName, petSheet string) {
 		apply(out, err)
 		return
 	}
+	post := m.post
 	m.background(func() {
 		out, err := importCodexPetAvatar(home, petSheet)
-		m.relay.post(func() { apply(out, err) })
+		m.toMain(post, func() { apply(out, err) })
 	})
 }
 

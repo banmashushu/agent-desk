@@ -414,6 +414,10 @@ func (a *actor) handle(ctx context.Context, msg any) bool {
 		if a.sess == nil && a.cancelStart == nil && !a.queuesWhileBusy() {
 			a.markStarting()
 			a.m.acquireSubprocessSlot(ctx, a.id)
+			if ctx.Err() != nil {
+				a.syncProcState()
+				break
+			}
 		}
 		a.compact(ctx)
 	case cmdCancelQueued:

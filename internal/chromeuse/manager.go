@@ -83,7 +83,8 @@ type Manager struct {
 	bridge      *bridgeServer
 	pairing     *bridgePairing
 	conn        *cdpConn
-	cmd         *exec.Cmd // auto-launched Chrome process, if owned by Manager
+	cmd         *exec.Cmd       // auto-launched Chrome process, if owned by Manager
+	cmdDone     <-chan struct{} // closed once cmd.Wait returns
 	sessions    map[string]*tabState
 	byCDP       map[string]*tabState
 	byBridgeTab map[string]*tabState
@@ -679,17 +680,19 @@ func (m *Manager) OpenVisibleForLogin() error {
 		_ = m.conn.Close()
 		m.conn = nil
 	}
-	if m.cmd != nil && m.cmd.Process != nil {
-		_ = m.cmd.Process.Kill()
-		_, _ = m.cmd.Process.Wait()
-		m.cmd = nil
-	}
+	oldCmd, oldDone := m.cmd, m.cmdDone
+	m.cmd, m.cmdDone = nil, nil
 	m.sessions = map[string]*tabState{}
 	m.byCDP = map[string]*tabState{}
 	m.history = nil
 	m.mu.Unlock()
 
-	_, err := launchChrome(cfg, m.profileDir, true)
+	stopChromeCmd(oldCmd, oldDone)
+
+	cmd, err := launchChrome(cfg, m.profileDir, true)
+	if err == nil && cmd != nil {
+		reapChromeCmd(cmd)
+	}
 	return err
 }
 
@@ -698,10 +701,11 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	b := m.bridge
 	conn := m.conn
-	cmd := m.cmd
+	cmd, cmdDone := m.cmd, m.cmdDone
 	m.bridge = nil
 	m.conn = nil
 	m.cmd = nil
+	m.cmdDone = nil
 	m.sessions = map[string]*tabState{}
 	m.byCDP = map[string]*tabState{}
 	m.byBridgeTab = map[string]*tabState{}
@@ -719,9 +723,36 @@ func (m *Manager) Close() {
 	if conn != nil {
 		_ = conn.Close()
 	}
-	if cmd != nil && cmd.Process != nil {
+	stopChromeCmd(cmd, cmdDone)
+}
+
+func reapChromeCmd(cmd *exec.Cmd) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = cmd.Wait()
+	}()
+	return done
+}
+
+func stopChromeCmd(cmd *exec.Cmd, done <-chan struct{}) {
+	if cmd == nil {
+		return
+	}
+	if done != nil {
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
+	if cmd.Process != nil {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+	}
+	if done != nil {
+		<-done
+	} else {
+		_ = cmd.Wait()
 	}
 }
 
@@ -848,16 +879,17 @@ func (m *Manager) ensureConn(ctx context.Context) (*cdpConn, config.BrowserUseSe
 		if lerr != nil {
 			return nil, cfg, lerr
 		}
+		cmdDone := reapChromeCmd(cmd)
 		info, err = waitForCDP(ctx, port, launchReadyWait)
 		if err != nil {
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
+			stopChromeCmd(cmd, cmdDone)
 			return nil, cfg, err
 		}
 		m.mu.Lock()
-		m.cmd = cmd
+		oldCmd, oldDone := m.cmd, m.cmdDone
+		m.cmd, m.cmdDone = cmd, cmdDone
 		m.mu.Unlock()
+		stopChromeCmd(oldCmd, oldDone)
 	}
 	if !isLoopbackWS(info.WebSocketDebuggerURL) {
 		return nil, cfg, fmt.Errorf("chromeuse: refusing non-loopback CDP endpoint %q", info.WebSocketDebuggerURL)

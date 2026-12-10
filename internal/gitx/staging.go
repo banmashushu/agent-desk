@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"agent-desk/internal/proc"
 )
@@ -159,6 +161,23 @@ func (g Git) applyPatchToIndex(ctx context.Context, dir, patch string, reverse b
 	return nil
 }
 
+const (
+	stdinWaitDelay = 500 * time.Millisecond
+	maxStdinStderr = 64 << 10
+)
+
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
 func (g Git) runWithStdin(ctx context.Context, dir, input string, args ...string) error {
 	env := g.Env
 	if env == nil {
@@ -169,7 +188,22 @@ func (g Git) runWithStdin(ctx context.Context, dir, input string, args ...string
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(input)
-	if _, err := cmd.Output(); err != nil {
+	stdout := &cappedBuffer{max: maxOutput}
+	stderr := &cappedBuffer{max: maxStdinStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	proc.ConfigureContextGroup(cmd)
+	cmd.WaitDelay = stdinWaitDelay
+	err := cmd.Run()
+	proc.KillGroup(cmd)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			exit.Stderr = stderr.buf.Bytes()
+		}
 		return gitError(args[0], err)
 	}
 	return nil

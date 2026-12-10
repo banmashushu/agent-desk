@@ -259,18 +259,13 @@ func (m *Model) initWorkflowRuns() {
 	if subFn := m.settings.hooks.WorkflowsRun.Subscribe; subFn != nil {
 		post := m.post
 		m.wfCanvas.runsUnsub = subFn(func(rec wfengine.RunRecord) {
-			apply := func() {
+			m.toMain(post, func() {
 				m.upsertWorkflowRun(rec)
 				if m.wfCanvas.engineRunID != "" && rec.ID == m.wfCanvas.engineRunID {
 					m.applyEngineWorkflowRun(rec)
 				}
 				m.Refresh()
-			}
-			if post != nil {
-				post(apply)
-			} else {
-				apply()
-			}
+			})
 		})
 	}
 }

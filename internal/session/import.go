@@ -119,8 +119,15 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	if !filepath.IsAbs(ext.Cwd) {
 		return "", fmt.Errorf("session: working directory %q is not absolute", ext.Cwd)
 	}
-	if id, err := m.importedAs(ext); id != "" || err != nil {
-		return id, err
+	m.archiving.Lock()
+	if !m.waitLeaving() {
+		m.archiving.Unlock()
+		return "", ErrStillStopping
+	}
+	existingID, err := m.importedAs(ext)
+	m.archiving.Unlock()
+	if existingID != "" || err != nil {
+		return existingID, err
 	}
 	hist := m.loadImportHistory(ext)
 
@@ -128,6 +135,9 @@ func (m *Manager) Import(ext agent.ExternalSession) (string, error) {
 	// holding the same external session.
 	m.archiving.Lock()
 	defer m.archiving.Unlock()
+	if !m.waitLeaving() {
+		return "", ErrStillStopping
+	}
 	if id, err := m.importedAs(ext); id != "" || err != nil {
 		return id, err
 	}

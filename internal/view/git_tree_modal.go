@@ -472,7 +472,7 @@ func (m *Model) runConflictCapableOp(sessionID, kind, target, successMsg string,
 	post := m.post
 	m.background(func() {
 		err := op()
-		post(func() { finish(err) })
+		m.toMain(post, func() { finish(err) })
 	})
 }
 
@@ -1008,16 +1008,17 @@ func (m *Model) gitTreeRightColumn(c *ui.Context, tk *theme.Tokens, s agent.Snap
 							ui.Text(c, locales.GitTreeAutoFetchedAt(m.gitTree.lastFetchedAt.Format("15:04"))).FontSize(11).TextColor(tk.TextDescription).SingleLine().Shrink(0)
 						}
 						if action.ActionIcon(c, lucide.CloudDownload(), small(locales.GitTreeFetch())).Label(locales.GitTreeFetch()).Disabled(m.gitTree.busy).Clicked() {
-							m.runGitBranchOp(s.ID, locales.GitTreeFetched(), func() error {
-								err := m.core.FetchGit(s.ID)
+							core, post, nowFn := m.core, m.post, m.now
+							if nowFn == nil {
+								nowFn = time.Now
+							}
+							sid := s.ID
+							m.runGitBranchOp(sid, locales.GitTreeFetched(), func() error {
+								err := core.FetchGit(sid)
 								if err == nil {
-									nowFn := m.now
-									if nowFn == nil {
-										nowFn = time.Now
-									}
-									m.toMain(m.post, func() {
+									m.toMain(post, func() {
 										m.gitTree.lastFetchedAt = nowFn()
-										m.loadRemoteTags(s.ID)
+										m.loadRemoteTags(sid)
 									})
 								}
 								return err

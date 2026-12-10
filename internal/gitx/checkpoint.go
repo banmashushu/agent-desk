@@ -64,7 +64,7 @@ func (g Git) SaveCheckpoint(ctx context.Context, dir, sessionID, turnID string) 
 	}
 	tree = strings.TrimSpace(tree)
 
-	commitArgs := []string{"commit-tree", tree, "-m", "agent-desk checkpoint " + turnID}
+	commitArgs := []string{"commit-tree", "--no-gpg-sign", tree, "-m", "agent-desk checkpoint " + turnID}
 	if head, err := s.run(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
 		if h := strings.TrimSpace(head); revRE.MatchString(h) {
 			commitArgs = append(commitArgs, "-p", h)
@@ -201,15 +201,11 @@ func (g Git) addTracked(ctx context.Context, root string, idx Git) error {
 }
 
 func tempIndexPath() (string, func(), error) {
-	f, err := os.CreateTemp("", "agent-desk-idx-*")
+	dir, err := os.MkdirTemp("", "agent-desk-idx-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("gitx: temp index: %w", err)
 	}
-	path := f.Name()
-	_ = f.Close()
-	// Remove the empty placeholder so git initializes a valid empty index file.
-	_ = os.Remove(path)
-	return path, func() { _ = os.Remove(path) }, nil
+	return filepath.Join(dir, "index"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func splitNull(raw string) []string {

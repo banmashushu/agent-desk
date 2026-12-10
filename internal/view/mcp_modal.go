@@ -263,7 +263,7 @@ func (m *Model) reloadMCPAuthStatus(providers ...agent.Provider) {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			res, err := loader(ctx, provider)
 			cancel()
-			post(func() { apply(res, err) })
+			m.toMain(post, func() { apply(res, err) })
 		})
 	}
 }
@@ -312,7 +312,7 @@ func (m *Model) reloadCodexConnectors() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		list, err := loader(ctx)
-		post(func() { finish(list, err) })
+		m.toMain(post, func() { finish(list, err) })
 	})
 }
 
@@ -320,6 +320,9 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.mcpMgr.open {
 		m.mcpMgr.adding = false
 		m.mcpMgr.problem = ""
+		if m.mcpMgr.oauthActive || m.mcpMgr.oauthCancel != nil {
+			m.cancelMCPOAuth()
+		}
 		closedDialog(c, &m.mcpMgr.open)
 		return
 	}
@@ -399,6 +402,9 @@ func (m *Model) mcpModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+	if !m.mcpMgr.open && (m.mcpMgr.oauthActive || m.mcpMgr.oauthCancel != nil) {
+		m.cancelMCPOAuth()
+	}
 }
 
 func (m *Model) mcpOAuthBanner(c *ui.Context, tk *theme.Tokens) {
@@ -989,14 +995,14 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 						btnText = locales.ConnectorsOAuthReauthFor(providerName(p))
 						btnVar = 0
 					}
-					if action.Button(c, btnText, action.ButtonProps{Size: theme.Small, Variant: btnVar}).
+					if action.Button(c.Key(mcpModalKey("oauth:"+r.name+":"+string(p))), btnText, action.ButtonProps{Size: theme.Small, Variant: btnVar}).
 						Label("oauth " + r.name + " " + string(p)).Shrink(0).Clicked() {
 						m.startMCPOAuth(p, entry.Name)
 					}
 				}
 			}
 			for _, p := range missing {
-				if action.Button(c, locales.McpSyncTo(providerName(p)), action.ButtonProps{Size: theme.Small}).
+				if action.Button(c.Key(mcpModalKey("sync:"+r.name+":"+string(p))), locales.McpSyncTo(providerName(p)), action.ButtonProps{Size: theme.Small}).
 					Label(locales.McpSyncTo(providerName(p)) + " " + r.name).Shrink(0).Clicked() {
 					m.syncMCPServer(r.canonical, []agent.Provider{p})
 				}
@@ -1010,7 +1016,7 @@ func (m *Model) mcpServerCard(c *ui.Context, tk *theme.Tokens, r mergedMCPServer
 				if _, ok := r.present[p]; !ok {
 					continue
 				}
-				if action.Button(c, "× "+providerName(p), action.ButtonProps{Size: theme.Small}).
+				if action.Button(c.Key(mcpModalKey("rm:"+r.name+":"+string(p))), "× "+providerName(p), action.ButtonProps{Size: theme.Small}).
 					Label("remove " + r.name + " " + string(p)).Shrink(0).Clicked() {
 					m.deleteMCPServer(p, r.name)
 				}
@@ -1216,6 +1222,7 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 	m.mcpMgr.oauthCancel = cancel
 	m.mcpMgr.oauthError = ""
 
+	post := m.post
 	onAuthURL := func(u string) {
 		u = strings.TrimSpace(u)
 		if u == "" {
@@ -1226,11 +1233,7 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 				m.mcpMgr.oauthURL = u
 			}
 		}
-		if m.post == nil {
-			setURL()
-			return
-		}
-		m.post(setURL)
+		m.toMain(post, setURL)
 	}
 	runCtx := WithMCPOAuthURLCallback(ctx, onAuthURL)
 
@@ -1267,16 +1270,15 @@ func (m *Model) startMCPOAuth(provider agent.Provider, serverName string) {
 		})
 	}
 
-	if m.post == nil {
+	if post == nil {
 		defer cancel()
 		finish(runner(runCtx, provider, serverName))
 		return
 	}
-	post := m.post
 	m.background(func() {
 		defer cancel()
 		err := runner(runCtx, provider, serverName)
-		post(func() { finish(err) })
+		m.toMain(post, func() { finish(err) })
 	})
 }
 

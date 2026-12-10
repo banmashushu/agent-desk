@@ -29,6 +29,10 @@ const (
 	mergeDelay = time.Second
 	// settleDelay is how long a child must stay idle before it reports.
 	settleDelay = time.Second
+	// flushRetryDelay and maxFlushRetries bound transient delivery retries
+	// before leaving reports persisted on disk for a later restart.
+	flushRetryDelay = 2 * time.Second
+	maxFlushRetries = 3
 )
 
 var (
@@ -99,10 +103,10 @@ type Options struct {
 
 // Orchestrator tracks which children report to which parent.
 type Orchestrator struct {
-	s           Sessions
-	wt          Worktrees
-	log         *slog.Logger
-	after       func(time.Duration, func())
+	s              Sessions
+	wt             Worktrees
+	log            *slog.Logger
+	after          func(time.Duration, func())
 	model          func(agent.Provider) string
 	route          func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
 	treeMaxCost    func() float64
@@ -160,7 +164,14 @@ type report struct {
 	status    agent.Status
 	result    string
 	// task is the task the user handed the child, if the user did.
-	task string
+	task    string
+	retries int
+}
+
+type deliveredAck struct {
+	childID  string
+	reportID string
+	clearAll bool
 }
 
 // New returns an Orchestrator over opts.Sessions.
@@ -191,11 +202,7 @@ func New(opts Options) *Orchestrator {
 // a result that will never come.
 func (o *Orchestrator) adopt() {
 	tree := index(o.s.Sessions())
-	var alreadyDelivered []struct {
-		childID  string
-		reportID string
-		clearAll bool
-	}
+	var alreadyDelivered []deliveredAck
 	o.mu.Lock()
 	for _, s := range tree {
 		// A session left stopped, by the user or by agent-desk quitting, is
@@ -220,10 +227,7 @@ func (o *Orchestrator) adopt() {
 			queuedAny := false
 			for _, pr := range s.PendingReports {
 				if hasItemID(parent, "cr-"+pr.ID) {
-					alreadyDelivered = append(alreadyDelivered, struct {
-						childID, reportID string
-						clearAll          bool
-					}{s.ID, pr.ID, false})
+					alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, pr.ID, false})
 					continue
 				}
 				rep := report{
@@ -242,10 +246,7 @@ func (o *Orchestrator) adopt() {
 				queuedAny = true
 			}
 			if !queuedAny {
-				alreadyDelivered = append(alreadyDelivered, struct {
-					childID, reportID string
-					clearAll          bool
-				}{s.ID, "", true})
+				alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, "", true})
 			}
 			continue
 		}
@@ -256,10 +257,7 @@ func (o *Orchestrator) adopt() {
 		// crash (while the child's debt clearance hadn't reached disk yet),
 		// clear the child's debt without duplicating the report.
 		if tid := lastTaskID(s); tid != "" && hasItemID(parent, "cr-"+s.ID+"-"+tid) {
-			alreadyDelivered = append(alreadyDelivered, struct {
-				childID, reportID string
-				clearAll          bool
-			}{s.ID, "", true})
+			alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, "", true})
 			continue
 		}
 		o.awaiting[s.ID], o.parentOf[s.ID] = true, s.ParentID
@@ -271,6 +269,10 @@ func (o *Orchestrator) adopt() {
 	}
 	o.mu.Unlock()
 
+	o.clearAlreadyDelivered(alreadyDelivered)
+}
+
+func (o *Orchestrator) clearAlreadyDelivered(alreadyDelivered []deliveredAck) {
 	for _, done := range alreadyDelivered {
 		if done.clearAll {
 			if err := o.s.Reported(done.childID); err != nil {
@@ -286,14 +288,20 @@ func (o *Orchestrator) adopt() {
 
 // Adopted restores muted/held/reporting state for sessions brought back from
 // the archive so user-stopped children remain held after a restart/unarchive,
-// while agent-cancelled children remain re-assignable.
+// while agent-cancelled children remain re-assignable. Any persisted
+// PendingReports are re-queued and flushed just like adopt().
 func (o *Orchestrator) Adopted(snaps []agent.Snapshot) {
 	if len(snaps) == 0 {
 		return
 	}
 	tree := index(o.s.Sessions())
+	for _, s := range snaps {
+		if _, ok := tree[s.ID]; !ok {
+			tree[s.ID] = s
+		}
+	}
+	var alreadyDelivered []deliveredAck
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	for _, s := range snaps {
 		if s.Status == agent.StatusInterrupted {
 			o.muted[s.ID] = true
@@ -307,7 +315,46 @@ func (o *Orchestrator) Adopted(snaps []agent.Snapshot) {
 				}
 			}
 		}
-		if !s.Reporting || s.ParentID == "" {
+		if s.ParentID == "" {
+			continue
+		}
+		parent := tree[s.ParentID]
+		if len(s.PendingReports) > 0 {
+			o.startClockLocked(root(tree, s.ID))
+			queuedAny := false
+			for _, pr := range s.PendingReports {
+				if hasItemID(parent, "cr-"+pr.ID) {
+					alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, pr.ID, false})
+					continue
+				}
+				queuedAny = true
+				if o.inFlight[s.ID][pr.ID] || o.hasPendingReportLocked(s.ParentID, s.ID, pr.ID) {
+					continue
+				}
+				rep := report{
+					reportID: pr.ID,
+					id:       s.ID,
+					title:    pr.Title,
+					status:   pr.Status,
+					result:   pr.Result,
+					task:     pr.Task,
+				}
+				o.pending[s.ParentID] = append(o.pending[s.ParentID], rep)
+				if len(o.pending[s.ParentID]) == 1 {
+					p := s.ParentID
+					o.after(mergeDelay, func() { o.flush(p) })
+				}
+			}
+			if !queuedAny {
+				alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, "", true})
+			}
+			continue
+		}
+		if !s.Reporting {
+			continue
+		}
+		if tid := lastTaskID(s); tid != "" && hasItemID(parent, "cr-"+s.ID+"-"+tid) {
+			alreadyDelivered = append(alreadyDelivered, deliveredAck{s.ID, "", true})
 			continue
 		}
 		o.awaiting[s.ID], o.parentOf[s.ID] = true, s.ParentID
@@ -317,6 +364,9 @@ func (o *Orchestrator) Adopted(snaps []agent.Snapshot) {
 			o.settleLaterLocked(s.ID, s.ParentID)
 		}
 	}
+	o.mu.Unlock()
+
+	o.clearAlreadyDelivered(alreadyDelivered)
 }
 
 // TurnEnded takes a turn that is over, however it ended. A child's task
@@ -451,7 +501,8 @@ func (o *Orchestrator) flush(parentID string) {
 	}
 	muted := o.muted[parentID] || o.budgets[rootID].expired
 	capped := !muted && o.delivered[rootID] >= MaxDeliveries
-	if !muted && !capped {
+	countedDelivery := !muted && !capped
+	if countedDelivery {
 		o.delivered[rootID]++
 	}
 	for _, r := range reps {
@@ -473,13 +524,13 @@ func (o *Orchestrator) flush(parentID string) {
 		}
 		if ds, ok := o.s.(durableSessions); ok {
 			if err := ds.RecordWithAck(parentID, resultNotes(reps), func() { o.markReported(reps) }); err != nil {
-				o.clearInFlight(reps)
+				o.handleFlushFailure(parentID, rootID, reps, countedDelivery, err)
 				o.log.Warn("orchestrator: recording results failed", "parent", parentID, "error", err)
 				return
 			}
 		} else {
 			if err := o.s.Record(parentID, resultNotes(reps)); err != nil {
-				o.clearInFlight(reps)
+				o.handleFlushFailure(parentID, rootID, reps, countedDelivery, err)
 				o.log.Warn("orchestrator: recording results failed", "parent", parentID, "error", err)
 				return
 			}
@@ -497,13 +548,13 @@ func (o *Orchestrator) flush(parentID string) {
 	default:
 		if ds, ok := o.s.(durableSessions); ok {
 			if err := ds.DeliverWithAck(parentID, resultNotes(reps), resultsMessage(reps, newNonce()), func() { o.markReported(reps) }); err != nil {
-				o.clearInFlight(reps)
+				o.handleFlushFailure(parentID, rootID, reps, countedDelivery, err)
 				o.log.Warn("orchestrator: delivering results failed", "parent", parentID, "error", err)
 				return
 			}
 		} else {
 			if err := o.s.Deliver(parentID, resultNotes(reps), resultsMessage(reps, newNonce())); err != nil {
-				o.clearInFlight(reps)
+				o.handleFlushFailure(parentID, rootID, reps, countedDelivery, err)
 				o.log.Warn("orchestrator: delivering results failed", "parent", parentID, "error", err)
 				return
 			}
@@ -512,17 +563,54 @@ func (o *Orchestrator) flush(parentID string) {
 	}
 }
 
-func (o *Orchestrator) clearInFlight(reps []report) {
+func (o *Orchestrator) handleFlushFailure(parentID, rootID string, reps []report, countedDelivery bool, err error) {
+	retryable := !errors.Is(err, agent.ErrClosed) && !errors.Is(err, agent.ErrUnknownSession)
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if countedDelivery && o.delivered[rootID] > 0 {
+		o.delivered[rootID]--
+	}
+	var retryReps []report
+	maxAttempt := 0
 	for _, r := range reps {
-		if m := o.inFlight[r.id]; m != nil {
-			delete(m, r.reportID)
-			if len(m) == 0 {
-				delete(o.inFlight, r.id)
+		stillActive := true
+		if r.reportID != "" {
+			if m := o.inFlight[r.id]; m != nil && m[r.reportID] {
+				delete(m, r.reportID)
+				if len(m) == 0 {
+					delete(o.inFlight, r.id)
+				}
+			} else {
+				stillActive = false
 			}
 		}
+		if retryable && stillActive && r.retries < maxFlushRetries {
+			r.retries++
+			if r.retries > maxAttempt {
+				maxAttempt = r.retries
+			}
+			retryReps = append(retryReps, r)
+		}
 	}
+	if len(retryReps) == 0 {
+		return
+	}
+	existing := o.pending[parentID]
+	o.pending[parentID] = append(retryReps, existing...)
+	if len(existing) == 0 {
+		delay := flushRetryDelay << min(maxAttempt-1, 3)
+		p := parentID
+		o.after(delay, func() { o.flush(p) })
+	}
+}
+
+func (o *Orchestrator) hasPendingReportLocked(parentID, childID, reportID string) bool {
+	for _, r := range o.pending[parentID] {
+		if r.id == childID && r.reportID == reportID {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Orchestrator) hasPendingForLocked(childID string) bool {

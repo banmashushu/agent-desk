@@ -265,6 +265,9 @@ func (m *Manager) waitLeaving() bool {
 		leaving = append(leaving, a)
 	}
 	m.mu.Unlock()
+	if len(leaving) == 0 {
+		return true
+	}
 	deadline := time.After(closeWait)
 	for _, a := range leaving {
 		select {
@@ -311,6 +314,9 @@ func (m *Manager) archivedTree(id string) ([]store.SessionMeta, error) {
 func (m *Manager) DeleteArchived(sessionID string) error {
 	m.archiving.Lock()
 	defer m.archiving.Unlock()
+	if !m.waitLeaving() {
+		return ErrStillStopping
+	}
 	tree, err := m.archivedTree(sessionID)
 	if err != nil {
 		return err

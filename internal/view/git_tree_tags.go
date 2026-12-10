@@ -58,7 +58,7 @@ func (m *Model) loadRemoteTags(sessionID string) {
 	core, post := m.core, m.post
 	m.background(func() {
 		list, err := core.RemoteTags(sessionID)
-		post(func() { apply(list, err) })
+		m.toMain(post, func() { apply(list, err) })
 	})
 }
 
@@ -513,10 +513,11 @@ func (m *Model) tagRefs(tags []gitx.TagInfo) []gitx.TagRef {
 }
 
 func (m *Model) runGitTagOp(sessionID, successMsg string, op func() error) {
+	post := m.post
 	m.runGitBranchOp(sessionID, successMsg, func() error {
 		err := op()
 		if err == nil {
-			m.toMain(m.post, func() { m.loadRemoteTags(sessionID) })
+			m.toMain(post, func() { m.loadRemoteTags(sessionID) })
 		}
 		return err
 	})

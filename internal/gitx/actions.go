@@ -128,6 +128,9 @@ func (g Git) RevertPatch(ctx context.Context, dir, patch string) error {
 	if err != nil {
 		return err
 	}
+	if err := validatePatchPaths(root, patch); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp("", "agent-desk-hunk-*.patch")
 	if err != nil {
 		return fmt.Errorf("gitx: revert hunk: %w", err)

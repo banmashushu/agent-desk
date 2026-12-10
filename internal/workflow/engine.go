@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -65,6 +66,7 @@ const (
 	worktreeCreateTimeout  = 30 * time.Second
 	worktreeMergeTimeout   = 30 * time.Second
 	maxMergeConflictBytes  = 4 << 10
+	maxShellOutputBytes    = 256 << 10
 )
 
 // EngineOptions configures a headless workflow Engine.
@@ -101,9 +103,13 @@ type Engine struct {
 	mu        sync.Mutex
 	runs      map[string]*activeRun
 	rerunning map[string]*rerunGuard
+	merging   map[string]int
 	subs      map[int]func(RunRecord)
 	nextID    int
 	unsub     func()
+
+	publishMu        sync.Mutex
+	lastPublishedRev map[string]uint64
 }
 
 // NewEngine creates a headless workflow Engine.
@@ -121,17 +127,19 @@ func NewEngine(opts EngineOptions) *Engine {
 		now = time.Now
 	}
 	e := &Engine{
-		agents:    opts.Agents,
-		worktrees: opts.Worktrees,
-		store:     opts.Store,
-		shell:     shell,
-		permFn:    opts.DefaultPermission,
-		route:     opts.Route,
-		logger:    logger,
-		now:       now,
-		runs:      map[string]*activeRun{},
-		rerunning: map[string]*rerunGuard{},
-		subs:      map[int]func(RunRecord){},
+		agents:           opts.Agents,
+		worktrees:        opts.Worktrees,
+		store:            opts.Store,
+		shell:            shell,
+		permFn:           opts.DefaultPermission,
+		route:            opts.Route,
+		logger:           logger,
+		now:              now,
+		runs:             map[string]*activeRun{},
+		rerunning:        map[string]*rerunGuard{},
+		merging:          map[string]int{},
+		subs:             map[int]func(RunRecord){},
+		lastPublishedRev: map[string]uint64{},
 	}
 	if e.agents != nil {
 		e.unsub = e.agents.Subscribe(e.onSessionsChanged)
@@ -144,16 +152,17 @@ func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
-	if e.unsub != nil {
-		e.unsub()
-		e.unsub = nil
-	}
 	e.mu.Lock()
+	unsub := e.unsub
+	e.unsub = nil
 	active := make([]*activeRun, 0, len(e.runs))
 	for _, r := range e.runs {
 		active = append(active, r)
 	}
 	e.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 	for _, r := range active {
 		e.Stop(r.id)
 	}
@@ -359,23 +368,28 @@ func (e *Engine) RenameRun(runID, title string) (RunRecord, error) {
 	if ar != nil {
 		ar.mu.Lock()
 		ar.rec.Title = clean
-		snap := ar.rec.Clone()
+		rev, snap := ar.nextSnapLocked()
 		ar.mu.Unlock()
-		e.publish(snap)
+		ar.publishIfCurrent(rev, snap)
 		return snap, nil
 	}
 	if e.store == nil {
 		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
 	}
+	e.publishMu.Lock()
 	rec, ok := e.store.Get(runID)
 	if !ok {
+		e.publishMu.Unlock()
 		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
 	}
 	rec.Title = clean
 	if err := e.store.Save(rec); err != nil {
+		e.publishMu.Unlock()
 		return RunRecord{}, err
 	}
-	e.publish(rec)
+	e.lastPublishedRev[runID]++
+	e.notifySubscribersLocked(rec)
+	e.publishMu.Unlock()
 	return rec, nil
 }
 
@@ -395,12 +409,20 @@ func (e *Engine) DeleteRun(runID string) error {
 	e.mu.Unlock()
 	if ar != nil {
 		ar.stop()
+		ar.finalizeAbortedStop(false)
 		ar.waitWorktreeOps()
 	}
+	e.publishMu.Lock()
+	var delErr error
 	if e.store != nil {
-		if err := e.store.Delete(runID); err != nil {
-			return err
-		}
+		delErr = e.store.Delete(runID)
+	}
+	if delErr == nil {
+		delete(e.lastPublishedRev, runID)
+	}
+	e.publishMu.Unlock()
+	if delErr != nil {
+		return delErr
 	}
 	if had {
 		e.cleanupRunWorktrees([]RunRecord{prev})
@@ -422,6 +444,9 @@ func (e *Engine) ClearFinishedRuns() (int, error) {
 	for id := range e.rerunning {
 		skip[id] = true
 	}
+	for id := range e.merging {
+		skip[id] = true
+	}
 	for id, ar := range e.runs {
 		if skip[id] {
 			continue
@@ -433,15 +458,21 @@ func (e *Engine) ClearFinishedRuns() (int, error) {
 		}
 	}
 	e.mu.Unlock()
+	e.publishMu.Lock()
 	if e.store != nil {
 		storeRemoved, err := e.store.ClearTerminalRecordsExcept(skip)
 		if err != nil {
+			e.publishMu.Unlock()
 			return 0, err
 		}
 		for _, r := range storeRemoved {
 			removedByID[r.ID] = r
 		}
 	}
+	for id := range removedByID {
+		delete(e.lastPublishedRev, id)
+	}
+	e.publishMu.Unlock()
 	removed := make([]RunRecord, 0, len(removedByID))
 	for _, r := range removedByID {
 		removed = append(removed, r)
@@ -484,21 +515,70 @@ func (e *Engine) MergeRun(ctx context.Context, runID string) (int, error) {
 	if !ok {
 		return 0, errors.New("workflow: worktree merge unavailable")
 	}
-	rec, found := e.Get(runID)
+	e.mu.Lock()
+	if e.rerunning[runID] != nil {
+		e.mu.Unlock()
+		return 0, fmt.Errorf("workflow: run %q is currently restarting", runID)
+	}
+	ar := e.runs[runID]
+	e.merging[runID]++
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		if e.merging[runID] <= 1 {
+			delete(e.merging, runID)
+		} else {
+			e.merging[runID]--
+		}
+		e.mu.Unlock()
+	}()
+
+	if ar != nil {
+		ar.wtMu.Lock()
+	}
+	var rec RunRecord
+	var found bool
+	if ar != nil {
+		e.mu.Lock()
+		stillCurrent := e.runs[runID] == ar && e.rerunning[runID] == nil
+		e.mu.Unlock()
+		if !stillCurrent {
+			ar.wtMu.Unlock()
+			return 0, fmt.Errorf("workflow: run %q is currently restarting", runID)
+		}
+		rec, found = ar.snapshot(), true
+	} else {
+		rec, found = e.store.Get(runID)
+	}
 	if !found {
+		if ar != nil {
+			ar.wtMu.Unlock()
+		}
 		return 0, fmt.Errorf("workflow: unknown run %q", runID)
 	}
 	if !rec.Status.Terminal() {
+		if ar != nil {
+			ar.wtMu.Unlock()
+		}
 		return 0, fmt.Errorf("workflow: run %q is still active", runID)
 	}
 	wt, _, ok := runWorktreeSpec(rec)
 	if !ok {
+		if ar != nil {
+			ar.wtMu.Unlock()
+		}
 		return 0, errors.New("workflow: run has no isolated worktree to merge")
 	}
 	if strings.TrimSpace(rec.Cwd) == "" {
+		if ar != nil {
+			ar.wtMu.Unlock()
+		}
 		return 0, errors.New("workflow: run has no target checkout directory")
 	}
 	nFiles, err := merger.Merge(ctx, wt, rec.Cwd)
+	if ar != nil {
+		ar.wtMu.Unlock()
+	}
 	if errors.Is(err, gitx.ErrNothingToMerge) {
 		nFiles = 0
 		err = nil
@@ -508,19 +588,24 @@ func (e *Engine) MergeRun(ctx context.Context, runID string) (int, error) {
 	}
 
 	e.mu.Lock()
-	ar := e.runs[runID]
+	curAR := e.runs[runID]
+	restarting := e.rerunning[runID] != nil
 	e.mu.Unlock()
-	if ar != nil {
-		ar.mu.Lock()
-		ar.rec.WorktreeMerged = true
-		ar.rec.WorktreeMergeFiles = nFiles
-		rec = ar.rec.Clone()
-		ar.mu.Unlock()
+	if restarting {
+		return nFiles, nil
+	}
+	if curAR != nil {
+		curAR.mu.Lock()
+		curAR.rec.WorktreeMerged = true
+		curAR.rec.WorktreeMergeFiles = nFiles
+		rev, snap := curAR.nextSnapLocked()
+		curAR.mu.Unlock()
+		curAR.publishIfCurrent(rev, snap)
 	} else {
 		rec.WorktreeMerged = true
 		rec.WorktreeMergeFiles = nFiles
+		e.publish(0, rec)
 	}
-	e.publish(rec)
 	return nFiles, nil
 }
 
@@ -721,8 +806,10 @@ func PlanRerun(rec RunRecord, fromNodeID string) (RerunPlan, error) {
 			if src.Status == NodeDone {
 				return true
 			}
-			if src.Status == NodeFailed && nodeByID[e.From].Kind == config.NodeShell && !hasCondOut[e.From] {
-				return true
+			if src.Status == NodeFailed && !hasCondOut[e.From] {
+				if nodeByID[e.From].Kind == config.NodeShell || src.WorktreeMergeConflict != "" {
+					return true
+				}
 			}
 			return false
 		}
@@ -1001,6 +1088,10 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		e.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("workflow: run %q is already restarting", prevRunID)
 	}
+	if e.merging[prevRunID] > 0 {
+		e.mu.Unlock()
+		return RunRecord{}, fmt.Errorf("workflow: run %q is currently merging", prevRunID)
+	}
 	guard := &rerunGuard{done: make(chan struct{})}
 	e.rerunning[prevRunID] = guard
 	oldAR := e.runs[prevRunID]
@@ -1090,9 +1181,11 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 	// If the run is currently active and the caller explicitly chose a stage,
 	// silently stop in-flight work, wait for any git worktree create/merge to
 	// exit, and capture the exact quiescent snapshot.
+	stoppedOldAR := false
 	if oldAR != nil {
 		if !prev.Status.Terminal() {
 			prev = oldAR.stopSilentAndSnapshot()
+			stoppedOldAR = true
 		} else {
 			oldAR.waitWorktreeOps()
 		}
@@ -1100,6 +1193,9 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 
 	plan, err := PlanRerun(prev, fromNodeID)
 	if err != nil {
+		if stoppedOldAR {
+			oldAR.finalizeAbortedStop(true)
+		}
 		if createdWT != nil {
 			go e.cleanupWorktrees(prevRunID, []gitx.Worktree{*createdWT})
 		}
@@ -1192,11 +1288,21 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 	if note := strings.TrimSpace(req.Note); note != "" && fromNodeID != "" {
 		rerunNotes[fromNodeID] = note
 	}
+	e.publishMu.Lock()
+	baseRev := e.lastPublishedRev[runID]
+	e.publishMu.Unlock()
+	if oldAR != nil {
+		if oldRev := oldAR.currentRev(); oldRev > baseRev {
+			baseRev = oldRev
+		}
+	}
+
 	runCtx, runCancel := context.WithCancel(context.Background())
 	ar := &activeRun{
 		id:               runID,
 		eng:              e,
 		rec:              rec,
+		rev:              baseRev,
 		workCwd:          workCwd,
 		runHasWorktree:   wtDir != "",
 		env:              cloneStrings(req.Env),
@@ -1220,6 +1326,9 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 	if guard.canceled {
 		e.mu.Unlock()
 		runCancel()
+		if stoppedOldAR {
+			oldAR.finalizeAbortedStop(false)
+		}
 		if createdWT != nil {
 			go e.cleanupWorktrees(runID, []gitx.Worktree{*createdWT})
 		}
@@ -1245,7 +1354,10 @@ func (e *Engine) Wait(ctx context.Context, runID string) (RunRecord, error) {
 		e.mu.Unlock()
 		if ar == nil {
 			if rec, ok := e.store.Get(runID); ok {
-				return rec, nil
+				if rec.Status.Terminal() {
+					return rec, nil
+				}
+				return rec, fmt.Errorf("workflow: run %q is no longer active", runID)
 			}
 			return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
 		}
@@ -1267,6 +1379,9 @@ func (e *Engine) Wait(ctx context.Context, runID string) (RunRecord, error) {
 					return snap, ctx.Err()
 				}
 			}
+			if !snap.Status.Terminal() {
+				return snap, fmt.Errorf("workflow: run %q terminated without reaching a final state", runID)
+			}
 			return snap, nil
 		case <-ctx.Done():
 			return ar.snapshot(), ctx.Err()
@@ -1274,12 +1389,45 @@ func (e *Engine) Wait(ctx context.Context, runID string) (RunRecord, error) {
 	}
 }
 
-func (e *Engine) publish(rec RunRecord) {
+func (e *Engine) publish(rev uint64, rec RunRecord) bool {
+	e.publishMu.Lock()
+	defer e.publishMu.Unlock()
+	return e.publishLocked(rev, rec)
+}
+
+func (e *Engine) publishRun(ar *activeRun, rev uint64, rec RunRecord) bool {
+	e.publishMu.Lock()
+	defer e.publishMu.Unlock()
+	e.mu.Lock()
+	current := e.runs[rec.ID]
+	e.mu.Unlock()
+	if current != ar {
+		return false
+	}
+	return e.publishLocked(rev, rec)
+}
+
+func (e *Engine) publishLocked(rev uint64, rec RunRecord) bool {
+	if rev > 0 && rev <= e.lastPublishedRev[rec.ID] {
+		return false
+	}
+	if rev > 0 {
+		e.lastPublishedRev[rec.ID] = rev
+	} else {
+		e.lastPublishedRev[rec.ID]++
+	}
+	saved := true
 	if e.store != nil {
 		if err := e.store.Save(rec); err != nil {
+			saved = false
 			e.logger.Warn("workflow: persist run failed", "run", rec.ID, "error", err)
 		}
 	}
+	e.notifySubscribersLocked(rec)
+	return saved
+}
+
+func (e *Engine) notifySubscribersLocked(rec RunRecord) {
 	e.mu.Lock()
 	subs := make([]func(RunRecord), 0, len(e.subs))
 	for _, fn := range e.subs {
@@ -1295,6 +1443,11 @@ func (e *Engine) onSessionsChanged() {
 	e.mu.Lock()
 	active := make([]*activeRun, 0, len(e.runs))
 	for _, r := range e.runs {
+		select {
+		case <-r.doneCh:
+			continue
+		default:
+		}
 		active = append(active, r)
 	}
 	e.mu.Unlock()
@@ -1398,21 +1551,79 @@ type activeRun struct {
 	wtMu     sync.Mutex
 	nodeByID map[string]config.WorkflowNode
 
-	mu              sync.Mutex
-	rec             RunRecord
-	stopped         bool
-	loopCycle       int
-	forceReadyNode  string
-	rerunNotes      map[string]string
-	waitLoopPreds   map[string]bool
-	waitLoopTargets map[string]bool
-	nodeGen         map[string]int
-	pendingGen      map[string]int
-	loopFeedback    map[string]string
-	agentWatch      map[string]*agentWatchState
-	cancels         map[string]context.CancelFunc
-	doneOnce        sync.Once
-	doneCh          chan struct{}
+	mu                sync.Mutex
+	rec               RunRecord
+	rev               uint64
+	stopped           bool
+	loopCycle         int
+	forceReadyNode    string
+	rerunNotes        map[string]string
+	waitLoopPreds     map[string]bool
+	waitLoopTargets   map[string]bool
+	nodeGen           map[string]int
+	pendingGen        map[string]int
+	loopFeedback      map[string]string
+	agentWatch        map[string]*agentWatchState
+	cancels           map[string]context.CancelFunc
+	pendingCleanupWTs []gitx.Worktree
+	doneOnce          sync.Once
+	doneCh            chan struct{}
+}
+
+func (r *activeRun) nextSnapLocked() (uint64, RunRecord) {
+	r.rev++
+	return r.rev, r.rec.Clone()
+}
+
+func (r *activeRun) currentRev() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rev
+}
+
+func (r *activeRun) drainCleanupWTs() {
+	r.mu.Lock()
+	wts := r.pendingCleanupWTs
+	r.pendingCleanupWTs = nil
+	r.mu.Unlock()
+	if len(wts) > 0 {
+		go r.eng.cleanupWorktrees(r.id, wts)
+	}
+}
+
+func (r *activeRun) removeUnusedWorktree(wt *gitx.Worktree) {
+	if wt == nil || r.eng == nil || r.eng.worktrees == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+	defer cancel()
+	if forceRem, ok := r.eng.worktrees.(worktreeForceRemover); ok {
+		_ = forceRem.ForceRemove(ctx, *wt)
+		return
+	}
+	if plainRem, ok := r.eng.worktrees.(worktreeRemover); ok {
+		_ = plainRem.Remove(ctx, *wt)
+	}
+}
+
+func (r *activeRun) finalizeAbortedStop(publish bool) {
+	r.mu.Lock()
+	if r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return
+	}
+	for _, st := range r.rec.Nodes {
+		if st.Status == NodeRunning || st.Status == NodeWaitingGate || st.Status == NodeIdle {
+			st.Status = NodeSkipped
+		}
+	}
+	r.rec.Status = RunStopped
+	r.rec.FinishedAt = r.eng.now().UTC()
+	rev, snap := r.nextSnapLocked()
+	r.mu.Unlock()
+	if publish {
+		r.publishAndMaybeClose(rev, snap)
+	}
 }
 
 func (r *activeRun) baseCtx() context.Context {
@@ -1455,10 +1666,11 @@ func (r *activeRun) approveGate(nodeID, note string) error {
 	st.Status = NodeDone
 	st.FinishedAt = r.eng.now().UTC()
 	r.rec.Status = RunRunning
-	ops, snap := r.advanceLocked()
+	ops, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(ops)
 	return nil
 }
@@ -1486,7 +1698,7 @@ func (r *activeRun) stop() {
 	}
 	r.rec.Status = RunStopped
 	r.rec.FinishedAt = r.eng.now().UTC()
-	snap := r.rec.Clone()
+	rev, snap := r.nextSnapLocked()
 	runCancel := r.runCancel
 	r.mu.Unlock()
 
@@ -1501,7 +1713,7 @@ func (r *activeRun) stop() {
 			_ = r.eng.agents.Interrupt(sid)
 		}
 	}
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
 }
 
 // stopSilentAndSnapshot stops in-flight shells, cancels any in-flight worktree
@@ -1547,18 +1759,12 @@ func (r *activeRun) stopSilentAndSnapshot() RunRecord {
 	return snap
 }
 
-func (r *activeRun) publishIfCurrent(snap RunRecord) {
-	r.eng.mu.Lock()
-	current := r.eng.runs[r.id]
-	r.eng.mu.Unlock()
-	if current != nil && current != r {
-		return
-	}
-	r.eng.publish(snap)
+func (r *activeRun) publishIfCurrent(rev uint64, snap RunRecord) bool {
+	return r.eng.publishRun(r, rev, snap)
 }
 
-func (r *activeRun) publishAndMaybeClose(snap RunRecord) {
-	r.publishIfCurrent(snap)
+func (r *activeRun) publishAndMaybeClose(rev uint64, snap RunRecord) {
+	saved := r.publishIfCurrent(rev, snap)
 	if snap.Status.Terminal() {
 		r.doneOnce.Do(func() {
 			if r.runCancel != nil {
@@ -1566,6 +1772,13 @@ func (r *activeRun) publishAndMaybeClose(snap RunRecord) {
 			}
 			close(r.doneCh)
 		})
+		if saved && r.eng.store != nil {
+			r.eng.mu.Lock()
+			if r.eng.runs[r.id] == r && r.eng.rerunning[r.id] == nil {
+				delete(r.eng.runs, r.id)
+			}
+			r.eng.mu.Unlock()
+		}
 	}
 }
 
@@ -1575,10 +1788,11 @@ func (r *activeRun) step() {
 		r.mu.Unlock()
 		return
 	}
-	ops, snap := r.advanceLocked()
+	ops, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(ops)
 }
 
@@ -1665,17 +1879,19 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 		r.mu.Unlock()
 		return
 	}
+	var rev uint64
 	var snap RunRecord
 	if progressed {
 		var next []dispatchOp
-		next, snap = r.advanceLocked()
+		next, rev, snap = r.advanceLocked()
 		ops = append(ops, next...)
 	} else {
-		snap = r.rec.Clone()
+		rev, snap = r.nextSnapLocked()
 	}
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(ops)
 	for _, m := range merges {
 		go r.finishNodeWithMerge(m)
@@ -1731,14 +1947,17 @@ func (r *activeRun) finishNodeWithMerge(m nodeMergeOp) {
 		st.WorktreeMergeFiles = nFiles
 		st.WorktreeMergeErr = ""
 		st.WorktreeMergeConflict = ""
+		st.Status = NodeDone
 	case errors.Is(err, gitx.ErrNothingToMerge):
 		st.WorktreeMerged = true
 		st.WorktreeMergeFiles = 0
 		st.WorktreeMergeErr = ""
 		st.WorktreeMergeConflict = ""
+		st.Status = NodeDone
 	default:
 		st.WorktreeMerged = false
 		st.WorktreeMergeErr = err.Error()
+		st.ErrText = err.Error()
 		var mc *gitx.MergeConflictError
 		if errors.As(err, &mc) && len(mc.Patch) > 0 {
 			patch := strings.TrimSpace(string(mc.Patch))
@@ -1747,15 +1966,16 @@ func (r *activeRun) finishNodeWithMerge(m nodeMergeOp) {
 			}
 			st.WorktreeMergeConflict = patch
 		}
+		st.Status = NodeFailed
 		r.eng.logger.Warn("workflow: merge isolated node worktree failed", "run", r.id, "node", m.nodeID, "branch", m.wt.Branch, "error", err)
 	}
-	st.Status = NodeDone
 	st.FinishedAt = r.eng.now().UTC()
 	r.onNodeCompletedLocked(m.nodeID)
-	ops, snap := r.advanceLocked()
+	ops, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(ops)
 }
 
@@ -1790,10 +2010,7 @@ func (r *activeRun) onNodeCompletedLocked(nodeID string) {
 			r.pendingGen[nid] = gen
 		}
 		// Reset the loop target back to NodeIdle so it dispatches immediately.
-		if target := r.rec.Nodes[e.To]; target != nil {
-			target.Status = NodeIdle
-			target.ErrText = ""
-		}
+		r.resetNodeForLoopLocked(e.To)
 		return
 	}
 
@@ -1810,14 +2027,40 @@ func (r *activeRun) onNodeCompletedLocked(nodeID string) {
 		}
 		if r.pendingGen[e.To] > r.nodeGen[e.To] && srcGen >= r.pendingGen[e.To] {
 			if r.edgeMatchesLocked(e, srcNode.Kind, srcState) {
-				target.Status = NodeIdle
-				target.ErrText = ""
+				r.resetNodeForLoopLocked(e.To)
 			}
 		}
 	}
 }
 
-func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
+func (r *activeRun) resetNodeForLoopLocked(nid string) {
+	target := r.rec.Nodes[nid]
+	if target == nil {
+		return
+	}
+	target.Status = NodeIdle
+	target.ErrText = ""
+	if r.nodeByID[nid].Worktree {
+		if wt, _, ok := nodeWorktreeSpec(r.rec, target); ok {
+			r.pendingCleanupWTs = append(r.pendingCleanupWTs, wt)
+		}
+		// Cut a fresh per-node worktree from the updated run workspace on the
+		// next loop attempt so attempt 2+ never re-applies attempt 1's diff.
+		target.SessionID = ""
+		target.WorktreeDir = ""
+		target.WorktreePath = ""
+		target.WorktreeRepo = ""
+		target.WorktreeRef = ""
+		target.WorktreeBase = ""
+		target.WorktreeCarriedDirty = false
+		target.WorktreeMerged = false
+		target.WorktreeMergeFiles = 0
+		target.WorktreeMergeErr = ""
+		target.WorktreeMergeConflict = ""
+	}
+}
+
+func (r *activeRun) advanceLocked() ([]dispatchOp, uint64, RunRecord) {
 	var ops []dispatchOp
 
 	// Loop to convergence so instantaneous nodes (Input, auto-approved Gate,
@@ -1942,7 +2185,8 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, RunRecord) {
 		r.rec.Status = RunRunning
 	}
 
-	return ops, r.rec.Clone()
+	rev, snap := r.nextSnapLocked()
+	return ops, rev, snap
 }
 
 func (r *activeRun) finalizeRunLocked() {
@@ -1953,11 +2197,20 @@ func (r *activeRun) finalizeRunLocked() {
 			continue
 		}
 		// If a failed node's failure was explicitly handled by a downstream
-		// on_failure branch that succeeded, don't mark the whole run failed
-		// unless the failure remained unresolved (e.g. loop exhausted).
+		// on_failure branch that succeeded (or a worktree merge conflict handed
+		// off to an unconditional downstream reconciler that succeeded), don't
+		// mark the whole run failed unless the failure remained unresolved.
 		handled := false
 		for _, e := range r.rec.Graph.Edges {
-			if e.From == n.ID && !e.Loop && e.Condition == config.EdgeOnFailure {
+			if e.From != n.ID || e.Loop {
+				continue
+			}
+			if e.Condition == config.EdgeOnFailure {
+				if dst := r.rec.Nodes[e.To]; dst != nil && dst.Status == NodeDone {
+					handled = true
+					break
+				}
+			} else if e.Condition == config.EdgeAlways && st.WorktreeMergeConflict != "" && !r.hasConditionalOutgoingLocked(n.ID) {
 				if dst := r.rec.Nodes[e.To]; dst != nil && dst.Status == NodeDone {
 					handled = true
 					break
@@ -2066,8 +2319,10 @@ func (r *activeRun) edgeMatchesLocked(e config.WorkflowEdge, srcKind string, src
 		if src.Status == NodeDone {
 			return true
 		}
-		if src.Status == NodeFailed && srcKind == config.NodeShell && !r.hasConditionalOutgoingLocked(e.From) {
-			return true
+		if src.Status == NodeFailed && !r.hasConditionalOutgoingLocked(e.From) {
+			if srcKind == config.NodeShell || src.WorktreeMergeConflict != "" {
+				return true
+			}
 		}
 		return false
 	}
@@ -2126,10 +2381,15 @@ func (r *activeRun) executeOps(ops []dispatchOp) {
 	}
 }
 
+func (r *activeRun) shellOpActiveLocked(op dispatchOp) bool {
+	st := r.rec.Nodes[op.node.ID]
+	return !r.stopped && !r.rec.Status.Terminal() && r.nodeGen[op.node.ID] == op.gen && st != nil && st.Status == NodeRunning && st.Attempts == op.attempt
+}
+
 func (r *activeRun) runShellOp(op dispatchOp) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.baseCtx())
 	r.mu.Lock()
-	if r.stopped {
+	if !r.shellOpActiveLocked(op) {
 		r.mu.Unlock()
 		cancel()
 		return
@@ -2138,7 +2398,27 @@ func (r *activeRun) runShellOp(op dispatchOp) {
 	r.mu.Unlock()
 
 	var buf strings.Builder
+	truncated := false
 	code := r.eng.shell(ctx, r.workCwd, strings.TrimSpace(op.node.Command), r.env, func(line string) {
+		if truncated {
+			return
+		}
+		extra := len(line)
+		if buf.Len() > 0 {
+			extra++
+		}
+		if buf.Len()+extra > maxShellOutputBytes {
+			rem := maxShellOutputBytes - buf.Len()
+			if buf.Len() > 0 && rem > 0 {
+				buf.WriteByte('\n')
+				rem--
+			}
+			if rem > 0 {
+				buf.WriteString(trimUTF8Prefix(line, rem))
+			}
+			truncated = true
+			return
+		}
 		if buf.Len() > 0 {
 			buf.WriteByte('\n')
 		}
@@ -2146,22 +2426,28 @@ func (r *activeRun) runShellOp(op dispatchOp) {
 	})
 
 	r.mu.Lock()
-	delete(r.cancels, op.node.ID)
+	active := r.shellOpActiveLocked(op)
+	if active {
+		delete(r.cancels, op.node.ID)
+	}
 	canceled := r.stopped || ctx.Err() != nil
 	cancel()
-	if canceled {
+	if canceled || !active {
 		r.mu.Unlock()
 		return
 	}
 	st := r.rec.Nodes[op.node.ID]
-	if st == nil {
-		r.mu.Unlock()
-		return
-	}
 	st.ExitCode = code
 	st.HasExit = true
 	st.FinishedAt = r.eng.now().UTC()
 	out := strings.TrimSpace(buf.String())
+	if truncated {
+		if out != "" {
+			out += "\n… (output truncated)"
+		} else {
+			out = "… (output truncated)"
+		}
+	}
 	if code != 0 {
 		st.Output = fmt.Sprintf("$ %s\n[exit code %d]\n%s", op.node.Command, code, out)
 		st.Status = NodeFailed
@@ -2171,16 +2457,31 @@ func (r *activeRun) runShellOp(op dispatchOp) {
 		st.Status = NodeDone
 	}
 	r.onNodeCompletedLocked(op.node.ID)
-	nextOps, snap := r.advanceLocked()
+	nextOps, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(nextOps)
+}
+
+func trimUTF8Prefix(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func (r *activeRun) agentOpActiveLocked(op dispatchOp) bool {
 	st := r.rec.Nodes[op.node.ID]
-	return !r.stopped && st != nil && st.Status == NodeRunning && st.Attempts == op.attempt
+	return !r.stopped && !r.rec.Status.Terminal() && r.nodeGen[op.node.ID] == op.gen && st != nil && st.Status == NodeRunning && st.Attempts == op.attempt
 }
 
 func (r *activeRun) agentOpActive(op dispatchOp) bool {
@@ -2222,16 +2523,6 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 	cwd := r.workCwd
 	delegateWT := false
 	var nodeWT *gitx.Worktree
-	removeIfUnused := func(wt *gitx.Worktree) {
-		if wt == nil || r.eng.worktrees == nil {
-			return
-		}
-		if rem, ok := r.eng.worktrees.(worktreeRemover); ok {
-			ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
-			_ = rem.Remove(ctx, *wt)
-			cancel()
-		}
-	}
 
 	if op.node.Worktree {
 		if r.eng.worktrees != nil {
@@ -2252,7 +2543,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 					wt, carryErr = carrier.CarryDirty(ctx, wt, r.workCwd)
 					if carryErr != nil {
 						err = carryErr
-						removeIfUnused(&wt)
+						r.removeUnusedWorktree(&wt)
 					}
 				}
 			}
@@ -2262,7 +2553,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 				return "", "", nil, fmt.Errorf("workflow: node %s worktree: %w", op.node.ID, err)
 			}
 			if !r.agentOpActive(op) {
-				removeIfUnused(&wt)
+				r.removeUnusedWorktree(&wt)
 				return "", "", nil, context.Canceled
 			}
 			wtCwd := wt.Cwd
@@ -2286,7 +2577,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		WorkflowNodeID: op.node.ID,
 	})
 	if err != nil {
-		removeIfUnused(nodeWT)
+		r.removeUnusedWorktree(nodeWT)
 		return "", "", nil, err
 	}
 	if title := strings.TrimSpace(op.node.Title); title != "" {
@@ -2345,10 +2636,18 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	r.mu.Lock()
 	if !r.agentOpActiveLocked(op) {
 		r.mu.Unlock()
+		r.removeUnusedWorktree(nodeWT)
 		return
 	}
+	var replacedWT *gitx.Worktree
 	st := r.rec.Nodes[op.node.ID]
 	if st.SessionID != sid {
+		if prevWT, prevKey, ok := nodeWorktreeSpec(r.rec, st); ok {
+			if nodeWT == nil || filepath.Clean(nodeWT.Path) != prevKey {
+				wtCopy := prevWT
+				replacedWT = &wtCopy
+			}
+		}
 		st.WorktreeDir = ""
 		st.WorktreePath = ""
 		st.WorktreeRepo = ""
@@ -2375,9 +2674,12 @@ func (r *activeRun) runAgentOp(op dispatchOp) {
 	st.WorktreeMergeConflict = ""
 	st.SessionID = sid
 	r.agentWatch[op.node.ID] = w
-	snap := r.rec.Clone()
+	rev, snap := r.nextSnapLocked()
 	r.mu.Unlock()
-	r.publishIfCurrent(snap)
+	r.publishIfCurrent(rev, snap)
+	if replacedWT != nil {
+		r.eng.cleanupWorktrees(r.id, []gitx.Worktree{*replacedWT})
+	}
 
 	// Subscribers, routing, and session creation can all let Stop win before
 	// Send. A Stop racing the enqueue must also interrupt after it returns.
@@ -2430,10 +2732,11 @@ func (r *activeRun) failNode(op dispatchOp, reason string) {
 	st.Output = reason
 	st.FinishedAt = r.eng.now().UTC()
 	r.onNodeCompletedLocked(nodeID)
-	ops, snap := r.advanceLocked()
+	ops, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
 
-	r.publishAndMaybeClose(snap)
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
 	r.executeOps(ops)
 }
 

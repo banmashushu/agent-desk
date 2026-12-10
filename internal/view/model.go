@@ -475,6 +475,17 @@ func (m *Model) Follow(post func(func())) (cancel func()) {
 	}
 }
 
+// OnWindowClosed stops window-scoped background timers, searches, OAuth flows,
+// and tears down the embedded web preview when the main window closes.
+func (m *Model) OnWindowClosed() {
+	m.stopGitAutoFetch()
+	m.stopCodeSearch()
+	if m.mcpMgr.oauthActive || m.mcpMgr.oauthCancel != nil {
+		m.cancelMCPOAuth()
+	}
+	m.CloseWebPreview()
+}
+
 // Sessions returns the sessions the window shows.
 func (m *Model) Sessions() []agent.Snapshot {
 	return m.sessions
@@ -541,6 +552,72 @@ func (m *Model) Refresh() {
 	for id := range m.transcripts {
 		if !live[id] {
 			delete(m.transcripts, id)
+		}
+	}
+	for id, ps := range m.ptyTerms {
+		if !live[id] {
+			if ps != nil {
+				for _, tab := range ps.tabs {
+					if tab != nil && tab.term != nil {
+						_ = tab.term.Close()
+					}
+				}
+			}
+			delete(m.ptyTerms, id)
+		}
+	}
+	for id, st := range m.terms {
+		if !live[id] {
+			if st != nil && st.cancel != nil {
+				st.cancel()
+				st.cancel = nil
+			}
+			delete(m.terms, id)
+		}
+	}
+	for id := range m.patches {
+		if !live[id] {
+			delete(m.patches, id)
+		}
+	}
+	for id, st := range m.suggestions {
+		if !live[id] {
+			if st != nil && st.cancel != nil {
+				st.cancel()
+				st.cancel = nil
+			}
+			delete(m.suggestions, id)
+		}
+	}
+	for id := range m.diffComments {
+		if !live[id] {
+			delete(m.diffComments, id)
+		}
+	}
+	for id := range m.diffReviewed {
+		if !live[id] {
+			delete(m.diffReviewed, id)
+		}
+	}
+	pruneBySessionPrefix(m.replyTranslations, live)
+	for id := range m.replyAnnotations {
+		if !live[id] {
+			delete(m.replyAnnotations, id)
+		}
+	}
+	for id := range m.seen {
+		if !live[id] {
+			delete(m.seen, id)
+		}
+	}
+	for id := range m.historyIdx {
+		if !live[id] {
+			delete(m.historyIdx, id)
+		}
+	}
+	for id := range m.transcriptLimit {
+		if !live[id] {
+			delete(m.transcriptLimit, id)
 		}
 	}
 	for k := range m.sessionEnvs {

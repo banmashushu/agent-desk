@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 var (
@@ -20,11 +22,19 @@ var (
 	ErrClosed = errors.New("jsonrpc: connection closed")
 	// ErrMethodNotAllowed is returned for a method Options.Allow refuses.
 	ErrMethodNotAllowed = errors.New("jsonrpc: method not allowed")
+
+	errStalled = fmt.Errorf("%w: peer stopped reading its input", ErrClosed)
 )
 
-// DefaultMaxLine is the longest line accepted when Options.MaxLine is zero:
-// resuming a long session can send a single line of tens of megabytes.
-const DefaultMaxLine = 128 << 20
+const (
+	// DefaultMaxLine is the longest line accepted when Options.MaxLine is zero:
+	// resuming a long session can send a single line of tens of megabytes.
+	DefaultMaxLine = 128 << 20
+	// DefaultWriteTimeout bounds one write when Options.WriteTimeout is zero:
+	// a blocked peer stdin pipe times out, closes the connection, and lets
+	// the supervisor restart the server instead of deadlocking all sessions.
+	DefaultWriteTimeout = 30 * time.Second
+)
 
 // Options configures a Conn. Every field is optional.
 type Options struct {
@@ -39,6 +49,9 @@ type Options struct {
 	Allow func(method string) bool
 	// MaxLine is the longest line accepted; DefaultMaxLine when zero.
 	MaxLine int
+	// WriteTimeout bounds one write; DefaultWriteTimeout when zero. A write
+	// that takes longer closes the Conn.
+	WriteTimeout time.Duration
 	// Logger logs dropped messages; slog.Default() when nil.
 	Logger *slog.Logger
 }
@@ -49,7 +62,8 @@ type Conn struct {
 	opts Options
 	log  *slog.Logger
 
-	wmu sync.Mutex
+	wmu          sync.Mutex
+	writeTimeout atomic.Int64
 
 	mu      sync.Mutex
 	nextID  int64
@@ -68,6 +82,10 @@ func New(rwc io.ReadWriteCloser, opts Options) *Conn {
 	if opts.MaxLine <= 0 {
 		opts.MaxLine = DefaultMaxLine
 	}
+	writeLimit := opts.WriteTimeout
+	if writeLimit <= 0 {
+		writeLimit = DefaultWriteTimeout
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -82,8 +100,18 @@ func New(rwc io.ReadWriteCloser, opts Options) *Conn {
 		handlers: ctx,
 		cancel:   cancel,
 	}
+	c.writeTimeout.Store(int64(writeLimit))
 	go c.readLoop()
 	return c
+}
+
+// SetWriteTimeout sets the per-write deadline; a non-positive value restores
+// DefaultWriteTimeout.
+func (c *Conn) SetWriteTimeout(d time.Duration) {
+	if d <= 0 {
+		d = DefaultWriteTimeout
+	}
+	c.writeTimeout.Store(int64(d))
 }
 
 // Call sends a request and waits for its response, which it decodes into
@@ -179,13 +207,35 @@ func (c *Conn) write(msg any) error {
 	if err := c.Err(); err != nil {
 		return err
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	if _, err := c.rwc.Write(append(line, '\n')); err != nil {
-		c.shutdown(ErrClosed)
-		return fmt.Errorf("%w: %v", ErrClosed, err)
+	payload := append(line, '\n')
+	done := make(chan error, 1)
+	go func() {
+		c.wmu.Lock()
+		defer c.wmu.Unlock()
+		if err := c.Err(); err != nil {
+			done <- err
+			return
+		}
+		_, err := c.rwc.Write(payload)
+		done <- err
+	}()
+	limit := time.Duration(c.writeTimeout.Load())
+	if limit <= 0 {
+		limit = DefaultWriteTimeout
 	}
-	return nil
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			c.shutdown(ErrClosed)
+			return fmt.Errorf("%w: %v", ErrClosed, err)
+		}
+		return nil
+	case <-timer.C:
+		c.shutdown(errStalled)
+		return errStalled
+	}
 }
 
 func (c *Conn) readLoop() {

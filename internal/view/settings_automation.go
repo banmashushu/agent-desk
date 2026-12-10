@@ -32,11 +32,13 @@ func (m *Model) probeChromeCDP() {
 	}
 	m.settings.chromeChecking = true
 	port := h.Store.Get().BrowserUse.EffectiveCDPPort()
+	check := h.Automation.CheckChrome
+	post := m.post
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		browser, err := h.Automation.CheckChrome(ctx)
-		m.relay.post(func() {
+		browser, err := check(ctx)
+		m.toMain(post, func() {
 			m.settings.chromeChecking = false
 			if err != nil {
 				m.settings.chromeStatusOK = false
@@ -118,9 +120,10 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 				if h.Automation.OpenChromeRemoteDebug != nil {
 					if action.Button(c, locales.SettingsChromeOpenRemoteDebug(), action.ButtonProps{Size: theme.Small, Variant: action.Primary}).Clicked() {
 						fn := h.Automation.OpenChromeRemoteDebug
+						post := m.post
 						go func() {
 							copied, err := fn()
-							m.relay.post(func() {
+							m.toMain(post, func() {
 								if err != nil {
 									m.settings.failure = err.Error()
 									return

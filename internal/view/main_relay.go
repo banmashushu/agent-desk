@@ -2,6 +2,8 @@ package view
 
 import "sync"
 
+const maxRelayPending = 256
+
 // mainRelay hands work from other goroutines to the window followed now.
 // A window can close and another open while slow work runs; work posted
 // with the post func captured at its start would go to the closed window,
@@ -9,7 +11,7 @@ import "sync"
 // and holds what comes while no window follows until the next one does.
 type mainRelay struct {
 	mu       sync.Mutex
-	followed bool
+	followed bool // true once any live window has ever followed
 	turn     uint64
 	post     func(func())
 	pending  []func()
@@ -46,7 +48,21 @@ func (r *mainRelay) isFollowed() bool {
 	return r.followed
 }
 
-// run posts f to the window followed now, or keeps it for the next one.
+// tryRun posts f to the currently attached window if one is open, reporting
+// whether it was dispatched. Unlike run, it never queues f behind a closed window.
+func (r *mainRelay) tryRun(f func()) bool {
+	r.mu.Lock()
+	post := r.post
+	r.mu.Unlock()
+	if post == nil {
+		return false
+	}
+	post(f)
+	return true
+}
+
+// run posts f to the window followed now, or keeps it for the next one
+// (bounded to maxRelayPending, dropping the oldest entry on overflow).
 // It reports false when no window ever followed, so the caller falls back
 // to its own way.
 func (r *mainRelay) run(f func()) bool {
@@ -57,7 +73,12 @@ func (r *mainRelay) run(f func()) bool {
 	}
 	post := r.post
 	if post == nil {
-		r.pending = append(r.pending, f)
+		if len(r.pending) >= maxRelayPending {
+			copy(r.pending, r.pending[1:])
+			r.pending[len(r.pending)-1] = f
+		} else {
+			r.pending = append(r.pending, f)
+		}
 		r.mu.Unlock()
 		return true
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -29,18 +30,19 @@ import (
 // badge, notifications and quitting. Its fields are used on the main
 // thread only.
 type shell struct {
-	eng         *engine
-	model       *view.Model
-	alerter     *alerter
-	automations *automationScheduler
-	schedules   *schedule.Runner
-	guard       *quitGuard
-	tray        *trayController
-	quickAsk    *quickAskController
-	sleep       *sleepGuard
-	watcher     *workspaceWatcher
-	win         *mygo.Window
-	unfollow    func()
+	eng               *engine
+	model             *view.Model
+	alerter           *alerter
+	automations       *automationScheduler
+	schedules         *schedule.Runner
+	guard             *quitGuard
+	tray              *trayController
+	quickAsk          *quickAskController
+	sleep             *sleepGuard
+	watcher           *workspaceWatcher
+	win               atomic.Pointer[mygo.Window]
+	pendingBuildReady atomic.Bool
+	unfollow          func()
 	// Chrome status updates may arrive out of order: hudGate orders the
 	// floating HUD (callback goroutines), uiGate the window state (main
 	// thread).
@@ -286,20 +288,16 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 		if sid != "" {
 			_ = eng.desk.Interrupt(sid)
 		}
-		if s.win != nil {
-			s.win.Update(func() {
-				s.model.SetComputerControlActive(false, "")
-				s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true})
-			})
-		}
+		s.updateWindow(func() {
+			s.model.SetComputerControlActive(false, "")
+			s.model.UpdateChromePreview(view.ChromeLiveFrame{Active: false, Released: true})
+		})
 	}
 	if eng.computer != nil {
 		eng.computer.SetStopHandler(emergencyStopAll)
 	}
 	compHandler := func(u computeruse.StatusUpdate) {
-		if s.win != nil {
-			s.win.Update(func() { s.model.SetComputerControlActive(u.Active, u.BundleID) })
-		}
+		s.updateWindow(func() { s.model.SetComputerControlActive(u.Active, u.BundleID) })
 	}
 	eng.onCompUse.Store(&compHandler)
 	if eng.chrome != nil {
@@ -319,9 +317,7 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 			if eng.computer != nil {
 				consumeChromeHUD(&s.chromeHUDGate, eng.computer, u, computerActive)
 			}
-			if s.win != nil {
-				s.win.Update(func() { consumeChromeUI(&s.chromeUIGate, s.model, u, computerActive) })
-			}
+			s.updateWindow(func() { consumeChromeUI(&s.chromeUIGate, s.model, u, computerActive) })
 		})
 	}
 	s.automations = newAutomationScheduler(automations, eng.desk, eng.logger, settings, envs).withRouter(
@@ -337,9 +333,7 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 	s.model.SetAutomationRunner(s.automations.RunJob)
 	if eng.workspace != nil {
 		eng.workspace.attachAutomations(automations, s.automations.RunNow, func() {
-			if win := s.win; win != nil {
-				win.Update(func() { s.model.Refresh() })
-			}
+			s.updateWindow(func() { s.model.Refresh() })
 		})
 	}
 	s.model.SetVoiceRecognizer(newNativeVoice())
@@ -354,9 +348,7 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 	s.sleep = newSleepGuard(func() int { return busySessions(eng.desk.Sessions()) })
 	s.watcher = newWorkspaceWatcher(func(snap agent.Snapshot) {
 		eng.desk.RefreshChanges(snap)
-		if s.win != nil {
-			s.win.Update(func() { s.model.InvalidateFileTree(snap.Cwd) })
-		}
+		s.updateWindow(func() { s.model.InvalidateFileTree(snap.Cwd) })
 	})
 	s.model.SetOnSelect(s.watcher.Watch)
 	if eng.lazy != nil {
@@ -376,9 +368,7 @@ func (s *shell) attachSchedules(st *schedule.Store) {
 	}
 	s.model.SetScheduleStore(st)
 	st.OnChange(func() {
-		if s.win != nil {
-			s.win.Update(func() { s.model.Refresh() })
-		}
+		s.updateWindow(func() { s.model.Refresh() })
 	})
 	s.schedules = schedule.NewRunner(st, func(e schedule.Entry) (bool, error) {
 		for _, snap := range s.eng.desk.Sessions() {
@@ -387,9 +377,7 @@ func (s *shell) attachSchedules(st *schedule.Store) {
 			}
 		}
 		err := s.eng.desk.Send(e.SessionID, e.Prompt)
-		if s.win != nil {
-			s.win.Update(func() { s.model.Refresh() })
-		}
+		s.updateWindow(func() { s.model.Refresh() })
 		return false, err
 	}, s.eng.logger)
 }
@@ -423,9 +411,7 @@ func (s *shell) attachDaemon(dir string) {
 			if err != nil {
 				st = daemon.Status{Running: false}
 			}
-			if s.win != nil {
-				s.win.Update(func() { s.model.SetDaemonStatus(st) })
-			}
+			s.updateWindow(func() { s.model.SetDaemonStatus(st) })
 		}
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -528,28 +514,42 @@ func (s *shell) menu() *mygo.Menu {
 	return mygo.NewMenu(s.model.Menu(view.MenuHooks{Do: s.do, Dev: mygo.IsDev()}))
 }
 
+// updateWindow schedules fn on the active main window if one is open,
+// reporting whether a window was present to receive it. Safe from any goroutine.
+func (s *shell) updateWindow(fn func()) bool {
+	win := s.win.Load()
+	if win == nil {
+		return false
+	}
+	win.Update(fn)
+	return true
+}
+
 // do runs fn with the window open and in front, then draws it.
 func (s *shell) do(fn func()) {
 	s.openWindow()
-	s.win.Update(fn)
+	s.updateWindow(fn)
 	mygo.App.Focus()
 }
 
 // openWindow opens the main window, or brings it to the front.
 func (s *shell) openWindow() {
-	if s.win != nil {
-		s.win.Restore()
-		s.win.Focus()
+	if win := s.win.Load(); win != nil {
+		win.Restore()
+		win.Focus()
 		return
 	}
 	win := mygo.NewWindow(view.WindowOptions(s.model))
-	s.win = win
+	s.win.Store(win)
 	// Changes pushed by the engine reach the window through Update, which
 	// runs on the main thread and never blocks the engine's goroutines.
 	s.unfollow = s.model.Follow(win.Update)
 	// Install background prompt predictors only after Follow sets m.post so
 	// the initial frame during NewWindow never runs CLI predictors synchronously.
 	s.model.SetPredictors(newPromptPredictors(s.eng.tools, s.eng.env))
+	if s.pendingBuildReady.Load() {
+		s.model.SetNewBuildReady(true)
+	}
 	// What changed while no window followed shows at once.
 	s.model.Refresh()
 	s.model.MaybeOpenOnboarding()
@@ -561,9 +561,12 @@ func (s *shell) openWindow() {
 		win.Update(func() { s.model.AttachDroppedFiles(e.Paths) })
 	})
 	win.OnClosed(func() {
-		if s.win == win {
-			s.unfollow()
-			s.win = nil
+		if s.win.CompareAndSwap(win, nil) {
+			if s.unfollow != nil {
+				s.unfollow()
+				s.unfollow = nil
+			}
+			s.model.OnWindowClosed()
 		}
 	})
 }
@@ -639,9 +642,8 @@ func (s *shell) watchBinaryRebuild(ctx context.Context) {
 				continue
 			}
 			if cur.ModTime().After(bootMod) || cur.Size() != bootSize {
-				if s.win != nil {
-					s.win.Update(func() { s.model.SetNewBuildReady(true) })
-				}
+				s.pendingBuildReady.Store(true)
+				s.updateWindow(func() { s.model.SetNewBuildReady(true) })
 				return
 			}
 		}

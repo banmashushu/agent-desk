@@ -1,8 +1,10 @@
 package gitx
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -127,5 +129,85 @@ func TestRestoreCheckpointKeepsStagedOnlyEdits(t *testing.T) {
 	}
 	if got := readT(t, filepath.Join(repo, "a.txt")); got != orig {
 		t.Fatalf("a.txt = %q, want %q", got, orig)
+	}
+}
+
+func TestSaveCheckpointWithGPGSignEnabled(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+	if _, err := g.run(ctx, repo, "config", "commit.gpgsign", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run(ctx, repo, "config", "gpg.program", "/nonexistent/gpg-must-not-run"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, "a.txt"), "dirty with gpgsign enabled\n")
+
+	ref, err := g.SaveCheckpoint(ctx, repo, "s-gpg", "t-1")
+	if err != nil {
+		t.Fatalf("SaveCheckpoint with commit.gpgsign=true failed: %v", err)
+	}
+	if !strings.HasPrefix(ref, checkpointRefPrefix) {
+		t.Fatalf("unexpected ref %q", ref)
+	}
+}
+
+func TestTempIndexPathUsesPrivateDirAndCleansLockFiles(t *testing.T) {
+	idxPath, cleanup, err := tempIndexPath()
+	if err != nil {
+		t.Fatalf("tempIndexPath: %v", err)
+	}
+	dir := filepath.Dir(idxPath)
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat temp index dir: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%q is not a directory", dir)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("temp index dir perm = %o, want 0700", info.Mode().Perm())
+	}
+	// Simulate git creating both index and a leftover index.lock file.
+	if err := os.WriteFile(idxPath, []byte("idx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(idxPath+".lock", []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("temp index dir %q still exists after cleanup (err=%v)", dir, err)
+	}
+}
+
+func TestRevertPatchRejectsPathTraversalAndDotGit(t *testing.T) {
+	g, repo := testGit(t), newRepo(t)
+	ctx := ctxT(t)
+
+	badPatches := []struct {
+		name  string
+		patch string
+	}{
+		{
+			name:  "parent traversal",
+			patch: "--- a/../outside.txt\n+++ b/../outside.txt\n@@ -1 +1 @@\n-old\n+new\n",
+		},
+		{
+			name:  "absolute path",
+			patch: "--- /etc/passwd\n+++ /etc/passwd\n@@ -1 +1 @@\n-old\n+new\n",
+		},
+		{
+			name:  "dot git config",
+			patch: "--- a/.git/config\n+++ b/.git/config\n@@ -1 +1 @@\n-old\n+new\n",
+		},
+	}
+	for _, tc := range badPatches {
+		t.Run(tc.name, func(t *testing.T) {
+			err := g.RevertPatch(ctx, repo, tc.patch)
+			if !errors.Is(err, ErrBadPath) {
+				t.Fatalf("RevertPatch(%s) err = %v, want ErrBadPath", tc.name, err)
+			}
+		})
 	}
 }

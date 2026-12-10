@@ -83,6 +83,9 @@ func (m *Model) OpenCodeSearch() {
 
 func (m *Model) codeSearchModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.codeSearch.open {
+		if m.codeSearch.cancel != nil || m.codeSearch.running {
+			m.stopCodeSearch()
+		}
 		closedDialog(c, &m.codeSearch.open)
 		return
 	}
@@ -191,7 +194,7 @@ func (m *Model) codeSearchModal(c *ui.Context, tk *theme.Tokens) {
 							})
 							for _, h := range g.Hits {
 								row := ui.ButtonBase(c.Key(codeSearchKey("h:"+g.RelPath+":"+strconv.Itoa(h.Line)))).
-									Label(g.RelPath + ":" + strconv.Itoa(h.Line)).
+									Label(g.RelPath+":"+strconv.Itoa(h.Line)).
 									Row().Gap(8).Padding(3, 6).Radius(tk.BorderRadiusSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 								if row.Hovered() {
 									row.Background(tk.BgElevated)
@@ -202,6 +205,7 @@ func (m *Model) codeSearchModal(c *ui.Context, tk *theme.Tokens) {
 								})
 								if row.Clicked() {
 									m.codeSearch.open = false
+									m.stopCodeSearch()
 									m.OpenCodePreviewAtLine(m.codeSearch.sessionID, m.codeSearch.cwd, h.RelPath, h.Line)
 								}
 							}
@@ -211,6 +215,9 @@ func (m *Model) codeSearchModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+	if !m.codeSearch.open && (m.codeSearch.cancel != nil || m.codeSearch.running) {
+		m.stopCodeSearch()
+	}
 }
 
 func (m *Model) runCodeSearch() {
@@ -244,7 +251,7 @@ func (m *Model) runCodeSearch() {
 	post := m.post
 	m.background(func() {
 		groups, total, err := searchProjectCode(ctx, cwd, q, glob, useRegex, matchCase)
-		post(func() { m.finishCodeSearch(seq, groups, total, err) })
+		m.toMain(post, func() { m.finishCodeSearch(seq, groups, total, err) })
 	})
 }
 
@@ -255,6 +262,7 @@ func (m *Model) stopCodeSearch() {
 		m.codeSearch.cancel()
 		m.codeSearch.cancel = nil
 	}
+	m.codeSearch.running = false
 	m.codeSearch.seq++
 }
 

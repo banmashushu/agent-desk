@@ -477,20 +477,25 @@ func (e *engine) watchCodex(srv *codex.Server) {
 	}
 	e.server = nil
 	e.lazy.set(nil)
-	if !e.isBuiltInEnabled(agent.Codex) {
-		e.mu.Unlock()
+	enabled := e.isBuiltInEnabled(agent.Codex)
+	var n int
+	if enabled {
+		e.desk.RefreshQuotas()
+		e.restarts++
+		n = e.restarts
+		if n > maxCodexRestarts {
+			e.lazy.giveUp()
+		}
+	}
+	e.mu.Unlock()
+	srv.Stop()
+	if !enabled {
 		return
 	}
-	e.desk.RefreshQuotas()
-	e.restarts++
-	n := e.restarts
 	if n > maxCodexRestarts {
-		e.lazy.giveUp()
-		e.mu.Unlock()
 		e.logger.Warn("the Codex app server keeps stopping; Codex is off until agent-desk restarts")
 		return
 	}
-	e.mu.Unlock()
 	e.logger.Warn("the Codex app server stopped; starting it again", "attempt", n)
 	select {
 	case <-time.After(time.Duration(n) * 2 * time.Second):
@@ -547,19 +552,24 @@ func (e *engine) watchAntigravity(srv *antigravity.Server) {
 	}
 	e.agyServer = nil
 	e.lazyAgy.set(nil)
-	if !e.isBuiltInEnabled(agent.Antigravity) {
-		e.mu.Unlock()
+	enabled := e.isBuiltInEnabled(agent.Antigravity)
+	var n int
+	if enabled {
+		e.agyRestarts++
+		n = e.agyRestarts
+		if n > maxCodexRestarts {
+			e.lazyAgy.giveUp()
+		}
+	}
+	e.mu.Unlock()
+	srv.Stop()
+	if !enabled {
 		return
 	}
-	e.agyRestarts++
-	n := e.agyRestarts
 	if n > maxCodexRestarts {
-		e.lazyAgy.giveUp()
-		e.mu.Unlock()
 		e.logger.Warn("the Antigravity ACP server keeps stopping; Antigravity is off until agent-desk restarts")
 		return
 	}
-	e.mu.Unlock()
 	e.logger.Warn("the Antigravity ACP server stopped; starting it again", "attempt", n)
 	select {
 	case <-time.After(time.Duration(n) * 2 * time.Second):

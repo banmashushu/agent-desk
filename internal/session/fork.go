@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/store"
@@ -50,6 +51,14 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 	now := m.opts.Now()
 	id := newID()
 	items := slices.Clone(snap.Items)
+	cleanupLog := func() {
+		if len(items) == 0 {
+			return
+		}
+		if err := m.opts.Store.Delete([]string{id}); err != nil {
+			m.opts.Logger.Warn("session: cleaning up a failed fork failed", "session", id, "error", err)
+		}
+	}
 	if len(items) > 0 {
 		log, err := m.opts.Store.OpenLog(id)
 		if err != nil {
@@ -58,10 +67,12 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		for _, it := range items {
 			if err := log.Append(it); err != nil {
 				_ = log.Close()
+				cleanupLog()
 				return "", fmt.Errorf("session: fork log: %w", err)
 			}
 		}
 		if err := log.Close(); err != nil {
+			cleanupLog()
 			return "", fmt.Errorf("session: fork log: %w", err)
 		}
 	}
@@ -77,6 +88,7 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		Model:          snap.Model,
 		ModelChoice:    snap.ModelChoice,
 		Effort:         snap.Effort,
+		ServiceTier:    snap.ServiceTier,
 		ForkFrom:       forkFrom,
 		Cwd:            snap.Cwd,
 		HistorySkipped: skipped,
@@ -85,11 +97,13 @@ func (m *Manager) Fork(sessionID string) (string, error) {
 		// above it, plans too; its permission stays for when it stops.
 		PlanMode:  snap.PlanMode,
 		Repo:      snap.Repo,
+		EnvText:   strings.Join(snap.Env, "\n"),
 		Status:    agent.StatusIdle,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 	if m.add(meta, store.SessionMeta{}, items) == nil {
+		cleanupLog()
 		return "", fmt.Errorf("session: fork: %w", agent.ErrClosed)
 	}
 	m.changes.Notify()

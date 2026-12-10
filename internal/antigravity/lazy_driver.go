@@ -31,9 +31,11 @@ func (d *LazyACPDriver) ensureClient(ctx context.Context) (*Client, error) {
 		d.mu.Unlock()
 		return nil, errors.New("acp: driver closed")
 	}
+	var dead *Server
 	if d.server != nil {
 		select {
 		case <-d.server.Done():
+			dead = d.server
 			d.server = nil
 		default:
 			c := d.server.Client()
@@ -43,6 +45,9 @@ func (d *LazyACPDriver) ensureClient(ctx context.Context) (*Client, error) {
 	}
 	opts := d.opts
 	d.mu.Unlock()
+	if dead != nil {
+		dead.Stop()
+	}
 
 	srv, err := StartServer(ctx, opts)
 	if err != nil {
@@ -54,9 +59,11 @@ func (d *LazyACPDriver) ensureClient(ctx context.Context) (*Client, error) {
 		srv.Stop()
 		return nil, errors.New("acp: driver closed")
 	}
+	var replaced *Server
 	if d.server != nil {
 		select {
 		case <-d.server.Done():
+			replaced = d.server
 			d.server = srv
 		default:
 			existing := d.server.Client()
@@ -69,6 +76,9 @@ func (d *LazyACPDriver) ensureClient(ctx context.Context) (*Client, error) {
 	}
 	c := d.server.Client()
 	d.mu.Unlock()
+	if replaced != nil {
+		replaced.Stop()
+	}
 	return c, nil
 }
 

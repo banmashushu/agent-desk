@@ -71,7 +71,7 @@ func OpenRunStore(path string) (*RunStore, error) {
 		changed = true
 	}
 	if changed {
-		_ = s.persistLocked()
+		_ = s.persistLocked(s.runs)
 	}
 	return s, nil
 }
@@ -85,16 +85,24 @@ func (s *RunStore) Save(rec RunRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var next []RunRecord
 	idx := slices.IndexFunc(s.runs, func(r RunRecord) bool { return r.ID == snap.ID })
 	if idx >= 0 {
-		s.runs[idx] = snap
+		next = slices.Clone(s.runs)
+		next[idx] = snap
 	} else {
-		s.runs = append([]RunRecord{snap}, s.runs...)
-		if len(s.runs) > maxStoredRuns {
-			s.runs = s.runs[:maxStoredRuns]
+		next = make([]RunRecord, 0, min(len(s.runs)+1, maxStoredRuns))
+		next = append(next, snap)
+		next = append(next, s.runs...)
+		if len(next) > maxStoredRuns {
+			next = next[:maxStoredRuns]
 		}
 	}
-	return s.persistLocked()
+	if err := s.persistLocked(next); err != nil {
+		return err
+	}
+	s.runs = next
+	return nil
 }
 
 // Delete removes the persisted run with id and flushes to disk.
@@ -108,8 +116,14 @@ func (s *RunStore) Delete(id string) error {
 	if idx < 0 {
 		return nil
 	}
-	s.runs = append(s.runs[:idx], s.runs[idx+1:]...)
-	return s.persistLocked()
+	next := make([]RunRecord, 0, len(s.runs)-1)
+	next = append(next, s.runs[:idx]...)
+	next = append(next, s.runs[idx+1:]...)
+	if err := s.persistLocked(next); err != nil {
+		return err
+	}
+	s.runs = next
+	return nil
 }
 
 // ClearTerminal removes all completed, failed, or stopped runs from history
@@ -146,11 +160,14 @@ func (s *RunStore) ClearTerminalRecordsExcept(skip map[string]bool) ([]RunRecord
 	if len(removed) == 0 {
 		return nil, nil
 	}
+	if err := s.persistLocked(kept); err != nil {
+		return nil, err
+	}
 	s.runs = kept
-	return removed, s.persistLocked()
+	return removed, nil
 }
 
-func (s *RunStore) persistLocked() error {
+func (s *RunStore) persistLocked(runs []RunRecord) error {
 	if s.path == "" {
 		return nil
 	}
@@ -160,7 +177,7 @@ func (s *RunStore) persistLocked() error {
 	payload := struct {
 		Version int         `json:"version"`
 		Runs    []RunRecord `json:"runs"`
-	}{Version: runStoreVersion, Runs: s.runs}
+	}{Version: runStoreVersion, Runs: runs}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err

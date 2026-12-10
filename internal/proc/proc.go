@@ -36,7 +36,7 @@ type Spec struct {
 // Process is a started child process.
 type Process struct {
 	cmd    *exec.Cmd
-	stdio  stdio
+	stdio  *stdio
 	stderr *ring
 
 	done    chan struct{}
@@ -74,7 +74,7 @@ func Start(spec Spec) (*Process, error) {
 	closeAll(stdinR, stdoutW)
 	p := &Process{
 		cmd:    cmd,
-		stdio:  stdio{out: stdout, in: stdin},
+		stdio:  &stdio{out: stdout, in: stdin},
 		stderr: tail,
 		done:   make(chan struct{}),
 	}
@@ -117,10 +117,21 @@ func (p *Process) Err() error {
 func (p *Process) Stop(grace time.Duration) {
 	p.stopOnce.Do(func() {
 		_ = p.stdio.Close()
+		defer p.stdio.closeOut()
+		select {
+		case <-p.done:
+			return
+		default:
+		}
 		terminateGroup(p.cmd.Process)
 		select {
 		case <-p.done:
 		case <-time.After(grace):
+			select {
+			case <-p.done:
+				return
+			default:
+			}
 			killProcessGroup(p.cmd.Process)
 		}
 	})
@@ -137,22 +148,42 @@ func closeAll(files ...*os.File) {
 }
 
 // stdio joins the child's stdout and stdin into one stream. Reading to the
-// end releases stdout; closing releases stdin.
+// end releases stdout; closing releases stdin (keeping stdout readable for
+// callers that close stdin before draining output, while Process.Stop closes
+// stdout as well to unblock readers on teardown).
 type stdio struct {
 	out *os.File
 	in  *os.File
+
+	inOnce  sync.Once
+	inErr   error
+	outOnce sync.Once
+	outErr  error
 }
 
-func (s stdio) Read(b []byte) (int, error) {
+func (s *stdio) Read(b []byte) (int, error) {
 	n, err := s.out.Read(b)
 	if errors.Is(err, io.EOF) {
-		_ = s.out.Close()
+		_ = s.closeOut()
 	}
 	return n, err
 }
 
-func (s stdio) Write(b []byte) (int, error) { return s.in.Write(b) }
-func (s stdio) Close() error                { return s.in.Close() }
+func (s *stdio) Write(b []byte) (int, error) { return s.in.Write(b) }
+
+func (s *stdio) Close() error {
+	s.inOnce.Do(func() {
+		s.inErr = s.in.Close()
+	})
+	return s.inErr
+}
+
+func (s *stdio) closeOut() error {
+	s.outOnce.Do(func() {
+		s.outErr = s.out.Close()
+	})
+	return s.outErr
+}
 
 // ring keeps the last max bytes written to it.
 type ring struct {

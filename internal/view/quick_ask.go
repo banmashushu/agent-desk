@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
@@ -24,6 +25,7 @@ type QuickAskHooks struct {
 	Close       func()
 	OpenMain    func()
 	OpenSession func(id string)
+	Update      func(func())
 }
 
 type quickAskKey string
@@ -43,6 +45,10 @@ type quickAskState struct {
 	// shown is set while the window is on screen. A launch that fails once
 	// it closed says so in a toast, as its error line is not seen.
 	shown bool
+	// services holds Quick Ask's own window services for redrawing after an
+	// async launch finishes when the main window is closed.
+	services  ui.Services
+	runOnMain func(func())
 }
 
 // QuickAskClosed notes that the Quick Ask window is gone.
@@ -100,6 +106,7 @@ func containsProvider(list []agent.Provider, p agent.Provider) bool {
 // overlay: 1-click pending approvals, engine selector with quota badges,
 // project folder selector, and Enter-to-launch prompt box.
 func (m *Model) QuickAskView(c *ui.Context, hooks QuickAskHooks) {
+	m.quickAsk.services = c.Services()
 	theme.Apply(c)
 	tk := theme.TokensOf(c)
 
@@ -268,15 +275,39 @@ func (m *Model) launchQuickAsk(hooks QuickAskHooks) {
 
 	m.quickAsk.launching = true
 	m.quickAsk.problem = ""
-	if m.post == nil {
+	if hooks.Update == nil && m.post == nil && !m.relay.isFollowed() {
 		id, err := run()
 		m.finishQuickAsk(hooks, gen, req, id, err)
 		return
 	}
 	post := m.post
+	svc := m.quickAsk.services
+	update := hooks.Update
+	runMain := m.quickAsk.runOnMain
+	if runMain == nil {
+		runMain = mygo.RunOnMain
+	}
 	m.background(func() {
 		id, err := run()
-		post(func() { m.finishQuickAsk(hooks, gen, req, id, err) })
+		done := func() {
+			m.finishQuickAsk(hooks, gen, req, id, err)
+			svc.Invalidate()
+		}
+		if update != nil {
+			update(done)
+			return
+		}
+		if m.relay.tryRun(done) {
+			return
+		}
+		if m.relay.isFollowed() {
+			// Main window is currently closed: run directly on the UI main
+			// thread rather than queueing behind a closed main window so Quick
+			// Ask never wedges at launching = true.
+			runMain(done)
+			return
+		}
+		m.toMain(post, done)
 	})
 }
 
