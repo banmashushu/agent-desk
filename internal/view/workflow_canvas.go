@@ -562,8 +562,17 @@ func (m *Model) wfNodeCard(c *ui.Context, tk *theme.Tokens, idx int) (deleteID s
 				switch n.Kind {
 				case config.NodeAgent:
 					meta := providerName(agent.Provider(n.Provider))
+					if mName := strings.TrimSpace(n.Model); mName != "" {
+						meta += " · " + mName
+					}
+					if eff := strings.TrimSpace(n.Effort); eff != "" {
+						meta += " (" + eff + ")"
+					}
 					if n.Permission != "" {
 						meta += " · " + n.Permission
+					}
+					if n.Worktree {
+						meta += " · WT"
 					}
 					ui.Text(c, meta).FontSize(10).TextColor(tk.TextQuaternary).SingleLine()
 				case config.NodeShell:
@@ -744,10 +753,91 @@ func (m *Model) wfInspector(c *ui.Context, tk *theme.Tokens) {
 						})
 						if btn.Clicked() {
 							n.Provider = string(p)
+							n.Model = ""
+							n.Effort = ""
 						}
 					}
 				})
 			})
+
+			// Optional Agent Profile selector (binds persona instructions + default model/permission).
+			if profiles := m.profiles().Profiles(); len(profiles) > 0 {
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.WfCanvasNodeProfile())
+					profOpts := make([]pickOption, 0, len(profiles)+1)
+					profOpts = append(profOpts, pickOption{Value: "", Label: locales.WfCanvasNodeProfileNone()})
+					for _, pr := range profiles {
+						lbl := pr.Name
+						if pr.Provider != "" {
+							lbl += " · " + providerName(pr.Provider)
+						}
+						profOpts = append(profOpts, pickOption{Value: pr.ID, Label: lbl})
+					}
+					prevProf := n.Profile
+					picker(c.Key(wfCanvasKey("prof:"+n.ID)), &n.Profile, profOpts, pickerProps{Small: true}).Label(locales.WfCanvasNodeProfile())
+					if n.Profile != prevProf && n.Profile != "" {
+						for _, pr := range profiles {
+							if pr.ID == n.Profile {
+								if pr.Provider.Valid() {
+									n.Provider = string(pr.Provider)
+								}
+								if pr.Model != "" {
+									n.Model = pr.Model
+								}
+								if pr.Permission != "" {
+									n.Permission = string(pr.Permission)
+								}
+								break
+							}
+						}
+					}
+				})
+			}
+
+			// Optional per-node Model & Reasoning Effort selectors.
+			nodeProv := agent.Provider(n.Provider)
+			if !nodeProv.Valid() {
+				nodeProv = agent.Claude
+			}
+			models := m.core.Models(nodeProv)
+			ui.Column(c).Gap(4).Children(func() {
+				formLabel(c, tk, locales.WfCanvasNodeModel())
+				modelOpts := make([]pickOption, 0, len(models)+2)
+				modelOpts = append(modelOpts, pickOption{Value: "", Label: locales.ModelDefault()})
+				seenModel := n.Model == ""
+				for _, md := range models {
+					lbl := md.Name
+					if lbl == "" {
+						lbl = md.ID
+					}
+					modelOpts = append(modelOpts, pickOption{Value: md.ID, Label: lbl})
+					if md.ID == n.Model {
+						seenModel = true
+					}
+				}
+				if !seenModel && n.Model != "" {
+					modelOpts = append(modelOpts, pickOption{Value: n.Model, Label: n.Model})
+				}
+				picker(c.Key(wfCanvasKey("mdl:"+n.ID)), &n.Model, modelOpts, pickerProps{Small: true}).Label(locales.WfCanvasNodeModel())
+			})
+			efforts := []string{"low", "medium", "high", "max"}
+			for _, md := range models {
+				if md.ID == n.Model && len(md.Efforts) > 0 {
+					efforts = md.Efforts
+					break
+				}
+			}
+			if len(efforts) > 0 {
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.WfCanvasNodeEffort())
+					effOpts := make([]pickOption, 0, len(efforts)+1)
+					effOpts = append(effOpts, pickOption{Value: "", Label: locales.ModelDefault()})
+					for _, ef := range efforts {
+						effOpts = append(effOpts, pickOption{Value: ef, Label: ef})
+					}
+					picker(c.Key(wfCanvasKey("eff:"+n.ID)), &n.Effort, effOpts, pickerProps{Small: true}).Label(locales.WfCanvasNodeEffort())
+				})
+			}
 
 			// Permission selector.
 			ui.Column(c).Gap(4).Children(func() {

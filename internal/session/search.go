@@ -35,6 +35,11 @@ func (m *Manager) SearchSessions(query string, includeArchived bool, limit int) 
 
 	for _, s := range m.Sessions() {
 		seen[s.ID] = true
+		if len(s.Items) == 0 {
+			if items, _, err := m.opts.Store.Items(s.ID); err == nil && len(items) > 0 {
+				s.Items = items
+			}
+		}
 		if hit, ok := matchSessionTranscript(s, q, false); ok {
 			hits = append(hits, hit)
 		}

@@ -179,6 +179,7 @@ if (params.get('token')) {
 let state = {
   meta: null,
   sessions: [],
+  workflowGates: [],
   activeID: null,
   detail: null,
   tab: 'chat', // 'chat' | 'changes'
@@ -270,7 +271,9 @@ async function poll() {
   try {
     const data = await api('/api/sessions');
     state.sessions = data.sessions || [];
-    document.getElementById('hdrStatus').textContent = state.sessions.length + ' sessions';
+    state.workflowGates = data.workflowGates || [];
+    const gateCount = state.workflowGates.length;
+    document.getElementById('hdrStatus').textContent = state.sessions.length + ' sessions' + (gateCount ? ' · ' + gateCount + ' gate' + (gateCount > 1 ? 's' : '') : '');
     document.getElementById('hdrStatus').className = 'pill';
     renderList();
   } catch (e) {}
@@ -278,18 +281,35 @@ async function poll() {
 
 function renderList() {
   const root = document.getElementById('viewList');
-  if (!state.sessions.length) {
+  const gates = state.workflowGates || [];
+  if (!state.sessions.length && !gates.length) {
     root.innerHTML = '<div class="card"><div class="title">No active sessions yet</div><div class="meta">Tap "+ New" to launch a coding task on your computer.</div></div>';
     return;
   }
   let html = '';
   const waiting = state.sessions.filter(s => (s.approvals || []).length > 0);
-  if (waiting.length) {
-    html += '<div class="ap"><div class="title">Waiting for your input (' + waiting.length + ')</div>' +
-      waiting.map(s => '<div class="row" style="margin-top:8px"><span class="pill">' + esc(s.provider) + '</span>' +
-      '<span class="title">' + esc(s.title || s.id) + '</span>' +
-      '<button class="sm ok" data-action="open-session" data-sid="' + esc(s.id) + '">Take Over</button></div>').join('') +
-      '</div>';
+  const totalAttention = waiting.length + gates.length;
+  if (totalAttention) {
+    html += '<div class="ap"><div class="title">Waiting for your input (' + totalAttention + ')</div>';
+    if (gates.length) {
+      html += gates.map(g => {
+        const key = esc(g.runId + ':' + g.nodeId);
+        return '<div class="card" style="margin-top:8px;margin-bottom:0">' +
+          '<div class="row"><span class="pill st-waiting">Workflow Gate</span>' +
+          '<span class="title">' + esc(g.runTitle || g.workflowName || g.runId) + ' · ' + esc(g.nodeTitle || g.nodeId) + '</span></div>' +
+          (g.summary ? '<div class="snippet">' + esc(g.summary) + '</div>' : '') +
+          '<div class="row" style="margin-top:8px">' +
+          '<input data-gate-note="' + key + '" placeholder="Optional approval note…" style="flex:1"/>' +
+          '<button class="sm ok" data-action="approve-gate" data-run-id="' + esc(g.runId) + '" data-node-id="' + esc(g.nodeId) + '">Approve Gate</button>' +
+          '</div></div>';
+      }).join('');
+    }
+    if (waiting.length) {
+      html += waiting.map(s => '<div class="row" style="margin-top:8px"><span class="pill">' + esc(s.provider) + '</span>' +
+        '<span class="title">' + esc(s.title || s.id) + '</span>' +
+        '<button class="sm ok" data-action="open-session" data-sid="' + esc(s.id) + '">Take Over</button></div>').join('');
+    }
+    html += '</div>';
   }
   html += state.sessions.map(s => {
     const apCount = (s.approvals || []).length;
@@ -566,6 +586,27 @@ async function launchNewTask() {
   }
 }
 
+async function approveWorkflowGate(runId, nodeId, btn) {
+  const key = runId + ':' + nodeId;
+  const inputs = document.querySelectorAll('input[data-gate-note]');
+  let note = '';
+  for (const inp of inputs) {
+    if (inp.dataset.gateNote === key) {
+      note = (inp.value || '').trim();
+      break;
+    }
+  }
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/workflow/approve-gate', { runId, nodeId, note });
+    toast('Workflow gate approved');
+    poll();
+  } catch (e) {
+    toast('Error: ' + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+
 document.getElementById('backBtn').addEventListener('click', goList);
 document.getElementById('newBtn').addEventListener('click', openNewModal);
 document.getElementById('connectBtn').addEventListener('click', saveToken);
@@ -613,6 +654,9 @@ document.addEventListener('click', (e) => {
       break;
     case 'approve':
       approve(el.dataset.sid || '', el.dataset.apId || '', el.dataset.decision || '');
+      break;
+    case 'approve-gate':
+      approveWorkflowGate(el.dataset.runId || '', el.dataset.nodeId || '', el);
       break;
     case 'select-provider':
       state.selectedProvider = el.dataset.providerId || '';

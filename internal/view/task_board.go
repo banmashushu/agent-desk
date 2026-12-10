@@ -1,11 +1,13 @@
 package view
 
 import (
+	"context"
 	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -18,7 +20,9 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/config"
 	"agent-desk/internal/tasks"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -28,6 +32,7 @@ type taskBoardState struct {
 	open            bool
 	title           string
 	provider        agent.Provider
+	workflowID      string
 	worktree        bool
 	dependsOn       string
 	autoStart       bool
@@ -147,6 +152,14 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 			ui.Row(c).Shrink(0).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, lucide.Kanban()).FontSize(16).TextColor(tk.Primary).Shrink(0)
 				ui.Text(c, locales.TasksBoardTitle()).Grow(1).FontSize(tk.FontSizeLG).FontWeight(600).TextColor(tk.Text).SingleLine()
+				if _, ok := m.Selected(); ok {
+					if action.Button(c.Key(taskBoardKey("gh-import")), locales.TasksImportGitHub(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.OpenGitHub()
+						m.github.tab = 0
+					}
+				}
 				if action.ActionIcon(c.Key(taskBoardKey("close")), lucide.X(), small(locales.NewSessionCancel())).Clicked() {
 					m.taskBoard.open = false
 					m.taskBoard.detailOpen = false
@@ -252,6 +265,40 @@ func (m *Model) taskBoardPage(c *ui.Context, tk *theme.Tokens) {
 				if m.taskBoard.dependsOn != "" {
 					choice.Checkbox(c.Key(taskBoardKey("add-auto")), &m.taskBoard.autoStart, locales.TasksAutoStart(), choice.CheckboxProps{})
 				}
+				// Optional workflow template selector (cycles single agent vs workflow templates).
+				if graphs := m.allWorkflowGraphs(m.taskBoard.projectFilter); len(graphs) > 0 {
+					wfLabel := locales.TasksModeSingleAgent()
+					if m.taskBoard.workflowID != "" {
+						for _, g := range graphs {
+							if g.ID == m.taskBoard.workflowID {
+								wfLabel = g.Name
+								break
+							}
+						}
+					}
+					wfBtn := ui.ButtonBase(c.Key(taskBoardKey("add-wf"))).Label(wfLabel).
+						Row().Height(26).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Cursor(ui.CursorPointer).Shrink(0)
+					wfBtn.Children(func() {
+						ui.Icon(c, lucide.Workflow()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, wfLabel).FontSize(11).TextColor(tk.TextSecondary).SingleLine().MaxWidth(140)
+					})
+					if wfBtn.Clicked() {
+						cands := make([]string, 0, len(graphs)+1)
+						cands = append(cands, "")
+						for _, g := range graphs {
+							cands = append(cands, g.ID)
+						}
+						cur := 0
+						for i, id := range cands {
+							if id == m.taskBoard.workflowID {
+								cur = i
+								break
+							}
+						}
+						m.taskBoard.workflowID = cands[(cur+1)%len(cands)]
+					}
+				}
 				choice.Checkbox(c.Key(taskBoardKey("add-wt")), &m.taskBoard.worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{})
 				if action.Button(c.Key(taskBoardKey("add-btn")), locales.TasksAddButton(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Primary,
@@ -314,7 +361,7 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 	ui.Column(c).FillWidth().Padding(10).Gap(6).Radius(tk.BorderRadius).
 		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
-			titleBtn := ui.ButtonBase(c.Key(taskBoardKey("open-detail:"+t.ID))).Label("Details " + t.Title).
+			titleBtn := ui.ButtonBase(c.Key(taskBoardKey("open-detail:" + t.ID))).Label("Details " + t.Title).
 				Row().Grow(1).MinWidth(0).Cursor(ui.CursorPointer)
 			titleBtn.Children(func() {
 				ui.Text(c, t.Title).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text)
@@ -355,7 +402,16 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 			ui.Text(c, desc).FontSize(11).TextColor(tk.TextDescription).SingleLine()
 		}
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-			if t.Provider != "" {
+			if t.WorkflowID != "" {
+				wfName := t.WorkflowID
+				for _, g := range m.allWorkflowGraphs(t.ProjectDir) {
+					if g.ID == t.WorkflowID {
+						wfName = g.Name
+						break
+					}
+				}
+				display.Tag(c, wfName, display.TagProps{Size: theme.Small, Color: display.TagProcessing, Icon: lucide.Workflow()}).Shrink(0)
+			} else if t.Provider != "" {
 				display.Tag(c, providerName(t.Provider), display.TagProps{Size: theme.Small}).Shrink(0)
 			}
 			if m.taskBoard.projectFilter == "" && strings.TrimSpace(t.ProjectDir) != "" {
@@ -364,12 +420,25 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 			if blocked > 0 {
 				display.Tag(c, locales.TasksBlockedBy(strconv.Itoa(blocked)), display.TagProps{Size: theme.Small, Color: display.TagWarning}).Shrink(0)
 			}
-			if snap, ok := m.taskSessionSnapshot(t.SessionID); ok {
+			if t.WorkflowRunID != "" {
+				if run, ok := m.workflowRunByID(t.WorkflowRunID); ok {
+					lbl, col := wfRunStatusTag(run.Status, len(m.workflowRunApprovals(run)) > 0)
+					display.Tag(c, lbl, display.TagProps{Size: theme.Small, Color: col}).Shrink(0)
+				}
+			} else if snap, ok := m.taskSessionSnapshot(t.SessionID); ok {
 				m.taskLiveSessionBadge(c, tk, snap)
 			}
 		})
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-			if t.SessionID != "" {
+			if t.WorkflowRunID != "" {
+				if action.Button(c.Key(taskBoardKey("open-wf:"+t.ID)), locales.TasksOpenWorkflowRun(), action.ButtonProps{
+					Size: theme.Small, Variant: action.Text,
+				}).Label(locales.TasksOpenWorkflowRun() + " " + t.Title).Clicked() {
+					m.taskBoard.open = false
+					m.taskBoard.detailOpen = false
+					m.OpenWorkflowRun(t.WorkflowRunID)
+				}
+			} else if t.SessionID != "" {
 				if action.Button(c.Key(taskBoardKey("open:"+t.ID)), locales.TasksOpenSession(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Text,
 				}).Label(locales.TasksOpenSession() + " " + t.Title).Clicked() {
@@ -381,14 +450,14 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 			if t.Status == tasks.StatusTodo {
 				if action.Button(c.Key(taskBoardKey("start:"+t.ID)), locales.TasksStart(), action.ButtonProps{
 					Size: theme.Small, Variant: action.Primary,
-				}).Label(locales.TasksStart()+" "+t.Title).Disabled(blocked > 0 || m.taskBoard.starting[t.ID]).Clicked() {
+				}).Label(locales.TasksStart() + " " + t.Title).Disabled(blocked > 0 || m.taskBoard.starting[t.ID]).Clicked() {
 					m.startBoardTask(t)
 				}
 			}
 			if t.Status == tasks.StatusInProgress {
 				if action.Button(c.Key(taskBoardKey("rev:"+t.ID)), locales.TasksMarkReview(), action.ButtonProps{
 					Size: theme.Small,
-				}).Label(locales.TasksMarkReview()+" "+t.Title).Clicked() {
+				}).Label(locales.TasksMarkReview() + " " + t.Title).Clicked() {
 					_, _ = m.taskStore().SetStatus(t.ID, tasks.StatusReview)
 				}
 			}
@@ -414,7 +483,7 @@ func (m *Model) taskBoardCard(c *ui.Context, tk *theme.Tokens, t tasks.Task) {
 			if t.Status != tasks.StatusDone {
 				if action.Button(c.Key(taskBoardKey("done:"+t.ID)), locales.TasksMarkDone(), action.ButtonProps{
 					Size: theme.Small,
-				}).Label(locales.TasksMarkDone()+" "+t.Title).Clicked() {
+				}).Label(locales.TasksMarkDone() + " " + t.Title).Clicked() {
 					m.completeBoardTask(t.ID)
 				}
 			}
@@ -562,6 +631,19 @@ func (m *Model) taskDetailDrawer(c *ui.Context, tk *theme.Tokens, all []tasks.Ta
 							}
 						}
 					})
+				})
+			}
+
+			// Optional Workflow Template binding.
+			if graphs := m.allWorkflowGraphs(d.ProjectDir); len(graphs) > 0 {
+				ui.Column(c).Gap(4).Children(func() {
+					formLabel(c, tk, locales.TasksFieldWorkflow())
+					opts := make([]pickOption, 0, len(graphs)+1)
+					opts = append(opts, pickOption{Value: "", Label: locales.TasksModeSingleAgent()})
+					for _, g := range graphs {
+						opts = append(opts, pickOption{Value: g.ID, Label: g.Name})
+					}
+					picker(c.Key(taskBoardKey("td-wf")), &d.WorkflowID, opts, pickerProps{Small: true}).Label(locales.TasksFieldWorkflow())
 				})
 			}
 
@@ -761,6 +843,7 @@ func (m *Model) addBoardTask() {
 		Title:      title,
 		ProjectDir: cwd,
 		Provider:   m.taskBoard.provider,
+		WorkflowID: m.taskBoard.workflowID,
 		Worktree:   m.taskBoard.worktree,
 		Status:     tasks.StatusTodo,
 		DependsOn:  deps,
@@ -780,6 +863,74 @@ func (m *Model) startBoardTask(t tasks.Task) {
 	}
 	m.taskBoard.starting[t.ID] = true
 
+	cwd := t.ProjectDir
+	if cwd == "" {
+		cwd = m.home
+	}
+	prompt := t.Title
+	if strings.TrimSpace(t.Description) != "" {
+		prompt += "\n\n" + t.Description
+	}
+
+	// If bound to a Workflow template and the headless workflow engine is wired,
+	// launch a workflow run instead of a single agent session.
+	if strings.TrimSpace(t.WorkflowID) != "" && m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.Start != nil {
+		var graph config.WorkflowGraph
+		found := false
+		for _, g := range m.allWorkflowGraphs(cwd) {
+			if g.ID == t.WorkflowID {
+				graph = g.Clone()
+				found = true
+				break
+			}
+		}
+		if found {
+			startFn := m.settings.hooks.WorkflowsRun.Start
+			envVars, _ := m.projectAndAccountEnv(cwd, t.Provider)
+			req := wfengine.RunRequest{
+				Graph:    graph,
+				Title:    t.Title,
+				Task:     prompt,
+				Cwd:      cwd,
+				Worktree: t.Worktree || graph.Worktree,
+				Env:      envVars,
+				Trigger:  "task_board",
+			}
+			finishWF := func(rec wfengine.RunRecord, err error) {
+				delete(m.taskBoard.starting, t.ID)
+				if err != nil {
+					m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+					return
+				}
+				cur, stillExists := m.taskStore().ByID(t.ID)
+				if !stillExists {
+					return
+				}
+				cur.WorkflowRunID = rec.ID
+				cur.Status = tasks.StatusInProgress
+				_, _ = m.taskStore().Save(cur)
+				m.upsertWorkflowRun(rec)
+				m.Refresh()
+				m.toast(feedback.ToastProps{Title: locales.TasksStartedToast(cur.Title), Type: feedback.ToastSuccess})
+			}
+			if m.post == nil || m.background == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				rec, err := startFn(ctx, req)
+				cancel()
+				finishWF(rec, err)
+				return
+			}
+			post := m.post
+			m.background(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				rec, err := startFn(ctx, req)
+				cancel()
+				m.toMain(post, func() { finishWF(rec, err) })
+			})
+			return
+		}
+	}
+
 	prov := t.Provider
 	if prov == "" {
 		if ps := m.core.Providers(); len(ps) > 0 {
@@ -787,10 +938,6 @@ func (m *Model) startBoardTask(t tasks.Task) {
 		} else {
 			prov = agent.Claude
 		}
-	}
-	cwd := t.ProjectDir
-	if cwd == "" {
-		cwd = m.home
 	}
 	extraEnv, setupScript := m.projectAndAccountEnv(cwd, prov)
 	model := m.defaultModelIn(prov, cwd)
@@ -808,10 +955,6 @@ func (m *Model) startBoardTask(t tasks.Task) {
 			return "", err
 		}
 		_ = m.core.Rename(id, t.Title)
-		prompt := t.Title
-		if strings.TrimSpace(t.Description) != "" {
-			prompt += "\n\n" + t.Description
-		}
 		if err := m.core.Send(id, prompt); err != nil {
 			slog.Warn("board task send failed", "task", t.ID, "error", err)
 		}

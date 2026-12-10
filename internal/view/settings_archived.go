@@ -24,7 +24,7 @@ type archivedGroupKey string
 // with collapsible folders, inline filtering, and optional visibility for
 // internal workflow worker sessions.
 func (m *Model) archivedSettings(c *ui.Context, tk *theme.Tokens) {
-	groups, order, hiddenWF := m.archivedByProject(m.settingsArchivedShowWF)
+	groups, order, hiddenWF, wfRootIDs := m.archivedByProjectWithWF(m.settingsArchivedShowWF)
 	totalRoots := 0
 	for _, p := range order {
 		totalRoots += len(groups[p])
@@ -42,12 +42,12 @@ func (m *Model) archivedSettings(c *ui.Context, tk *theme.Tokens) {
 			}).Label(locales.SettingsArchivedSearch())
 		}
 
-		if hiddenWF > 0 || m.settingsArchivedShowWF {
+		if hiddenWF > 0 || m.settingsArchivedShowWF || len(wfRootIDs) > 0 {
 			label := locales.SettingsArchivedShowWF(strconv.Itoa(hiddenWF))
 			if m.settingsArchivedShowWF {
 				label = locales.SettingsArchivedHideWF()
 			}
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				btn := ui.ButtonBase(c.Key(archivedGroupKey("toggle-wf"))).Label(label).
 					Row().Gap(6).Padding(3, 8).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -60,6 +60,14 @@ func (m *Model) archivedSettings(c *ui.Context, tk *theme.Tokens) {
 				})
 				if btn.Clicked() {
 					m.settingsArchivedShowWF = !m.settingsArchivedShowWF
+				}
+				if len(wfRootIDs) > 0 {
+					clearLabel := locales.SettingsArchivedClearWF(strconv.Itoa(len(wfRootIDs)))
+					if action.Button(c.Key(archivedGroupKey("clear-wf")), clearLabel, action.ButtonProps{
+						Size: theme.Small,
+					}).Disabled(m.settings.restoring != "").Clicked() {
+						m.clearWorkflowArchives(wfRootIDs)
+					}
 				}
 			})
 		}
@@ -172,6 +180,12 @@ func (m *Model) archivedRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, a
 			}
 			ui.Text(c, detail).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).SingleLine()
 		})
+		preview := action.ActionIcon(c, lucide.Eye(), small(locales.SidebarArchivedPreview())).
+			Label(locales.SidebarArchivedPreview() + " " + sessionTitle(s)).
+			Disabled(m.settings.restoring != "")
+		if preview.Clicked() {
+			m.openArchivedPreview(s)
+		}
 		restore := action.Button(c, locales.SettingsRestore(), action.ButtonProps{}).Disabled(m.settings.restoring != "")
 		if restore.Clicked() {
 			m.restore(s)
@@ -185,12 +199,39 @@ func (m *Model) archivedRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, a
 	})
 }
 
+func (m *Model) clearWorkflowArchives(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	deleted := 0
+	for _, id := range ids {
+		if err := m.core.DeleteArchived(id); err == nil {
+			deleted++
+			if m.previewArchived != nil && m.previewArchived.ID == id {
+				m.closeArchivedPreview()
+			}
+		}
+	}
+	m.archivedCache = archivedIndexCache{}
+	m.Refresh()
+	if deleted > 0 {
+		m.toast(feedback.ToastProps{
+			Title: locales.SettingsArchivedClearedWF(strconv.Itoa(deleted)),
+			Type:  feedback.ToastSuccess,
+		})
+	}
+}
+
 func (m *Model) deleteArchived(s agent.Snapshot) {
 	if err := m.core.DeleteArchived(s.ID); err != nil {
 		slog.Warn("deleting an archived session failed", "error", err)
 		m.toast(feedback.ToastProps{Title: locales.SettingsDeleteFailed(), Type: feedback.ToastError})
 		return
 	}
+	if m.previewArchived != nil && m.previewArchived.ID == s.ID {
+		m.closeArchivedPreview()
+	}
+	m.archivedCache = archivedIndexCache{}
 	m.toast(feedback.ToastProps{Title: locales.SettingsDeleted(sessionTitle(s)), Type: feedback.ToastSuccess})
 	m.Refresh()
 }

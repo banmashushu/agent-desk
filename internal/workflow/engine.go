@@ -68,6 +68,10 @@ type worktreeChangesReader interface {
 	Changes(ctx context.Context, dir, base string) (gitx.Changes, error)
 }
 
+type worktreePRCreator interface {
+	CreatePR(ctx context.Context, dir string, req gitx.CreatePRRequest) (string, error)
+}
+
 const (
 	worktreeCleanupTimeout = 15 * time.Second
 	worktreeCreateTimeout  = 30 * time.Second
@@ -86,9 +90,11 @@ type EngineOptions struct {
 	// Route optionally chooses or falls back to a healthy provider using live
 	// quota headroom and fallback chains (called for "auto", exhausted nodes,
 	// and once after a 429/quota Send failure).
-	Route  func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
-	Logger *slog.Logger
-	Now    func() time.Time
+	Route func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
+	// ProfileLookup optionally resolves a node's Profile ID or name into an AgentProfile.
+	ProfileLookup func(nameOrID string) (config.AgentProfile, bool)
+	Logger        *slog.Logger
+	Now           func() time.Time
 }
 
 type rerunGuard struct {
@@ -98,14 +104,15 @@ type rerunGuard struct {
 
 // Engine orchestrates concurrent headless and interactive workflow runs.
 type Engine struct {
-	agents    AgentRunner
-	worktrees WorktreeCreator
-	store     *RunStore
-	shell     ShellRunner
-	permFn    func(agent.Provider) agent.Permission
-	route     func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
-	logger    *slog.Logger
-	now       func() time.Time
+	agents        AgentRunner
+	worktrees     WorktreeCreator
+	store         *RunStore
+	shell         ShellRunner
+	permFn        func(agent.Provider) agent.Permission
+	route         func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
+	profileLookup func(nameOrID string) (config.AgentProfile, bool)
+	logger        *slog.Logger
+	now           func() time.Time
 
 	mu        sync.Mutex
 	runs      map[string]*activeRun
@@ -140,6 +147,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		shell:            shell,
 		permFn:           opts.DefaultPermission,
 		route:            opts.Route,
+		profileLookup:    opts.ProfileLookup,
 		logger:           logger,
 		now:              now,
 		runs:             map[string]*activeRun{},
@@ -585,6 +593,50 @@ func (e *Engine) RunChanges(ctx context.Context, runID string) (gitx.Changes, er
 		return gitx.Changes{}, errors.New("workflow: run has no working directory")
 	}
 	return reader.Changes(ctx, rec.Cwd, "")
+}
+
+// CreateRunPR pushes runID's isolated worktree branch and creates a GitHub PR
+// via gh, persisting the resulting PR URL on the RunRecord.
+func (e *Engine) CreateRunPR(ctx context.Context, runID string, req gitx.CreatePRRequest) (string, error) {
+	if e == nil || e.worktrees == nil {
+		return "", errors.New("workflow: git PR creation unavailable")
+	}
+	creator, ok := e.worktrees.(worktreePRCreator)
+	if !ok {
+		return "", errors.New("workflow: worktree PR creator unavailable")
+	}
+	rec, found := e.Get(runID)
+	if !found {
+		return "", fmt.Errorf("workflow: unknown run %q", runID)
+	}
+	dir := strings.TrimSpace(rec.WorktreeDir)
+	if dir == "" {
+		dir = strings.TrimSpace(rec.WorktreePath)
+	}
+	if dir == "" {
+		dir = strings.TrimSpace(rec.Cwd)
+	}
+	if dir == "" {
+		return "", errors.New("workflow: run has no working directory")
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		req.Title = rec.DisplayTitle()
+	}
+	url, err := creator.CreatePR(ctx, dir, req)
+	if err != nil {
+		return "", err
+	}
+	rec.PRURL = url
+	e.mu.Lock()
+	if ar := e.runs[runID]; ar != nil {
+		ar.mu.Lock()
+		ar.rec.PRURL = url
+		rec = ar.rec.Clone()
+		ar.mu.Unlock()
+	}
+	e.mu.Unlock()
+	e.publish(0, rec)
+	return url, nil
 }
 
 // MergeRun merges a finished run's isolated git worktree back into its main
@@ -1920,6 +1972,11 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 			st.Output = txt
 			outputChanged = true
 		}
+		if s.Usage.Tokens() > 0 && s.Usage != st.Usage {
+			st.Usage = s.Usage
+			st.CostUSD = agent.EstimateCostUSD(s.Provider, s.Model, s.Usage)
+			outputChanged = true
+		}
 		atWork := s.AtWork()
 		if atWork {
 			w.sawWorking = true
@@ -2595,8 +2652,19 @@ func (r *activeRun) agentOpActive(op dispatchOp) bool {
 	return r.agentOpActiveLocked(op)
 }
 
+func (r *activeRun) resolveNodeProfile(n config.WorkflowNode) (config.AgentProfile, bool) {
+	if strings.TrimSpace(n.Profile) == "" || r.eng == nil || r.eng.profileLookup == nil {
+		return config.AgentProfile{}, false
+	}
+	return r.eng.profileLookup(n.Profile)
+}
+
 func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *gitx.Worktree, error) {
+	profile, hasProfile := r.resolveNodeProfile(op.node)
 	p := agent.Provider(op.node.Provider)
+	if !p.Valid() && hasProfile && profile.Provider.Valid() {
+		p = profile.Provider
+	}
 	if r.eng.route != nil {
 		var exclude []agent.Provider
 		if op.fallbackFrom != "" {
@@ -2672,11 +2740,23 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		}
 	}
 
+	model := strings.TrimSpace(op.node.Model)
+	if model == "" && hasProfile {
+		model = strings.TrimSpace(profile.Model)
+	}
+	effort := strings.TrimSpace(op.node.Effort)
+	nodeForPerm := op.node
+	if nodeForPerm.Permission == "" && hasProfile && profile.Permission != "" {
+		nodeForPerm.Permission = string(profile.Permission)
+	}
+
 	id, err := r.eng.agents.NewSession(app.NewSessionRequest{
 		Provider:       p,
 		Cwd:            cwd,
+		Model:          model,
+		Effort:         effort,
 		Worktree:       delegateWT,
-		Permission:     clampPermission(op.node.AgentPermission(p, r.eng.permFn), r.permCeiling),
+		Permission:     clampPermission(nodeForPerm.AgentPermission(p, r.eng.permFn), r.permCeiling),
 		Env:            r.env,
 		WorkflowRunID:  r.id,
 		WorkflowNodeID: op.node.ID,
@@ -2874,6 +2954,20 @@ func (r *activeRun) renderPromptLocked(n config.WorkflowNode, attempt int) strin
 			out += "\n\n### Rerun Guidance\n" + note
 		} else {
 			out = note
+		}
+	}
+	if profile, ok := r.resolveNodeProfile(n); ok {
+		if inst := strings.TrimSpace(profile.Instructions); inst != "" {
+			name := strings.TrimSpace(profile.Name)
+			if name == "" {
+				name = strings.TrimSpace(n.Profile)
+			}
+			prefix := fmt.Sprintf("[Agent Profile: %s]\n%s", name, inst)
+			if out != "" {
+				out = prefix + "\n\n" + out
+			} else {
+				out = prefix
+			}
 		}
 	}
 	return out

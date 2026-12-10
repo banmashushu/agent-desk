@@ -539,6 +539,25 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 							ui.Text(c, r.WorktreeRef).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
 						})
 					}
+					if usage, cost := m.workflowRunUsage(r); usage.Tokens() > 0 {
+						costText := compactCount(usage.Tokens()) + " tok"
+						if cost > 0 {
+							costText += " · " + agent.FormatCostUSD(cost)
+						}
+						ui.Text(c, costText).Font("monospace").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+					}
+					if r.PRURL != "" {
+						prBtn := ui.ButtonBase(c.Key(wfRunKey("pr-link:"+r.ID))).Label(locales.WfRunsOpenPR()).
+							Row().Gap(4).Padding(1, 6).Radius(tk.BorderRadiusSM).Background(tk.PrimaryBg).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						prBtn.Children(func() {
+							ui.Icon(c, lucide.GitPullRequest()).FontSize(11).TextColor(tk.Primary)
+							ui.Text(c, locales.WfRunsOpenPR()).FontSize(10.5).FontWeight(500).TextColor(tk.Primary).SingleLine()
+						})
+						if prBtn.Clicked() && m.openExternal != nil {
+							_ = m.openExternal(r.PRURL)
+						}
+					}
 					if currentTitle != "" && !r.Status.Terminal() {
 						ui.Text(c, locales.WfRunsCurrentStep(currentTitle)).FontSize(11).TextColor(tk.Primary).SingleLine()
 					}
@@ -552,6 +571,26 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 						Size: theme.Small,
 					}).Shrink(0).Clicked() {
 						m.openWorkflowRunDiff(r)
+					}
+				}
+				if hasWT && r.Status.Terminal() && r.PRURL == "" && m.canCreateWorkflowPR() {
+					lbl := locales.WfRunsCreatePR()
+					disabled := false
+					if m.wfCanvas.creatingPRRunID == r.ID {
+						lbl = locales.WfRunsCreatingPR()
+						disabled = true
+					}
+					if action.Button(c.Key(wfRunKey("pr:"+r.ID)), lbl, action.ButtonProps{
+						Size: theme.Small,
+					}).Disabled(disabled).Shrink(0).Clicked() {
+						m.createWorkflowRunPR(r)
+					}
+				}
+				if r.Status.Terminal() {
+					if action.Button(c.Key(wfRunKey("chat-handoff:"+r.ID)), locales.WfRunsContinueInChat(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.handoffWorkflowRunToChat(r)
 					}
 				}
 				if hasWT && r.Status.Terminal() && !r.WorktreeMerged && m.canMergeWorkflowRun() {
@@ -1772,6 +1811,80 @@ func (m *Model) openWorkflowNodeSession(sessionID string) {
 	core, post := m.core, m.post
 	m.background(func() {
 		err := core.Unarchive(sessionID)
-		post(func() { finish(err) })
+		m.toMain(post, func() { finish(err) })
+	})
+}
+
+// workflowRunUsage computes the combined token usage and estimated USD cost of
+// a workflow run, incorporating live session snapshots for in-progress nodes.
+func (m *Model) workflowRunUsage(r wfengine.RunRecord) (agent.Usage, float64) {
+	var total agent.Usage
+	var cost float64
+	for _, st := range r.Nodes {
+		if st == nil {
+			continue
+		}
+		u := st.Usage
+		c := st.CostUSD
+		if st.SessionID != "" {
+			if s, ok := m.session(st.SessionID); ok && s.Usage.Tokens() > u.Tokens() {
+				u = s.Usage
+				c = agent.EstimateCostUSD(s.Provider, s.Model, s.Usage)
+			}
+		}
+		total = total.Plus(u)
+		cost += c
+	}
+	return total, cost
+}
+
+// handoffWorkflowRunToChat opens a fresh direct chat session pointing at the
+// run's worktree (if unmerged) or project folder, pre-filling the composer with
+// a structured summary of the workflow run so the user can continue seamlessly.
+func (m *Model) handoffWorkflowRunToChat(r wfengine.RunRecord) {
+	cwd := strings.TrimSpace(r.Cwd)
+	if !r.WorktreeMerged {
+		if wt := strings.TrimSpace(r.WorktreeDir); wt != "" {
+			cwd = wt
+		} else if wt := strings.TrimSpace(r.WorktreePath); wt != "" {
+			cwd = wt
+		}
+	}
+	if cwd == "" {
+		cwd = m.home
+	}
+	p := agent.Claude
+	if ps := m.core.Providers(); len(ps) > 0 {
+		p = ps[0]
+	}
+	envVars, _ := m.projectAndAccountEnv(cwd, p)
+	req := app.NewSessionRequest{
+		Provider:   p,
+		Cwd:        cwd,
+		Model:      m.defaultModelIn(p, cwd),
+		Permission: m.defaultPermissionIn(p, cwd),
+		Env:        envVars,
+	}
+	draftText := buildWorkflowRunSummary(r) + "\n---\n" + locales.WfRunsHandoffPrompt()
+	finish := func(id string, err error) {
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.NewSessionFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		_ = m.core.Rename(id, r.DisplayTitle())
+		m.Refresh()
+		m.OpenSession(id)
+		*m.draft(id) = draftText
+		m.focusComposer = true
+	}
+	if m.post == nil || m.background == nil {
+		id, err := m.core.NewSession(req)
+		finish(id, err)
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		id, err := core.NewSession(req)
+		m.toMain(post, func() { finish(id, err) })
 	})
 }

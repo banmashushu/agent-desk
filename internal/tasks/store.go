@@ -28,18 +28,21 @@ const (
 
 // Task is one work item tracked on the Kanban board.
 type Task struct {
-	ID          string         `json:"id"`
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	ProjectDir  string         `json:"projectDir,omitempty"`
-	Provider    agent.Provider `json:"provider,omitempty"`
-	Worktree    bool           `json:"worktree"`
-	Status      Status         `json:"status"`
-	SessionID   string         `json:"sessionId,omitempty"`
-	DependsOn   []string       `json:"dependsOn,omitempty"`
-	AutoStart   bool           `json:"autoStart,omitempty"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	UpdatedAt   time.Time      `json:"updatedAt"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	Description   string         `json:"description,omitempty"`
+	ProjectDir    string         `json:"projectDir,omitempty"`
+	Provider      agent.Provider `json:"provider,omitempty"`
+	WorkflowID    string         `json:"workflowId,omitempty"`
+	WorkflowRunID string         `json:"workflowRunId,omitempty"`
+	IssueNumber   int            `json:"issueNumber,omitempty"`
+	Worktree      bool           `json:"worktree"`
+	Status        Status         `json:"status"`
+	SessionID     string         `json:"sessionId,omitempty"`
+	DependsOn     []string       `json:"dependsOn,omitempty"`
+	AutoStart     bool           `json:"autoStart,omitempty"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
 }
 
 // Store persists Kanban tasks with thread-safe atomic writes.

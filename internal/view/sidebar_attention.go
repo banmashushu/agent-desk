@@ -37,6 +37,20 @@ type archivedRootEntry struct {
 	agents int
 }
 
+type archivedIndexCache struct {
+	valid      bool
+	includeWF  bool
+	rawCount   int
+	firstID    string
+	lastID     string
+	firstStamp time.Time
+	lastStamp  time.Time
+	groups     map[string][]archivedRootEntry
+	order      []string
+	hiddenWF   int
+	wfRootIDs  []string
+}
+
 // archivedProjectOf returns the cleaned directory/repository path an archived
 // session belongs to, or "" when neither Repo nor Cwd was recorded.
 func archivedProjectOf(s agent.Snapshot) string {
@@ -49,27 +63,76 @@ func archivedProjectOf(s agent.Snapshot) string {
 	return ""
 }
 
-// archivedByProject groups top-level archived sessions by project directory,
-// newest first. When includeWorkflow is false, internal workflow worker
-// sessions (WorkflowRunID != "") are omitted so the user's archived history
-// stays focused on direct conversations.
+// archivedByProject groups top-level archived sessions by project directory in
+// O(A) time with per-frame caching. When includeWorkflow is false, internal
+// workflow worker sessions (WorkflowRunID != "") are omitted so the user's
+// archived history stays focused on direct conversations.
 func (m *Model) archivedByProject(includeWorkflow bool) (groups map[string][]archivedRootEntry, order []string, hiddenWF int) {
+	groups, order, hiddenWF, _ = m.archivedByProjectWithWF(includeWorkflow)
+	return groups, order, hiddenWF
+}
+
+func (m *Model) archivedByProjectWithWF(includeWorkflow bool) (groups map[string][]archivedRootEntry, order []string, hiddenWF int, wfRootIDs []string) {
 	archived := m.core.ArchivedSessions()
-	groups = map[string][]archivedRootEntry{}
-	if len(archived) == 0 {
-		return groups, nil, 0
+	n := len(archived)
+	var firstID, lastID string
+	var firstStamp, lastStamp time.Time
+	if n > 0 {
+		firstID, firstStamp = archived[0].ID, archived[0].UpdatedAt
+		lastID, lastStamp = archived[n-1].ID, archived[n-1].UpdatedAt
 	}
-	archivedSet := make(map[string]bool, len(archived))
+	if m.archivedCache.valid &&
+		m.archivedCache.includeWF == includeWorkflow &&
+		m.archivedCache.rawCount == n &&
+		m.archivedCache.firstID == firstID &&
+		m.archivedCache.lastID == lastID &&
+		m.archivedCache.firstStamp.Equal(firstStamp) &&
+		m.archivedCache.lastStamp.Equal(lastStamp) {
+		return m.archivedCache.groups, m.archivedCache.order, m.archivedCache.hiddenWF, m.archivedCache.wfRootIDs
+	}
+
+	groups = map[string][]archivedRootEntry{}
+	if n == 0 {
+		m.archivedCache = archivedIndexCache{valid: true, includeWF: includeWorkflow, groups: groups}
+		return groups, nil, 0, nil
+	}
+	archivedSet := make(map[string]bool, n)
+	kids := make(map[string][]string, n)
 	for _, s := range archived {
 		archivedSet[s.ID] = true
+		if s.ParentID != "" && s.ParentID != s.ID {
+			kids[s.ParentID] = append(kids[s.ParentID], s.ID)
+		}
 	}
+	descCount := make(map[string]int, n)
+	var countDesc func(id string, visiting map[string]bool) int
+	countDesc = func(id string, visiting map[string]bool) int {
+		if c, ok := descCount[id]; ok {
+			return c
+		}
+		if visiting[id] {
+			return 0
+		}
+		visiting[id] = true
+		total := 0
+		for _, k := range kids[id] {
+			total += 1 + countDesc(k, visiting)
+		}
+		delete(visiting, id)
+		descCount[id] = total
+		return total
+	}
+	visiting := map[string]bool{}
 	for _, s := range archived {
 		if s.ParentID != "" && archivedSet[s.ParentID] {
 			continue
 		}
-		if !includeWorkflow && isWorkflowWorkerSession(s) {
-			hiddenWF++
-			continue
+		if isWorkflowWorkerSession(s) {
+			wfRootIDs = append(wfRootIDs, s.ID)
+			if !includeWorkflow {
+				hiddenWF++
+				continue
+			}
 		}
 		proj := archivedProjectOf(s)
 		if _, ok := groups[proj]; !ok {
@@ -77,7 +140,7 @@ func (m *Model) archivedByProject(includeWorkflow bool) (groups map[string][]arc
 		}
 		groups[proj] = append(groups[proj], archivedRootEntry{
 			snap:   s,
-			agents: len(subtree(archived, s.ID)) - 1,
+			agents: countDesc(s.ID, visiting),
 		})
 	}
 	for proj := range groups {
@@ -101,7 +164,20 @@ func (m *Model) archivedByProject(includeWorkflow bool) (groups map[string][]arc
 		}
 		return tb.Compare(ta)
 	})
-	return groups, order, hiddenWF
+	m.archivedCache = archivedIndexCache{
+		valid:      true,
+		includeWF:  includeWorkflow,
+		rawCount:   n,
+		firstID:    firstID,
+		lastID:     lastID,
+		firstStamp: firstStamp,
+		lastStamp:  lastStamp,
+		groups:     groups,
+		order:      order,
+		hiddenWF:   hiddenWF,
+		wfRootIDs:  wfRootIDs,
+	}
+	return groups, order, hiddenWF, wfRootIDs
 }
 
 // hydrateSidebarAttention restores persisted seen timestamps, manual follow-up
@@ -464,9 +540,12 @@ func (m *Model) projectArchivedSessionRow(c *ui.Context, tk *theme.Tokens, entry
 		rowH = 34
 	}
 	restoring := m.settings.restoring != ""
+	previewing := m.previewArchived != nil && m.previewArchived.ID == s.ID && !m.pageOpen()
 	outer := ui.Row(c).Height(rowH).Padding(0, 4, 0, 20).Gap(4).
 		AlignItems(ui.Center).Radius(tk.BorderRadius)
-	if outer.Hovered() {
+	if previewing {
+		outer.Background(tk.FillSecondary)
+	} else if outer.Hovered() {
 		outer.Background(tk.FillQuaternary)
 	}
 	outer.Children(func() {
@@ -493,7 +572,7 @@ func (m *Model) projectArchivedSessionRow(c *ui.Context, tk *theme.Tokens, entry
 			})
 		})
 		if btn.Clicked() {
-			m.restoreAndOpenArchived(s)
+			m.openArchivedPreview(s)
 		}
 		if outer.Hovered() {
 			if action.ActionIcon(c.Key(menuKey{"arch-restore", s.ID}), lucide.ArchiveRestore(), small(locales.SettingsRestore())).
@@ -508,12 +587,15 @@ func (m *Model) projectArchivedSessionRow(c *ui.Context, tk *theme.Tokens, entry
 	})
 
 	items := []overlay.MenuItem{
+		{Key: "preview", Label: locales.SidebarArchivedPreview(), Icon: lucide.Eye()},
 		{Key: "restore-open", Label: locales.SidebarRestoreAndOpen(), Icon: lucide.ArchiveRestore(), Disabled: restoring},
 		{Key: "restore", Label: locales.SettingsRestore(), Icon: lucide.RotateCcw(), Disabled: restoring},
 		{Divider: true},
 		{Key: "delete", Label: locales.SettingsDeleteArchived(), Icon: lucide.Trash2(), Danger: true, Disabled: restoring},
 	}
 	switch overlay.ContextMenu(c.Key(menuKey{"sidebar-arch-ctx", s.ID}), outer, overlay.DropdownMenuProps{Items: items}) {
+	case "preview":
+		m.openArchivedPreview(s)
 	case "restore-open":
 		m.restoreAndOpenArchived(s)
 	case "restore":
@@ -521,6 +603,107 @@ func (m *Model) projectArchivedSessionRow(c *ui.Context, tk *theme.Tokens, entry
 	case "delete":
 		m.deleteArchived(s)
 	}
+}
+
+type archivedSnapshotReader interface {
+	ArchivedSnapshot(sessionID string) (agent.Snapshot, bool)
+}
+
+// openArchivedPreview opens an archived session in read-only preview mode so
+// the user can inspect its transcript without restoring it to active sessions.
+func (m *Model) openArchivedPreview(s agent.Snapshot) {
+	m.showSession()
+	snapCopy := s
+	m.previewArchived = &snapCopy
+	m.previewArchivedSeq++
+	seq := m.previewArchivedSeq
+	reader, ok := m.core.(archivedSnapshotReader)
+	if !ok {
+		m.previewArchivedLoading = false
+		return
+	}
+	if m.post == nil || m.background == nil {
+		if full, found := reader.ArchivedSnapshot(s.ID); found {
+			m.previewArchived = &full
+		}
+		m.previewArchivedLoading = false
+		return
+	}
+	m.previewArchivedLoading = true
+	id := s.ID
+	post := m.post
+	m.background(func() {
+		full, found := reader.ArchivedSnapshot(id)
+		m.toMain(post, func() {
+			if m.previewArchivedSeq != seq {
+				return
+			}
+			m.previewArchivedLoading = false
+			if found {
+				m.previewArchived = &full
+			}
+		})
+	})
+}
+
+func (m *Model) closeArchivedPreview() {
+	m.previewArchived = nil
+	m.previewArchivedLoading = false
+}
+
+// archivedPreviewContent renders an archived session in read-only peek mode:
+// header with Restore/Delete/Close actions, full transcript, and a calm banner
+// instead of an active composer.
+func (m *Model) archivedPreviewContent(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
+	restoring := m.settings.restoring != ""
+	ui.Column(c).Shrink(0).Children(func() {
+		ui.Row(c).Height(46).PaddingX(18).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Archive()).FontSize(14).TextColor(tk.TextDescription).Shrink(0)
+			ui.Text(c, sessionTitle(s)).FontWeight(600).TextColor(tk.Text).SingleLine().Grow(1).MinWidth(0)
+			display.Tag(c, locales.ArchivedPreviewBadge(), display.TagProps{Size: theme.Small}).Shrink(0)
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				providerAvatar(c, tk, s.Provider, agent.StatusIdle, 18)
+				ui.Text(c, providerName(s.Provider)).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+			})
+			if action.Button(c.Key(archivedSessionKey("preview-restore:"+s.ID)), locales.ArchivedPreviewRestore(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Disabled(restoring).Clicked() {
+				m.restoreAndOpenArchived(s)
+			}
+			if action.ActionIcon(c.Key(archivedSessionKey("preview-del:"+s.ID)), lucide.Trash2(), small(locales.SettingsDeleteArchived())).
+				Label(locales.SettingsDeleteArchived()).Disabled(restoring).Clicked() {
+				m.deleteArchived(s)
+			}
+			if action.ActionIcon(c.Key(archivedSessionKey("preview-close:"+s.ID)), lucide.X(), small(locales.ChangesClose())).
+				Label(locales.ChangesClose()).Clicked() {
+				m.closeArchivedPreview()
+			}
+		})
+		ui.Box(c).Height(1).Background(tk.BorderSecondary)
+	})
+
+	if m.previewArchivedLoading && len(s.Items) == 0 {
+		ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
+			spinningStepIcon(c, lucide.LoaderCircle(), 16, tk.Primary)
+			ui.Text(c, locales.ArchivedPreviewLoading()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		})
+	} else {
+		m.findBar(c, tk, s)
+		m.transcriptView(c, tk, s)
+	}
+
+	ui.Row(c).Shrink(0).Padding(10, 18).Gap(10).AlignItems(ui.Center).
+		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+		ui.Icon(c, lucide.Archive()).FontSize(13).TextColor(tk.TextDescription).Shrink(0)
+		ui.Text(c, locales.ArchivedPreviewNotice()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription).Grow(1).MinWidth(0)
+		if action.Button(c.Key(archivedSessionKey("preview-restore-foot:"+s.ID)), locales.ArchivedPreviewRestore(), action.ButtonProps{
+			Size:    theme.Small,
+			Variant: action.Primary,
+		}).Disabled(restoring).Clicked() {
+			m.restoreAndOpenArchived(s)
+		}
+	})
 }
 
 func (m *Model) restoreAndOpenArchived(s agent.Snapshot) {
@@ -533,8 +716,11 @@ func (m *Model) restoreArchivedSession(s agent.Snapshot, openAfter bool) {
 	}
 	finish := func(err error) {
 		m.settings.restoring = ""
+		m.archivedCache = archivedIndexCache{}
 		m.restored(s, err)
 		if openAfter && (err == nil || errors.Is(err, app.ErrWorktreeNotRestored)) {
+			m.previewArchived = nil
+			m.previewArchivedLoading = false
 			m.Select(s.ID)
 			m.showSession()
 		}
@@ -548,6 +734,6 @@ func (m *Model) restoreArchivedSession(s agent.Snapshot, openAfter bool) {
 	core, post := m.core, m.post
 	m.background(func() {
 		err := core.Unarchive(s.ID)
-		post(func() { finish(err) })
+		m.toMain(post, func() { finish(err) })
 	})
 }

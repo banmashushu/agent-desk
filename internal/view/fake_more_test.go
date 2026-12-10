@@ -186,6 +186,17 @@ func (f *fakeCore) ArchivedSessions() []agent.Snapshot {
 	return append([]agent.Snapshot(nil), f.archived...)
 }
 
+func (f *fakeCore) ArchivedSnapshot(id string) (agent.Snapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.archived {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return agent.Snapshot{}, false
+}
+
 func (f *fakeCore) DeleteArchived(id string) error {
 	f.mu.Lock()
 	if f.ctl.failWith != nil {
@@ -481,8 +492,8 @@ func (f *fakeCore) recordGitOp(op string) error {
 	return nil
 }
 
-func (f *fakeCore) FetchGit(id string) error                  { return f.recordGitOp("fetch:" + id) }
-func (f *fakeCore) PullGit(id string) error                   { return f.recordGitOp("pull:" + id) }
+func (f *fakeCore) FetchGit(id string) error { return f.recordGitOp("fetch:" + id) }
+func (f *fakeCore) PullGit(id string) error  { return f.recordGitOp("pull:" + id) }
 func (f *fakeCore) PushGit(id string, plan gitx.PushPlan) error {
 	f.mu.Lock()
 	f.pushedPlans = append(f.pushedPlans, plan)
@@ -552,17 +563,33 @@ func (f *fakeCore) DeleteTag(id string, tag gitx.TagRef, deleteRemote bool) erro
 	}
 	return f.recordGitOp("tag-delete:" + id + ":" + tag.Name)
 }
-func (f *fakeCore) CreateBranchAt(id, br, from string) error  { return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from) }
-func (f *fakeCore) ForceDeleteBranch(id, br string) error     { return f.recordGitOp("force-del:" + id + ":" + br) }
-func (f *fakeCore) RebaseBranch(id, onto string) error        { return f.recordGitOp("rebase:" + id + ":" + onto) }
-func (f *fakeCore) CherryPick(id, hash string) error          { return f.recordGitOp("cherry-pick:" + id + ":" + hash) }
-func (f *fakeCore) RevertCommit(id, hash string) error        { return f.recordGitOp("revert-commit:" + id + ":" + hash) }
+func (f *fakeCore) CreateBranchAt(id, br, from string) error {
+	return f.recordGitOp("branch-at:" + id + ":" + br + ":" + from)
+}
+func (f *fakeCore) ForceDeleteBranch(id, br string) error {
+	return f.recordGitOp("force-del:" + id + ":" + br)
+}
+func (f *fakeCore) RebaseBranch(id, onto string) error {
+	return f.recordGitOp("rebase:" + id + ":" + onto)
+}
+func (f *fakeCore) CherryPick(id, hash string) error {
+	return f.recordGitOp("cherry-pick:" + id + ":" + hash)
+}
+func (f *fakeCore) RevertCommit(id, hash string) error {
+	return f.recordGitOp("revert-commit:" + id + ":" + hash)
+}
 func (f *fakeCore) ResetToCommit(id, hash string, mode gitx.ResetMode) error {
 	return f.recordGitOp("reset:" + string(mode) + ":" + id + ":" + hash)
 }
-func (f *fakeCore) StashApply(id, ref string) error { return f.recordGitOp("stash-apply:" + id + ":" + ref) }
-func (f *fakeCore) StashPop(id, ref string) error   { return f.recordGitOp("stash-pop:" + id + ":" + ref) }
-func (f *fakeCore) StashDrop(id, ref string) error  { return f.recordGitOp("stash-drop:" + id + ":" + ref) }
+func (f *fakeCore) StashApply(id, ref string) error {
+	return f.recordGitOp("stash-apply:" + id + ":" + ref)
+}
+func (f *fakeCore) StashPop(id, ref string) error {
+	return f.recordGitOp("stash-pop:" + id + ":" + ref)
+}
+func (f *fakeCore) StashDrop(id, ref string) error {
+	return f.recordGitOp("stash-drop:" + id + ":" + ref)
+}
 
 func (f *fakeCore) ListGitHubIssues(_ string) ([]gitx.GitHubIssue, error) {
 	f.mu.Lock()

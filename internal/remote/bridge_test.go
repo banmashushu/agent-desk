@@ -260,3 +260,95 @@ func TestBridgeFullTakeoverCreateAnswerAndWebhook(t *testing.T) {
 		t.Fatalf("webhook body = %q", gotWH)
 	}
 }
+
+type fakeWorkflowGates struct {
+	mu       sync.Mutex
+	gates    []WorkflowGate
+	approved []string
+}
+
+func (f *fakeWorkflowGates) PendingWorkflowGates() []WorkflowGate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]WorkflowGate(nil), f.gates...)
+}
+
+func (f *fakeWorkflowGates) ApproveWorkflowGate(runID, nodeID, note string) error {
+	f.mu.Lock()
+	f.approved = append(f.approved, runID+":"+nodeID+":"+note)
+	f.mu.Unlock()
+	return nil
+}
+
+func TestBridgeWorkflowGatesAndWorkerFiltering(t *testing.T) {
+	fb := &fakeBackend{
+		sessions: []agent.Snapshot{
+			{ID: "direct-1", Title: "Direct Chat", Provider: agent.Claude, Status: agent.StatusDone},
+			{ID: "wf-idle", Title: "[WF] Step 1", WorkflowRunID: "run-1", Provider: agent.Codex, Status: agent.StatusWorking},
+			{
+				ID: "wf-need-ap", Title: "[WF] Step 2", WorkflowRunID: "run-1", Provider: agent.Codex, Status: agent.StatusWaiting,
+				Approvals: []agent.Approval{{ID: "ap-wf", Title: "Run deploy"}},
+			},
+		},
+	}
+	wf := &fakeWorkflowGates{
+		gates: []WorkflowGate{
+			{RunID: "run-1", RunTitle: "Release v1.0", NodeID: "gate-1", NodeTitle: "Deploy Approval", Summary: "Ready for prod"},
+		},
+	}
+
+	b := NewBridge(fb, nil)
+	b.AttachWorkflows(wf)
+	b.cfg = config.RemoteSettings{
+		Enabled: true,
+		Token:   "wf-gate-secret-token",
+	}
+
+	// GET /api/sessions returns pending workflow gates and hides idle workflow workers.
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions", nil)
+	req.Header.Set("Authorization", "Bearer "+b.cfg.Token)
+	rec := httptest.NewRecorder()
+	b.requireAuth(b.handleSessions)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/sessions status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var sessResp struct {
+		Sessions      []apiSession   `json:"sessions"`
+		WorkflowGates []WorkflowGate `json:"workflowGates"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&sessResp); err != nil {
+		t.Fatalf("decode /api/sessions: %v", err)
+	}
+
+	if len(sessResp.Sessions) != 2 {
+		t.Fatalf("expected 2 sessions (direct-1 + wf-need-ap, excluding wf-idle), got %+v", sessResp.Sessions)
+	}
+	for _, s := range sessResp.Sessions {
+		if s.ID == "wf-idle" {
+			t.Fatal("idle workflow worker wf-idle should be filtered out of mobile /api/sessions")
+		}
+	}
+	if len(sessResp.WorkflowGates) != 1 || sessResp.WorkflowGates[0].NodeID != "gate-1" {
+		t.Fatalf("workflowGates = %+v, want gate-1", sessResp.WorkflowGates)
+	}
+
+	// Unauthenticated approve-gate must fail with 401.
+	badReq := httptest.NewRequest(http.MethodPost, "/api/workflow/approve-gate", strings.NewReader(`{"runId":"run-1","nodeId":"gate-1"}`))
+	badRec := httptest.NewRecorder()
+	b.requireAuth(b.handleApproveWorkflowGate)(badRec, badReq)
+	if badRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d, want 401", badRec.Code)
+	}
+
+	// Authenticated approve-gate forwards runId, nodeId, and note.
+	okReq := httptest.NewRequest(http.MethodPost, "/api/workflow/approve-gate", strings.NewReader(`{"runId":"run-1","nodeId":"gate-1","note":"Ship it"}`))
+	okReq.Header.Set("Authorization", "Bearer "+b.cfg.Token)
+	okRec := httptest.NewRecorder()
+	b.requireAuth(b.handleApproveWorkflowGate)(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("auth status = %d, want 200 (body=%s)", okRec.Code, okRec.Body.String())
+	}
+	if len(wf.approved) != 1 || wf.approved[0] != "run-1:gate-1:Ship it" {
+		t.Fatalf("approved gates = %v, want [run-1:gate-1:Ship it]", wf.approved)
+	}
+}

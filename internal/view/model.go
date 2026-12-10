@@ -387,6 +387,13 @@ type Model struct {
 	settingsArchivedFolded  map[string]bool
 	settingsArchivedQuery   string
 	settingsArchivedShowWF  bool
+	// archivedCache avoids O(A^2) per-frame grouping of archived sessions.
+	archivedCache archivedIndexCache
+	// previewArchived holds an archived session opened in read-only peek mode
+	// (no unarchive or git worktree restore until the user clicks Restore).
+	previewArchived        *agent.Snapshot
+	previewArchivedLoading bool
+	previewArchivedSeq     uint64
 	// sidebarFilter and sidebarQuery narrow the sidebar's sessions;
 	// searched keeps what searching each transcript found.
 	sidebarFilter int
@@ -550,8 +557,15 @@ func (m *Model) Select(id string) {
 				m.renameSessionFocus = false
 			}
 			m.keepShown(id)
+			m.previewArchived = nil
+			m.previewArchivedLoading = false
 			m.selected = id
 			m.markSeen(id, s.UpdatedAt)
+			if len(s.Items) == 0 {
+				if loader, ok := m.core.(interface{ EnsureLoaded(string) }); ok {
+					loader.EnsureLoaded(id)
+				}
+			}
 			if m.onSelect != nil {
 				m.onSelect(s, true)
 			}
@@ -565,13 +579,17 @@ func (m *Model) Select(id string) {
 // the drafts and scroll states of sessions that are gone are dropped.
 func (m *Model) Refresh() {
 	m.refreshQuotas()
+	m.archivedCache = archivedIndexCache{}
 	m.sessions = m.core.Sessions()
-	live := make(map[string]bool, len(m.sessions)+1)
+	live := make(map[string]bool, len(m.sessions)+2)
 	for _, s := range m.sessions {
 		live[s.ID] = true
 	}
 	if m.newSession.open {
 		live[draftSessionID] = true
+	}
+	if m.previewArchived != nil {
+		live[m.previewArchived.ID] = true
 	}
 	for id := range m.transcripts {
 		if !live[id] {

@@ -81,6 +81,7 @@ type WorkflowsHook struct {
 	RerunFromNode func(ctx context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error)
 	Changes       func(ctx context.Context, runID string) (gitx.Changes, error)
 	Merge         func(ctx context.Context, runID string) (int, error)
+	CreatePR      func(ctx context.Context, runID string, req gitx.CreatePRRequest) (string, error)
 	TriggerCIFix  func(ctx context.Context, dir, branch string, runID int64, provider agent.Provider) (wfengine.RunRecord, error)
 	Subscribe     func(fn func(wfengine.RunRecord)) (cancel func())
 }
