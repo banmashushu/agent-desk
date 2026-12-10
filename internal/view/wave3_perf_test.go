@@ -384,20 +384,22 @@ func TestWave3SidebarItemsMultiLevelTreeParity(t *testing.T) {
 	m.Select("a-pin")
 	items := m.sidebarItems()
 
+	projA := filepath.Clean("/proj-a")
+	projB := filepath.Clean("/proj-b")
 	var projAStats, projBStats projectGroupStats
 	var deepItem sidebarItem
 	var showMoreA int
 	for _, it := range items {
 		switch it.project {
-		case "/proj-a":
+		case projA:
 			projAStats = it.projectStats
-		case "/proj-b":
+		case projB:
 			projBStats = it.projectStats
 		}
 		if it.row.ID == "a-deep" {
 			deepItem = it
 		}
-		if it.showMoreProject == "/proj-a" {
+		if it.showMoreProject == projA {
 			showMoreA = it.hiddenCount
 		}
 	}

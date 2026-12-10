@@ -382,8 +382,12 @@ func (e *Engine) RenameRun(runID, title string) (RunRecord, error) {
 		ar.rec.Title = clean
 		rev, snap := ar.nextSnapLocked()
 		ar.mu.Unlock()
-		ar.publishIfCurrent(rev, snap)
-		return snap, nil
+		if ar.publishIfCurrent(rev, snap) {
+			return snap, nil
+		}
+		if e.store == nil {
+			return snap, nil
+		}
 	}
 	if e.store == nil {
 		return RunRecord{}, fmt.Errorf("workflow: unknown run %q", runID)
@@ -1851,6 +1855,13 @@ func (r *activeRun) publishIfCurrent(rev uint64, snap RunRecord) bool {
 func (r *activeRun) publishAndMaybeClose(rev uint64, snap RunRecord) {
 	saved := r.publishIfCurrent(rev, snap)
 	if snap.Status.Terminal() {
+		if saved && r.eng.store != nil {
+			r.eng.mu.Lock()
+			if r.eng.runs[r.id] == r && r.eng.rerunning[r.id] == nil {
+				delete(r.eng.runs, r.id)
+			}
+			r.eng.mu.Unlock()
+		}
 		r.doneOnce.Do(func() {
 			if r.runCancel != nil {
 				r.runCancel()
@@ -1864,13 +1875,6 @@ func (r *activeRun) publishAndMaybeClose(rev uint64, snap RunRecord) {
 				go r.eng.archiveRunSessions(snap)
 			}
 		})
-		if saved && r.eng.store != nil {
-			r.eng.mu.Lock()
-			if r.eng.runs[r.id] == r && r.eng.rerunning[r.id] == nil {
-				delete(r.eng.runs, r.id)
-			}
-			r.eng.mu.Unlock()
-		}
 	}
 }
 

@@ -6,7 +6,10 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
@@ -56,14 +59,59 @@ func (m *Model) archived(s agent.Snapshot, err error) {
 	}
 }
 
-// titleEditor shows the session's title; a double click, or Enter while it
-// has the focus, edits it.
+// titleEditor shows the session's title with both double-click inline editing
+// and a lightweight pencil button beside it.
 func (m *Model) titleEditor(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
-	title := sessionTitle(s)
-	if !ui.EditableText(c, &title).FontWeight(600).TextColor(tk.Text).SingleLine().MinWidth(60).Shrink(1).Changed() {
+	if m.renamingSessionID == s.ID {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+			inp := field.Input(c.Key("session-rename-inp:"+s.ID), &m.renameSessionText, field.InputProps{
+				Size:        theme.Small,
+				Placeholder: locales.SlashRename(),
+			}).Width(240).MinWidth(120).Shrink(1).Label(locales.SlashRename())
+			if m.renameSessionFocus {
+				m.renameSessionFocus = false
+				inp.Focus()
+			}
+			if inp.Submitted() {
+				m.commitSessionRename(s, m.renameSessionText)
+				return
+			}
+			if c.Shortcut(0, ui.KeyEscape) {
+				m.renamingSessionID = ""
+				m.renameSessionFocus = false
+				return
+			}
+			if action.ActionIcon(c.Key("session-rename-save:"+s.ID), lucide.Check(), small(locales.WfCanvasSave())).Label(locales.WfCanvasSave()).Shrink(0).Clicked() {
+				m.commitSessionRename(s, m.renameSessionText)
+				return
+			}
+			if action.ActionIcon(c.Key("session-rename-cancel:"+s.ID), lucide.X(), small(locales.ConfirmCancel())).Label(locales.ConfirmCancel()).Shrink(0).Clicked() {
+				m.renamingSessionID = ""
+				m.renameSessionFocus = false
+			}
+		})
 		return
 	}
-	if strings.TrimSpace(title) == "" || title == sessionTitle(s) {
+
+	title := sessionTitle(s)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+		if ui.EditableText(c, &title).FontWeight(600).TextColor(tk.Text).SingleLine().MinWidth(60).Shrink(1).Changed() {
+			m.commitSessionRename(s, title)
+			return
+		}
+		if action.ActionIcon(c.Key("session-rename-btn:"+s.ID), lucide.Pencil(), small(locales.SlashRename())).Label(locales.SlashRename()).Shrink(0).Clicked() {
+			m.renamingSessionID = s.ID
+			m.renameSessionText = sessionTitle(s)
+			m.renameSessionFocus = true
+		}
+	})
+}
+
+func (m *Model) commitSessionRename(s agent.Snapshot, raw string) {
+	m.renamingSessionID = ""
+	m.renameSessionFocus = false
+	title := strings.TrimSpace(raw)
+	if title == "" || title == sessionTitle(s) {
 		return
 	}
 	if err := m.core.Rename(s.ID, title); err != nil {

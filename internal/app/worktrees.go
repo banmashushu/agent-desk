@@ -171,7 +171,11 @@ func inside(p, dir string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(p))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	if err != nil {
+		return false
+	}
+	slash := filepath.ToSlash(rel)
+	return slash != ".." && !strings.HasPrefix(slash, "../")
 }
 
 // RemoveUnusedWorktrees lists the worktrees again, so what goes is what is

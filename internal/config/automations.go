@@ -299,6 +299,14 @@ func (a *Automations) reloadLocked(force bool) error {
 	}
 	fi, err := os.Stat(a.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		// On Windows, stating a path beneath a regular file yields
+		// ERROR_PATH_NOT_FOUND which matches fs.ErrNotExist instead of ENOTDIR.
+		if dirInfo, derr := os.Stat(filepath.Dir(a.path)); derr == nil && !dirInfo.IsDir() {
+			a.broken = true
+			a.lastLoadErr = fmt.Sprintf("parent %s is not a directory", filepath.Dir(a.path))
+			a.version.Add(1)
+			return fmt.Errorf("config: read %s: parent is not a directory", a.path)
+		}
 		changed := len(a.list) > 0 || a.broken || a.fileExists
 		a.list = nil
 		a.broken = false

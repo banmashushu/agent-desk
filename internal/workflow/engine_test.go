@@ -810,6 +810,8 @@ func initTestGitRepo(t *testing.T, files map[string]string) string {
 		}
 	}
 	runGit("init", "-q", "-b", "main")
+	// Keep LF line endings across platforms (Windows runners default to core.autocrlf=true).
+	runGit("config", "core.autocrlf", "false")
 	for name, content := range files {
 		full := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {

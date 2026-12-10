@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -197,7 +198,11 @@ func TestRunPassFailAndOutputCap(t *testing.T) {
 		if passRes.Status != StatusPassed || passRes.ExitCode != 0 || !strings.Contains(passRes.Output, "hello-check") {
 			t.Fatalf("default runner pass = %+v", passRes)
 		}
-		failRes := Run(context.Background(), dir, CheckItem{ID: "env:fail", Name: "Fail", Command: "echo boom-err >&2; exit 3"}, nil, nil)
+		failCmd := "echo boom-err >&2; exit 3"
+		if runtime.GOOS == "windows" {
+			failCmd = "echo boom-err >&2 & exit /b 3"
+		}
+		failRes := Run(context.Background(), dir, CheckItem{ID: "env:fail", Name: "Fail", Command: failCmd}, nil, nil)
 		if failRes.Status != StatusFailed || failRes.ExitCode != 3 || !strings.Contains(failRes.Output, "boom-err") {
 			t.Fatalf("default runner fail = %+v", failRes)
 		}

@@ -2,6 +2,8 @@ package claude
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -52,8 +54,20 @@ func TestResultText(t *testing.T) {
 	if relPath("/other/x", "/repo") != "/other/x" || relPath("x", "/repo") != "x" || relPath("/repo/x", "") != "/repo/x" {
 		t.Fatal("relPath")
 	}
-	if got := relPath("/private/var/w/a.go", rootsOf("/var")...); got != "w/a.go" {
-		t.Fatalf("a path through a link = %q", got)
+	tmp := t.TempDir()
+	realDir := filepath.Join(tmp, "real")
+	linkDir := filepath.Join(tmp, "link")
+	if err := os.MkdirAll(filepath.Join(realDir, "w"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, linkDir); err == nil {
+		resolvedReal, _ := filepath.EvalSymlinks(realDir)
+		if resolvedReal == "" {
+			resolvedReal = realDir
+		}
+		if got := relPath(filepath.Join(resolvedReal, "w", "a.go"), rootsOf(linkDir)...); got != filepath.Join("w", "a.go") {
+			t.Fatalf("a path through a link = %q", got)
+		}
 	}
 	if (wireWindow{}).toWindow() != nil {
 		t.Fatal("a window without utilization is none")

@@ -468,7 +468,8 @@ jobs:
           done
           if [[ -d extensions/chrome-bridge ]]; then
             for tgz in dist/*.tar.gz; do
-              tar -tzf "$tgz" | grep -q 'extensions/chrome-bridge/manifest.json'
+              TAR_LIST="$(tar -tzf "$tgz")"
+              printf '%s\n' "$TAR_LIST" | grep -Fq 'extensions/chrome-bridge/manifest.json'
             done
           fi
           ls -lh dist/

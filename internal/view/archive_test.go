@@ -206,3 +206,43 @@ func TestAFailedRenameSaysSo(t *testing.T) {
 		t.Fatalf("texts = %q", tt.Texts())
 	}
 }
+
+func TestHeaderPencilButtonRenamesSessionAndEscapeCancels(t *testing.T) {
+	core := newFakeCore()
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	// Clicking the pencil icon opens the inline rename input with the current title.
+	if err := tt.Click(locales.SlashRename()); err != nil {
+		t.Fatalf("click header rename pencil: %v", err)
+	}
+	tt.Frame()
+	if m.renamingSessionID == "" {
+		t.Fatal("expected inline header rename mode after clicking pencil")
+	}
+
+	// Escape cancels without changing the title.
+	m.renameSessionText = "Abandoned title"
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if m.renamingSessionID != "" {
+		t.Fatal("expected Escape to exit header rename mode")
+	}
+	if s, _ := m.Selected(); s.Title != "Claude task" {
+		t.Fatalf("title after cancel = %q, want Claude task", s.Title)
+	}
+
+	// Click pencil again, update text, and save via the check button.
+	if err := tt.Click(locales.SlashRename()); err != nil {
+		t.Fatalf("click header rename pencil again: %v", err)
+	}
+	tt.Frame()
+	m.renameSessionText = "Checkout fix"
+	if err := tt.Click(locales.WfCanvasSave()); err != nil {
+		t.Fatalf("click save rename: %v", err)
+	}
+	tt.Frame()
+	if s, _ := m.Selected(); s.Title != "Checkout fix" {
+		t.Fatalf("title after save = %q, want Checkout fix", s.Title)
+	}
+}

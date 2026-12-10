@@ -139,6 +139,8 @@ func TestAutomationsModalExternalFederatedViewAndImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	midplatformDir := filepath.Join(t.TempDir(), "midplatform")
+	harborDir := filepath.Join(t.TempDir(), "harbor")
 	extTasks := []config.ExternalAutomation{
 		{
 			Source:       config.ExternalSourceCodex,
@@ -148,7 +150,7 @@ func TestAutomationsModalExternalFederatedViewAndImport(t *testing.T) {
 			RawSchedule:  "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
 			Provider:     agent.Codex,
 			Permission:   agent.PermissionAuto,
-			Cwd:          "/repo/midplatform",
+			Cwd:          midplatformDir,
 			Prompt:       "Sync Jira board",
 			Enabled:      true,
 			Status:       "ACTIVE",
@@ -165,7 +167,7 @@ func TestAutomationsModalExternalFederatedViewAndImport(t *testing.T) {
 					Summary:    "3 tasks completed",
 					FullText:   "3 tasks completed\n- YAAS-101\n- YAAS-102",
 					SessionID:  "thr-codex-1",
-					Cwd:        "/repo/midplatform",
+					Cwd:        midplatformDir,
 				},
 			},
 		},
@@ -176,7 +178,7 @@ func TestAutomationsModalExternalFederatedViewAndImport(t *testing.T) {
 			Schedule:   "0 10 * * *",
 			Provider:   agent.Claude,
 			Permission: agent.PermissionAuto,
-			Cwd:        "/repo/harbor",
+			Cwd:        harborDir,
 			Prompt:     "Update PR labels from Jira",
 			Enabled:    true,
 			Status:     "ACTIVE",
@@ -189,7 +191,7 @@ func TestAutomationsModalExternalFederatedViewAndImport(t *testing.T) {
 					Summary:   "No PR label changes",
 					FullText:  "No PR label changes",
 					SessionID: "claude-run-7",
-					Cwd:       "/repo/harbor",
+					Cwd:       harborDir,
 				},
 			},
 		},

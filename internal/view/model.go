@@ -367,6 +367,12 @@ type Model struct {
 	// merge, when the core kept them.
 	conflictPatch *app.ConflictPatch
 
+	// renamingSession* tracks the inline header title editor opened via the
+	// header pencil button.
+	renamingSessionID  string
+	renameSessionText  string
+	renameSessionFocus bool
+
 	// seen is when the user last looked at each session; seeded is set once
 	// the sessions there at start counted as seen. followUp holds user-flagged
 	// "Follow up / 待继续" sessions, and attentionDismissed records the session
@@ -538,6 +544,10 @@ func (m *Model) Select(id string) {
 			}
 			if m.selected != "" && m.selected != id && !isDraftSession(m.selected) {
 				m.prevSelected = m.selected
+			}
+			if m.renamingSessionID != "" && m.renamingSessionID != id {
+				m.renamingSessionID = ""
+				m.renameSessionFocus = false
 			}
 			m.keepShown(id)
 			m.selected = id
