@@ -28,10 +28,7 @@ type activeStripKey string
 // don't vanish before the user checks them).
 func (m *Model) sidebarActiveSessions() []agent.Snapshot {
 	var out []agent.Snapshot
-	for _, s := range m.sessions {
-		if isWorkflowWorkerSession(s) {
-			continue
-		}
+	for _, s := range m.visibleSidebarSessions() {
 		if len(s.Approvals) > 0 || s.AtWork() || m.unread(s) {
 			out = append(out, s)
 		}
@@ -58,8 +55,8 @@ func activePriority(s agent.Snapshot) int {
 }
 
 func (m *Model) sidebarFilterCounts() (attention, running int) {
-	for _, s := range m.sessions {
-		if isWorkflowWorkerSession(s) {
+	for _, s := range m.visibleSidebarSessions() {
+		if m.sidebarProject != "" && projectOf(s) != m.sidebarProject {
 			continue
 		}
 		if m.needsUser(s) {
@@ -69,6 +66,7 @@ func (m *Model) sidebarFilterCounts() (attention, running int) {
 			running++
 		}
 	}
+	attention += len(m.attentionWorkflowRuns())
 	return attention, running
 }
 
@@ -76,8 +74,11 @@ func (m *Model) sidebarRecentCount() int {
 	now := m.now()
 	compID := m.companionSessionID()
 	n := 0
-	for _, s := range m.sessions {
-		if isWorkflowWorkerSession(s) || s.ParentID != "" {
+	for _, s := range m.visibleSidebarSessions() {
+		if s.ParentID != "" {
+			continue
+		}
+		if m.sidebarProject != "" && projectOf(s) != m.sidebarProject {
 			continue
 		}
 		if compID != "" && s.ID == compID {
@@ -115,7 +116,7 @@ func (m *Model) sidebarActiveWorkflowRuns() []wfengine.RunRecord {
 // finished agents (plus active workflow runs) above the scrollable project tree.
 // It hides completely when empty, while searching, or when the Running filter tab is already selected.
 func (m *Model) sidebarActiveSection(c *ui.Context, tk *theme.Tokens) {
-	if m.sidebarFilter == filterRunning || m.sidebarFilter == filterRecent || strings.TrimSpace(m.sidebarQuery) != "" {
+	if m.sidebarFilter == filterRunning || m.sidebarFilter == filterRecent || m.sidebarFilter == filterAttention || strings.TrimSpace(m.sidebarQuery) != "" {
 		return
 	}
 	active := m.sidebarActiveSessions()

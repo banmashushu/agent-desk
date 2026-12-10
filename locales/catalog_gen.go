@@ -2664,6 +2664,264 @@ func (msgs Messages) SidebarArchiveProjectDone(count string) string {
 	return Catalog.Format(msgs.locale, "sidebarArchiveProjectDone", map[string]any{"count": count})
 }
 
+// SidebarProjectArchived says "Archived ({count})"
+// in the language the app shows.
+func SidebarProjectArchived(count string) string {
+	return In(i18n.Locale()).SidebarProjectArchived(count)
+}
+
+// SidebarProjectArchived says "Archived ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarProjectArchived(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarProjectArchived", map[string]any{"count": count})
+}
+
+// SidebarShowProjectArchived says "Show archived ({count})"
+// in the language the app shows.
+func SidebarShowProjectArchived(count string) string {
+	return In(i18n.Locale()).SidebarShowProjectArchived(count)
+}
+
+// SidebarShowProjectArchived says "Show archived ({count})"
+// in the language of msgs.
+func (msgs Messages) SidebarShowProjectArchived(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarShowProjectArchived", map[string]any{"count": count})
+}
+
+// SidebarHideProjectArchived says "Hide archived"
+// in the language the app shows.
+func SidebarHideProjectArchived() string { return In(i18n.Locale()).SidebarHideProjectArchived() }
+
+// SidebarHideProjectArchived says "Hide archived"
+// in the language of msgs.
+func (msgs Messages) SidebarHideProjectArchived() string {
+	return Catalog.Format(msgs.locale, "sidebarHideProjectArchived", nil)
+}
+
+// SidebarArchivedOpen says "Restore and open {title}"
+// in the language the app shows.
+func SidebarArchivedOpen(title string) string { return In(i18n.Locale()).SidebarArchivedOpen(title) }
+
+// SidebarArchivedOpen says "Restore and open {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarArchivedOpen(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarArchivedOpen", map[string]any{"title": title})
+}
+
+// SidebarRestoreAndOpen says "Restore and open"
+// in the language the app shows.
+func SidebarRestoreAndOpen() string { return In(i18n.Locale()).SidebarRestoreAndOpen() }
+
+// SidebarRestoreAndOpen says "Restore and open"
+// in the language of msgs.
+func (msgs Messages) SidebarRestoreAndOpen() string {
+	return Catalog.Format(msgs.locale, "sidebarRestoreAndOpen", nil)
+}
+
+// SettingsArchivedSearch says "Filter archived by title or folder…"
+// in the language the app shows.
+func SettingsArchivedSearch() string { return In(i18n.Locale()).SettingsArchivedSearch() }
+
+// SettingsArchivedSearch says "Filter archived by title or folder…"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedSearch() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedSearch", nil)
+}
+
+// SettingsArchivedShowWF says "Show workflow node sessions ({count})"
+// in the language the app shows.
+func SettingsArchivedShowWF(count string) string {
+	return In(i18n.Locale()).SettingsArchivedShowWF(count)
+}
+
+// SettingsArchivedShowWF says "Show workflow node sessions ({count})"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedShowWF(count string) string {
+	return Catalog.Format(msgs.locale, "settingsArchivedShowWF", map[string]any{"count": count})
+}
+
+// SettingsArchivedHideWF says "Hide workflow node sessions"
+// in the language the app shows.
+func SettingsArchivedHideWF() string { return In(i18n.Locale()).SettingsArchivedHideWF() }
+
+// SettingsArchivedHideWF says "Hide workflow node sessions"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedHideWF() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedHideWF", nil)
+}
+
+// SettingsArchivedOtherFolder says "Other folders"
+// in the language the app shows.
+func SettingsArchivedOtherFolder() string { return In(i18n.Locale()).SettingsArchivedOtherFolder() }
+
+// SettingsArchivedOtherFolder says "Other folders"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedOtherFolder() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedOtherFolder", nil)
+}
+
+// AttentionReasonApproval says "Approval"
+// in the language the app shows.
+func AttentionReasonApproval() string { return In(i18n.Locale()).AttentionReasonApproval() }
+
+// AttentionReasonApproval says "Approval"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonApproval() string {
+	return Catalog.Format(msgs.locale, "attentionReasonApproval", nil)
+}
+
+// AttentionReasonFailed says "Failed"
+// in the language the app shows.
+func AttentionReasonFailed() string { return In(i18n.Locale()).AttentionReasonFailed() }
+
+// AttentionReasonFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonFailed() string {
+	return Catalog.Format(msgs.locale, "attentionReasonFailed", nil)
+}
+
+// AttentionReasonNewReply says "New reply"
+// in the language the app shows.
+func AttentionReasonNewReply() string { return In(i18n.Locale()).AttentionReasonNewReply() }
+
+// AttentionReasonNewReply says "New reply"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonNewReply() string {
+	return Catalog.Format(msgs.locale, "attentionReasonNewReply", nil)
+}
+
+// AttentionReasonFollowUp says "Follow up"
+// in the language the app shows.
+func AttentionReasonFollowUp() string { return In(i18n.Locale()).AttentionReasonFollowUp() }
+
+// AttentionReasonFollowUp says "Follow up"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonFollowUp() string {
+	return Catalog.Format(msgs.locale, "attentionReasonFollowUp", nil)
+}
+
+// AttentionReasonDraft says "Draft"
+// in the language the app shows.
+func AttentionReasonDraft() string { return In(i18n.Locale()).AttentionReasonDraft() }
+
+// AttentionReasonDraft says "Draft"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonDraft() string {
+	return Catalog.Format(msgs.locale, "attentionReasonDraft", nil)
+}
+
+// AttentionReasonSteps says "Steps {done}/{total}"
+// in the language the app shows.
+func AttentionReasonSteps(done string, total string) string {
+	return In(i18n.Locale()).AttentionReasonSteps(done, total)
+}
+
+// AttentionReasonSteps says "Steps {done}/{total}"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonSteps(done string, total string) string {
+	return Catalog.Format(msgs.locale, "attentionReasonSteps", map[string]any{"done": done, "total": total})
+}
+
+// AttentionReasonPlan says "Plan ready"
+// in the language the app shows.
+func AttentionReasonPlan() string { return In(i18n.Locale()).AttentionReasonPlan() }
+
+// AttentionReasonPlan says "Plan ready"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonPlan() string {
+	return Catalog.Format(msgs.locale, "attentionReasonPlan", nil)
+}
+
+// AttentionReasonWorktree says "Unmerged"
+// in the language the app shows.
+func AttentionReasonWorktree() string { return In(i18n.Locale()).AttentionReasonWorktree() }
+
+// AttentionReasonWorktree says "Unmerged"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonWorktree() string {
+	return Catalog.Format(msgs.locale, "attentionReasonWorktree", nil)
+}
+
+// AttentionReasonWfGate says "Review gate"
+// in the language the app shows.
+func AttentionReasonWfGate() string { return In(i18n.Locale()).AttentionReasonWfGate() }
+
+// AttentionReasonWfGate says "Review gate"
+// in the language of msgs.
+func (msgs Messages) AttentionReasonWfGate() string {
+	return Catalog.Format(msgs.locale, "attentionReasonWfGate", nil)
+}
+
+// AttentionSectionUrgent says "Needs response"
+// in the language the app shows.
+func AttentionSectionUrgent() string { return In(i18n.Locale()).AttentionSectionUrgent() }
+
+// AttentionSectionUrgent says "Needs response"
+// in the language of msgs.
+func (msgs Messages) AttentionSectionUrgent() string {
+	return Catalog.Format(msgs.locale, "attentionSectionUrgent", nil)
+}
+
+// AttentionSectionFollowUp says "In progress · Follow up"
+// in the language the app shows.
+func AttentionSectionFollowUp() string { return In(i18n.Locale()).AttentionSectionFollowUp() }
+
+// AttentionSectionFollowUp says "In progress · Follow up"
+// in the language of msgs.
+func (msgs Messages) AttentionSectionFollowUp() string {
+	return Catalog.Format(msgs.locale, "attentionSectionFollowUp", nil)
+}
+
+// AttentionMarkAllRead says "Mark all read"
+// in the language the app shows.
+func AttentionMarkAllRead() string { return In(i18n.Locale()).AttentionMarkAllRead() }
+
+// AttentionMarkAllRead says "Mark all read"
+// in the language of msgs.
+func (msgs Messages) AttentionMarkAllRead() string {
+	return Catalog.Format(msgs.locale, "attentionMarkAllRead", nil)
+}
+
+// AttentionMarkFollowUp says "Mark for follow-up"
+// in the language the app shows.
+func AttentionMarkFollowUp() string { return In(i18n.Locale()).AttentionMarkFollowUp() }
+
+// AttentionMarkFollowUp says "Mark for follow-up"
+// in the language of msgs.
+func (msgs Messages) AttentionMarkFollowUp() string {
+	return Catalog.Format(msgs.locale, "attentionMarkFollowUp", nil)
+}
+
+// AttentionClearFollowUp says "Clear follow-up"
+// in the language the app shows.
+func AttentionClearFollowUp() string { return In(i18n.Locale()).AttentionClearFollowUp() }
+
+// AttentionClearFollowUp says "Clear follow-up"
+// in the language of msgs.
+func (msgs Messages) AttentionClearFollowUp() string {
+	return Catalog.Format(msgs.locale, "attentionClearFollowUp", nil)
+}
+
+// AttentionMarkUnread says "Mark as unread"
+// in the language the app shows.
+func AttentionMarkUnread() string { return In(i18n.Locale()).AttentionMarkUnread() }
+
+// AttentionMarkUnread says "Mark as unread"
+// in the language of msgs.
+func (msgs Messages) AttentionMarkUnread() string {
+	return Catalog.Format(msgs.locale, "attentionMarkUnread", nil)
+}
+
+// AttentionDismiss says "Dismiss from For me"
+// in the language the app shows.
+func AttentionDismiss() string { return In(i18n.Locale()).AttentionDismiss() }
+
+// AttentionDismiss says "Dismiss from For me"
+// in the language of msgs.
+func (msgs Messages) AttentionDismiss() string {
+	return Catalog.Format(msgs.locale, "attentionDismiss", nil)
+}
+
 // SessionUnread says "New since you looked"
 // in the language the app shows.
 func SessionUnread() string { return In(i18n.Locale()).SessionUnread() }

@@ -92,7 +92,7 @@ func (m *Model) TrayFlyoutView(c *ui.Context, hooks TrayFlyoutHooks) {
 						ui.Text(c, locales.TrayWaitingHeader()+" ("+strconv.Itoa(totalWaiting)+")").FontSize(12).FontWeight(600).TextColor(tk.WarningText)
 					})
 					for _, s := range waiting {
-						ui.Column(c.Key(traySessionKey("wait:"+s.ID))).Gap(6).Children(func() {
+						ui.Column(c.Key(traySessionKey("wait:" + s.ID))).Gap(6).Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								providerAvatar(c, tk, s.Provider, avatarStatus(s), 18)
 								ui.Text(c, sessionTitle(s)).Grow(1).MinWidth(0).FontSize(12).FontWeight(500).TextColor(tk.Text).SingleLine()
@@ -224,8 +224,16 @@ func trayTopSessions(sessions []agent.Snapshot, limit int) []agent.Snapshot {
 	if len(sessions) == 0 {
 		return nil
 	}
-	out := make([]agent.Snapshot, len(sessions))
-	copy(out, sessions)
+	out := make([]agent.Snapshot, 0, len(sessions))
+	for _, s := range sessions {
+		if isWorkflowWorkerSession(s) {
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		pi, pj := traySessionPriority(out[i]), traySessionPriority(out[j])
 		if pi != pj {

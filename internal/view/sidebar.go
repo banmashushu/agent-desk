@@ -72,11 +72,27 @@ func (m *Model) sidebar(c *ui.Context, tk *theme.Tokens) {
 			m.sidebarActiveSection(c, tk)
 			// Rows read this build's sessions, never a later Refresh's.
 			items := m.sidebarItems()
-			if len(items) == 0 && len(m.sessions) > 0 {
+			if len(items) == 0 && (len(m.sessions) > 0 || len(m.wfCanvas.runs) > 0) {
 				ui.Text(c, locales.SidebarNoMatch()).Padding(12).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 			}
 			m.sessionList.Key = func(i int) any { return items[i].key() }
 			ui.List(c, &m.sessionList, len(items), func(i int) {
+				if items[i].attentionSection != "" {
+					m.attentionSectionHeading(c, tk, items[i])
+					return
+				}
+				if items[i].attentionWfRun != nil {
+					m.attentionWorkflowRow(c, tk, *items[i].attentionWfRun)
+					return
+				}
+				if items[i].archivedToggleProject != "" {
+					m.projectArchivedToggleRow(c, tk, items[i])
+					return
+				}
+				if items[i].archivedEntry != nil {
+					m.projectArchivedSessionRow(c, tk, *items[i].archivedEntry)
+					return
+				}
 				if items[i].showMoreProject != "" {
 					m.projectShowMoreRow(c, tk, items[i].showMoreProject, items[i].hiddenCount)
 					return
@@ -506,12 +522,22 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 					}
 				})
 			})
-			waitingTag(c, s)
+			if it.attentionInfo.tier != attentionNone {
+				attentionReasonTag(c, tk, it.attentionInfo)
+				if len(s.Approvals) > 1 {
+					waitingTag(c, s)
+				}
+			} else {
+				waitingTag(c, s)
+			}
 			if inSplit {
 				ui.Icon(c, lucide.Columns2()).FontSize(12).TextColor(tk.Primary).Shrink(0)
 			}
-			if m.unread(s) {
+			if m.unread(s) && it.attentionInfo.tier == attentionNone {
 				ui.Box(c).Size(8, 8).Radius(4).Background(tk.Primary).Shrink(0)
+			}
+			if m.followUp[s.ID] && it.attentionInfo.tier == attentionNone && !outer.Hovered() {
+				ui.Icon(c, lucide.Bookmark()).FontSize(11).TextColor(tk.Primary).Shrink(0)
 			}
 		})
 		if row.Clicked() {
@@ -526,6 +552,19 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 			m.showSession()
 		}
 		if outer.Hovered() {
+			if m.sidebarFilter == filterAttention && it.attentionInfo.kind != attnApproval {
+				if action.ActionIcon(c.Key(menuKey{"dismiss-attn", s.ID}), lucide.Check(), small(locales.AttentionDismiss())).Label(locales.AttentionDismiss() + " " + s.ID).Clicked() {
+					m.dismissAttention(s)
+				}
+			} else if s.ParentID == "" {
+				fuLabel := locales.AttentionMarkFollowUp()
+				if m.followUp[s.ID] {
+					fuLabel = locales.AttentionClearFollowUp()
+				}
+				if action.ActionIcon(c.Key(menuKey{"follow-up", s.ID}), lucide.Bookmark(), small(fuLabel)).Label(fuLabel + " " + s.ID).Clicked() {
+					m.toggleFollowUp(s.ID)
+				}
+			}
 			if !active {
 				if action.ActionIcon(c.Key(menuKey{"split", s.ID}), lucide.Columns2(), small(locales.SplitOpenHere())).Label(locales.SplitOpenHere() + " " + s.ID).Clicked() {
 					m.OpenSplit(s.ID)
@@ -590,6 +629,17 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 			pinIcon, pinLabel = lucide.PinOff(), locales.UnpinSession()
 		}
 		items = append(items, overlay.MenuItem{Key: "pin", Label: pinLabel, Icon: pinIcon})
+		fuLabel := locales.AttentionMarkFollowUp()
+		if m.followUp[s.ID] {
+			fuLabel = locales.AttentionClearFollowUp()
+		}
+		items = append(items, overlay.MenuItem{Key: "follow-up", Label: fuLabel, Icon: lucide.Bookmark()})
+	}
+	if !s.Status.Busy() && hasSessionRun(s) && !m.unread(s) && s.Status != agent.StatusInterrupted {
+		items = append(items, overlay.MenuItem{Key: "mark-unread", Label: locales.AttentionMarkUnread(), Icon: lucide.CircleDot()})
+	}
+	if m.needsUser(s) && len(s.Approvals) == 0 && s.Status != agent.StatusWaiting {
+		items = append(items, overlay.MenuItem{Key: "dismiss-attention", Label: locales.AttentionDismiss(), Icon: lucide.Check()})
 	}
 	if len(s.Items) > 0 {
 		if m.retitleSession != nil {
@@ -641,6 +691,12 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 		m.OpenSplit(s.ID)
 	case "pin":
 		m.togglePin(s)
+	case "follow-up":
+		m.toggleFollowUp(s.ID)
+	case "mark-unread":
+		m.markUnread(s)
+	case "dismiss-attention":
+		m.dismissAttention(s)
 	case "retitle-ai":
 		m.retitleSessionWithAI(s)
 	case "handoff":
@@ -674,7 +730,7 @@ func (m *Model) sessionRow(c *ui.Context, tk *theme.Tokens, it sidebarItem) {
 
 // sidebarTools narrow the sessions: a search, and whose turn it is.
 func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
-	if len(m.sessions) == 0 {
+	if len(m.sessions) == 0 && len(m.wfCanvas.runs) == 0 && len(m.core.ArchivedSessions()) == 0 {
 		return
 	}
 	attention, running := m.sidebarFilterCounts()
@@ -746,6 +802,8 @@ func (m *Model) sidebarTools(c *ui.Context, tk *theme.Tokens) {
 							badgeCol = tk.Primary
 						case filterRecent:
 							badgeCol = tk.SuccessText
+						case filterAttention:
+							badgeCol = tk.WarningText
 						}
 						ui.Text(c, strconv.Itoa(tb.count)).FontSize(10).FontWeight(600).TextColor(badgeCol).SingleLine().Shrink(0)
 					}

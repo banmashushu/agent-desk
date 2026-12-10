@@ -150,6 +150,7 @@ func (o *Orchestrator) createAgent(callerID string, req CreateRequest, byUser bo
 	}
 	id, err := o.s.Create(session.Spec{
 		Provider: provider, Cwd: cwd, ParentID: callerID, Title: title, Model: model,
+		WorkflowRunID: caller.WorkflowRunID, WorkflowNodeID: caller.WorkflowNodeID,
 		Permission: perm, Reporting: true,
 		Worktree: wt.Path, Branch: wt.Branch, Base: wt.Base, Repo: wt.Repo,
 		Env: childEnv(caller, provider),

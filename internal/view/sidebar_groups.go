@@ -17,6 +17,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -54,6 +55,7 @@ type projectGroupStats struct {
 	working    int
 	waiting    int
 	recent     int
+	archived   int
 	archivable int
 	// archivableIDs are the top-level sessions the group shows that its
 	// "Archive finished" action archives: exactly the ones archivable counts.
@@ -67,19 +69,30 @@ type projectGroupStats struct {
 // time-bucket heading (in Recent view), a session row (with optional sub-agent
 // fold badge and project pill), or a "Show N more…" row.
 type sidebarItem struct {
-	project          string
-	projectStats     projectGroupStats
-	timeBucket       string
-	timeBucketLabel  string
-	timeBucketCount  int
-	timeBucketTier   freshnessTier
-	showMoreProject  string
-	hiddenCount      int
-	row              sessionRow
-	showProjectBadge bool
-	childTotal       int
-	childBusy        int
-	childExpanded    bool
+	project                   string
+	projectStats              projectGroupStats
+	timeBucket                string
+	timeBucketLabel           string
+	timeBucketCount           int
+	timeBucketTier            freshnessTier
+	attentionSection          string
+	attentionSectionLabel     string
+	attentionSectionCount     int
+	attentionSectionUrgent    bool
+	attentionSectionHasUnread bool
+	attentionWfRun            *wfengine.RunRecord
+	attentionInfo             attentionInfo
+	showMoreProject           string
+	hiddenCount               int
+	archivedToggleProject     string
+	archivedToggleCount       int
+	archivedToggleExpanded    bool
+	archivedEntry             *archivedRootEntry
+	row                       sessionRow
+	showProjectBadge          bool
+	childTotal                int
+	childBusy                 int
+	childExpanded             bool
 }
 
 type projectTree struct {
@@ -125,6 +138,7 @@ func (m *Model) loadSidebarProjects() {
 	if cur.SidebarViewMode == "recent" {
 		m.sidebarFilter = filterRecent
 	}
+	m.hydrateSidebarAttention(cur)
 }
 
 func (m *Model) setSidebarFilter(idx int) {
@@ -285,6 +299,13 @@ func (m *Model) allSidebarProjects() []string {
 			}
 		}
 	}
+	_, archOrder, _ := m.archivedByProject(false)
+	for _, p := range archOrder {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			order = append(order, p)
+		}
+	}
 	return m.sortPinnedProjects(order)
 }
 
@@ -360,7 +381,7 @@ func (m *Model) treeMustStayVisible(t projectTree) bool {
 		return true
 	}
 	check := func(s agent.Snapshot) bool {
-		return s.Status.Busy() || len(s.Approvals) > 0 || s.ID == m.selected || (m.splitID != "" && s.ID == m.splitID) || m.unread(s)
+		return s.Status.Busy() || len(s.Approvals) > 0 || s.ID == m.selected || (m.splitID != "" && s.ID == m.splitID) || m.unread(s) || m.needsUser(s)
 	}
 	if check(t.root.Snapshot) {
 		return true
@@ -473,6 +494,14 @@ func (m *Model) sidebarItems() []sidebarItem {
 	if m.sidebarFilter == filterRecent {
 		return m.recentSidebarItems(rows, searching)
 	}
+	if m.sidebarFilter == filterAttention {
+		return m.attentionSidebarItems(rows, searching)
+	}
+	var archByProj map[string][]archivedRootEntry
+	var archOrder []string
+	if m.sidebarFilter == filterAll {
+		archByProj, archOrder, _ = m.archivedByProject(false)
+	}
 	compID := ""
 	if !searching && m.sidebarFilter == filterAll {
 		compID = m.companionSessionID()
@@ -515,6 +544,30 @@ func (m *Model) sidebarItems() []sidebarItem {
 			}
 		}
 	}
+	if m.sidebarFilter == filterAll {
+		q := strings.ToLower(strings.TrimSpace(m.sidebarQuery))
+		for _, p := range archOrder {
+			if p == "" {
+				continue
+			}
+			if _, ok := groups[p]; ok {
+				continue
+			}
+			if !searching {
+				order = append(order, p)
+				groups[p] = nil
+				continue
+			}
+			for _, entry := range archByProj[p] {
+				if strings.Contains(strings.ToLower(sessionTitle(entry.snap)), q) ||
+					strings.Contains(strings.ToLower(entry.snap.Cwd), q) {
+					order = append(order, p)
+					groups[p] = nil
+					break
+				}
+			}
+		}
+	}
 	order = m.sortPinnedProjects(order)
 
 	// Optional single-project filter from the top dropdown. It holds while
@@ -532,10 +585,21 @@ func (m *Model) sidebarItems() []sidebarItem {
 		}
 	}
 
+	query := strings.ToLower(strings.TrimSpace(m.sidebarQuery))
 	out := make([]sidebarItem, 0, len(rows)+len(order))
 	for _, p := range order {
 		sortedRows := sortPinnedTrees(groups[p])
 		stats := m.computeProjectStats(sortedRows)
+		var archList []archivedRootEntry
+		if m.sidebarFilter == filterAll && len(archByProj[p]) > 0 {
+			for _, entry := range archByProj[p] {
+				if query == "" || strings.Contains(strings.ToLower(sessionTitle(entry.snap)), query) ||
+					strings.Contains(strings.ToLower(entry.snap.Cwd), query) {
+					archList = append(archList, entry)
+				}
+			}
+			stats.archived = len(archList)
+		}
 		if p != "" {
 			out = append(out, sidebarItem{project: p, projectStats: stats})
 			if !searching && m.sidebarProject == "" && m.foldedProjects[p] {
@@ -575,6 +639,20 @@ func (m *Model) sidebarItems() []sidebarItem {
 		}
 		if hiddenTrees > 0 {
 			out = append(out, sidebarItem{showMoreProject: p, hiddenCount: hiddenTrees})
+		}
+		if len(archList) > 0 {
+			archExpanded := searching || m.expandedProjectArchived[p]
+			out = append(out, sidebarItem{
+				archivedToggleProject:  p,
+				archivedToggleCount:    len(archList),
+				archivedToggleExpanded: archExpanded,
+			})
+			if archExpanded {
+				for i := range archList {
+					entryCopy := archList[i]
+					out = append(out, sidebarItem{archivedEntry: &entryCopy})
+				}
+			}
 		}
 	}
 	return out
@@ -698,6 +776,18 @@ func (m *Model) recentSidebarItems(rows []sessionRow, searching bool) []sidebarI
 }
 
 func (it sidebarItem) key() any {
+	if it.attentionSection != "" {
+		return attentionSectionKey(it.attentionSection)
+	}
+	if it.attentionWfRun != nil {
+		return attentionWfKey(it.attentionWfRun.ID)
+	}
+	if it.archivedToggleProject != "" {
+		return projectArchivedKey(it.archivedToggleProject)
+	}
+	if it.archivedEntry != nil {
+		return archivedSessionKey(it.archivedEntry.snap.ID)
+	}
 	if it.showMoreProject != "" {
 		return projectMoreKey(it.showMoreProject)
 	}
@@ -864,6 +954,17 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 			},
 		)
 	}
+	if stats.archived > 0 {
+		archLabel := locales.SidebarShowProjectArchived(strconv.Itoa(stats.archived))
+		if m.expandedProjectArchived[project] {
+			archLabel = locales.SidebarHideProjectArchived()
+		}
+		menuItems = append(menuItems, overlay.MenuItem{
+			Key:   "toggle-archived",
+			Label: archLabel,
+			Icon:  lucide.Archive(),
+		})
+	}
 	menuItems = append(menuItems,
 		overlay.MenuItem{Divider: true},
 		overlay.MenuItem{
@@ -889,6 +990,15 @@ func (m *Model) projectHeading(c *ui.Context, tk *theme.Tokens, project string, 
 		m.setAllProjectsFolded(true)
 	case "expand-all":
 		m.setAllProjectsFolded(false)
+	case "toggle-archived":
+		if m.expandedProjectArchived == nil {
+			m.expandedProjectArchived = map[string]bool{}
+		}
+		next := !m.expandedProjectArchived[project]
+		m.expandedProjectArchived[project] = next
+		if next && m.foldedProjects[project] {
+			m.setProjectFolded(project, false)
+		}
 	case "retitle-project":
 		m.batchRetitleProject(project, stats.messyTitleIDs)
 	case "archive-done":

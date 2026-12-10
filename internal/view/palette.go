@@ -234,7 +234,7 @@ func (m *Model) paletteItems() []paletteItem {
 	}
 
 	// Sessions (matching title, folder, provider, or transcript items).
-	for _, s := range m.sessions {
+	for _, s := range m.visibleSidebarSessions() {
 		title := sessionTitle(s)
 		proj := filepath.Base(projectOf(s))
 		prov := providerName(s.Provider)

@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -775,7 +777,7 @@ func (m *Model) wfFocusedNodeLogCard(c *ui.Context, tk *theme.Tokens, r wfengine
 				if action.Button(c.Key(wfStepKey("focus-open:"+r.ID+":"+n.ID)), locales.WfRunsInspectSession(), action.ButtonProps{
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
-					m.OpenSession(st.SessionID)
+					m.openWorkflowNodeSession(st.SessionID)
 				}
 			}
 			if action.ActionIcon(c.Key(wfStepKey("focus-close:"+r.ID+":"+n.ID)), lucide.X(), small(locales.ChangesClose())).Label(locales.ChangesClose()).Clicked() {
@@ -1016,7 +1018,7 @@ func (m *Model) wfRunStepCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 				if action.Button(c.Key(wfStepKey("sess:"+r.ID+":"+n.ID)), locales.WfRunsInspectSession(), action.ButtonProps{
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
-					m.OpenSession(st.SessionID)
+					m.openWorkflowNodeSession(st.SessionID)
 				}
 			}
 		})
@@ -1739,4 +1741,37 @@ func formatShortDuration(d time.Duration) string {
 		return fmt.Sprintf("%dm%02ds", m, s)
 	}
 	return fmt.Sprintf("%dh%02dm", m/60, m%60)
+}
+
+// openWorkflowNodeSession opens a workflow node's underlying session,
+// transparently restoring it if the run auto-archived its worker sessions on completion.
+func (m *Model) openWorkflowNodeSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	if _, ok := m.session(sessionID); ok {
+		m.OpenSession(sessionID)
+		return
+	}
+	if !inSnapshotList(m.core.ArchivedSessions(), sessionID) {
+		m.OpenSession(sessionID)
+		return
+	}
+	finish := func(err error) {
+		if err != nil && !errors.Is(err, app.ErrWorktreeNotRestored) {
+			m.toast(feedback.ToastProps{Title: locales.SettingsRestoreFailed(), Type: feedback.ToastError})
+			return
+		}
+		m.Refresh()
+		m.OpenSession(sessionID)
+	}
+	if m.post == nil || m.background == nil {
+		finish(m.core.Unarchive(sessionID))
+		return
+	}
+	core, post := m.core, m.post
+	m.background(func() {
+		err := core.Unarchive(sessionID)
+		post(func() { finish(err) })
+	})
 }

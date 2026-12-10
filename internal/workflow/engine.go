@@ -35,6 +35,13 @@ type AgentRunner interface {
 	Subscribe(fn func()) (cancel func())
 }
 
+// sessionArchiver is optionally implemented by AgentRunner (e.g. *app.Desk)
+// to automatically archive internal workflow worker sessions when a run finishes
+// or is deleted so they never bloat the active session list.
+type sessionArchiver interface {
+	Archive(sessionID string) error
+}
+
 // WorktreeCreator creates isolated git worktrees for workflow runs
 // (implemented by *gitx.Worktrees).
 type WorktreeCreator interface {
@@ -426,8 +433,71 @@ func (e *Engine) DeleteRun(runID string) error {
 	}
 	if had {
 		e.cleanupRunWorktrees([]RunRecord{prev})
+		e.archiveRunSessions(prev)
 	}
 	return nil
+}
+
+// archiveRunSessions archives all non-busy internal worker sessions belonging
+// to rec. Safe to call multiple times; sessions already archived or unknown
+// are silently skipped.
+func (e *Engine) archiveRunSessions(rec RunRecord) {
+	if e == nil || e.agents == nil {
+		return
+	}
+	arch, ok := e.agents.(sessionArchiver)
+	if !ok {
+		return
+	}
+	targets := make(map[string]bool)
+	for _, st := range rec.Nodes {
+		if st != nil && st.SessionID != "" {
+			targets[st.SessionID] = true
+		}
+	}
+	live := e.agents.Sessions()
+	liveByID := make(map[string]agent.Snapshot, len(live))
+	for _, s := range live {
+		liveByID[s.ID] = s
+		if rec.ID != "" && s.WorkflowRunID == rec.ID {
+			targets[s.ID] = true
+		}
+	}
+	// Archive root sessions first so their entire child subtrees are archived together.
+	var roots, rest []string
+	for id := range targets {
+		s, ok := liveByID[id]
+		if !ok {
+			continue
+		}
+		if s.ParentID == "" || !targets[s.ParentID] {
+			roots = append(roots, id)
+		} else {
+			rest = append(rest, id)
+		}
+	}
+	tryArchive := func(id string) bool {
+		err := arch.Archive(id)
+		return err == nil || errors.Is(err, agent.ErrUnknownSession)
+	}
+	var busy []string
+	for _, id := range append(roots, rest...) {
+		if !tryArchive(id) {
+			busy = append(busy, id)
+		}
+	}
+	// Interrupted sessions may still be winding down for a brief moment; retry
+	// once or twice before giving up so stopped runs still clean up cleanly.
+	for attempt := 0; len(busy) > 0 && attempt < 4; attempt++ {
+		time.Sleep(150 * time.Millisecond)
+		next := busy[:0]
+		for _, id := range busy {
+			if !tryArchive(id) {
+				next = append(next, id)
+			}
+		}
+		busy = next
+	}
 }
 
 // ClearFinishedRuns removes all terminal (done/failed/stopped) runs from both
@@ -478,6 +548,9 @@ func (e *Engine) ClearFinishedRuns() (int, error) {
 		removed = append(removed, r)
 	}
 	e.cleanupRunWorktrees(removed)
+	for _, rec := range removed {
+		e.archiveRunSessions(rec)
+	}
 	return len(removed), nil
 }
 
@@ -1771,6 +1844,13 @@ func (r *activeRun) publishAndMaybeClose(rev uint64, snap RunRecord) {
 				r.runCancel()
 			}
 			close(r.doneCh)
+			// Auto-archive internal worker sessions for completed or stopped runs
+			// so multi-step workflows never accumulate in active sessions. Failed
+			// runs keep their worker sessions live for full log inspection until
+			// retried, deleted, or cleared.
+			if snap.Status == RunDone || snap.Status == RunStopped {
+				go r.eng.archiveRunSessions(snap)
+			}
 		})
 		if saved && r.eng.store != nil {
 			r.eng.mu.Lock()

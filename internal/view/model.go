@@ -368,9 +368,19 @@ type Model struct {
 	conflictPatch *app.ConflictPatch
 
 	// seen is when the user last looked at each session; seeded is set once
-	// the sessions there at start counted as seen.
-	seen   map[string]time.Time
-	seeded bool
+	// the sessions there at start counted as seen. followUp holds user-flagged
+	// "Follow up / 待继续" sessions, and attentionDismissed records the session
+	// UpdatedAt at which automatic follow-up hints were explicitly dismissed.
+	seen               map[string]time.Time
+	followUp           map[string]bool
+	attentionDismissed map[string]time.Time
+	seeded             bool
+	// expandedProjectArchived toggles the per-project archived sessions drawer
+	// inline in the sidebar; settingsArchived* controls the grouped archive view in Settings.
+	expandedProjectArchived map[string]bool
+	settingsArchivedFolded  map[string]bool
+	settingsArchivedQuery   string
+	settingsArchivedShowWF  bool
 	// sidebarFilter and sidebarQuery narrow the sidebar's sessions;
 	// searched keeps what searching each transcript found.
 	sidebarFilter int
@@ -404,52 +414,56 @@ type Model struct {
 // first one selected.
 func NewModel(core app.Core) *Model {
 	m := &Model{
-		core:               core,
-		drafts:             map[string]*string{},
-		attached:           map[string][]string{},
-		pastedBlocks:       map[string][]pastedBlock{},
-		imageCache:         map[string]cachedImgEntry{},
-		sessionEnvs:        map[sessionEnvKey][]string{},
-		sidebarWidth:       defaultSidebarWidth,
-		sidebarOpen:        true,
-		panelWidth:         defaultPanelWidth,
-		panelOpen:          true,
-		sessionList:        ui.ListState{KeepOffset: true},
-		transcripts:        map[string]*ui.ListState{},
-		openTools:          map[string]bool{},
-		openToolGroups:     map[string]bool{},
-		openThinking:       map[string]bool{},
-		openUserMsgs:       map[string]bool{},
-		replyCache:         newGenCache[replyLinkCache](maxReplyCacheEntries),
-		toolURLCache:       newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
-		toolGroupURLs:      newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
-		questions:          map[string]*questionDraft{},
-		foldedChildren:     map[string]bool{},
-		delegating:         map[string]bool{},
-		delegateOpen:       map[string]bool{},
-		plusOpen:           map[string]bool{},
-		modelMenuOpen:      map[string]bool{},
-		seen:               map[string]time.Time{},
-		now:                time.Now,
-		after:              func(d time.Duration, f func()) { time.AfterFunc(d, f) },
-		background:         func(f func()) { go f() },
-		pickFolder:         pickFolderDialog,
-		pickFiles:          pickFilesDialog,
-		saveExport:         saveExportDialog,
-		listFiles:          listWorkspaceFiles,
-		fileIndex:          map[string]*fileCache{},
-		historyIdx:         map[string]int{},
-		historySaved:       map[string]string{},
-		foldedProjects:     map[string]bool{},
-		pinnedProjects:     map[string]bool{},
-		expandedProjectAll: map[string]bool{},
-		childTreeOverride:  map[string]bool{},
-		reveal:             revealInFinder,
-		openTerminal:       terminalAt,
-		openEditor:         openInIDE,
-		openEditorAt:       openInIDEAtLine,
-		openExternal:       mygo.Shell.OpenExternal,
-		diffComments:       map[string][]diffComment{},
+		core:                    core,
+		drafts:                  map[string]*string{},
+		attached:                map[string][]string{},
+		pastedBlocks:            map[string][]pastedBlock{},
+		imageCache:              map[string]cachedImgEntry{},
+		sessionEnvs:             map[sessionEnvKey][]string{},
+		sidebarWidth:            defaultSidebarWidth,
+		sidebarOpen:             true,
+		panelWidth:              defaultPanelWidth,
+		panelOpen:               true,
+		sessionList:             ui.ListState{KeepOffset: true},
+		transcripts:             map[string]*ui.ListState{},
+		openTools:               map[string]bool{},
+		openToolGroups:          map[string]bool{},
+		openThinking:            map[string]bool{},
+		openUserMsgs:            map[string]bool{},
+		replyCache:              newGenCache[replyLinkCache](maxReplyCacheEntries),
+		toolURLCache:            newGenCache[toolURLCacheEntry](maxToolURLCacheEntries),
+		toolGroupURLs:           newGenCache[toolGroupURLsEntry](maxToolURLCacheEntries),
+		questions:               map[string]*questionDraft{},
+		foldedChildren:          map[string]bool{},
+		delegating:              map[string]bool{},
+		delegateOpen:            map[string]bool{},
+		plusOpen:                map[string]bool{},
+		modelMenuOpen:           map[string]bool{},
+		seen:                    map[string]time.Time{},
+		followUp:                map[string]bool{},
+		attentionDismissed:      map[string]time.Time{},
+		expandedProjectArchived: map[string]bool{},
+		settingsArchivedFolded:  map[string]bool{},
+		now:                     time.Now,
+		after:                   func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		background:              func(f func()) { go f() },
+		pickFolder:              pickFolderDialog,
+		pickFiles:               pickFilesDialog,
+		saveExport:              saveExportDialog,
+		listFiles:               listWorkspaceFiles,
+		fileIndex:               map[string]*fileCache{},
+		historyIdx:              map[string]int{},
+		historySaved:            map[string]string{},
+		foldedProjects:          map[string]bool{},
+		pinnedProjects:          map[string]bool{},
+		expandedProjectAll:      map[string]bool{},
+		childTreeOverride:       map[string]bool{},
+		reveal:                  revealInFinder,
+		openTerminal:            terminalAt,
+		openEditor:              openInIDE,
+		openEditorAt:            openInIDEAtLine,
+		openExternal:            mygo.Shell.OpenExternal,
+		diffComments:            map[string][]diffComment{},
 	}
 	m.home, _ = os.UserHomeDir()
 	home := m.home
@@ -527,7 +541,7 @@ func (m *Model) Select(id string) {
 			}
 			m.keepShown(id)
 			m.selected = id
-			m.seen[id] = s.UpdatedAt
+			m.markSeen(id, s.UpdatedAt)
 			if m.onSelect != nil {
 				m.onSelect(s, true)
 			}
@@ -653,7 +667,13 @@ func (m *Model) Refresh() {
 	}
 	if !live[m.selected] {
 		m.selected = ""
-		if len(m.sessions) > 0 {
+		for _, s := range m.sessions {
+			if !isWorkflowWorkerSession(s) {
+				m.selected = s.ID
+				break
+			}
+		}
+		if m.selected == "" && len(m.sessions) > 0 {
 			m.selected = m.sessions[0].ID
 		}
 	}
@@ -708,6 +728,11 @@ func (m *Model) sendDraftBody(id string) error {
 	delete(m.attached, id)
 	delete(m.editResend, id)
 	m.dropPastes(id)
+	if m.followUp[id] || !m.attentionDismissed[id].IsZero() {
+		delete(m.followUp, id)
+		delete(m.attentionDismissed, id)
+		m.saveSidebarAttention()
+	}
 	m.Refresh()
 	return nil
 }

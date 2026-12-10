@@ -1025,7 +1025,23 @@ func (m *Model) launchWorkflowAgentNode(n config.WorkflowNode, rt *wfNodeRuntime
 	if env, ok := m.environmentFor(filepath.Clean(cwd)); ok {
 		envVars = env.EnvList()
 	}
-	req := app.NewSessionRequest{Provider: p, Cwd: cwd, Worktree: n.Worktree, Permission: perm, Env: envVars}
+	runTag := strings.TrimSpace(m.wfCanvas.engineRunID)
+	if runTag == "" {
+		gid := strings.TrimSpace(m.wfCanvas.run.graph.ID)
+		if gid == "" {
+			gid = "local"
+		}
+		runTag = "canvas-" + gid
+	}
+	req := app.NewSessionRequest{
+		Provider:       p,
+		Cwd:            cwd,
+		Worktree:       n.Worktree,
+		Permission:     perm,
+		Env:            envVars,
+		WorkflowRunID:  runTag,
+		WorkflowNodeID: n.ID,
+	}
 	m.startWorkflowAgent(n.ID, n.Title, rt, req, m.renderWorkflowPrompt(n))
 }
 

@@ -60,6 +60,15 @@ type Settings struct {
 	SidebarPinnedProjects []string `json:"sidebarPinnedProjects,omitempty"`
 	// SidebarViewMode persists the sidebar session layout ("projects" or "recent").
 	SidebarViewMode string `json:"sidebarViewMode,omitempty"`
+	// SidebarSeen persists the last-seen UnixNano timestamp per live session ID
+	// so unread / failed attention state survives restarts accurately.
+	SidebarSeen map[string]int64 `json:"sidebarSeen,omitempty"`
+	// SidebarFollowUp persists session IDs explicitly flagged by the user as
+	// "Follow up / 待继续" so unfinished work stays surfaced across restarts.
+	SidebarFollowUp []string `json:"sidebarFollowUp,omitempty"`
+	// SidebarDismissed persists the UnixNano timestamp at which auto follow-up
+	// signals (draft, steps, plan, worktree) were explicitly dismissed for a session.
+	SidebarDismissed map[string]int64 `json:"sidebarDismissed,omitempty"`
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
@@ -165,6 +174,21 @@ func (s Settings) Clone() Settings {
 	} else {
 		s.SidebarPinnedProjects = nil
 	}
+	if len(s.SidebarSeen) > 0 {
+		s.SidebarSeen = maps.Clone(s.SidebarSeen)
+	} else {
+		s.SidebarSeen = nil
+	}
+	if len(s.SidebarFollowUp) > 0 {
+		s.SidebarFollowUp = slices.Clone(s.SidebarFollowUp)
+	} else {
+		s.SidebarFollowUp = nil
+	}
+	if len(s.SidebarDismissed) > 0 {
+		s.SidebarDismissed = maps.Clone(s.SidebarDismissed)
+	} else {
+		s.SidebarDismissed = nil
+	}
 	s.Routing = s.Routing.Clone()
 	return s
 }
@@ -176,6 +200,9 @@ func (s Settings) Equal(other Settings) bool {
 		!maps.Equal(s.ChildModels.Extra, other.ChildModels.Extra) ||
 		!slices.Equal(s.SidebarFoldedProjects, other.SidebarFoldedProjects) ||
 		!slices.Equal(s.SidebarPinnedProjects, other.SidebarPinnedProjects) ||
+		!maps.Equal(s.SidebarSeen, other.SidebarSeen) ||
+		!slices.Equal(s.SidebarFollowUp, other.SidebarFollowUp) ||
+		!maps.Equal(s.SidebarDismissed, other.SidebarDismissed) ||
 		!s.Routing.Equal(other.Routing) {
 		return false
 	}
@@ -184,6 +211,9 @@ func (s Settings) Equal(other Settings) bool {
 	s.ChildModels.Extra, other.ChildModels.Extra = nil, nil
 	s.SidebarFoldedProjects, other.SidebarFoldedProjects = nil, nil
 	s.SidebarPinnedProjects, other.SidebarPinnedProjects = nil, nil
+	s.SidebarSeen, other.SidebarSeen = nil, nil
+	s.SidebarFollowUp, other.SidebarFollowUp = nil, nil
+	s.SidebarDismissed, other.SidebarDismissed = nil, nil
 	s.Routing.FallbackOrder, other.Routing.FallbackOrder = nil, nil
 	return reflect.DeepEqual(s, other)
 }
