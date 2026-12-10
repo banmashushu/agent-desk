@@ -122,6 +122,238 @@ func fileURIToPath(raw string) string {
 	return filepath.FromSlash(p)
 }
 
+func antigravityBrainDir(override string) string {
+	if override != "" {
+		return override
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+}
+
+func antigravityTranscriptPath(brainDir, convID string) string {
+	convID = strings.TrimSpace(convID)
+	if convID == "" || strings.ContainsAny(convID, `/\`) {
+		return ""
+	}
+	root := antigravityBrainDir(brainDir)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+}
+
+func (s *acpSession) parentTranscriptPath() string {
+	return antigravityTranscriptPath(s.brainDir, s.id)
+}
+
+type parentSubagentLaunch struct {
+	role      string
+	kind      string
+	prompt    string
+	convID    string
+	logPath   string
+	createdAt time.Time
+}
+
+// parseParentSubagentLaunches reads the parent Antigravity session's own
+// transcript.jsonl and pairs each invoke_subagent tool call with its GENERIC
+// result containing conversationId and logAbsoluteUri. This recovers subagent
+// identity and transcript paths because `agy acp` omits rawOutput on
+// invoke_subagent tool_call / tool_call_update notifications.
+func parseParentSubagentLaunches(path, brainDir string) []parentSubagentLaunch {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	type pendingCall struct {
+		isSubagent bool
+		role       string
+		kind       string
+		prompt     string
+	}
+	var (
+		pending  []pendingCall
+		launches []parentSubagentLaunch
+	)
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 16<<10), maxTranscriptLineLen)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var rec agyTranscriptRecord
+		if json.Unmarshal(line, &rec) != nil {
+			continue
+		}
+		switch rec.Type {
+		case "PLANNER_RESPONSE":
+			pending = pending[:0]
+			for _, tc := range rec.ToolCalls {
+				pc := pendingCall{isSubagent: isInvokeSubagentTool(tc.Name, "")}
+				if pc.isSubagent {
+					pc.role = firstNonEmptyArg(tc.Args, "Role", "role")
+					pc.kind = firstNonEmptyArg(tc.Args, "TypeName", "typeName", "type_name")
+					pc.prompt = firstNonEmptyArg(tc.Args, "Prompt", "prompt")
+				}
+				pending = append(pending, pc)
+			}
+		case "GENERIC":
+			var pc pendingCall
+			if len(pending) > 0 {
+				pc = pending[0]
+				pending = pending[1:]
+			}
+			convID := ""
+			logPath := ""
+			if m := reConvID.FindStringSubmatch(rec.Content); len(m) == 2 {
+				convID = strings.TrimSpace(m[1])
+			}
+			if m := reLogURI.FindStringSubmatch(rec.Content); len(m) == 2 {
+				logPath = fileURIToPath(m[1])
+			}
+			if convID == "" && logPath == "" {
+				continue
+			}
+			if !pc.isSubagent && !strings.Contains(rec.Content, "Created the following subagent") {
+				continue
+			}
+			if logPath == "" && convID != "" {
+				logPath = antigravityTranscriptPath(brainDir, convID)
+			}
+			launches = append(launches, parentSubagentLaunch{
+				role:      pc.role,
+				kind:      pc.kind,
+				prompt:    pc.prompt,
+				convID:    convID,
+				logPath:   logPath,
+				createdAt: rec.CreatedAt,
+			})
+		}
+	}
+	return launches
+}
+
+func firstNonEmptyArg(args map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v := unquoteTranscriptArg(args[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func promptsMatch(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	// Compact transcript.jsonl truncates long tool args in the middle with
+	// "\n<truncated N bytes>\n"; compare the leading prefix before truncation.
+	if i := strings.Index(a, "\n<truncated "); i > 0 {
+		a = strings.TrimSpace(a[:i])
+	}
+	if i := strings.Index(b, "\n<truncated "); i > 0 {
+		b = strings.TrimSpace(b[:i])
+	}
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	const minPrefix = 40
+	if len(a) >= minPrefix && strings.HasPrefix(b, a) {
+		return true
+	}
+	if len(b) >= minPrefix && strings.HasPrefix(a, b) {
+		return true
+	}
+	return false
+}
+
+func matchParentLaunch(task agent.BackgroundTask, launches []parentSubagentLaunch, claimed map[string]bool, enforceTimeGuard bool) (parentSubagentLaunch, bool) {
+	pick := func(match func(parentSubagentLaunch) bool) (parentSubagentLaunch, bool) {
+		var (
+			best     parentSubagentLaunch
+			found    bool
+			bestDiff time.Duration
+		)
+		for _, l := range launches {
+			if l.convID != "" && claimed[l.convID] {
+				continue
+			}
+			if enforceTimeGuard && !task.Started.IsZero() && !l.createdAt.IsZero() && l.createdAt.Before(task.Started.Add(-30*time.Second)) {
+				continue
+			}
+			if !match(l) {
+				continue
+			}
+			if !found {
+				best = l
+				found = true
+				if !task.Started.IsZero() && !l.createdAt.IsZero() {
+					bestDiff = absDuration(l.createdAt.Sub(task.Started))
+				}
+				continue
+			}
+			if !task.Started.IsZero() && !l.createdAt.IsZero() {
+				d := absDuration(l.createdAt.Sub(task.Started))
+				if d < bestDiff {
+					best = l
+					bestDiff = d
+				}
+			} else {
+				// Without timestamps, prefer the most recent matching launch.
+				best = l
+			}
+		}
+		return best, found
+	}
+
+	roleMatches := func(l parentSubagentLaunch) bool {
+		return l.role != "" && task.Description != "" && strings.EqualFold(l.role, task.Description)
+	}
+	kindMatches := func(l parentSubagentLaunch) bool {
+		return task.Kind == "" || l.kind == "" || strings.EqualFold(l.kind, task.Kind)
+	}
+
+	if l, ok := pick(func(l parentSubagentLaunch) bool {
+		return roleMatches(l) && promptsMatch(l.prompt, task.Prompt)
+	}); ok {
+		return l, true
+	}
+	if l, ok := pick(func(l parentSubagentLaunch) bool {
+		return promptsMatch(l.prompt, task.Prompt)
+	}); ok {
+		return l, true
+	}
+	if l, ok := pick(func(l parentSubagentLaunch) bool {
+		return roleMatches(l) && kindMatches(l)
+	}); ok {
+		return l, true
+	}
+	return parentSubagentLaunch{}, false
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
 // trackSubagentToolCallLocked updates background task state for invoke_subagent
 // and manage_subagents ACP tool calls. Returns true if the background poller
 // should be ensured running.
@@ -198,7 +430,7 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 	}
 	s.subagents[key] = entry
 	s.reportTasksLocked()
-	return entry.info.Running() && entry.info.OutputFile != ""
+	return entry.info.Running() && (entry.info.OutputFile != "" || s.parentTranscriptPath() != "")
 }
 
 // mergeSubagentCallLocked fills in what a sparse update of toolCallID
@@ -365,12 +597,25 @@ func (s *acpSession) drainPendingEventsLocked() []agent.Event {
 
 func (s *acpSession) ensureTaskPoller() {
 	s.mu.Lock()
-	if s.closed || s.pollRunning {
+	if s.closed {
 		s.mu.Unlock()
 		return
 	}
+	if s.pollRunning {
+		kick := s.pollKick
+		s.mu.Unlock()
+		if kick != nil {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
 	stop := make(chan struct{})
+	kick := make(chan struct{}, 1)
 	s.pollStop = stop
+	s.pollKick = kick
 	s.pollRunning = true
 	s.mu.Unlock()
 
@@ -381,16 +626,40 @@ func (s *acpSession) ensureTaskPoller() {
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		// Probe once right away so subagents whose ACP tool_call omitted
+		// rawOutput bind to their parent transcript entry immediately.
+		if !s.syncSubagentTranscripts() {
+			s.mu.Lock()
+			if s.pollStop == stop {
+				s.pollRunning = false
+				s.pollStop = nil
+				s.pollKick = nil
+			}
+			s.mu.Unlock()
+			return
+		}
 		for {
 			select {
 			case <-stop:
 				return
+			case <-kick:
+				if !s.syncSubagentTranscripts() {
+					s.mu.Lock()
+					if s.pollStop == stop {
+						s.pollRunning = false
+						s.pollStop = nil
+						s.pollKick = nil
+					}
+					s.mu.Unlock()
+					return
+				}
 			case <-ticker.C:
 				if !s.syncSubagentTranscripts() {
 					s.mu.Lock()
 					if s.pollStop == stop {
 						s.pollRunning = false
 						s.pollStop = nil
+						s.pollKick = nil
 					}
 					s.mu.Unlock()
 					return
@@ -405,11 +674,14 @@ func (s *acpSession) stopTaskPollerLocked() {
 		close(s.pollStop)
 		s.pollStop = nil
 	}
+	s.pollKick = nil
 	s.pollRunning = false
 }
 
 // syncSubagentTranscripts inspects transcript.jsonl files of running subagents
-// and emits updated BackgroundTasks events. Returns true while at least one
+// and emits updated BackgroundTasks events. When ACP omitted rawOutput on
+// invoke_subagent, it first resolves missing conversationId / logAbsoluteUri
+// from the parent session's transcript.jsonl. Returns true while at least one
 // observable subagent is still running.
 func (s *acpSession) syncSubagentTranscripts() bool {
 	type target struct {
@@ -421,15 +693,75 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 		s.mu.Unlock()
 		return false
 	}
+	parentPath := s.parentTranscriptPath()
+	brainDir := s.brainDir
+	needParentLookup := false
+	for _, t := range s.subagents {
+		if t.info.Running() && t.info.OutputFile == "" {
+			needParentLookup = true
+			break
+		}
+	}
+	s.mu.Unlock()
+
+	var parentLaunches []parentSubagentLaunch
+	if needParentLookup && parentPath != "" {
+		parentLaunches = parseParentSubagentLaunches(parentPath, brainDir)
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	if len(parentLaunches) > 0 {
+		claimed := make(map[string]bool, len(s.subagents))
+		var unresolved []subagentTask
+		for id, t := range s.subagents {
+			if t.info.OutputFile != "" {
+				claimed[id] = true
+			} else if t.info.Running() {
+				unresolved = append(unresolved, t)
+			}
+		}
+		slices.SortFunc(unresolved, func(a, b subagentTask) int { return a.seq - b.seq })
+		for _, t := range unresolved {
+			launch, ok := matchParentLaunch(t.info, parentLaunches, claimed, true)
+			if !ok || launch.logPath == "" {
+				continue
+			}
+			oldKey := t.info.ID
+			newKey := oldKey
+			if launch.convID != "" {
+				newKey = launch.convID
+				claimed[launch.convID] = true
+			}
+			if cur, exists := s.subagents[oldKey]; exists {
+				if newKey != oldKey {
+					delete(s.subagents, oldKey)
+					cur.info.ID = newKey
+				}
+				cur.info.OutputFile = launch.logPath
+				s.subagents[newKey] = cur
+			}
+		}
+	}
+
 	var targets []target
+	hasUnresolved := false
 	for id, t := range s.subagents {
-		if t.info.Running() && t.info.OutputFile != "" {
+		if !t.info.Running() {
+			continue
+		}
+		if t.info.OutputFile != "" {
 			targets = append(targets, target{id: id, path: t.info.OutputFile})
+		} else if parentPath != "" {
+			hasUnresolved = true
 		}
 	}
 	s.mu.Unlock()
 	if len(targets) == 0 {
-		return false
+		return hasUnresolved
 	}
 
 	type probe struct {
@@ -477,7 +809,7 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	evs := s.drainPendingEventsLocked()
 	stillRunning := false
 	for _, t := range s.subagents {
-		if t.info.Running() && t.info.OutputFile != "" {
+		if t.info.Running() && (t.info.OutputFile != "" || parentPath != "") {
 			stillRunning = true
 			break
 		}

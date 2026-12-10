@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -18,12 +17,16 @@ const maxSubagentItems = 400
 
 // LoadBackgroundTask reads the live or completed transcript.jsonl of an
 // Antigravity subagent so clicking its row opens the full inspector modal.
-func (d *Driver) LoadBackgroundTask(_ context.Context, _ string, _ string, task agent.BackgroundTask) (agent.BackgroundTaskDetail, error) {
+func (d *Driver) LoadBackgroundTask(_ context.Context, _ string, providerID string, task agent.BackgroundTask) (agent.BackgroundTaskDetail, error) {
 	detail := agent.BackgroundTaskDetail{
 		TaskID: task.ID,
 		Prompt: task.Prompt,
 	}
-	path := resolveAntigravitySubagentPath(task)
+	brainDir := ""
+	if d != nil {
+		brainDir = d.brainDir
+	}
+	path := resolveAntigravitySubagentPath(brainDir, providerID, task)
 	if path == "" {
 		return detail, nil
 	}
@@ -37,22 +40,27 @@ func (d *Driver) LoadBackgroundTask(_ context.Context, _ string, _ string, task 
 	return parsed, nil
 }
 
-func resolveAntigravitySubagentPath(task agent.BackgroundTask) string {
+func resolveAntigravitySubagentPath(brainDir, providerID string, task agent.BackgroundTask) string {
 	if p := fileURIToPath(task.OutputFile); p != "" {
 		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
 			return p
 		}
 	}
-	if task.ID == "" || strings.ContainsAny(task.ID, `/\`) {
-		return ""
+	if cand := antigravityTranscriptPath(brainDir, task.ID); cand != "" {
+		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
+			return cand
+		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	cand := filepath.Join(home, ".gemini", "antigravity-cli", "brain", task.ID, ".system_generated", "logs", "transcript.jsonl")
-	if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
-		return cand
+	// Fallback when ACP omitted rawOutput and the background task has not yet
+	// been rebound from toolCallId to conversationId: look up the launch in the
+	// parent session's transcript.jsonl.
+	if parentPath := antigravityTranscriptPath(brainDir, providerID); parentPath != "" {
+		launches := parseParentSubagentLaunches(parentPath, brainDir)
+		if launch, ok := matchParentLaunch(task, launches, nil, false); ok && launch.logPath != "" {
+			if info, err := os.Stat(launch.logPath); err == nil && info.Mode().IsRegular() {
+				return launch.logPath
+			}
+		}
 	}
 	return ""
 }

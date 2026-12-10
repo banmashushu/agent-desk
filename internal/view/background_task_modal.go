@@ -65,6 +65,18 @@ func (m *Model) currentBackgroundTask() (agent.BackgroundTask, bool) {
 				return t, true
 			}
 		}
+		// Follow tasks whose ID was upgraded from toolCallId to subagent
+		// conversationId while the inspector modal was already open.
+		prev := m.bgTaskModal.task
+		if prev.Description != "" || prev.Prompt != "" {
+			for _, t := range s.Background {
+				if t.Description == prev.Description && t.Prompt == prev.Prompt {
+					m.bgTaskModal.taskID = t.ID
+					m.bgTaskModal.task = t
+					return t, true
+				}
+			}
+		}
 	}
 	return m.bgTaskModal.task, m.bgTaskModal.task.ID != ""
 }

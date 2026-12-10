@@ -63,8 +63,10 @@ type acpSession struct {
 	background    []agent.BackgroundTask
 	pendingEvents []agent.Event
 	pollStop      chan struct{}
+	pollKick      chan struct{}
 	pollRunning   bool
 	pollInterval  time.Duration
+	brainDir      string
 
 	approvals       map[string]chan agent.Decision
 	pendingQuestion *acpPendingQuestion
@@ -546,9 +548,18 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		Args       json.RawMessage `json:"args"`
 		RawInput   json.RawMessage `json:"rawInput"`
 		RawOutput  json.RawMessage `json:"rawOutput"`
+		Content    json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw, &p) != nil || p.ToolCallID == "" {
 		return
+	}
+	rawInput := p.RawInput
+	if len(rawInput) == 0 {
+		rawInput = p.Args
+	}
+	rawOutput := p.RawOutput
+	if len(rawOutput) == 0 {
+		rawOutput = p.Content
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -557,7 +568,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	}
 	liveItem, hasLive := s.takeLiveLocked()
 	st := s.tools[p.ToolCallID]
-	if title := formatToolTitle(p.Name, p.Title, p.RawInput); title != "" {
+	if title := formatToolTitle(p.Name, p.Title, rawInput); title != "" {
 		st.title = title
 	}
 	// Updates may identify a tool solely by its ID and change its display title.
@@ -589,12 +600,12 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 			ID:     p.ToolCallID,
 			Kind:   agent.ItemTool,
 			Title:  st.title,
-			Text:   extractToolOutput(p.RawOutput),
+			Text:   extractToolOutput(rawOutput),
 			Failed: p.Status == "failed",
 		}}
 		delete(s.tools, p.ToolCallID)
 	}
-	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, p.Name, p.Title, p.Status, p.RawInput, p.RawOutput)
+	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, p.Name, p.Title, p.Status, rawInput, rawOutput)
 	bgEvs := s.drainPendingEventsLocked()
 	s.mu.Unlock()
 
@@ -613,8 +624,8 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if needPoll {
 		s.ensureTaskPoller()
 	}
-	if isStepsTool(p.Name, p.Title) && len(p.RawInput) > 0 {
-		s.emitStepsFromToolInput(p.RawInput)
+	if isStepsTool(p.Name, p.Title) && len(rawInput) > 0 {
+		s.emitStepsFromToolInput(rawInput)
 	}
 }
 
@@ -1239,6 +1250,28 @@ func extractToolOutput(raw json.RawMessage) string {
 			if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
 				return strings.TrimSpace(v)
 			}
+		}
+	}
+	// ACP tool_call_update content array: [{"type":"content","content":{"type":"text","text":"..."}}]
+	var blocks []struct {
+		Text    string `json:"text"`
+		Content *struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &blocks) == nil && len(blocks) > 0 {
+		var parts []string
+		for _, b := range blocks {
+			if t := strings.TrimSpace(b.Text); t != "" {
+				parts = append(parts, t)
+			} else if b.Content != nil {
+				if t := strings.TrimSpace(b.Content.Text); t != "" {
+					parts = append(parts, t)
+				}
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "\n")
 		}
 	}
 	return ""

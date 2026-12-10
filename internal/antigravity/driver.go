@@ -21,7 +21,8 @@ type ClientFunc func(ctx context.Context) (*Client, error)
 
 // Driver runs Antigravity CLI sessions over one ACP server.
 type Driver struct {
-	client ClientFunc
+	client   ClientFunc
+	brainDir string // optional override for tests
 
 	mu     sync.Mutex
 	models []agent.Model

@@ -294,3 +294,160 @@ func TestSparseManageSubagentsUpdateMergesInput(t *testing.T) {
 		t.Fatalf("sparse manage_subagents completion ignored: %+v", last.Tasks[0])
 	}
 }
+
+func TestInvokeSubagentResolvesFromParentTranscriptWhenACPOmitsRawOutput(t *testing.T) {
+	brainDir := t.TempDir()
+	parentID := "parent-live-1"
+	sub1ID := "sub-archery-1111"
+	sub2ID := "sub-jsondiff-2222"
+
+	mkLog := func(id string) (string, string) {
+		p := filepath.Join(brainDir, id, ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		uri := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(p), "/")}).String()
+		return p, uri
+	}
+	parentLog, _ := mkLog(parentID)
+	sub1Log, sub1URI := mkLog(sub1ID)
+	sub2Log, sub2URI := mkLog(sub2ID)
+
+	longPrompt1 := "Implement Archery MRU pinning and left tree schema cache reuse in /repo/local-env-dashboard with full unit tests and clean Chinese comments."
+	truncatedPrompt1 := longPrompt1[:64] + "\n<truncated 1200 bytes>\ntail"
+	longPrompt2 := "Implement JSON Diff tab with semantic comparison and path filtering in /repo/local-env-dashboard with full unit tests."
+
+	// Parent transcript mirrors real `agy` output: update_steps + 2 invoke_subagent calls,
+	// followed by OK + 2 "Created the following subagent" GENERIC records.
+	now := time.Now().UTC().Format(time.RFC3339)
+	parentLines := []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","tool_calls":[` +
+			`{"name":"update_steps","args":{"steps":"[]"}},` +
+			`{"name":"invoke_subagent","args":{"Prompt":` + mustJSONString(truncatedPrompt1) + `,"Role":"\"Archery UX Engineer\"","TypeName":"\"self\""}},` +
+			`{"name":"invoke_subagent","args":{"Prompt":` + mustJSONString(longPrompt2) + `,"Role":"\"JSON Diff Engineer\"","TypeName":"\"self\""}}` +
+			`]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"OK"}`,
+		`{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"Created the following subagent:\n{\n  \"conversationId\":  \"` + sub1ID + `\",\n  \"logAbsoluteUri\":  \"` + sub1URI + `\"\n}"}`,
+		`{"step_index":4,"type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"Created the following subagent:\n{\n  \"conversationId\":  \"` + sub2ID + `\",\n  \"logAbsoluteUri\":  \"` + sub2URI + `\"\n}"}`,
+	}
+	if err := os.WriteFile(parentLog, []byte(strings.Join(parentLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Subagent 1 has already finished; Subagent 2 is actively running tool calls.
+	sub1Lines := []string{
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"content=` + longPrompt1 + `"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","input_tokens":500,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"\"archerymru.go\""}},{"name":"send_message","args":{"Message":"\"Archery MRU & schema sync finished.\""}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","content":"package queryview"}`,
+		`{"step_index":3,"type":"GENERIC","status":"DONE","content":"Message sent."}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"Done."}`,
+	}
+	if err := os.WriteFile(sub1Log, []byte(strings.Join(sub1Lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub2InProgress := strings.Join([]string{
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"content=` + longPrompt2 + `"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"\"diff.go\""}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","content":"package jsonview"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(sub2Log, []byte(sub2InProgress), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu   sync.Mutex
+		last agent.BackgroundTasks
+	)
+	s := newACPSession(nil, parentID, func(ev agent.Event) {
+		if bg, ok := ev.(agent.BackgroundTasks); ok {
+			mu.Lock()
+			last = bg
+			mu.Unlock()
+		}
+	})
+	s.brainDir = brainDir
+	s.pollInterval = 20 * time.Millisecond
+	t.Cleanup(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.stopTaskPollerLocked()
+		s.mu.Unlock()
+	})
+
+	// Emit real `agy acp` frames: status="completed", NO rawOutput at all!
+	for _, tc := range []struct {
+		id, role, prompt string
+	}{
+		{"call_111", "Archery UX Engineer", longPrompt1},
+		{"call_222", "JSON Diff Engineer", longPrompt2},
+	} {
+		payload, _ := json.Marshal(map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    tc.id,
+			"name":          "invoke_subagent",
+			"title":         "Run invoke_subagent",
+			"status":        "completed",
+			"args":          map[string]any{"Role": tc.role, "TypeName": "self", "Prompt": tc.prompt},
+			"rawInput":      map[string]any{"Role": tc.role, "TypeName": "self", "Prompt": tc.prompt},
+		})
+		s.onUpdate(payload)
+	}
+
+	// Wait until poller resolves both from parent transcript, marks sub1 completed, and tracks sub2 running.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		tasks := append([]agent.BackgroundTask(nil), last.Tasks...)
+		mu.Unlock()
+		if len(tasks) == 2 &&
+			tasks[0].ID == sub1ID && tasks[0].Status == "completed" && tasks[0].ToolUses == 2 &&
+			tasks[1].ID == sub2ID && tasks[1].Running() && tasks[1].ToolUses == 1 && tasks[1].LastTool == "read_file" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parent transcript resolution did not converge, got %+v", tasks)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Now finish subagent 2 and verify it transitions to completed as well.
+	sub2Done := sub2InProgress + `{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","content":"JSON Diff finished."}` + "\n"
+	if err := os.WriteFile(sub2Log, []byte(sub2Done), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		tasks := append([]agent.BackgroundTask(nil), last.Tasks...)
+		mu.Unlock()
+		if len(tasks) == 2 && tasks[1].Status == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subagent 2 did not transition to completed, got %+v", tasks)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Verify Driver.LoadBackgroundTask also resolves via parent providerID fallback even with old toolCallId & empty OutputFile.
+	drv := &Driver{brainDir: brainDir}
+	det, err := drv.LoadBackgroundTask(context.Background(), "", parentID, agent.BackgroundTask{
+		ID:          "call_111",
+		Description: "Archery UX Engineer",
+		Kind:        "self",
+		Prompt:      longPrompt1,
+	})
+	if err != nil {
+		t.Fatalf("LoadBackgroundTask fallback: %v", err)
+	}
+	if det.Path != sub1Log || det.Model != "gemini-4-neon-high" || len(det.Items) == 0 {
+		t.Fatalf("unexpected fallback detail: %+v", det)
+	}
+}
+
+func mustJSONString(s string) string {
+	// Double-encode like Antigravity's transcript.jsonl tool_calls args map (JSON string inside JSON string).
+	inner, _ := json.Marshal(s)
+	outer, _ := json.Marshal(string(inner))
+	return string(outer)
+}
