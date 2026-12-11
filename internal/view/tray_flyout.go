@@ -32,7 +32,10 @@ type traySessionKey string
 // approval requests are waiting across all live sessions. Safe to call even
 // when the main window is closed.
 func (m *Model) TraySummary() (working, waiting int) {
-	sessions := m.core.Sessions()
+	return countTraySummary(m.core.Sessions())
+}
+
+func countTraySummary(sessions []agent.Snapshot) (working, waiting int) {
 	for _, s := range sessions {
 		if s.Status == agent.StatusWorking {
 			working++
@@ -133,7 +136,7 @@ func (m *Model) TrayFlyoutView(c *ui.Context, hooks TrayFlyoutHooks) {
 		// Footer bar.
 		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
 		ui.Row(c).Height(34).Shrink(0).PaddingX(12).Gap(8).AlignItems(ui.Center).Children(func() {
-			working, _ := m.TraySummary()
+			working, _ := countTraySummary(m.sessions)
 			if working > 0 {
 				display.Tag(c, locales.StatusWorking()+" · "+strconv.Itoa(working), display.TagProps{Size: theme.Small, Color: display.TagProcessing}).Shrink(0)
 			} else {
@@ -173,10 +176,11 @@ func (m *Model) traySessionRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot
 		}
 	})
 	if row.Clicked() {
-		m.Select(s.ID)
-		m.showSession()
 		if onOpen != nil {
 			onOpen(s.ID)
+		} else {
+			m.Select(s.ID)
+			m.showSession()
 		}
 	}
 }

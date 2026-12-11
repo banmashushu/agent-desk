@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,23 +20,44 @@ import (
 )
 
 // trayController manages the native macOS menu bar status item and its
-// NSPopover flyout showing waiting approvals, active sessions, and live quotas.
+// floating flyout showing waiting approvals, active sessions, and live quotas.
 type trayController struct {
 	shell *shell
 	tray  *mygo.Tray
 
-	mu     sync.Mutex
-	flyout *mygo.Window
-	unsub  func()
+	mu           sync.Mutex
+	flyout       *mygo.Window
+	unsub        func()
+	lastClosedAt time.Time
+	lastTitle    string
+	titleSet     bool
+	throttleTmr  *time.Timer
+	destroyed    bool
 
 	// onMain runs a function on the main thread without waiting for it;
 	// pending is set while a look at the desk waits there.
-	onMain  func(func())
-	pending atomic.Bool
+	onMain             func(func())
+	now                func() time.Time
+	minRefreshInterval time.Duration
+	reopenGuard        time.Duration
+	pending            atomic.Bool
 }
 
 func newTrayController(s *shell) *trayController {
-	return &trayController{shell: s, onMain: func(f func()) { go mygo.RunOnMain(f) }}
+	return &trayController{
+		shell:              s,
+		onMain:             func(f func()) { go mygo.RunOnMain(f) },
+		now:                time.Now,
+		minRefreshInterval: 150 * time.Millisecond,
+		reopenGuard:        180 * time.Millisecond,
+	}
+}
+
+func (tc *trayController) nowTime() time.Time {
+	if tc.now != nil {
+		return tc.now()
+	}
+	return time.Now()
 }
 
 func (tc *trayController) start() {
@@ -65,6 +87,11 @@ func (tc *trayController) destroy() {
 		tc.unsub = nil
 	}
 	tc.mu.Lock()
+	tc.destroyed = true
+	if tc.throttleTmr != nil {
+		tc.throttleTmr.Stop()
+		tc.throttleTmr = nil
+	}
 	fly := tc.flyout
 	tc.flyout = nil
 	tc.mu.Unlock()
@@ -79,78 +106,160 @@ func (tc *trayController) destroy() {
 
 // onDeskChange runs on the engine's goroutines, but the tray and the model
 // belong to the main thread, where the tray also goes away as agent-desk
-// quits: it asks the main thread for one look, however many changes come
-// before it, and waits for none.
+// quits: it coalesces rapid streaming bursts so the menu bar status item and
+// open flyout never flood the main thread.
 func (tc *trayController) onDeskChange() {
 	if tc.pending.Swap(true) {
 		return
 	}
-	tc.onMain(func() {
-		tc.pending.Store(false)
-		tc.syncTitle()
-		tc.mu.Lock()
-		fly := tc.flyout
+	if tc.minRefreshInterval <= 0 {
+		tc.onMain(tc.flushDeskChange)
+		return
+	}
+	tc.mu.Lock()
+	if tc.destroyed {
 		tc.mu.Unlock()
-		if fly != nil {
-			fly.Update(func() { tc.shell.model.Refresh() })
+		tc.pending.Store(false)
+		return
+	}
+	tc.throttleTmr = time.AfterFunc(tc.minRefreshInterval, func() {
+		tc.mu.Lock()
+		destroyed := tc.destroyed
+		tc.throttleTmr = nil
+		tc.mu.Unlock()
+		if destroyed {
+			tc.pending.Store(false)
+			return
 		}
+		tc.onMain(tc.flushDeskChange)
 	})
+	tc.mu.Unlock()
+}
+
+func (tc *trayController) flushDeskChange() {
+	tc.pending.Store(false)
+	tc.mu.Lock()
+	destroyed := tc.destroyed
+	fly := tc.flyout
+	tc.mu.Unlock()
+	if destroyed {
+		return
+	}
+	tc.syncTitle()
+	if fly != nil {
+		if tc.shell != nil && tc.shell.model != nil {
+			tc.shell.model.Refresh()
+		}
+		fly.Invalidate()
+	}
 }
 
 func (tc *trayController) syncTitle() {
-	if tc.tray == nil {
+	if tc.tray == nil || tc.shell == nil || tc.shell.model == nil {
 		return
 	}
 	working, waiting := tc.shell.model.TraySummary()
+	title := formatTrayTitle(working, waiting)
+	tc.mu.Lock()
+	unchanged := tc.titleSet && tc.lastTitle == title
+	if !unchanged {
+		tc.titleSet = true
+		tc.lastTitle = title
+	}
+	tc.mu.Unlock()
+	if unchanged {
+		return
+	}
+	tc.tray.SetTitle(title)
+}
+
+func formatTrayTitle(working, waiting int) string {
 	switch {
 	case waiting > 0:
-		tc.tray.SetTitle(fmt.Sprintf("⚠ %d", waiting))
+		return fmt.Sprintf("⚠ %d", waiting)
 	case working > 0:
-		tc.tray.SetTitle(fmt.Sprintf("● %d", working))
+		return fmt.Sprintf("● %d", working)
 	default:
-		tc.tray.SetTitle("")
+		return ""
 	}
+}
+
+// shouldSkipToggleBounce reports whether a tray click arrived immediately after
+// the flyout closed (e.g., outside-click dismiss on mouseDown followed by
+// status-item OnClick on mouseUp) and should not bounce the flyout back open.
+func (tc *trayController) shouldSkipToggleBounce(now time.Time) bool {
+	if tc.reopenGuard <= 0 || tc.lastClosedAt.IsZero() {
+		return false
+	}
+	d := now.Sub(tc.lastClosedAt)
+	return d >= 0 && d < tc.reopenGuard
+}
+
+// deferFlyoutAction closes the flyout and runs fn on the next main-loop turn,
+// never synchronously inside TrayFlyoutView's SurfaceFrame render pass (where
+// destroying the active Metal surface/window mid-frame can wedge the UI).
+func (tc *trayController) deferFlyoutAction(fn func()) {
+	tc.onMain(func() {
+		tc.closeFlyout()
+		if fn != nil {
+			fn()
+		}
+	})
 }
 
 func (tc *trayController) toggleFlyout() {
 	if tc.tray == nil {
 		return
 	}
+	now := tc.nowTime()
 	tc.mu.Lock()
+	if tc.destroyed {
+		tc.mu.Unlock()
+		return
+	}
 	existing := tc.flyout
-	tc.mu.Unlock()
 	if existing != nil {
+		tc.flyout = nil
+		tc.lastClosedAt = now
+		tc.mu.Unlock()
 		existing.Close()
 		return
 	}
+	if tc.shouldSkipToggleBounce(now) {
+		tc.mu.Unlock()
+		return
+	}
+	tc.mu.Unlock()
+
 	tc.shell.model.Refresh()
 	hooks := view.TrayFlyoutHooks{
 		OpenWindow: func() {
-			tc.closeFlyout()
-			tc.shell.do(func() {})
+			tc.deferFlyoutAction(func() { tc.shell.do(func() {}) })
 		},
 		OpenSession: func(id string) {
-			tc.closeFlyout()
-			tc.shell.do(func() { tc.shell.model.OpenSession(id) })
+			tc.deferFlyoutAction(func() { tc.shell.do(func() { tc.shell.model.OpenSession(id) }) })
 		},
 		NewSession: func() {
-			tc.closeFlyout()
-			tc.shell.do(func() { tc.shell.model.NewSession() })
+			tc.deferFlyoutAction(func() { tc.shell.do(func() { tc.shell.model.NewSession() }) })
 		},
 		Quit: func() {
-			tc.closeFlyout()
-			mygo.App.Quit()
+			tc.deferFlyoutAction(func() { mygo.App.Quit() })
 		},
 	}
+	// Use a non-activating translucent flyout panel instead of macOS NSPopover
+	// (Popover: true): NSPopover forces activateIgnoringOtherApps (causing Space
+	// switching flicker from fullscreen/other Spaces) and hits macOS 26
+	// transient close/re-anchor races when status-item updates arrive.
 	fly := mygo.NewFlyout(mygo.FlyoutOptions{
-		Tray:      tc.tray,
-		Placement: mygo.PlacementBottom,
-		Gap:       4,
-		Width:     348,
-		Height:    460,
-		Focusable: true,
-		Shadow:    true,
-		Popover:   true,
+		Tray:         tc.tray,
+		Placement:    mygo.PlacementBottom,
+		Gap:          6,
+		Width:        348,
+		Height:       460,
+		Focusable:    true,
+		Shadow:       true,
+		Vibrancy:     mygo.VibrancyPopover,
+		CornerRadius: 12,
 		Content: ui.View(func(c *ui.Context) {
 			tc.shell.model.TrayFlyoutView(c, hooks)
 		}),
@@ -162,6 +271,7 @@ func (tc *trayController) toggleFlyout() {
 		tc.mu.Lock()
 		if tc.flyout == fly {
 			tc.flyout = nil
+			tc.lastClosedAt = tc.nowTime()
 		}
 		tc.mu.Unlock()
 	})
@@ -170,6 +280,10 @@ func (tc *trayController) toggleFlyout() {
 func (tc *trayController) closeFlyout() {
 	tc.mu.Lock()
 	fly := tc.flyout
+	if fly != nil {
+		tc.flyout = nil
+		tc.lastClosedAt = tc.nowTime()
+	}
 	tc.mu.Unlock()
 	if fly != nil {
 		fly.Close()
@@ -198,6 +312,7 @@ func (tc *trayController) popupMenu() {
 	if tc.tray == nil {
 		return
 	}
+	tc.closeFlyout()
 	tc.tray.SetMenu(tc.contextMenu())
 	defer tc.tray.SetMenu(nil)
 	tc.tray.PopUpMenu()
