@@ -97,7 +97,11 @@ type RunRecord struct {
 	WorktreeMerged       bool                  `json:"worktreeMerged,omitempty"`
 	WorktreeMergeFiles   int                   `json:"worktreeMergeFiles,omitempty"`
 	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
-	Status               RunStatus             `json:"status"`
+	// CustomGraph reports that this run was launched from a dynamically generated
+	// or unsaved ad-hoc graph rather than an unmodified catalog template, so it
+	// must not be flagged as outdated or overwritten by catalog lookup.
+	CustomGraph bool `json:"customGraph,omitempty"`
+	Status      RunStatus             `json:"status"`
 	Error                string                `json:"error,omitempty"`
 	StartedAt            time.Time             `json:"startedAt"`
 	FinishedAt           time.Time             `json:"finishedAt,omitempty"`
@@ -150,6 +154,7 @@ type RunRequest struct {
 	Worktree          bool
 	Env               []string
 	Trigger           string
+	CustomGraph       bool
 	AutoApproveGates  bool
 	PermissionCeiling agent.Permission
 	DisallowShell     bool
@@ -167,6 +172,11 @@ type RerunRequest struct {
 	AutoApproveGates  bool
 	PermissionCeiling agent.Permission
 	DisallowShell     bool
+	// Graph optionally replaces the run's snapshotted workflow graph with an
+	// updated template definition during this in-place rerun. Completed upstream
+	// nodes whose IDs still exist in Graph (and are not reset) preserve their
+	// outputs; removed nodes are dropped and newly added nodes run fresh.
+	Graph *config.WorkflowGraph
 }
 
 // RerunPlan previews which nodes will be preserved, which will be reset and
@@ -178,6 +188,8 @@ type RerunPlan struct {
 	ResetIDs        map[string]bool
 	PrereqIDs       map[string]bool
 	InterruptedIDs  map[string]bool
+	AddedIDs        map[string]bool
+	RemovedTitles   []string
 	LoopPendingIDs  map[string]bool
 	LoopExitIDs     map[string]bool
 	PreservedIDs    map[string]bool

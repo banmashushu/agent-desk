@@ -954,4 +954,492 @@ func TestWorkflowRerunFromStageModalPreservedResetPrereqAndGuidance(t *testing.T
 	}
 }
 
+func TestWorkflowTemplateUpdateSnapshotNoticeRunAgainAndSyncRerun(t *testing.T) {
+	tmp := t.TempDir()
+	wfStore, err := config.OpenWorkflows(filepath.Join(tmp, "workflows.json"))
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	v1, err := wfStore.Save(config.WorkflowGraph{
+		Name:     "Release Pipeline",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+			{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", X: 280, Y: 80},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "v1", X: 520, Y: 80},
+			{ID: "legacy", Kind: config.NodeShell, Title: "Legacy Check", Command: "echo old", X: 760, Y: 80},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "plan"},
+			{ID: "e2", From: "plan", To: "impl"},
+			{ID: "e3", From: "impl", To: "legacy"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save v1: %v", err)
+	}
+
+	// Historical run recorded while v1 was active.
+	oldRun := wfengine.RunRecord{
+		ID:           "run-old",
+		Title:        "Release v1 Run",
+		WorkflowID:   v1.ID,
+		WorkflowName: v1.Name,
+		Task:         "Ship release",
+		Cwd:          "/repo",
+		WorktreeDir:  "/wt/run-old",
+		Status:       wfengine.RunFailed,
+		StartedAt:    time.Now().Add(-time.Minute),
+		Graph:        v1.Clone(),
+		Nodes: map[string]*wfengine.NodeState{
+			"in":     {NodeID: "in", Status: wfengine.NodeDone, Output: "Ship release"},
+			"plan":   {NodeID: "plan", Status: wfengine.NodeDone, Output: "Plan ready"},
+			"impl":   {NodeID: "impl", Status: wfengine.NodeFailed, ErrText: "failed"},
+			"legacy": {NodeID: "legacy", Status: wfengine.NodeSkipped},
+		},
+	}
+
+	// Update template in-place (same ID): rename, disable Worktree, remove legacy, add review.
+	v2 := v1.Clone()
+	v2.Name = "Release Pipeline v2"
+	v2.Worktree = false
+	v2.Nodes = []config.WorkflowNode{
+		{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+		{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "codex", X: 280, Y: 80},
+		{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "v2", X: 520, Y: 80},
+		{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "claude", Prompt: "review", X: 760, Y: 80},
+	}
+	v2.Edges = []config.WorkflowEdge{
+		{ID: "e1", From: "in", To: "plan"},
+		{ID: "e2", From: "plan", To: "impl"},
+		{ID: "e3", From: "impl", To: "review"},
+	}
+	if _, err := wfStore.Save(v2); err != nil {
+		t.Fatalf("Save v2: %v", err)
+	}
+
+	store, err := config.Open(filepath.Join(tmp, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	var startedReqs []wfengine.RunRequest
+	var rerunReqs []wfengine.RerunRequest
+	runs := []wfengine.RunRecord{oldRun}
+
+	m.UseSettings(Settings{
+		Store:     store,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return runs },
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				startedReqs = append(startedReqs, req)
+				rec := wfengine.RunRecord{
+					ID:           fmt.Sprintf("run-new-%d", len(startedReqs)),
+					WorkflowID:   req.Graph.ID,
+					WorkflowName: req.Graph.Name,
+					Task:         req.Task,
+					Cwd:          req.Cwd,
+					Status:       wfengine.RunRunning,
+					StartedAt:    time.Now(),
+					Graph:        req.Graph.Clone(),
+					Nodes:        map[string]*wfengine.NodeState{},
+				}
+				runs = append([]wfengine.RunRecord{rec}, runs...)
+				return rec, nil
+			},
+			RerunFromNode: func(_ context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error) {
+				rerunReqs = append(rerunReqs, req)
+				rec := oldRun.Clone()
+				if req.Graph != nil {
+					rec.Graph = req.Graph.Clone()
+					rec.WorkflowName = req.Graph.Name
+					delete(rec.Nodes, "legacy")
+					rec.Nodes["review"] = &wfengine.NodeState{NodeID: "review", Status: wfengine.NodeIdle}
+				}
+				rec.Status = wfengine.RunRunning
+				rec.Nodes["impl"] = &wfengine.NodeState{NodeID: "impl", Status: wfengine.NodeRunning, Attempts: 2}
+				oldRun = rec
+				for i := range runs {
+					if runs[i].ID == rec.ID {
+						runs[i] = rec
+					}
+				}
+				return rec, nil
+			},
+		},
+	})
+
+	m.OpenWorkflowRun("run-old")
+	m.wfCanvas.inspectedNode = map[string]string{"run-old": "legacy"}
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+
+	// 1. Historical run keeps v1 snapshot in Live Flow and shows "Template updated" badge + notice.
+	if _, ok := tt.Find("4. Legacy Check"); !ok {
+		t.Fatal("expected historical run live flow to preserve original v1 node 4. Legacy Check")
+	}
+	if _, ok := tt.Find("4. Review"); ok {
+		t.Fatal("historical run live flow should not silently swap to v2 node 4. Review before rerun")
+	}
+	if _, ok := tt.Find(locales.WfRunsTemplateUpdatedTag()); !ok {
+		t.Fatal("expected Template updated tag in Run detail header")
+	}
+	if _, ok := tt.Find(locales.WfRunsFlowSnapshotNotice()); !ok {
+		t.Fatal("expected snapshot notice banner inside Live Flow card")
+	}
+	if _, ok := tt.Find(locales.WfRunsSyncTemplateRerun()); !ok {
+		t.Fatal("expected Rerun with latest button in Live Flow notice")
+	}
+
+	// 2. Clicking "Edit template" loads the latest v2 definition instead of stale v1 snapshot.
+	if err := tt.Click(locales.WfRunsEditTemplate()); err != nil {
+		t.Fatalf("click Edit template: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.tab != wfTabTemplates || m.wfCanvas.graph.Name != "Release Pipeline v2" || m.wfCanvas.graph.Nodes[3].ID != "review" {
+		t.Fatalf("expected Edit template to load v2, got tab=%v name=%q nodes=%+v", m.wfCanvas.tab, m.wfCanvas.graph.Name, m.wfCanvas.graph.Nodes)
+	}
+
+	// 3. Clicking "Run again" starts a brand-new run with latest v2 template and updated Worktree=false.
+	m.OpenWorkflowRun("run-old")
+	tt.Frame()
+	if err := tt.Click(locales.WfRunsRunAgain()); err != nil {
+		t.Fatalf("click Run again: %v", err)
+	}
+	tt.Frame()
+	if len(startedReqs) != 1 {
+		t.Fatalf("expected 1 Start request from Run again, got %d", len(startedReqs))
+	}
+	if startedReqs[0].Graph.Name != "Release Pipeline v2" || len(startedReqs[0].Graph.Nodes) != 4 || startedReqs[0].Graph.Nodes[3].ID != "review" {
+		t.Fatalf("Run again used stale graph: %+v", startedReqs[0].Graph)
+	}
+	if startedReqs[0].Worktree {
+		t.Fatal("expected Run again to respect updated template Worktree=false when old run only inherited v1.Worktree=true")
+	}
+
+	// Verify per-run worktree override is preserved when old template had Worktree=false.
+	overrideRun := oldRun.Clone()
+	overrideRun.Graph.Worktree = false
+	overrideRun.WorktreeDir = "/wt/manual-override"
+	m.rerunWorkflowRun(overrideRun)
+	if len(startedReqs) != 2 || !startedReqs[1].Worktree {
+		t.Fatalf("expected explicit per-run worktree override to be preserved, reqs=%+v", startedReqs)
+	}
+
+	// 4. Opening Rerun Modal from a node removed in v2 ("legacy") starts with sync unchecked so
+	//    the clicked stage stays selected; checking the UI checkbox switches to v2 and falls back
+	//    to the failed stage ("impl").
+	m.OpenWorkflowRun("run-old")
+	tt.Frame()
+	m.openWorkflowRerunModal(oldRun, "legacy")
+	tt.Frame()
+	if !m.wfCanvas.rerunOpen || m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "legacy" {
+		t.Fatalf("expected removed-node rerun modal to keep v1 snapshot selected, got open=%v useLatest=%v node=%q", m.wfCanvas.rerunOpen, m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	if err := tt.Click(locales.WfRerunUseLatestTemplate()); err != nil {
+		t.Fatalf("click sync latest template checkbox: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "impl" {
+		t.Fatalf("expected checking sync box to switch to v2 and pick impl, got useLatest=%v node=%q", m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+	tt.Frame()
+
+	// 5. Clicking "Rerun with latest" in the Live Flow snapshot notice opens the Rerun Modal with sync checked.
+	if err := tt.Click(locales.WfRunsSyncTemplateRerun()); err != nil {
+		t.Fatalf("click Rerun with latest in Live Flow notice: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.rerunOpen || !m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "impl" {
+		t.Fatalf("expected Rerun with latest to open modal synced on impl, got open=%v useLatest=%v node=%q", m.wfCanvas.rerunOpen, m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+	tt.Frame()
+
+	// 6. Clicking "Retry failed" on run-old when template updated opens the Rerun Modal with sync pre-checked.
+	if err := tt.Click(locales.WfRunsRetryFailed()); err != nil {
+		t.Fatalf("click Retry failed on stale-template run: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.rerunOpen || !m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "impl" {
+		t.Fatalf("expected rerun modal open with sync checked on impl, got open=%v useLatest=%v node=%q", m.wfCanvas.rerunOpen, m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	if _, ok := tt.Find(locales.WfRerunUseLatestTemplate()); !ok {
+		t.Fatal("expected sync latest template checkbox in rerun modal")
+	}
+	if _, ok := tt.Find(locales.WfRerunAddedBadge()); !ok {
+		t.Fatal("expected New stage badge for newly added Review node in rerun modal")
+	}
+	if _, ok := tt.Find(locales.WfRerunRemovedStagesHint("Legacy Check")); !ok {
+		t.Fatal("expected removed stages hint listing Legacy Check in rerun modal")
+	}
+
+	// Unchecking sync via the real checkbox switches preview back to v1 snapshot; re-checking restores v2.
+	if err := tt.Click(locales.WfRerunUseLatestTemplate()); err != nil {
+		t.Fatalf("uncheck sync latest template checkbox: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.rerunUseLatest {
+		t.Fatal("expected rerunUseLatest=false after unchecking checkbox")
+	}
+	if _, ok := tt.Find(locales.WfRerunAddedBadge()); ok {
+		t.Fatal("expected New stage badge hidden when sync latest template is unchecked")
+	}
+	if err := tt.Click(locales.WfRerunUseLatestTemplate()); err != nil {
+		t.Fatalf("re-check sync latest template checkbox: %v", err)
+	}
+	tt.Frame()
+	if !m.wfCanvas.rerunUseLatest {
+		t.Fatal("expected rerunUseLatest=true after re-checking checkbox")
+	}
+	if _, ok := tt.Find(locales.WfRerunAddedBadge()); !ok {
+		t.Fatal("expected New stage badge visible after re-enabling sync latest template")
+	}
+
+	// 7. Submitting rerun passes v2 override Graph to RerunFromNode, updates Live Flow in-place,
+	//    drops stale inspected node "legacy", and clears the "Template updated" notice.
+	if err := tt.Click(locales.WfRerunConfirm()); err != nil {
+		t.Fatalf("click Start Rerun: %v", err)
+	}
+	tt.Frame()
+	if len(rerunReqs) != 1 || rerunReqs[0].Graph == nil || rerunReqs[0].Graph.Name != "Release Pipeline v2" || rerunReqs[0].FromNodeID != "impl" {
+		t.Fatalf("unexpected RerunFromNode request: %+v", rerunReqs)
+	}
+	if m.wfCanvas.inspectedNode["run-old"] != "" {
+		t.Fatalf("expected removed inspectedNode cleared, got %q", m.wfCanvas.inspectedNode["run-old"])
+	}
+	if _, ok := tt.Find("4. Review"); !ok {
+		t.Fatal("expected Live Flow to display updated v2 node 4. Review after synced rerun")
+	}
+	if _, ok := tt.Find(locales.WfRunsFlowSnapshotNotice()); ok {
+		t.Fatal("expected snapshot notice banner cleared once run is synced to latest template")
+	}
+}
+
+func TestWorkflowTemplateReviewRegressionsCacheCustomGraphsAndDefaultStage(t *testing.T) {
+	tmp := t.TempDir()
+	wfPath := filepath.Join(tmp, "workflows.json")
+	wfStore, err := config.OpenWorkflows(wfPath)
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	devV1, err := wfStore.Save(config.WorkflowGraph{
+		Name: "Dev Loop",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task", X: 40, Y: 80},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "impl", X: 280, Y: 80},
+			{ID: "test", Kind: config.NodeShell, Title: "Test", Command: "go test ./...", X: 520, Y: 80},
+			{ID: "fix", Kind: config.NodeAgent, Title: "Fix", Provider: "codex", Prompt: "fix", X: 520, Y: 220},
+			{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "claude", Prompt: "review-v1", X: 760, Y: 80},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "impl"},
+			{ID: "e2", From: "impl", To: "test"},
+			{ID: "e3", From: "test", To: "fix", Condition: config.EdgeOnFailure},
+			{ID: "e4", From: "fix", To: "test", Loop: true, MaxIterations: 3},
+			{ID: "e5", From: "test", To: "review", Condition: config.EdgeOnSuccess},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save devV1: %v", err)
+	}
+
+	store, err := config.Open(filepath.Join(tmp, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	m.wfCanvas.tplProbeNow = func() time.Time { return now }
+
+	var startedReqs []wfengine.RunRequest
+	var rerunReqs []wfengine.RerunRequest
+	doneDevRun := wfengine.RunRecord{
+		ID: "run-dev-done", Title: "Completed Dev Loop", WorkflowID: devV1.ID, WorkflowName: devV1.Name,
+		Task: "add feature", Cwd: "/repo", Status: wfengine.RunDone, StartedAt: now,
+		Graph: devV1.Clone(),
+		Nodes: map[string]*wfengine.NodeState{
+			"in":     {NodeID: "in", Status: wfengine.NodeDone},
+			"impl":   {NodeID: "impl", Status: wfengine.NodeDone},
+			"test":   {NodeID: "test", Status: wfengine.NodeDone},
+			"fix":    {NodeID: "fix", Status: wfengine.NodeSkipped},
+			"review": {NodeID: "review", Status: wfengine.NodeDone},
+		},
+	}
+	ciFixRun := wfengine.RunRecord{
+		ID: "run-ci-npm", Title: "Fix Node CI", WorkflowID: "builtin:ci-autofix", WorkflowName: "GitHub CI Auto-Fix",
+		Task: "Fix failing npm test", Cwd: "/node-repo", Trigger: config.TriggerGitHubCIFailure,
+		Status: wfengine.RunFailed, StartedAt: now,
+		Graph: config.WorkflowGraph{
+			ID: "builtin:ci-autofix", Name: "GitHub CI Auto-Fix", Worktree: true,
+			Nodes: []config.WorkflowNode{
+				{ID: "start", Kind: config.NodeInput, Title: "CI Failure Context"},
+				{ID: "fix", Kind: config.NodeAgent, Title: "Claude Fix CI", Provider: "claude", Prompt: "Fix CI"},
+				{ID: "verify", Kind: config.NodeShell, Title: "Local Verify", Command: "npm test"},
+			},
+			Edges: []config.WorkflowEdge{
+				{ID: "c1", From: "start", To: "fix"},
+				{ID: "c2", From: "fix", To: "verify"},
+			},
+		},
+		Nodes: map[string]*wfengine.NodeState{
+			"start":  {NodeID: "start", Status: wfengine.NodeDone},
+			"fix":    {NodeID: "fix", Status: wfengine.NodeDone},
+			"verify": {NodeID: "verify", Status: wfengine.NodeFailed},
+		},
+	}
+	runs := []wfengine.RunRecord{doneDevRun, ciFixRun}
+
+	m.UseSettings(Settings{
+		Store:     store,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return runs },
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				startedReqs = append(startedReqs, req)
+				rec := wfengine.RunRecord{
+					ID: fmt.Sprintf("run-started-%d", len(startedReqs)),
+					WorkflowID: req.Graph.ID, WorkflowName: req.Graph.Name,
+					Task: req.Task, Cwd: req.Cwd, Trigger: req.Trigger, CustomGraph: req.CustomGraph,
+					Status: wfengine.RunRunning, StartedAt: now, Graph: req.Graph.Clone(),
+					Nodes: map[string]*wfengine.NodeState{},
+				}
+				runs = append([]wfengine.RunRecord{rec}, runs...)
+				return rec, nil
+			},
+			RerunFromNode: func(_ context.Context, req wfengine.RerunRequest) (wfengine.RunRecord, error) {
+				rerunReqs = append(rerunReqs, req)
+				for _, r := range runs {
+					if r.ID == req.RunID {
+						cp := r.Clone()
+						cp.Status = wfengine.RunRunning
+						return cp, nil
+					}
+				}
+				return wfengine.RunRecord{}, nil
+			},
+		},
+	})
+
+	// 1. Pure X/Y layout change does NOT flag historical run as "Template updated".
+	moved := devV1.Clone()
+	moved.Nodes[4].X += 120
+	moved.Nodes[4].Y += 60
+	if _, err := wfStore.Save(moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, updated := m.latestWorkflowTemplateForRunFresh(doneDevRun); !found || updated {
+		t.Fatalf("expected X/Y move not to mark template updated, got found=%v updated=%v", found, updated)
+	}
+
+	// 2. Cache serves subsequent calls within TTL without re-reading external disk edits,
+	//    and refreshes once TTL elapses.
+	edited := devV1.Clone()
+	edited.Nodes[4].Prompt = "review-v2"
+	rawEdited, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{edited}}, "", "  ")
+	if err := os.WriteFile(wfPath, append(rawEdited, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Within TTL: cached result (updated=false) is returned without hitting disk.
+	if _, _, updated := m.latestWorkflowTemplateForRun(doneDevRun); updated {
+		t.Fatal("expected cached probe result within TTL")
+	}
+	// Advance clock past TTL: picks up external disk update.
+	now = now.Add(wfTemplateProbeTTL + time.Second)
+	if _, found, updated := m.latestWorkflowTemplateForRun(doneDevRun); !found || !updated {
+		t.Fatalf("expected probe to refresh after TTL, got found=%v updated=%v", found, updated)
+	}
+
+	// 3. On completed dev-loop where only review's prompt changed, "Rerun with latest"
+	//    defaults to review (NOT skipped fix!).
+	m.OpenWorkflowRun("run-dev-done")
+	m.openWorkflowRerunModalWithSync(doneDevRun, "", true)
+	if !m.wfCanvas.rerunOpen || !m.wfCanvas.rerunUseLatest || m.wfCanvas.rerunNodeID != "review" {
+		t.Fatalf("expected completed dev-loop sync modal to select changed node review (not skipped fix), got open=%v useLatest=%v node=%q",
+			m.wfCanvas.rerunOpen, m.wfCanvas.rerunUseLatest, m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+
+	// Even when only WorkflowName changed (no node exec change), completed dev-loop picks ordered[0] ("in"), never skipped "fix".
+	renamed := devV1.Clone()
+	renamed.Name = "Dev Loop Renamed"
+	if _, err := wfStore.Save(renamed); err != nil {
+		t.Fatal(err)
+	}
+	m.openWorkflowRerunModalWithSync(doneDevRun, "", true)
+	if m.wfCanvas.rerunNodeID != "in" {
+		t.Fatalf("expected completed dev-loop rename-only sync to select first node in (not skipped fix), got %q", m.wfCanvas.rerunNodeID)
+	}
+	m.wfCanvas.rerunOpen = false
+
+	// 4. Dynamic GitHub CI Auto-Fix run is NOT flagged as "Template updated", Run Again preserves
+	//    npm test instead of clobbering with built-in go test ./..., and Retry Failed retries directly.
+	m.OpenWorkflowRun("run-ci-npm")
+	tt := ui.NewTester(m.Root, 1400, 900)
+	tt.Frame()
+	if _, ok := tt.Find(locales.WfRunsTemplateUpdatedTag()); ok {
+		t.Fatal("dynamic CI Auto-Fix run must not be flagged as Template updated")
+	}
+	if _, ok := tt.Find(locales.WfRunsFlowSnapshotNotice()); ok {
+		t.Fatal("dynamic CI Auto-Fix run must not show snapshot notice")
+	}
+	if err := tt.Click(locales.WfRunsRunAgain()); err != nil {
+		t.Fatalf("click Run again on CI Auto-Fix run: %v", err)
+	}
+	tt.Frame()
+	if len(startedReqs) != 1 || startedReqs[0].Graph.Nodes[2].Command != "npm test" || !startedReqs[0].CustomGraph {
+		t.Fatalf("Run again clobbered CI Auto-Fix custom graph: %+v", startedReqs)
+	}
+	m.OpenWorkflowRun("run-ci-npm")
+	tt.Frame()
+	if err := tt.Click(locales.WfRunsRetryFailed()); err != nil {
+		t.Fatalf("click Retry failed on CI Auto-Fix run: %v", err)
+	}
+	tt.Frame()
+	if m.wfCanvas.rerunOpen {
+		t.Fatal("Retry failed on dynamic CI Auto-Fix run should retry directly without opening template-sync modal")
+	}
+	if len(rerunReqs) != 1 || rerunReqs[0].Graph != nil {
+		t.Fatalf("expected direct retry with nil override Graph for CI Auto-Fix run, got %+v", rerunReqs)
+	}
+
+	// 5. Unsaved ad-hoc edits run directly from Template Canvas set CustomGraph=true, are NOT flagged,
+	//    and Run Again preserves the ad-hoc prompt.
+	m.loadWorkflowGraph(renamed)
+	m.wfCanvas.cwd = "/repo"
+	m.wfCanvas.task = "ad-hoc task"
+	m.wfCanvas.graph.Nodes[1].Prompt = "custom unsaved prompt"
+	if err := m.startWorkflowCanvas(); err != nil {
+		t.Fatalf("startWorkflowCanvas: %v", err)
+	}
+	if len(startedReqs) != 2 || !startedReqs[1].CustomGraph {
+		t.Fatalf("expected unsaved canvas run to set CustomGraph=true, got %+v", startedReqs)
+	}
+	adHocRun, ok := m.workflowRunByID(m.wfCanvas.selectedRunID)
+	if !ok {
+		t.Fatal("expected ad-hoc run in runs list")
+	}
+	if _, _, updated := m.latestWorkflowTemplateForRunFresh(adHocRun); updated {
+		t.Fatal("unsaved ad-hoc canvas run must not be flagged as Template updated")
+	}
+	m.rerunWorkflowRun(adHocRun)
+	if len(startedReqs) != 3 || startedReqs[2].Graph.Nodes[1].Prompt != "custom unsaved prompt" || !startedReqs[2].CustomGraph {
+		t.Fatalf("Run again must preserve unsaved ad-hoc canvas prompt, got %+v", startedReqs[2])
+	}
+}
+
 func ptrString(s string) *string { return &s }

@@ -264,12 +264,14 @@ func TestATurnEndingLeavesAnotherRunningSessionsChrome(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.start(t)
+	r.log.waitFor(t, "send:long job")
 	r.chrome.bind(busy)
 	id := r.newSession(t, dir)
 	if err := r.m.Send(id, "short job"); err != nil {
 		t.Fatal(err)
 	}
 	side := r.start(t)
+	r.log.waitFor(t, "send:short job")
 	r.chrome.bind(id)
 	side.emit(agent.TurnEnded{Status: agent.StatusDone})
 	r.session(t, id, func(s agent.Snapshot) bool { return s.Status == agent.StatusDone })
