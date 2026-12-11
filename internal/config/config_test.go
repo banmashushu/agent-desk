@@ -69,8 +69,20 @@ func TestFieldsMissingFromTheFileKeepTheirDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Get(); !got.Worktree || !got.Notify.Approvals || !got.Notify.Finished {
+	if got := s.Get(); !got.Worktree || !got.Notify.Approvals || !got.Notify.Finished || !got.ClaudeChrome {
 		t.Fatalf("got %+v", got)
+	}
+	next := s.Get()
+	next.ClaudeChrome = false
+	if err := s.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Get().ClaudeChrome {
+		t.Fatalf("expected ClaudeChrome=false to persist across reopen")
 	}
 }
 

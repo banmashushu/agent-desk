@@ -71,6 +71,10 @@ type Settings struct {
 	SidebarDismissed map[string]int64 `json:"sidebarDismissed,omitempty"`
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
+	// ClaudeChrome enables Claude Code's built-in Claude in Chrome integration
+	// by passing --chrome to interactive Claude sessions (omitted when false,
+	// in Plan mode, or in headless CLI/daemon runs).
+	ClaudeChrome bool `json:"claudeChrome"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
 	ComputerUse ComputerUseSettings `json:"computerUse"`
 	// Remote configures the opt-in mobile/LAN Remote Approval & Webhook bridge.
@@ -108,6 +112,7 @@ func Defaults() Settings {
 		AntigravityPermission: agent.DefaultPermission(agent.Antigravity),
 		Companion:             DefaultCompanion(),
 		BrowserUse:            DefaultBrowserUse(),
+		ClaudeChrome:          true,
 		ComputerUse:           DefaultComputerUse(),
 		Remote:                DefaultRemoteSettings(),
 		Routing:               DefaultRoutingSettings(),

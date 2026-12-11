@@ -1234,6 +1234,8 @@
   "draftClose": "关闭草稿",
   "settingsAutomationTitle": "浏览器与桌面控制（MCP）",
   "settingsAutomationDesc": "通过内置 MCP 服务器向 Codex、Claude 与 Antigravity 统一提供后台无抢占的 Chrome Use 与 macOS Computer Use 能力。",
+  "settingsClaudeChrome": "启用 Claude in Chrome",
+  "settingsClaudeChromeDesc": "为交互式 Claude Code 会话传入 --chrome 以使用 Claude in Chrome 浏览器扩展（Plan 模式、无头 CLI 与 daemon 后台任务不自动启用；对新开会话生效）。",
   "settingsChromeEnable": "启用 Chrome Use（后台 CDP）",
   "settingsChromeEnableDesc": "通过 CDP 在后台操作网页，不抢鼠标与窗口焦点；Plan 模式下自动降级为只读。",
   "settingsChromeHeadless": "静默后台无头模式（推荐）",
