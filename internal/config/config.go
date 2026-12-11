@@ -62,6 +62,9 @@ type Settings struct {
 	SidebarViewMode string `json:"sidebarViewMode,omitempty"`
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
+	// ClaudeChrome enables Claude Code's built-in Claude in Chrome integration
+	// by passing --chrome (when true) or --no-chrome (when false) to Claude sessions.
+	ClaudeChrome bool `json:"claudeChrome"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
 	ComputerUse ComputerUseSettings `json:"computerUse"`
 	// Remote configures the opt-in mobile/LAN Remote Approval & Webhook bridge.
@@ -99,6 +102,7 @@ func Defaults() Settings {
 		AntigravityPermission: agent.DefaultPermission(agent.Antigravity),
 		Companion:             DefaultCompanion(),
 		BrowserUse:            DefaultBrowserUse(),
+		ClaudeChrome:          true,
 		ComputerUse:           DefaultComputerUse(),
 		Remote:                DefaultRemoteSettings(),
 		Routing:               DefaultRoutingSettings(),

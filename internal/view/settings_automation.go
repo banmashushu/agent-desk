@@ -79,6 +79,9 @@ func (m *Model) automationSettings(c *ui.Context, tk *theme.Tokens) {
 	settingsSection(c, tk, locales.SettingsAutomationTitle(), func() {
 		ui.Text(c, locales.SettingsAutomationDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
 
+		// Claude in Chrome toggle
+		switchRow(c, tk, &next.ClaudeChrome, locales.SettingsClaudeChrome(), locales.SettingsClaudeChromeDesc())
+
 		// Chrome Use controls
 		switchRow(c, tk, &next.BrowserUse.Enabled, locales.SettingsChromeEnable(), locales.SettingsChromeEnableDesc())
 		if next.BrowserUse.Enabled {

@@ -375,6 +375,7 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 			Path: path, Env: e.env, Logger: e.logger,
 			// Each session's usage events keep Claude's quota current.
 			OnRateLimits: func(rl claude.RateLimits) { e.quotas.ApplyClaudeUpdate(rl) },
+			Chrome:       func() bool { return e.settings.Get().ClaudeChrome },
 		}
 	} else {
 		e.logger.Warn("claude not found; Claude sessions are off", "error", err)

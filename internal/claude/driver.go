@@ -51,6 +51,10 @@ type Driver struct {
 	// OnRateLimits receives the usage windows sessions report. It must not
 	// block.
 	OnRateLimits func(RateLimits)
+	// Chrome reports whether to enable Claude in Chrome for started sessions.
+	// When non-nil, open passes --chrome when true or --no-chrome when false.
+	// When nil (such as custom ProtocolClaude CLIs), neither flag is passed.
+	Chrome func() bool
 
 	// spawn starts a process; tests replace it.
 	spawn func(proc.Spec) (process, error)
@@ -106,6 +110,13 @@ func (d *Driver) Fork(ctx context.Context, id string, opts agent.StartOptions) (
 
 func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent.StartOptions) (agent.Session, error) {
 	args := append(append(slices.Clone(baseArgs), modeArgs(opts.Permission)...), extra...)
+	if d.Chrome != nil {
+		if d.Chrome() {
+			args = append(args, "--chrome")
+		} else {
+			args = append(args, "--no-chrome")
+		}
+	}
 	if e := effortOf(opts.Effort); e != "" {
 		args = append(args, "--effort", e)
 	}

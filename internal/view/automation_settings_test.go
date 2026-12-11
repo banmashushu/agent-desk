@@ -56,6 +56,16 @@ func TestAutomationSettingsAndEmergencyStopPill(t *testing.T) {
 	// Open Settings and verify background-first automation controls render and persist.
 	model.OpenSettings()
 	tt.Frame()
+	if !tt.HasText(locales.SettingsClaudeChrome()) {
+		t.Fatalf("expected Claude in Chrome switch in Settings")
+	}
+	if !store.Get().ClaudeChrome {
+		t.Fatalf("expected ClaudeChrome to default to true")
+	}
+	flip(t, tt, locales.SettingsClaudeChrome())
+	if store.Get().ClaudeChrome {
+		t.Fatalf("expected ClaudeChrome saved as false after toggling off")
+	}
 	if !tt.HasText(locales.SettingsChromeEnable()) {
 		t.Fatalf("expected Chrome Use switch in Settings")
 	}

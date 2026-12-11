@@ -12078,6 +12078,26 @@ func (msgs Messages) SettingsAutomationDesc() string {
 	return Catalog.Format(msgs.locale, "settingsAutomationDesc", nil)
 }
 
+// SettingsClaudeChrome says "Claude in Chrome"
+// in the language the app shows.
+func SettingsClaudeChrome() string { return In(i18n.Locale()).SettingsClaudeChrome() }
+
+// SettingsClaudeChrome says "Claude in Chrome"
+// in the language of msgs.
+func (msgs Messages) SettingsClaudeChrome() string {
+	return Catalog.Format(msgs.locale, "settingsClaudeChrome", nil)
+}
+
+// SettingsClaudeChromeDesc says "Pass --chrome to Claude Code sessions so Claude can use the Claude in Chrome extension (passes --no-chrome when off; …"
+// in the language the app shows.
+func SettingsClaudeChromeDesc() string { return In(i18n.Locale()).SettingsClaudeChromeDesc() }
+
+// SettingsClaudeChromeDesc says "Pass --chrome to Claude Code sessions so Claude can use the Claude in Chrome extension (passes --no-chrome when off; …"
+// in the language of msgs.
+func (msgs Messages) SettingsClaudeChromeDesc() string {
+	return Catalog.Format(msgs.locale, "settingsClaudeChromeDesc", nil)
+}
+
 // SettingsChromeEnable says "Chrome Use (Background CDP)"
 // in the language the app shows.
 func SettingsChromeEnable() string { return In(i18n.Locale()).SettingsChromeEnable() }
