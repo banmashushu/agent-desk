@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.25 (2026-12-11)
+
+- feat(workflow,view): flag updated templates on historical runs and sync on rerun (#3 by @zhuiyiccc)
+- test(desktop): wait for prompt dispatch before emitting TurnEnded (e9f526b)
+- test(workflow): synchronize parallel branch startup in worktree conflict test (962b990)
+- fix(workflow,view,config): address PR #3 review feedback on template sync (3d754b0)
+- feat(workflow,view): flag updated templates on historical runs and sync on rerun (ba6a942)
+- fix(logx,workflow): close log file before rename on Windows and avoid auto-archive race in quota test (907c55a)
+
 ## v0.7.24 (2026-12-10)
 
 ### Highlights
