@@ -447,7 +447,14 @@ func (s *session) onControlRequest(m Message) {
 		return
 	}
 	r := req.Request
+	if s.isOwnUpdatePlanTool(r.ToolName) {
+		go func() {
+			_ = s.conn.Reply(m.RequestID, permissionReply(agent.Allow, r.Input))
+		}()
+		return
+	}
 	var a agent.Approval
+	var scope string
 	if r.ToolName == "AskUserQuestion" {
 		qs, ok := parseQuestions(r.Input)
 		if !ok {
@@ -468,16 +475,160 @@ func (s *session) onControlRequest(m Message) {
 		}
 	} else {
 		a = newApproval(fmt.Sprintf("claude-%d", approvalSeq.Add(1)), r.ToolName, r.Input, s.roots...)
+		scope = claudeMCPToolScope(s.opts.MCPName, r.ToolName)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return
 	}
+	if a.Kind == agent.ApprovalTool && !a.Partial {
+		allowedBySession := scope != "" && s.perm != agent.PermissionPlan && s.sessionAllowed[scope]
+		autoAllowed := isAutoAllowedClaudeAgentDeskTool(s.opts.MCPName, r.ToolName, s.perm)
+		if allowedBySession || autoAllowed {
+			go func() {
+				_ = s.conn.Reply(m.RequestID, permissionReply(agent.Allow, r.Input))
+			}()
+			return
+		}
+	}
 	// A request between turns, as from a background task, starts no turn:
 	// no result may follow it.
-	s.pending[a.ID] = waiting{requestID: m.RequestID, input: r.Input, approval: a}
+	s.pending[a.ID] = waiting{requestID: m.RequestID, input: r.Input, approval: a, scope: scope}
 	s.emitLocked(agent.ApprovalRequested{Approval: a})
+}
+
+func (s *session) isOwnUpdatePlanTool(name string) bool {
+	if s.opts.MCPName == "" {
+		return false
+	}
+	return name == "mcp__"+s.opts.MCPName+"__update_plan"
+}
+
+var claudeAgentDeskReadOnlyTools = map[string]bool{
+	"chrome_list_tabs":       true,
+	"chrome_snapshot":        true,
+	"chrome_screenshot":      true,
+	"chrome_console_network": true,
+	"computer_list_apps":     true,
+	"computer_list_windows":  true,
+	"computer_ui_tree":       true,
+	"computer_screenshot":    true,
+	"memory_search":          true,
+	"shared_kv_get":          true,
+	"shared_kv_list":         true,
+	"list_agents":            true,
+	"get_agent_status":       true,
+	"get_agent_result":       true,
+	"get_agent_diff":         true,
+	"get_workflow_status":    true,
+	"list_automations":       true,
+	"github_ci_runs":         true,
+	"github_ci_logs":         true,
+}
+
+var claudeAgentDeskMutatingTools = map[string]bool{
+	"chrome_click":          true,
+	"chrome_type":           true,
+	"chrome_press_key":      true,
+	"chrome_navigate":       true,
+	"chrome_new_tab":        true,
+	"chrome_select_tab":     true,
+	"chrome_scroll":         true,
+	"chrome_eval_js":        true,
+	"computer_ax_action":    true,
+	"computer_ax_set_value": true,
+	"computer_click":        true,
+	"computer_type":         true,
+	"computer_press_key":    true,
+	"computer_scroll":       true,
+	"memory_save":           true,
+	"shared_kv_set":         true,
+	"create_agent":          true,
+	"send_agent_prompt":     true,
+	"cancel_agent":          true,
+	"run_workflow":          true,
+	"rerun_workflow":        true,
+	"cancel_workflow":       true,
+	"upsert_automation":     true,
+	"import_automations":    true,
+	"toggle_automation":     true,
+	"delete_automation":     true,
+	"run_automation":        true,
+}
+
+func splitClaudeMCPTool(name string) (server, tool string, ok bool) {
+	rest, has := strings.CutPrefix(strings.ToLower(strings.TrimSpace(name)), "mcp__")
+	if !has {
+		return "", "", false
+	}
+	srv, tl, ok := strings.Cut(rest, "__")
+	if !ok || srv == "" || tl == "" {
+		return "", "", false
+	}
+	return srv, tl, true
+}
+
+func isOwnAgentDeskMCPServer(mcpName, server string) bool {
+	if mcpName == "" || server == "" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(mcpName), strings.TrimSpace(server))
+}
+
+// claudeMCPToolScope returns the session-level AllowForSession cache key for an
+// MCP tool call. Agent Desk's computer_* and chrome_* tools are grouped so one
+// session approval covers the group; third-party MCP tools stay per-tool.
+func claudeMCPToolScope(mcpName, name string) string {
+	srv, tool, ok := splitClaudeMCPTool(name)
+	if !ok {
+		return ""
+	}
+	if isOwnAgentDeskMCPServer(mcpName, srv) {
+		switch {
+		case strings.HasPrefix(tool, "computer_"):
+			return "agent_desk:computer"
+		case tool == "chrome_eval_js":
+			return "agent_desk:chrome:eval_js"
+		case strings.HasPrefix(tool, "chrome_") && claudeAgentDeskReadOnlyTools[tool]:
+			return "agent_desk:chrome:read"
+		case strings.HasPrefix(tool, "chrome_"):
+			return "agent_desk:chrome:write"
+		case claudeAgentDeskReadOnlyTools[tool]:
+			return "agent_desk:workspace:read"
+		case claudeAgentDeskMutatingTools[tool]:
+			return "agent_desk:workspace:write"
+		default:
+			return "agent_desk:tool:" + tool
+		}
+	}
+	return "mcp:" + srv + ":" + tool
+}
+
+// isAutoAllowedClaudeAgentDeskTool reports whether Agent Desk's own policy
+// auto-approves an Agent Desk MCP tool call for perm without prompting:
+//   - computer_* (governed by Bundle ID allow/deny list + HUD emergency stop):
+//     auto-allowed in Edit and Auto modes (still asks in Ask/Plan).
+//   - built-in read-only tools: auto-allowed in Plan, Edit, and Auto modes.
+//   - built-in mutating tools: auto-allowed in Auto mode.
+func isAutoAllowedClaudeAgentDeskTool(mcpName, name string, perm agent.Permission) bool {
+	if perm == "" || perm == agent.PermissionAsk {
+		return false
+	}
+	srv, tool, ok := splitClaudeMCPTool(name)
+	if !ok || !isOwnAgentDeskMCPServer(mcpName, srv) {
+		return false
+	}
+	if claudeAgentDeskReadOnlyTools[tool] {
+		return true
+	}
+	if strings.HasPrefix(tool, "computer_") && claudeAgentDeskMutatingTools[tool] {
+		return perm == agent.PermissionEdit || perm == agent.PermissionAuto
+	}
+	if perm == agent.PermissionAuto && claudeAgentDeskMutatingTools[tool] {
+		return true
+	}
+	return false
 }
 
 // onCancel drops a permission request Claude Code no longer waits on.

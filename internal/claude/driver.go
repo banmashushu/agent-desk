@@ -116,8 +116,17 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 		args = append(args, "--model", opts.Model)
 	}
 	extraSkills, skillDirs := extraAgentSkills(opts.Cwd)
+	var appendPrompts []string
 	if prompt := formatExtraSkillsPrompt(extraSkills); prompt != "" {
-		args = append(args, "--append-system-prompt", prompt)
+		appendPrompts = append(appendPrompts, prompt)
+	}
+	mcpName := ""
+	if opts.MCP != nil && strings.TrimSpace(opts.MCP.Name) != "" {
+		mcpName = strings.TrimSpace(opts.MCP.Name)
+		appendPrompts = append(appendPrompts, formatUpdatePlanPrompt(mcpName))
+	}
+	if len(appendPrompts) > 0 {
+		args = append(args, "--append-system-prompt", strings.Join(appendPrompts, "\n\n"))
 	}
 	for _, dir := range skillDirs {
 		args = append(args, "--add-dir", dir)
@@ -153,7 +162,7 @@ func (d *Driver) open(ctx context.Context, id string, extra []string, opts agent
 	s := newSession(p.stdio, sessionOptions{
 		ID: id, Cwd: opts.Cwd, OnEvent: opts.OnEvent, OnRateLimits: d.OnRateLimits,
 		Stop: p.stop, Logger: d.logger(), Starting: true, Effort: effortOf(opts.Effort),
-		ExtraSkills: extraSkills,
+		Permission: opts.Permission, ExtraSkills: extraSkills, MCPName: mcpName,
 	})
 	if err := s.initialize(ctx); err != nil {
 		return nil, startFailed(ctx, s, p, err)
@@ -226,6 +235,20 @@ func newSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
+// formatUpdatePlanPrompt instructs Claude Code to maintain a live task
+// progress checklist via Agent Desk's built-in MCP update_plan tool, matching
+// Claude Desktop's checklist UX in headless stream-json sessions.
+func formatUpdatePlanPrompt(mcpName string) string {
+	tool := "mcp__" + mcpName + "__update_plan"
+	return fmt.Sprintf(
+		"Task progress checklist: For multi-step tasks (3+ distinct steps), call %s to show a live progress checklist in Agent Desk. "+
+			"Call it once with items=[{\"content\": \"short step title\", \"status\": \"in_progress\"|\"pending\"|\"done\"}] (3-8 concise steps, one in_progress at a time), "+
+			"then call %s with {\"advance\": true} (or done/start 1-based indices, or updated items) as you finish each step. Skip it for simple 1-2 step questions.",
+		tool, tool,
+	)
+}
+
+// tail returns the last n bytes of s.
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s

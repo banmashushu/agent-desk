@@ -77,7 +77,18 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			wantScope: "agent_desk:computer:write",
 			wantAsk:   false,
 			wantPlan:  false,
-			wantEdit:  false,
+			wantEdit:  true,
+			wantAuto:  true,
+		},
+		{
+			name:      "call_mcp_tool title-only mutating computer_ax_action without ServerName",
+			toolName:  "call_mcp_tool",
+			title:     "MCP Tool computer_ax_action",
+			rawInput:  nil,
+			wantScope: "agent_desk:computer:write",
+			wantAsk:   false,
+			wantPlan:  false,
+			wantEdit:  true,
 			wantAuto:  true,
 		},
 		{
@@ -110,7 +121,7 @@ func TestResolveMCPToolIdentityScopeAndAutoAllow(t *testing.T) {
 			wantScope: "agent_desk:computer:write",
 			wantAsk:   false,
 			wantPlan:  false,
-			wantEdit:  false,
+			wantEdit:  true,
 			wantAuto:  true,
 		},
 		{
@@ -285,9 +296,9 @@ func TestAwaitPermissionEditModeCachesAllowForSessionAcrossGroup(t *testing.T) {
 	var req1 permissionRequest
 	req1.SessionID = s.id
 	req1.ToolCall.Name = "call_mcp_tool"
-	req1.ToolCall.Title = "MCP Tool computer_ax_action"
+	req1.ToolCall.Title = "MCP Tool chrome_click"
 	req1.ToolCall.Kind = "" // ACP omits or uses execute for MCP calls
-	req1.ToolCall.RawInput = json.RawMessage(`{"ServerName":"agent_desk_faf3fea9","ToolName":"computer_ax_action"}`)
+	req1.ToolCall.RawInput = json.RawMessage(`{"ServerName":"agent_desk_faf3fea9","ToolName":"chrome_click"}`)
 	req1.Options = []permissionOption{
 		{OptionID: "once", Kind: "allow_once"},
 		{OptionID: "reject", Kind: "reject_once"},
@@ -318,8 +329,8 @@ func TestAwaitPermissionEditModeCachesAllowForSessionAcrossGroup(t *testing.T) {
 	if asked.Approval.Kind != agent.ApprovalTool {
 		t.Fatalf("Approval.Kind = %v, want ApprovalTool", asked.Approval.Kind)
 	}
-	if asked.Approval.Detail != "agent_desk_faf3fea9.computer_ax_action" {
-		t.Fatalf("Approval.Detail = %q, want agent_desk_faf3fea9.computer_ax_action", asked.Approval.Detail)
+	if asked.Approval.Detail != "agent_desk_faf3fea9.chrome_click" {
+		t.Fatalf("Approval.Detail = %q, want agent_desk_faf3fea9.chrome_click", asked.Approval.Detail)
 	}
 	if !slices.Contains(asked.Approval.Options, agent.AllowForSession) {
 		t.Fatalf("expected AllowForSession to be injected into Options, got %v", asked.Approval.Options)
@@ -348,10 +359,10 @@ func TestAwaitPermissionEditModeCachesAllowForSessionAcrossGroup(t *testing.T) {
 		t.Fatalf("timed out waiting for ApprovalResolved")
 	}
 
-	// Second call in the same agent_desk:computer group must be auto-approved from session cache.
+	// Second call in the same agent_desk:chrome:write group must be auto-approved from session cache.
 	var req2 permissionRequest
 	req2.SessionID = s.id
-	req2.ToolCall.Title = "MCP Tool computer_click"
+	req2.ToolCall.Title = "MCP Tool chrome_type"
 	req2.Options = []permissionOption{
 		{OptionID: "once-2", Kind: "allow_once"},
 		{OptionID: "reject-2", Kind: "reject_once"},

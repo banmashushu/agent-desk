@@ -134,6 +134,8 @@ func newApproval(id, name string, input json.RawMessage, roots ...string) agent.
 	if !shown {
 		a.Partial = true
 		a.Options = []agent.Decision{agent.Deny, agent.DenyAndStop}
+	} else if a.Kind == agent.ApprovalTool && strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), "mcp__") {
+		a.Options = []agent.Decision{agent.Allow, agent.AllowForSession, agent.Deny, agent.DenyAndStop}
 	}
 	return a
 }

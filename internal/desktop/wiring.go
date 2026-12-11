@@ -258,16 +258,19 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	policy := func(sessionID string) mcpserver.SessionPolicy {
 		cur := settings.Get()
 		var planMode bool
+		var planToolEnabled bool
 		if e.sessions != nil {
 			for _, snap := range e.sessions.Sessions() {
 				if snap.ID == sessionID {
 					planMode = snap.PlanMode
+					planToolEnabled = snap.Provider == agent.Claude
 					break
 				}
 			}
 		}
 		return mcpserver.SessionPolicy{
 			PlanMode:           planMode,
+			PlanToolEnabled:    planToolEnabled,
 			BrowserEnabled:     cur.BrowserUse.Enabled,
 			BrowserAllowEvalJS: cur.BrowserUse.AllowEvalJS,
 			ComputerEnabled:    cur.ComputerUse.Enabled,

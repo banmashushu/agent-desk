@@ -32,9 +32,14 @@ type sessionOptions struct {
 	Starting bool
 	// Effort is the effort Claude Code was started with, "" for its own.
 	Effort string
+	// Permission is the initial permission mode Claude Code was started with.
+	Permission agent.Permission
 	// ExtraSkills are non-native skills from .agents/skills and .agent/skills
 	// injected via --append-system-prompt.
 	ExtraSkills []agent.Skill
+	// MCPName is the configured Agent Desk MCP server name (e.g. "agent_desk")
+	// used to auto-approve built-in UI-only plan checklist tool calls.
+	MCPName string
 }
 
 // session is one Claude Code process in stream-json mode. Claude Code works
@@ -50,24 +55,26 @@ type session struct {
 	mu sync.Mutex
 	// writing is closed once the waiting message being written is out; an
 	// interrupt waits for it, so it stops the turn that message starts.
-	writing      chan struct{}
-	ready        bool
-	closed       bool
-	busy         bool
-	turn         int
-	interrupting bool
-	queue        []any // the content of messages waiting for the turn to end
-	model        string
-	effort       string            // the effort in force, "" for the default
-	models       []agent.Model     // offered at start
-	skills       []agent.Skill     // offered at start
+	writing         chan struct{}
+	ready           bool
+	closed          bool
+	busy            bool
+	turn            int
+	interrupting    bool
+	queue           []any // the content of messages waiting for the turn to end
+	model           string
+	effort          string            // the effort in force, "" for the default
+	models          []agent.Model     // offered at start
+	skills          []agent.Skill     // offered at start
 	streamMsg       string            // the message stream events belong to
 	lastContextUsed int64             // input tokens of the latest main-thread API call in the current turn
 	blocks          map[string]int    // content blocks seen, by message
-	tools        map[string]string // titles of running tools, by tool_use ID
-	thinking     map[string]bool   // thinking blocks that emitted ItemStarted
-	tasks        []claudeTask      // TaskCreate/TaskUpdate steps
-	pending      map[string]waiting
+	tools           map[string]string // titles of running tools, by tool_use ID
+	thinking        map[string]bool   // thinking blocks that emitted ItemStarted
+	tasks           []claudeTask      // TaskCreate/TaskUpdate steps
+	perm            agent.Permission
+	sessionAllowed  map[string]bool
+	pending         map[string]waiting
 	// running are Claude Code's tasks, agents and shells, those that ended
 	// kept until the user's next turn; background are those in the
 	// background, as last reported, and taskSeq numbers them as they start.
@@ -87,6 +94,7 @@ type waiting struct {
 	requestID string
 	input     json.RawMessage
 	approval  agent.Approval
+	scope     string
 }
 
 var (
@@ -102,8 +110,9 @@ func newSession(rwc io.ReadWriteCloser, o sessionOptions) *session {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, effort: o.Effort,
-		blocks: map[string]int{}, tools: map[string]string{}, thinking: map[string]bool{}, pending: map[string]waiting{}, running: map[string]task{}}
+	s := &session{opts: o, log: o.Logger, roots: rootsOf(o.Cwd), ready: !o.Starting, effort: o.Effort, perm: o.Permission,
+		blocks: map[string]int{}, tools: map[string]string{}, thinking: map[string]bool{},
+		sessionAllowed: map[string]bool{}, pending: map[string]waiting{}, running: map[string]task{}}
 	ready := make(chan struct{})
 	s.conn = NewConn(rwc, ConnOptions{Logger: o.Logger, OnMessage: func(m Message) { <-ready; s.onMessage(m) }})
 	close(ready)
@@ -310,12 +319,26 @@ func (s *session) Respond(approvalID string, d agent.Decision) error {
 		return fmt.Errorf("claude: approval %s does not offer %q", approvalID, d)
 	}
 	delete(s.pending, approvalID)
+	var extraReplies []waiting
+	if d == agent.AllowForSession && w.scope != "" && !w.approval.Partial {
+		s.sessionAllowed[w.scope] = true
+		for id, other := range s.pending {
+			if other.scope == w.scope && !other.approval.Partial {
+				delete(s.pending, id)
+				s.emitLocked(agent.ApprovalResolved{ID: id})
+				extraReplies = append(extraReplies, other)
+			}
+		}
+	}
 	if d == agent.DenyAndStop {
 		s.interrupting = true
 		s.dropQueueLocked()
 	}
 	s.emitLocked(agent.ApprovalResolved{ID: approvalID})
 	s.mu.Unlock()
+	for _, other := range extraReplies {
+		_ = s.conn.Reply(other.requestID, permissionReply(agent.Allow, other.input))
+	}
 	return s.conn.Reply(w.requestID, permissionReply(d, w.input))
 }
 

@@ -6,6 +6,7 @@ import "context"
 // and invoke on the current request.
 type SessionPolicy struct {
 	PlanMode           bool
+	PlanToolEnabled    bool
 	BrowserEnabled     bool
 	BrowserAllowEvalJS bool
 	ComputerEnabled    bool

@@ -68,6 +68,9 @@ type Server struct {
 	mu sync.Mutex
 	// tokens maps a token's hash to its session.
 	tokens map[[sha256.Size]byte]string
+	// plans tracks live update_plan checklist steps per session so advance/done/start
+	// return accurate progress summaries to the agent.
+	plans map[string][]agent.Step
 }
 
 // Start listens on a port of the loopback interface and serves.
@@ -76,7 +79,12 @@ func Start(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mcpserver: listen: %w", err)
 	}
-	s := &Server{opts: opts, log: opts.Logger, tokens: map[[sha256.Size]byte]string{}}
+	s := &Server{
+		opts:   opts,
+		log:    opts.Logger,
+		tokens: map[[sha256.Size]byte]string{},
+		plans:  map[string][]agent.Step{},
+	}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -114,6 +122,16 @@ func (s *Server) Issue(sessionID string) (*agent.MCPServer, func()) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			delete(s.tokens, key)
+			stillLive := false
+			for _, id := range s.tokens {
+				if id == sessionID {
+					stillLive = true
+					break
+				}
+			}
+			if !stillLive {
+				delete(s.plans, sessionID)
+			}
 		})
 	}
 	return &agent.MCPServer{Name: Name, URL: s.url, Token: token}, revoke

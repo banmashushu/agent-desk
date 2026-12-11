@@ -499,9 +499,14 @@ func applyClaudePlanTool(name string, input json.RawMessage, tasks *[]claudeTask
 			Advance bool        `json:"advance"`
 			Done    flexInts    `json:"done"`
 			Start   flexInts    `json:"start"`
+			Clear   bool        `json:"clear"`
 		}
 		if json.Unmarshal(input, &p) != nil {
 			return nil, false
+		}
+		if p.Clear {
+			*tasks = nil
+			return []agent.Step{}, true
 		}
 		rawItems := p.Items
 		if len(rawItems) == 0 {

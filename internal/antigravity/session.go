@@ -1049,7 +1049,7 @@ func resolveMCPToolIdentity(name, title string, rawInput json.RawMessage) mcpToo
 	//   when the tool matches an exact built-in Agent Desk MCP tool name.
 	if id.server != "" {
 		id.isAgentDesk = isAgentDeskServerName(id.server)
-	} else if normName == "" && id.isMCP && isKnownAgentDeskTool(id.tool) {
+	} else if (normName == "" || normName == "call_mcp_tool") && id.isMCP && isKnownAgentDeskTool(id.tool) {
 		id.isAgentDesk = true
 	}
 
@@ -1225,6 +1225,9 @@ func isAutoAllowedAgentDeskToolFor(name, title string, rawInput json.RawMessage,
 	}
 	if agentDeskReadOnlyTools[id.tool] {
 		return true
+	}
+	if strings.HasPrefix(id.tool, "computer_") && agentDeskMutatingTools[id.tool] {
+		return perm == agent.PermissionEdit || perm == agent.PermissionAuto
 	}
 	if perm == agent.PermissionAuto && agentDeskMutatingTools[id.tool] {
 		return true

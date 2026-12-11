@@ -57,3 +57,30 @@ func TestStepsCardDoesNotSpinWhenSessionIdle(t *testing.T) {
 		t.Fatalf("idle steps card did not render: %q", tt.Texts())
 	}
 }
+
+func TestStepsCardHidesAgentDeskUpdatePlanMetaTool(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Provider = agent.Claude
+	sessions[0].Status = agent.StatusWorking
+	sessions[0].Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "Implement feature"},
+		{ID: "t-plan", Kind: agent.ItemTool, Title: "mcp__agent_desk__update_plan", Text: "Plan updated (1/3 done)."},
+		{ID: "a1", Kind: agent.ItemAgent, Text: "Working on step 2."},
+	}
+	sessions[0].Steps = []agent.Step{
+		{Title: "Inspect MCP server", Status: agent.StepDone},
+		{Title: "Add update_plan tool", Status: agent.StepInProgress},
+		{Title: "Verify tests", Status: agent.StepPending},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+	if !tt.HasText(locales.StepsProgress("1", "3")) || !tt.HasText("Add update_plan tool") {
+		t.Fatalf("expected Claude steps card to render: %q", tt.Texts())
+	}
+	if tt.HasText("mcp__agent_desk__update_plan") {
+		t.Fatalf("expected raw mcp__agent_desk__update_plan tool row to be hidden when Steps are present: %q", tt.Texts())
+	}
+}

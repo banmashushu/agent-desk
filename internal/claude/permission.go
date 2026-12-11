@@ -40,6 +40,12 @@ func (s *session) SetPermission(ctx context.Context, p agent.Permission) error {
 	case err != nil:
 		return fmt.Errorf("claude: set permission: %w", err)
 	}
+	s.mu.Lock()
+	s.perm = p
+	if p == agent.PermissionAsk || p == agent.PermissionPlan {
+		clear(s.sessionAllowed)
+	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -73,5 +79,11 @@ func (s *session) onPermissionMode(raw json.RawMessage) {
 	p, allowed := permissionOf(m.PermissionMode)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if allowed {
+		s.perm = p
+		if p == agent.PermissionAsk || p == agent.PermissionPlan {
+			clear(s.sessionAllowed)
+		}
+	}
 	s.emitLocked(agent.PermissionChanged{Permission: p, Allowed: allowed})
 }

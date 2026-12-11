@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"agent-desk/internal/agent"
 )
@@ -65,9 +66,73 @@ func (p approvalParams) isToolCall() bool {
 	return len(p.RequestedSchema) == 0 || (json.Unmarshal(p.RequestedSchema, &schema) == nil && len(schema.Properties) == 0)
 }
 
+var codexAgentDeskReadOnlyTools = map[string]bool{
+	"chrome_list_tabs":       true,
+	"chrome_snapshot":        true,
+	"chrome_screenshot":      true,
+	"chrome_console_network": true,
+	"computer_list_apps":     true,
+	"computer_list_windows":  true,
+	"computer_ui_tree":       true,
+	"computer_screenshot":    true,
+	"memory_search":          true,
+	"shared_kv_get":          true,
+	"shared_kv_list":         true,
+	"list_agents":            true,
+	"get_agent_status":       true,
+	"get_agent_result":       true,
+	"get_agent_diff":         true,
+	"get_workflow_status":    true,
+	"list_automations":       true,
+	"github_ci_runs":         true,
+	"github_ci_logs":         true,
+}
+
+var codexAgentDeskComputerTools = map[string]bool{
+	"computer_list_apps":    true,
+	"computer_list_windows": true,
+	"computer_ui_tree":      true,
+	"computer_screenshot":   true,
+	"computer_ax_action":    true,
+	"computer_ax_set_value": true,
+	"computer_click":        true,
+	"computer_type":         true,
+	"computer_press_key":    true,
+	"computer_scroll":       true,
+}
+
+func isCodexAgentDeskServer(srv string) bool {
+	s := strings.ToLower(strings.TrimSpace(srv))
+	if s == "" || strings.ContainsAny(s, " \t\r\n/\\:") {
+		return false
+	}
+	return s == "agent_desk" || strings.HasPrefix(s, "agent_desk_")
+}
+
+func (p approvalParams) isAutoAllowedEditMCP() bool {
+	if !isCodexAgentDeskServer(p.ServerName) {
+		return false
+	}
+	tool := strings.ToLower(strings.TrimSpace(p.Meta.ToolName))
+	return codexAgentDeskComputerTools[tool] || codexAgentDeskReadOnlyTools[tool]
+}
+
 func (p approvalParams) toolKey() string {
 	if p.ServerName == "" || p.Meta.ToolName == "" {
 		return ""
+	}
+	if isCodexAgentDeskServer(p.ServerName) {
+		tool := strings.ToLower(strings.TrimSpace(p.Meta.ToolName))
+		switch {
+		case codexAgentDeskComputerTools[tool]:
+			return "agent_desk:computer"
+		case tool == "chrome_eval_js":
+			return "agent_desk:chrome:eval_js"
+		case strings.HasPrefix(tool, "chrome_") && codexAgentDeskReadOnlyTools[tool]:
+			return "agent_desk:chrome:read"
+		case strings.HasPrefix(tool, "chrome_"):
+			return "agent_desk:chrome:write"
+		}
 	}
 	return p.ServerName + "." + p.Meta.ToolName
 }
