@@ -1,7 +1,7 @@
 {
   "name": "agent-desk",
   "identifier": "io.agentdesk.desktop",
-  "version": "0.7.26",
+  "version": "0.7.27",
   "out": "build",
   "urlSchemes": [
     "agentdesk"

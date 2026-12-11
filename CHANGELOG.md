@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.27 (2026-12-11)
+
+### Highlights
+- **Claude Built-In Live Task Progress Checklist (`internal/mcpserver/plan_tools.go`, `internal/claude/driver.go`, `internal/claude/external.go`)**:
+  - Exposed Agent Desk's built-in `update_plan` MCP tool for Claude sessions (`PlanToolEnabled` in `internal/desktop/wiring.go`) and guided Claude via `--append-system-prompt` so multi-step tasks render live step checklists in `steps_card.go`.
+  - Auto-approved Agent Desk's own `mcp__<MCPName>__update_plan` silently in all permission modes (Ask / Edit / Auto / Plan), added `clear: true` support, and kept `update_plan` hidden as a meta-tool in the transcript.
+- **Unified Computer Use (`computer_*`) Policy Auto-Approval & Grouped `AllowForSession` (`internal/claude`, `internal/codex`, `internal/antigravity`)**:
+  - Auto-approved Agent Desk's own `computer_*` tools (already governed by the Computer Use app Bundle ID allow/deny policy and HUD emergency stop) and built-in read-only tools in **Edit** and **Auto** modes across Claude, Codex, and Antigravity, while continuing to ask in **Ask** / **Plan** modes and never auto-trusting third-party MCP servers.
+  - Added grouped `AllowForSession` caching (`agent_desk:computer`, `agent_desk:chrome:*`) for Claude and Codex (clearing session allowances on permission downgrade), and fixed Antigravity MCP tool identity resolution when `call_mcp_tool` omits `ServerName` in `RawInput`.
+
+### Commits
+- feat(claude,mcp,approvals): add Claude update_plan checklist and unified Computer Use policy approvals (d284d96)
+
+
 ## v0.7.26 (2026-12-11)
 
 ### Highlights
@@ -12,7 +26,6 @@
 ### Commits
 - fix(tray): replace macOS NSPopover with non-activating flyout panel and throttle updates (eddf62b)
 - feat: archived preview, workflow model/PR/handoff, lazy loading, task workflows, and remote gates (abbb937)
-
 
 ## v0.7.25 (2026-12-11)
 
