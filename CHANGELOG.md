@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.26 (2026-12-11)
+
+### Highlights
+- **macOS Menu Bar Tray Flyout Flicker & Freeze Fix (`internal/desktop/tray.go`, `internal/view/tray_flyout.go`)**:
+  - Switched the menu bar flyout from `NSPopover` (`Popover: true`) to a native non-activating translucent flyout panel (`VibrancyPopover` + `12pt` continuous corners + native shadow), eliminating macOS 26 Space-switching flicker and transient popover re-anchor races.
+  - Deferred all flyout actions (`OpenWindow`, `OpenSession`, `NewSession`, `Quit`) onto the next main-loop turn so `fly.Close()` never tears down the active Metal surface mid-frame, added a `150ms` coalescing throttle + title deduplication on streaming desk updates, added a `180ms` toggle bounce guard, and read cached `m.sessions` directly in the flyout footer.
+- **Archived Preview, Lazy Session Loading, Task Workflows & Remote Human Gates (`abbb937`)**:
+  - Added read-only archived session preview, lazy transcript loading for inactive sessions, per-node workflow model/profile selection, PR creation & handoff improvements, task-board workflow integration, and remote companion workflow human-gate approvals.
+
+### Commits
+- fix(tray): replace macOS NSPopover with non-activating flyout panel and throttle updates (eddf62b)
+- feat: archived preview, workflow model/PR/handoff, lazy loading, task workflows, and remote gates (abbb937)
+
+
 ## v0.7.25 (2026-12-11)
 
 - feat(workflow,view): flag updated templates on historical runs and sync on rerun (#3 by @zhuiyiccc)
@@ -22,7 +36,6 @@
 
 ### Commits
 - fix(view,workflow,ci): add header pencil rename button and fix Linux release pipefail & cross-OS bugs (8a6c9b7)
-
 
 ## v0.7.23 (2026-12-10)
 
