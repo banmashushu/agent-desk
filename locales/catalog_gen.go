@@ -18348,6 +18348,48 @@ func (msgs Messages) WfRerunLoopBadge() string {
 	return Catalog.Format(msgs.locale, "wfRerunLoopBadge", nil)
 }
 
+// WfRerunAddedBadge says "New stage"
+// in the language the app shows.
+func WfRerunAddedBadge() string { return In(i18n.Locale()).WfRerunAddedBadge() }
+
+// WfRerunAddedBadge says "New stage"
+// in the language of msgs.
+func (msgs Messages) WfRerunAddedBadge() string {
+	return Catalog.Format(msgs.locale, "wfRerunAddedBadge", nil)
+}
+
+// WfRerunUseLatestTemplate says "Sync and use latest workflow template"
+// in the language the app shows.
+func WfRerunUseLatestTemplate() string { return In(i18n.Locale()).WfRerunUseLatestTemplate() }
+
+// WfRerunUseLatestTemplate says "Sync and use latest workflow template"
+// in the language of msgs.
+func (msgs Messages) WfRerunUseLatestTemplate() string {
+	return Catalog.Format(msgs.locale, "wfRerunUseLatestTemplate", nil)
+}
+
+// WfRerunUseLatestHint says "Updates this run's graph to the latest template; completed upstream stages with matching IDs keep their outputs."
+// in the language the app shows.
+func WfRerunUseLatestHint() string { return In(i18n.Locale()).WfRerunUseLatestHint() }
+
+// WfRerunUseLatestHint says "Updates this run's graph to the latest template; completed upstream stages with matching IDs keep their outputs."
+// in the language of msgs.
+func (msgs Messages) WfRerunUseLatestHint() string {
+	return Catalog.Format(msgs.locale, "wfRerunUseLatestHint", nil)
+}
+
+// WfRerunRemovedStagesHint says "Removed from latest template: {stages}"
+// in the language the app shows.
+func WfRerunRemovedStagesHint(stages string) string {
+	return In(i18n.Locale()).WfRerunRemovedStagesHint(stages)
+}
+
+// WfRerunRemovedStagesHint says "Removed from latest template: {stages}"
+// in the language of msgs.
+func (msgs Messages) WfRerunRemovedStagesHint(stages string) string {
+	return Catalog.Format(msgs.locale, "wfRerunRemovedStagesHint", map[string]any{"stages": stages})
+}
+
 // WfRerunPrereqHint says "Incomplete upstream prerequisite stages are automatically included so the selected stage can run."
 // in the language the app shows.
 func WfRerunPrereqHint() string { return In(i18n.Locale()).WfRerunPrereqHint() }
@@ -18766,6 +18808,46 @@ func WfRunsFlowDragHint() string { return In(i18n.Locale()).WfRunsFlowDragHint()
 // in the language of msgs.
 func (msgs Messages) WfRunsFlowDragHint() string {
 	return Catalog.Format(msgs.locale, "wfRunsFlowDragHint", nil)
+}
+
+// WfRunsTemplateUpdatedTag says "Template updated"
+// in the language the app shows.
+func WfRunsTemplateUpdatedTag() string { return In(i18n.Locale()).WfRunsTemplateUpdatedTag() }
+
+// WfRunsTemplateUpdatedTag says "Template updated"
+// in the language of msgs.
+func (msgs Messages) WfRunsTemplateUpdatedTag() string {
+	return Catalog.Format(msgs.locale, "wfRunsTemplateUpdatedTag", nil)
+}
+
+// WfRunsFlowSnapshotNotice says "Showing the template snapshot from when this run started; the workflow template has been updated."
+// in the language the app shows.
+func WfRunsFlowSnapshotNotice() string { return In(i18n.Locale()).WfRunsFlowSnapshotNotice() }
+
+// WfRunsFlowSnapshotNotice says "Showing the template snapshot from when this run started; the workflow template has been updated."
+// in the language of msgs.
+func (msgs Messages) WfRunsFlowSnapshotNotice() string {
+	return Catalog.Format(msgs.locale, "wfRunsFlowSnapshotNotice", nil)
+}
+
+// WfRunsSyncTemplateRerun says "Rerun with latest"
+// in the language the app shows.
+func WfRunsSyncTemplateRerun() string { return In(i18n.Locale()).WfRunsSyncTemplateRerun() }
+
+// WfRunsSyncTemplateRerun says "Rerun with latest"
+// in the language of msgs.
+func (msgs Messages) WfRunsSyncTemplateRerun() string {
+	return Catalog.Format(msgs.locale, "wfRunsSyncTemplateRerun", nil)
+}
+
+// WfRunsRunLatestNew says "New run with latest"
+// in the language the app shows.
+func WfRunsRunLatestNew() string { return In(i18n.Locale()).WfRunsRunLatestNew() }
+
+// WfRunsRunLatestNew says "New run with latest"
+// in the language of msgs.
+func (msgs Messages) WfRunsRunLatestNew() string {
+	return Catalog.Format(msgs.locale, "wfRunsRunLatestNew", nil)
 }
 
 // MemoryDistillPick says "Distill from specific session"

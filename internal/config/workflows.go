@@ -35,7 +35,8 @@ const (
 
 	// The previous independent stores admitted 60 graphs and 50 prompt templates.
 	maxWorkflowGraphs = 60 + 50
-	maxWorkflowNodes  = 40
+	MaxWorkflowNodes  = 40
+	maxWorkflowNodes  = MaxWorkflowNodes
 	workflowsVersion  = 2
 )
 
@@ -119,6 +120,33 @@ var (
 	ErrWorkflowConflict = errors.New("config: workflow changed on disk since it was loaded")
 )
 
+// WorkflowGraphSemanticFingerprint returns a deterministic SHA-256 fingerprint
+// of g's executable definition, ignoring transient BuiltIn / FromProject flags
+// and canvas node layout coordinates (X, Y) so pure visual layout tweaks do not
+// flag historical runs as outdated.
+func WorkflowGraphSemanticFingerprint(g WorkflowGraph) string {
+	norm := g.Clone()
+	norm.BuiltIn = false
+	norm.FromProject = false
+	if len(norm.Nodes) == 0 {
+		norm.Nodes = nil
+	} else {
+		for i := range norm.Nodes {
+			norm.Nodes[i].X = 0
+			norm.Nodes[i].Y = 0
+		}
+	}
+	if len(norm.Edges) == 0 {
+		norm.Edges = nil
+	}
+	raw, err := json.Marshal(norm)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // WorkflowGraphFingerprint returns a deterministic SHA-256 fingerprint of g's
 // persisted definition (ignoring transient BuiltIn / FromProject flags) so UI
 // editors can detect external changes without false positives.
@@ -126,6 +154,12 @@ func WorkflowGraphFingerprint(g WorkflowGraph) string {
 	norm := g.Clone()
 	norm.BuiltIn = false
 	norm.FromProject = false
+	if len(norm.Nodes) == 0 {
+		norm.Nodes = nil
+	}
+	if len(norm.Edges) == 0 {
+		norm.Edges = nil
+	}
 	raw, err := json.Marshal(norm)
 	if err != nil {
 		return ""

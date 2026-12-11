@@ -25,7 +25,7 @@ const (
 // inside the Run detail page: active edges stream animated dashes + traveling
 // Bezier pulse packets, running/waiting nodes emit a soft pulsing aura, and
 // clicking any node immediately opens its live execution log drawer below.
-func (m *Model) wfRunFlowCanvas(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, ordered []config.WorkflowNode, inspectedID string) {
+func (m *Model) wfRunFlowCanvas(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord, ordered []config.WorkflowNode, inspectedID string, tplUpdated bool) {
 	if len(ordered) == 0 {
 		return
 	}
@@ -139,6 +139,30 @@ func (m *Model) wfRunFlowCanvas(c *ui.Context, tk *theme.Tokens, r wfengine.RunR
 		})
 
 		ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+
+		if tplUpdated {
+			ui.Row(c.Key(wfStepKey("flow-stale:"+r.ID))).Shrink(0).Padding(6, 10).Gap(8).AlignItems(ui.Center).
+				Background(tk.WarningBg).Children(func() {
+				ui.Icon(c, lucide.TriangleAlert()).FontSize(13).TextColor(tk.WarningText).Shrink(0)
+				ui.Text(c, locales.WfRunsFlowSnapshotNotice()).FontSize(11.5).TextColor(tk.WarningText).Grow(1).MinWidth(0)
+				if m.canSyncTemplateOnRerun() {
+					if action.Button(c.Key(wfStepKey("flow-sync-rerun:"+r.ID)), locales.WfRunsSyncTemplateRerun(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Shrink(0).Clicked() {
+						m.openWorkflowRerunModalWithSync(r, "", true)
+					}
+				}
+				if m.hasHeadlessWorkflowEngine() {
+					if action.Button(c.Key(wfStepKey("flow-run-latest:"+r.ID)), locales.WfRunsRunLatestNew(), action.ButtonProps{
+						Size: theme.Small,
+					}).Shrink(0).Clicked() {
+						m.rerunWorkflowRun(r)
+					}
+				}
+			})
+			ui.Box(c).Height(1).Shrink(0).Background(tk.BorderSecondary)
+		}
 
 		// GPU-painted live flow viewport.
 		nodesSnap := make([]config.WorkflowNode, len(nodes))

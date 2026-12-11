@@ -407,7 +407,12 @@ func (m *Model) wfRunListCard(c *ui.Context, tk *theme.Tokens, r wfengine.RunRec
 			} else {
 				if wfRunCanRetryFailed(r) && m.canRetryWorkflowFailed() {
 					if action.ActionIcon(c.Key(wfRunKey("list-retry:"+r.ID)), lucide.RotateCcw(), small(locales.WfRunsRetryFailed())).Label(locales.WfRunsRetryFailed() + " " + r.ID).Clicked() {
-						m.retryWorkflowRunFromFailed(r, "")
+						if _, _, updated := m.latestWorkflowTemplateForRunFresh(r); updated && m.canSyncTemplateOnRerun() {
+							m.wfCanvas.selectedRunID = r.ID
+							m.openWorkflowRerunModalWithSync(r, "", true)
+						} else {
+							m.retryWorkflowRunFromFailed(r, "")
+						}
 					}
 				}
 				if action.ActionIcon(c.Key(wfRunKey("list-rerun:"+r.ID)), lucide.Play(), small(locales.WfRunsRunAgain())).Label(locales.WfRunsRunAgain() + " " + r.ID).Clicked() {
@@ -481,6 +486,7 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 	done, total, currentTitle := workflowRunProgress(r)
 	approvals := m.workflowRunApprovals(r)
 	ordered := workflowRunOrderedNodes(r.Graph)
+	_, _, tplUpdated := m.latestWorkflowTemplateForRun(r)
 
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
 		// Header bar: editable Run/Requirement title, template tag, status badge, elapsed, actions.
@@ -515,6 +521,12 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 					}
 					if tplName := strings.TrimSpace(r.WorkflowName); tplName != "" {
 						display.Tag(c, tplName, display.TagProps{Size: theme.Small}).Shrink(0)
+					}
+					if tplUpdated {
+						display.Tag(c, locales.WfRunsTemplateUpdatedTag(), display.TagProps{
+							Size:  theme.Small,
+							Color: display.TagWarning,
+						}).Shrink(0)
 					}
 					tagLabel, tagColor := wfRunStatusTag(r.Status, len(approvals) > 0)
 					display.Tag(c, tagLabel, display.TagProps{Size: theme.Small, Color: tagColor}).Shrink(0)
@@ -625,7 +637,11 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 						Size:    theme.Small,
 						Variant: action.Primary,
 					}).Shrink(0).Clicked() {
-						m.retryWorkflowRunFromFailed(r, "")
+						if _, _, updated := m.latestWorkflowTemplateForRunFresh(r); updated && m.canSyncTemplateOnRerun() {
+							m.openWorkflowRerunModalWithSync(r, "", true)
+						} else {
+							m.retryWorkflowRunFromFailed(r, "")
+						}
 					}
 				}
 				if len(ordered) > 0 && m.canRerunWorkflowFromNode() {
@@ -674,7 +690,11 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 				if action.Button(c.Key(wfRunKey("edit:"+r.ID)), locales.WfRunsEditTemplate(), action.ButtonProps{
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
-					m.loadWorkflowGraph(r.Graph)
+					if latest, found, _ := m.latestWorkflowTemplateForRunFresh(r); found {
+						m.loadWorkflowGraph(latest)
+					} else {
+						m.loadWorkflowGraph(r.Graph)
+					}
 					if r.Cwd != "" {
 						m.wfCanvas.cwd = r.Cwd
 					}
@@ -736,7 +756,7 @@ func (m *Model) wfRunDetailPane(c *ui.Context, tk *theme.Tokens) {
 			// opens its underlying execution session / command log right below.
 			inspectedID := m.wfCanvas.inspectedNode[r.ID]
 			if len(ordered) > 0 {
-				m.wfRunFlowCanvas(c, tk, r, ordered, inspectedID)
+				m.wfRunFlowCanvas(c, tk, r, ordered, inspectedID, tplUpdated)
 			}
 
 			// Focused live execution log drawer for the node clicked in the pipeline stepper.
@@ -1283,6 +1303,10 @@ func (m *Model) canRerunWorkflowFromNode() bool {
 	return m.settings.hooks != nil && (m.settings.hooks.WorkflowsRun.RerunFromNode != nil || m.settings.hooks.WorkflowsRun.RetryFailed != nil)
 }
 
+func (m *Model) canSyncTemplateOnRerun() bool {
+	return m.settings.hooks != nil && m.settings.hooks.WorkflowsRun.RerunFromNode != nil
+}
+
 func wfRunCanRetryFailed(r wfengine.RunRecord) bool {
 	if r.Status != wfengine.RunFailed && r.Status != wfengine.RunStopped {
 		return false
@@ -1301,6 +1325,10 @@ func (m *Model) retryWorkflowRunFromFailed(r wfengine.RunRecord, fromNodeID stri
 }
 
 func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note string) {
+	m.executeWorkflowRerunWithGraph(r, fromNodeID, note, nil)
+}
+
+func (m *Model) executeWorkflowRerunWithGraph(r wfengine.RunRecord, fromNodeID, note string, graphOverride *config.WorkflowGraph) {
 	if !m.canRerunWorkflowFromNode() || m.wfCanvas.rerunningRunID != "" {
 		return
 	}
@@ -1315,7 +1343,14 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 	}
 	fromNodeID = strings.TrimSpace(fromNodeID)
 	note = strings.TrimSpace(note)
-	plan, _ := wfengine.PlanRerun(r, fromNodeID)
+	var overrideClone *config.WorkflowGraph
+	targetGraph := r.Graph
+	if graphOverride != nil {
+		cp := graphOverride.Clone()
+		overrideClone = &cp
+		targetGraph = cp
+	}
+	plan, _ := wfengine.PlanRerunWithGraph(r, fromNodeID, overrideClone)
 
 	rerunFn := m.settings.hooks.WorkflowsRun.RerunFromNode
 	retryFn := m.settings.hooks.WorkflowsRun.RetryFailed
@@ -1325,6 +1360,7 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 		FromNodeID: fromNodeID,
 		Note:       note,
 		Env:        envVars,
+		Graph:      overrideClone,
 	}
 	invoke := func() (wfengine.RunRecord, error) {
 		if rerunFn != nil {
@@ -1334,13 +1370,14 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 	}
 
 	stepTitle := fromNodeID
-	for _, n := range r.Graph.Nodes {
+	for _, n := range targetGraph.Nodes {
 		if n.ID == fromNodeID && strings.TrimSpace(n.Title) != "" {
 			stepTitle = n.Title
 			break
 		}
 	}
 
+	prevNodes := r.Graph.Nodes
 	m.wfCanvas.rerunningRunID = runID
 	finish := func(rec wfengine.RunRecord, err error) {
 		if m.wfCanvas.rerunningRunID == runID {
@@ -1353,6 +1390,7 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 		if m.wfCanvas.rerunRunID == runID {
 			m.wfCanvas.rerunOpen = false
 			m.wfCanvas.rerunNote = ""
+			m.wfCanvas.rerunUseLatest = false
 		}
 		m.upsertWorkflowRun(rec)
 		m.wfCanvas.selectedRunID = rec.ID
@@ -1363,9 +1401,11 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 		if m.wfCanvas.runsFilter == wfFilterFinished {
 			m.wfCanvas.runsFilter = wfFilterAll
 		}
-		// Clear stale per-node UI state for reset nodes and re-enable live flow
-		// auto-follow on the resumed run.
+		// Clear stale per-node UI state for reset or removed nodes and re-enable
+		// live flow auto-follow on the resumed run.
+		newNodeIDs := make(map[string]bool, len(rec.Graph.Nodes))
 		for _, n := range rec.Graph.Nodes {
+			newNodeIDs[n.ID] = true
 			st := rec.Nodes[n.ID]
 			if plan.ResetIDs[n.ID] || st == nil || st.Status != wfengine.NodeDone {
 				key := rec.ID + "\x00" + n.ID
@@ -1373,6 +1413,17 @@ func (m *Model) executeWorkflowRerun(r wfengine.RunRecord, fromNodeID, note stri
 				delete(m.wfCanvas.expandedOutputs, key)
 				delete(m.wfCanvas.expandedStepLogs, key)
 			}
+		}
+		for _, n := range prevNodes {
+			if !newNodeIDs[n.ID] {
+				key := rec.ID + "\x00" + n.ID
+				delete(m.wfCanvas.gateNotes, key)
+				delete(m.wfCanvas.expandedOutputs, key)
+				delete(m.wfCanvas.expandedStepLogs, key)
+			}
+		}
+		if insp := m.wfCanvas.inspectedNode[rec.ID]; insp != "" && !newNodeIDs[insp] {
+			delete(m.wfCanvas.inspectedNode, rec.ID)
 		}
 		delete(m.wfCanvas.runPanManual, rec.ID)
 		if m.wfCanvas.diffOpen && m.wfCanvas.diffRunID == rec.ID {
@@ -1406,7 +1457,17 @@ func (m *Model) rerunWorkflowRun(r wfengine.RunRecord) {
 	if !m.hasHeadlessWorkflowEngine() {
 		return
 	}
-	rec, err := m.startWorkflowRun(r.Graph, r.Cwd, r.Task, r.Graph.Worktree || r.WorktreeDir != "", "rerun")
+	graph := r.Graph
+	worktree := r.Graph.Worktree || r.WorktreeDir != ""
+	customGraph := isDynamicWorkflowRun(r)
+	if !customGraph {
+		if latest, found, _ := m.latestWorkflowTemplateForRunFresh(r); found {
+			graph = latest
+			perRunOverride := !r.Graph.Worktree && r.WorktreeDir != ""
+			worktree = latest.Worktree || perRunOverride
+		}
+	}
+	rec, err := m.startWorkflowRunWithOptions(graph, r.Cwd, "", r.Task, worktree, "rerun", customGraph)
 	if err == nil {
 		name := strings.TrimSpace(rec.WorkflowName)
 		if name == "" {

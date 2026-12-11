@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/display"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/field"
@@ -22,40 +23,95 @@ type wfRerunKey string
 
 // openWorkflowRerunModal opens the in-place rerun-from-stage confirmation dialog
 // for r starting at nodeID (falling back to the first failed/incomplete stage
-// or first node when nodeID is empty).
+// or first node when nodeID is empty). When r's template has been updated on
+// disk and still contains nodeID (or nodeID is empty), syncing to the latest
+// template is pre-selected so the user can review or toggle it before starting.
 func (m *Model) openWorkflowRerunModal(r wfengine.RunRecord, nodeID string) {
-	if !m.canRerunWorkflowFromNode() {
-		return
-	}
-	ordered := workflowRunOrderedNodes(r.Graph)
-	if len(ordered) == 0 {
-		return
-	}
-	chosen := strings.TrimSpace(nodeID)
-	found := false
-	for _, n := range ordered {
-		if n.ID == chosen {
-			found = true
-			break
-		}
-	}
-	if !found {
-		for _, n := range ordered {
-			if st := r.Nodes[n.ID]; st == nil || st.Status != wfengine.NodeDone {
-				chosen = n.ID
-				found = true
-				break
+	useLatest := false
+	if latest, found, updated := m.latestWorkflowTemplateForRunFresh(r); found && updated && m.canSyncTemplateOnRerun() {
+		chosen := strings.TrimSpace(nodeID)
+		if chosen == "" {
+			useLatest = true
+		} else {
+			for _, n := range latest.Nodes {
+				if n.ID == chosen {
+					useLatest = true
+					break
+				}
 			}
 		}
 	}
-	if !found {
-		chosen = ordered[0].ID
+	m.openWorkflowRerunModalWithSync(r, nodeID, useLatest)
+}
+
+func (m *Model) openWorkflowRerunModalWithSync(r wfengine.RunRecord, nodeID string, useLatest bool) {
+	if !m.canRerunWorkflowFromNode() {
+		return
 	}
+	graph := r.Graph
+	if useLatest {
+		if latest, found, updated := m.latestWorkflowTemplateForRunFresh(r); found && updated && m.canSyncTemplateOnRerun() {
+			graph = latest
+		} else {
+			useLatest = false
+		}
+	}
+	ordered := workflowRunOrderedNodes(graph)
+	if len(ordered) == 0 {
+		return
+	}
+	chosen := pickRerunDefaultNode(r, ordered, nodeID, graph)
 	m.wfCanvas.rerunRunID = r.ID
 	m.wfCanvas.rerunNodeID = chosen
 	m.wfCanvas.rerunNote = ""
 	m.wfCanvas.rerunNodeMenuOpen = false
+	m.wfCanvas.rerunUseLatest = useLatest
 	m.wfCanvas.rerunOpen = true
+}
+
+func pickRerunDefaultNode(r wfengine.RunRecord, ordered []config.WorkflowNode, preferredID string, targetGraph config.WorkflowGraph) string {
+	if len(ordered) == 0 {
+		return ""
+	}
+	chosen := strings.TrimSpace(preferredID)
+	if chosen != "" {
+		for _, n := range ordered {
+			if n.ID == chosen {
+				return chosen
+			}
+		}
+	}
+	if r.Status == wfengine.RunDone {
+		// 1. Prefer newly added or non-terminal stages when syncing an updated template.
+		for _, n := range ordered {
+			if st := r.Nodes[n.ID]; st == nil || !st.Status.Terminal() {
+				return n.ID
+			}
+		}
+		// 2. Otherwise prefer the first previously executed stage whose definition or
+		//    incoming edges changed in targetGraph; never fall through to an untaken
+		//    conditional NodeSkipped branch (e.g. dev-loop's Fix node).
+		changedIDs := wfengine.ChangedNodeIDs(r.Graph, targetGraph)
+		for _, n := range ordered {
+			if st := r.Nodes[n.ID]; st != nil && st.Status == wfengine.NodeDone && changedIDs[n.ID] {
+				return n.ID
+			}
+		}
+		return ordered[0].ID
+	}
+	// On failed/active runs, prefer failed/running/waiting/new nodes over untaken
+	// conditional NodeSkipped branches before falling back to any non-done stage.
+	for _, n := range ordered {
+		if st := r.Nodes[n.ID]; st == nil || (st.Status != wfengine.NodeDone && st.Status != wfengine.NodeSkipped) {
+			return n.ID
+		}
+	}
+	for _, n := range ordered {
+		if st := r.Nodes[n.ID]; st == nil || st.Status != wfengine.NodeDone {
+			return n.ID
+		}
+	}
+	return ordered[0].ID
 }
 
 func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
@@ -69,7 +125,22 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 		closedDialog(c, &m.wfCanvas.rerunOpen)
 		return
 	}
-	ordered := workflowRunOrderedNodes(r.Graph)
+
+	latestTpl, hasLatestTpl, tplUpdated := m.latestWorkflowTemplateForRun(r)
+	canSyncLatest := hasLatestTpl && tplUpdated && m.canSyncTemplateOnRerun()
+	if !canSyncLatest {
+		m.wfCanvas.rerunUseLatest = false
+	}
+
+	activeGraph := r.Graph
+	var overrideGraph *config.WorkflowGraph
+	if canSyncLatest && m.wfCanvas.rerunUseLatest {
+		activeGraph = latestTpl
+		cp := latestTpl.Clone()
+		overrideGraph = &cp
+	}
+
+	ordered := workflowRunOrderedNodes(activeGraph)
 	if len(ordered) == 0 {
 		m.wfCanvas.rerunOpen = false
 		closedDialog(c, &m.wfCanvas.rerunOpen)
@@ -86,12 +157,22 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 		}
 	}
 	if chosenIdx < 0 {
-		chosenNode = ordered[0]
-		chosenIdx = 0
+		fallbackID := pickRerunDefaultNode(r, ordered, "", activeGraph)
+		for i, n := range ordered {
+			if n.ID == fallbackID {
+				chosenNode = n
+				chosenIdx = i
+				break
+			}
+		}
+		if chosenIdx < 0 {
+			chosenNode = ordered[0]
+			chosenIdx = 0
+		}
 		m.wfCanvas.rerunNodeID = chosenNode.ID
 	}
 
-	plan, planErr := wfengine.PlanRerun(r, chosenNode.ID)
+	plan, planErr := wfengine.PlanRerunWithGraph(r, chosenNode.ID, overrideGraph)
 	busy := m.wfCanvas.rerunningRunID != ""
 
 	feedback.Modal(c, &m.wfCanvas.rerunOpen, feedback.ModalProps{
@@ -110,6 +191,25 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 				}
 			})
 
+			// Optional sync to updated workflow template when the template changed after this run started.
+			if canSyncLatest {
+				syncBg := tk.BgContainerSecondary
+				syncBorder := tk.BorderSecondary
+				if m.wfCanvas.rerunUseLatest {
+					syncBg = tk.WarningBg
+					syncBorder = tk.WarningBorder
+				}
+				ui.Column(c.Key(wfRerunKey("sync-box:"+r.ID))).Padding(8, 10).Gap(4).Radius(tk.BorderRadiusSM).
+					Background(syncBg).Border(1, syncBorder).Children(func() {
+					choice.Checkbox(c.Key(wfRerunKey("sync-latest:"+r.ID)), &m.wfCanvas.rerunUseLatest, locales.WfRerunUseLatestTemplate(), choice.CheckboxProps{})
+					ui.Text(c, locales.WfRerunUseLatestHint()).FontSize(11).TextColor(tk.TextDescription)
+					if overrideGraph != nil && planErr == nil && len(plan.RemovedTitles) > 0 {
+						ui.Text(c, locales.WfRerunRemovedStagesHint(strings.Join(plan.RemovedTitles, ", "))).
+							FontSize(11).TextColor(tk.WarningText)
+					}
+				})
+			}
+
 			// Starting stage selector (allows switching stage live while previewing impact).
 			ui.Column(c).Gap(5).Children(func() {
 				ui.Text(c, locales.WfRerunStartStageLabel()).FontSize(12).FontWeight(500).TextColor(tk.TextSecondary)
@@ -120,6 +220,9 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 						status = st.Status
 					}
 					stLabel, _ := wfNodeStatusTag(status)
+					if overrideGraph != nil && planErr == nil && plan.AddedIDs[n.ID] {
+						stLabel = locales.WfRerunAddedBadge()
+					}
 					items = append(items, overlay.MenuItem{
 						Key:   n.ID,
 						Label: fmt.Sprintf("#%d  %s · %s", i+1, n.Title, stLabel),
@@ -131,9 +234,14 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 					chosenStatus = st.Status
 				}
 				chosenTag, chosenTagCol := wfNodeStatusTag(chosenStatus)
+				if overrideGraph != nil && planErr == nil && plan.AddedIDs[chosenNode.ID] {
+					chosenTag = locales.WfRerunAddedBadge()
+					chosenTagCol = display.TagWarning
+				}
 
 				open := m.wfCanvas.rerunNodeMenuOpen
-				picked := overlay.DropdownMenu(c.Key(wfRerunKey("stage:"+r.ID)), &open, overlay.DropdownMenuProps{Items: items}, func(el ui.Element) {
+				stageKey := fmt.Sprintf("stage:%s:%t", r.ID, overrideGraph != nil)
+				picked := overlay.DropdownMenu(c.Key(wfRerunKey(stageKey)), &open, overlay.DropdownMenuProps{Items: items}, func(el ui.Element) {
 					el.Label(locales.WfRerunStartStageLabel()).Row().Gap(8).Padding(7, 10).Radius(tk.BorderRadiusSM).
 						Border(1, tk.BorderSecondary).Background(tk.BgContainer).AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
 						ui.Icon(c, wfNodeKindIcon(chosenNode)).FontSize(13).TextColor(tk.Primary).Shrink(0)
@@ -208,11 +316,12 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 					}
 				})
 
-				// 2. Stages that will be reset/re-executed (chosen start, prerequisites, interrupted siblings, and loop-triggered stages).
+				// 2. Stages that will be reset/re-executed (chosen start, newly added, prerequisites, interrupted siblings, and loop-triggered stages).
 				ui.Column(c).Gap(6).Padding(9, 11).Radius(tk.BorderRadiusSM).
 					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 					ui.Text(c, locales.WfRerunResetLabel()).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
-					ui.Scroll(c.Key(wfRerunKey("reset-list:"+r.ID+":"+chosenNode.ID))).MaxHeight(168).Gap(5).Children(func() {
+					resetListKey := fmt.Sprintf("reset-list:%s:%t:%s", r.ID, overrideGraph != nil, chosenNode.ID)
+					ui.Scroll(c.Key(wfRerunKey(resetListKey))).MaxHeight(168).Gap(5).Children(func() {
 						for i, n := range ordered {
 							if !plan.ResetIDs[n.ID] && !plan.LoopPendingIDs[n.ID] {
 								continue
@@ -226,6 +335,11 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 									display.Tag(c, locales.WfRerunStartBadge(), display.TagProps{
 										Size:  theme.Small,
 										Color: display.TagProcessing,
+									}).Shrink(0)
+								case plan.AddedIDs[n.ID]:
+									display.Tag(c, locales.WfRerunAddedBadge(), display.TagProps{
+										Size:  theme.Small,
+										Color: display.TagWarning,
 									}).Shrink(0)
 								case plan.PrereqIDs[n.ID]:
 									display.Tag(c, locales.WfRerunPrereqBadge(), display.TagProps{
@@ -284,7 +398,7 @@ func (m *Model) wfRerunModal(c *ui.Context, tk *theme.Tokens) {
 					if chosenNode.Kind == config.NodeAgent {
 						note = m.wfCanvas.rerunNote
 					}
-					m.executeWorkflowRerun(r, chosenNode.ID, note)
+					m.executeWorkflowRerunWithGraph(r, chosenNode.ID, note, overrideGraph)
 				}
 			})
 		})
