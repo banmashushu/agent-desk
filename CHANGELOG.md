@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.28 (2026-12-11)
+
+- feat(claude): enable Claude in Chrome by default with settings toggle (#4 by @zhuiyiccc)
+- fix(claude,desktop,view): address PR #4 review feedback on Chrome flag (e3f98e0)
+- feat(claude): enable Claude in Chrome by default with settings toggle (944cbc5)
+
 ## v0.7.27 (2026-12-11)
 
 ### Highlights
