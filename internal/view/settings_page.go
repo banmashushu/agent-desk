@@ -58,7 +58,7 @@ func (m *Model) settingsPage(c *ui.Context, tk *theme.Tokens) {
 		{settingsTabLook, lucide.Palette(), locales.SettingsNavAppearance(), "appearance theme dark light color mode density font size 外观 主题 深色 浅色 字体 密度"},
 		{settingsTabAgents, lucide.Bot(), locales.SettingsNavAgents(), "agents accounts claude codex antigravity cli acp multi account 引擎 账号"},
 		{settingsTabSess, lucide.MessageSquare(), locales.SettingsNavSessions(), "sessions permissions routing budget notifications worktree 会话 权限 路由 通知"},
-		{settingsTabAuto, lucide.Globe(), locales.SettingsNavAutomation(), "automation chrome browser computer use mcp 浏览器 桌面控制"},
+		{settingsTabAuto, lucide.Globe(), locales.SettingsNavAutomation(), "automation claude chrome browser computer use mcp 浏览器 桌面控制"},
 		{settingsTabRemote, lucide.Radio(), locales.SettingsNavRemote(), "remote bridge qr webhook slack feishu dingtalk channel secret allowed senders 远程 飞书 钉钉 通道"},
 		{settingsTabStore, lucide.Archive(), locales.SettingsNavStorage(), "archived worktrees clean storage 归档 清理"},
 		{settingsTabAbout, lucide.Info(), locales.SettingsNavAbout(), "about version update changelog 关于 版本 更新"},

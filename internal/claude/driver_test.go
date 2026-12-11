@@ -276,15 +276,25 @@ func TestChromeFlagFollowsDriverSetting(t *testing.T) {
 		t.Fatalf("enabled Fork args = %v, want --chrome without --no-chrome", args)
 	}
 
-	// Disabling passes --no-chrome explicitly on subsequent sessions.
+	// Plan mode stays read-only and never passes --chrome.
+	sessPlan, err := d.Start(ctxT(t), agent.StartOptions{Cwd: "/repo", Permission: agent.PermissionPlan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sessPlan.Close()
+	if args := f.specs[3].Args; slices.Contains(args, "--chrome") || slices.Contains(args, "--no-chrome") {
+		t.Fatalf("Plan mode Start args = %v, must not include chrome flags", args)
+	}
+
+	// Disabling omits Chrome flags so older claude CLIs remain compatible.
 	enabled = false
 	sessOff, err := d.Start(ctxT(t), agent.StartOptions{Cwd: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = sessOff.Close()
-	if args := f.specs[3].Args; !slices.Contains(args, "--no-chrome") || slices.Contains(args, "--chrome") {
-		t.Fatalf("disabled Start args = %v, want --no-chrome without --chrome", args)
+	if args := f.specs[4].Args; slices.Contains(args, "--chrome") || slices.Contains(args, "--no-chrome") {
+		t.Fatalf("disabled Start args = %v, must not include chrome flags", args)
 	}
 
 	// Models() uses baseArgs only and never passes --chrome or --no-chrome.

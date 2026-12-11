@@ -59,6 +59,14 @@ func TestAutomationSettingsAndEmergencyStopPill(t *testing.T) {
 	if !tt.HasText(locales.SettingsClaudeChrome()) {
 		t.Fatalf("expected Claude in Chrome switch in Settings")
 	}
+	// Searching "claude" in Settings surfaces the Automation section's Claude in Chrome switch.
+	model.settings.searchQuery = "claude"
+	tt.Frame()
+	if !tt.HasText(locales.SettingsClaudeChrome()) {
+		t.Fatalf("expected searching \"claude\" in Settings to show Claude in Chrome switch")
+	}
+	model.settings.searchQuery = ""
+	tt.Frame()
 	if !store.Get().ClaudeChrome {
 		t.Fatalf("expected ClaudeChrome to default to true")
 	}

@@ -113,6 +113,7 @@ func runCLIDaemonStart(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "start agent engine: %v\n", err)
 		return 1
 	}
+	eng.headless.Store(true)
 	eng.setCustomAgents(openCustomAgents(dataRoot, logger))
 	go eng.start()
 

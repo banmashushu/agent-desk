@@ -1232,7 +1232,7 @@
   "settingsAutomationTitle": "Browser & Desktop Control (MCP)",
   "settingsAutomationDesc": "Expose background-first Chrome Use and macOS Computer Use tools to Codex, Claude, and Antigravity via the built-in MCP server.",
   "settingsClaudeChrome": "Claude in Chrome",
-  "settingsClaudeChromeDesc": "Pass --chrome to Claude Code sessions so Claude can use the Claude in Chrome extension (passes --no-chrome when off; takes effect on new sessions).",
+  "settingsClaudeChromeDesc": "Pass --chrome to interactive Claude Code sessions so Claude can use the Claude in Chrome extension (off in Plan mode and headless CLI/daemon runs; takes effect on new sessions).",
   "settingsChromeEnable": "Chrome Use (Background CDP)",
   "settingsChromeEnableDesc": "Control Chrome in the background over CDP without stealing window focus or cursor. Read-only in Plan mode.",
   "settingsChromeHeadless": "Silent background mode (Headless)",

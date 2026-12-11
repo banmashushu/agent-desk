@@ -447,6 +447,7 @@ func bootHeadlessEngine(stderr io.Writer) (*engine, string, func(), error) {
 	if err != nil {
 		return nil, "", nil, err
 	}
+	eng.headless.Store(true)
 	eng.setCustomAgents(openCustomAgents(dir, logger))
 	// Synchronously discover third-party CLIs (e.g. zcode) before running.
 	sctx, cancel := context.WithTimeout(eng.ctx, 10*time.Second)

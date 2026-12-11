@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/claude"
 	"agent-desk/internal/codex"
 	"agent-desk/internal/config"
 	"agent-desk/internal/orchestrator"
@@ -297,6 +298,25 @@ func TestEngineRunsTheProgramsTheSettingsChose(t *testing.T) {
 	}
 	if got := e.desk.Providers(); len(got) != 1 || got[0] != agent.Claude {
 		t.Fatalf("providers = %v", got)
+	}
+	drv, ok := e.builtInDrivers[agent.Claude].(*claude.Driver)
+	if !ok || drv.Chrome == nil {
+		t.Fatalf("expected built-in claude.Driver with Chrome callback")
+	}
+	if !drv.Chrome() {
+		t.Fatalf("expected Chrome() true by default for interactive engine")
+	}
+	e.headless.Store(true)
+	if drv.Chrome() {
+		t.Fatalf("expected Chrome() false for headless CLI/daemon engine")
+	}
+	e.headless.Store(false)
+	next.ClaudeChrome = false
+	if err := settings.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	if drv.Chrome() {
+		t.Fatalf("expected Chrome() false when ClaudeChrome setting is disabled")
 	}
 }
 

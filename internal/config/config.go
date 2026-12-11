@@ -63,7 +63,8 @@ type Settings struct {
 	// BrowserUse configures background Chrome automation exposed via MCP.
 	BrowserUse BrowserUseSettings `json:"browserUse"`
 	// ClaudeChrome enables Claude Code's built-in Claude in Chrome integration
-	// by passing --chrome (when true) or --no-chrome (when false) to Claude sessions.
+	// by passing --chrome to interactive Claude sessions (omitted when false,
+	// in Plan mode, or in headless CLI/daemon runs).
 	ClaudeChrome bool `json:"claudeChrome"`
 	// ComputerUse configures background-first desktop automation exposed via MCP.
 	ComputerUse ComputerUseSettings `json:"computerUse"`

@@ -194,6 +194,9 @@ type engine struct {
 	chrome    *chromeuse.Manager
 	computer  *computeruse.Manager
 	onCompUse atomic.Pointer[func(computeruse.StatusUpdate)]
+	// headless is true for CLI (`run`, `ci-fix`) and `--daemon` processes where
+	// interactive desktop integrations like Claude in Chrome should stay off.
+	headless atomic.Bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -375,7 +378,7 @@ func (e *engine) findAgents(chosen config.Tools, opts *quota.Options) map[agent.
 			Path: path, Env: e.env, Logger: e.logger,
 			// Each session's usage events keep Claude's quota current.
 			OnRateLimits: func(rl claude.RateLimits) { e.quotas.ApplyClaudeUpdate(rl) },
-			Chrome:       func() bool { return e.settings.Get().ClaudeChrome },
+			Chrome:       func() bool { return !e.headless.Load() && e.settings.Get().ClaudeChrome },
 		}
 	} else {
 		e.logger.Warn("claude not found; Claude sessions are off", "error", err)
