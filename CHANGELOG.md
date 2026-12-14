@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.30 (2026-12-14)
+
+### Highlights
+- **Mid-Turn Codex Async Question Cards & Background Alerts (`internal/view/question_card.go`, `internal/alerts/alerts.go`)**:
+  - Updated `latestAsyncQuestions` so structured non-blocking questions (such as Codex `request_user_input_async`) pop up immediately above the composer while the session is still running (`StatusWorking`) and stay visible across subsequent tool calls and commentary updates until answered (steering Codex mid-turn via `turn/steer`) or dismissed, while keeping plain-Markdown trailing choice detection idle-only.
+  - Added background alert detection for newly arrived mid-turn structured async questions while ignoring idle/historical reloads.
+
+### Commits
+- fix(view,alerts): surface mid-turn Codex async question cards while working (a968bfc)
+
+
 ## v0.7.29 (2026-12-14)
 
 ### Highlights
@@ -8,7 +19,6 @@
 
 ### Commits
 - fix(quota): parse Claude CLI /usage lines with elapsed-time segments (2f8ada6)
-
 
 ## v0.7.28 (2026-12-11)
 
