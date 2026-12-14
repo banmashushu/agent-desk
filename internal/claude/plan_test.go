@@ -48,6 +48,18 @@ func TestTodoWriteAndTasksEmitPlanUpdated(t *testing.T) {
 	if len(plans) != 3 || len(plans[2].Steps) != 1 || plans[2].Steps[0].Title != "Check merge commit" || plans[2].Steps[0].Status != agent.StepInProgress {
 		t.Fatalf("TaskCreate/Update plans = %+v", plans)
 	}
+
+	// Deleting task 1 must NOT cause the next TaskCreate to collide with task 2's ID.
+	s.maybeEmitPlanLocked("TaskCreate", json.RawMessage(`{"subject": "Second task"}`))
+	s.maybeEmitPlanLocked("TaskUpdate", json.RawMessage(`{"taskId": "1", "status": "deleted"}`))
+	s.maybeEmitPlanLocked("TaskCreate", json.RawMessage(`{"subject": "Third task"}`))
+	s.maybeEmitPlanLocked("TaskUpdate", json.RawMessage(`{"taskId": "3", "status": "completed"}`))
+	last := plans[len(plans)-1].Steps
+	if len(last) != 2 ||
+		last[0].Title != "Second task" || last[0].Status != agent.StepPending ||
+		last[1].Title != "Third task" || last[1].Status != agent.StepDone {
+		t.Fatalf("monotonic TaskCreate steps = %+v", last)
+	}
 }
 
 func TestLoadClaudeSessionHistoryExtractsSteps(t *testing.T) {

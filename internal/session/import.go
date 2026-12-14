@@ -295,7 +295,7 @@ func snapshotNeedsStepsBackfill(snap agent.Snapshot) bool {
 		}
 		t := strings.ToLower(strings.TrimSpace(it.Title))
 		for _, name := range []string{"todowrite", "taskcreate", "taskupdate", "update_plan", "update_steps"} {
-			if t == name || strings.HasSuffix(t, "__"+name) || strings.HasSuffix(t, "."+name) || strings.HasPrefix(t, name+" ") {
+			if t == name || strings.HasSuffix(t, "__"+name) || strings.HasSuffix(t, "."+name) || strings.HasPrefix(t, name+" ") || strings.Contains(t, " "+name) {
 				return true
 			}
 		}

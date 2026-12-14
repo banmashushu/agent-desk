@@ -1093,7 +1093,7 @@ func buildDistillPrompt(s agent.Snapshot, items []agent.Item) string {
 				fmt.Fprintf(&b, "[user] %s\n", truncateRunes(t, 360))
 			}
 		case agent.ItemAgent:
-			if t := strings.TrimSpace(it.Text); t != "" {
+			if t := strings.TrimSpace(cleanReplyPlainText(it.Text)); t != "" {
 				fmt.Fprintf(&b, "[agent] %s\n", truncateRunes(t, 480))
 			}
 		case agent.ItemTool:
@@ -1123,9 +1123,11 @@ func heuristicDistillItems(s agent.Snapshot, items []agent.Item) (title, body st
 	}
 	var lastAgent string
 	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Kind == agent.ItemAgent && strings.TrimSpace(items[i].Text) != "" {
-			lastAgent = strings.TrimSpace(items[i].Text)
-			break
+		if items[i].Kind == agent.ItemAgent {
+			if cleaned := strings.TrimSpace(cleanReplyPlainText(items[i].Text)); cleaned != "" {
+				lastAgent = cleaned
+				break
+			}
 		}
 	}
 	if lastAgent != "" {

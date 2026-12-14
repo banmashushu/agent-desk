@@ -169,3 +169,78 @@ func TestCloseAndDisconnect(t *testing.T) {
 		t.Fatal("disconnected without a cause")
 	}
 }
+
+func TestForkedSessionInitEmitsProviderIDAfterSetModel(t *testing.T) {
+	rwc, p := newRawPair(t)
+	rec := newRecorder()
+	s := newSession(rwc, sessionOptions{ID: "", Cwd: "/repo", OnEvent: rec.on})
+	t.Cleanup(func() { s.Close() })
+
+	// SetModel runs before first system/init on a forked session.
+	errs := make(chan error, 1)
+	go func() { errs <- s.SetModel(ctxT(t), "claude-opus-5-5", "") }()
+	req := p.read()
+	p.send(`{"type":"control_response","response":{"subtype":"success","request_id":"` + req["request_id"].(string) + `","response":{"model":"claude-opus-5-5"}}}`)
+	if err := <-errs; err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	first := rec.next(t, is[agent.SessionStarted]).(agent.SessionStarted)
+	if first.ProviderID != "" || first.Model != "claude-opus-5-5" {
+		t.Fatalf("first SessionStarted = %+v", first)
+	}
+
+	// system/init arrives with the forked session ID and the SAME model.
+	p.send(`{"type":"system","subtype":"init","session_id":"forked-1111-2222-3333-444444444444","model":"claude-opus-5-5"}`)
+	second := rec.next(t, is[agent.SessionStarted]).(agent.SessionStarted)
+	if second.ProviderID != "forked-1111-2222-3333-444444444444" || second.Model != "claude-opus-5-5" {
+		t.Fatalf("second SessionStarted = %+v, want forked ProviderID + model", second)
+	}
+}
+
+func TestOnToolResultsStripsSystemRemindersAndRendersToolReferences(t *testing.T) {
+	s, p, rec, _ := openPeerSession(t)
+	go func() { _ = s.Send(ctxT(t), "go") }()
+	p.read()
+	rec.next(t, is[agent.TurnStarted])
+
+	p.send(`{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/repo/a.go"}},{"type":"tool_use","id":"t2","name":"ToolSearch","input":{"query":"select:Bash"}}]}}`)
+	p.send(`{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"package a\n\n<system-reminder>\ninternal notice\n</system-reminder>"},{"type":"tool_result","tool_use_id":"t2","content":[{"type":"tool_reference","tool_name":"Bash"},{"type":"tool_reference","tool_name":"Grep"}]}]}}`)
+	p.send(`{"type":"result","subtype":"success","is_error":false}`)
+	rec.next(t, is[agent.TurnEnded])
+
+	items := rec.completed()
+	if len(items) != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+	if items[0].Text != "package a" {
+		t.Fatalf("tool 1 text = %q, want system-reminder stripped", items[0].Text)
+	}
+	if items[1].Text != "Bash\nGrep" {
+		t.Fatalf("tool 2 text = %q, want tool_reference names", items[1].Text)
+	}
+}
+
+func TestOnRateLimitsTopLevelFallback(t *testing.T) {
+	rwc, p := newRawPair(t)
+	limits := make(chan RateLimits, 4)
+	s := newSession(rwc, sessionOptions{
+		ID:           "sid",
+		Cwd:          "/repo",
+		OnRateLimits: func(r RateLimits) { limits <- r },
+	})
+	t.Cleanup(func() { s.Close() })
+
+	// Missing unifiedWindows -> falls back to top-level rateLimitType/utilization/resetsAt.
+	p.send(`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":0.64,"resetsAt":1795781400}}`)
+	rl := <-limits
+	if rl.FiveHour == nil || rl.FiveHour.Utilization != 0.64 || rl.FiveHour.ResetsAt.Unix() != 1795781400 || rl.SevenDay != nil {
+		t.Fatalf("five_hour fallback = %+v %+v", rl.FiveHour, rl.SevenDay)
+	}
+
+	// Empty unifiedWindows -> falls back for seven_day too.
+	p.send(`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{},"rateLimitType":"seven_day","utilization":0.81,"resetsAt":1796036400}}`)
+	rl2 := <-limits
+	if rl2.SevenDay == nil || rl2.SevenDay.Utilization != 0.81 || rl2.SevenDay.ResetsAt.Unix() != 1796036400 || rl2.FiveHour != nil {
+		t.Fatalf("seven_day fallback = %+v %+v", rl2.FiveHour, rl2.SevenDay)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,9 +65,17 @@ func StartServer(ctx context.Context, opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: start acp server: %w", name, err)
 	}
+	clientOpts := opts.Client
+	if strings.TrimSpace(clientOpts.Source) == "" {
+		if strings.EqualFold(strings.TrimSpace(name), "antigravity") {
+			clientOpts.Source = "antigravity"
+		} else {
+			clientOpts.Source = strings.ToLower(strings.TrimSpace(name))
+		}
+	}
 	s := &Server{
 		process: p,
-		client:  NewClient(p.Stdio(), opts.Client),
+		client:  NewClient(p.Stdio(), clientOpts),
 		done:    make(chan struct{}),
 	}
 	go s.watch()

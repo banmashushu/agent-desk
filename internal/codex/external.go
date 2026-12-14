@@ -187,7 +187,11 @@ type historyWireItem struct {
 // importer displayed. Newly supported rows must not renumber those after them.
 func (w *historyWireItem) transcriptItem(cwd string) (agent.Item, string, bool) {
 	var userContent []struct {
+		Type string `json:"type"`
 		Text string `json:"text"`
+		Path string `json:"path"`
+		URL  string `json:"url"`
+		Name string `json:"name"`
 	}
 	var legacyKind string
 	switch w.Type {
@@ -195,16 +199,76 @@ func (w *historyWireItem) transcriptItem(cwd string) (agent.Item, string, bool) 
 		if json.Unmarshal(w.RawContent, &userContent) != nil {
 			return agent.Item{}, "", false
 		}
-		var parts []string
+		var textCombined strings.Builder
+		hasText := false
 		for _, part := range userContent {
-			if text := strings.TrimSpace(part.Text); text != "" {
-				parts = append(parts, text)
+			if t := strings.TrimSpace(part.Text); t != "" {
+				hasText = true
+				textCombined.WriteString(t)
+				textCombined.WriteByte('\n')
 			}
 		}
-		if len(parts) == 0 {
+		existingText := textCombined.String()
+		existingLower := strings.ToLower(existingText)
+		var parts []string
+		var files []string
+		for _, part := range userContent {
+			switch part.Type {
+			case "", "text":
+				if text := strings.TrimSpace(part.Text); text != "" {
+					parts = append(parts, text)
+				}
+			case "localImage", "localAudio":
+				if p := cleanFilePath(part.Path); p != "" {
+					files = append(files, p)
+				}
+			case "image":
+				if u := strings.TrimSpace(part.URL); u != "" && !strings.HasPrefix(u, "data:") {
+					parts = append(parts, "[image: "+u+"]")
+				} else {
+					parts = append(parts, "[image]")
+				}
+			case "audio":
+				if u := strings.TrimSpace(part.URL); u != "" && !strings.HasPrefix(u, "data:") {
+					parts = append(parts, "[audio: "+u+"]")
+				} else {
+					parts = append(parts, "[audio]")
+				}
+			case "mention":
+				name := strings.TrimSpace(part.Name)
+				if name == "" && strings.TrimSpace(part.Path) != "" {
+					name = relPath(strings.TrimSpace(part.Path), cwd)
+				}
+				if name != "" {
+					tag := "@" + name
+					if !strings.Contains(existingText, tag) {
+						parts = append(parts, tag)
+					}
+				}
+			case "skill":
+				name := strings.TrimSpace(part.Name)
+				if name == "" && strings.TrimSpace(part.Path) != "" {
+					name = filepath.Base(strings.TrimSpace(part.Path))
+				}
+				if name != "" {
+					tag := "$" + name
+					if !strings.Contains(existingLower, strings.ToLower(tag)) {
+						parts = append(parts, tag)
+					}
+				}
+			default:
+				if text := strings.TrimSpace(part.Text); text != "" {
+					parts = append(parts, text)
+				}
+			}
+		}
+		if len(parts) == 0 && len(files) == 0 {
 			return agent.Item{}, "", false
 		}
-		return agent.Item{Kind: agent.ItemUser, Text: strings.Join(parts, "\n")}, "u", true
+		if hasText {
+			legacyKind = "u"
+		}
+		return agent.Item{Kind: agent.ItemUser, Text: strings.Join(parts, "\n"), Files: files}, legacyKind, true
 	case "reasoning":
 		if len(w.RawContent) > 0 && json.Unmarshal(w.RawContent, &w.Content) != nil {
 			w.Content = nil

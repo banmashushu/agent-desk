@@ -12670,6 +12670,46 @@ func (msgs Messages) MsgForwardedToast(target string) string {
 	return Catalog.Format(msgs.locale, "msgForwardedToast", map[string]any{"target": target})
 }
 
+// VisualizeCardTag says "Interactive Preview"
+// in the language the app shows.
+func VisualizeCardTag() string { return In(i18n.Locale()).VisualizeCardTag() }
+
+// VisualizeCardTag says "Interactive Preview"
+// in the language of msgs.
+func (msgs Messages) VisualizeCardTag() string {
+	return Catalog.Format(msgs.locale, "visualizeCardTag", nil)
+}
+
+// VisualizeOpenEmbedded says "Preview"
+// in the language the app shows.
+func VisualizeOpenEmbedded() string { return In(i18n.Locale()).VisualizeOpenEmbedded() }
+
+// VisualizeOpenEmbedded says "Preview"
+// in the language of msgs.
+func (msgs Messages) VisualizeOpenEmbedded() string {
+	return Catalog.Format(msgs.locale, "visualizeOpenEmbedded", nil)
+}
+
+// VisualizeOpenBrowser says "Browser"
+// in the language the app shows.
+func VisualizeOpenBrowser() string { return In(i18n.Locale()).VisualizeOpenBrowser() }
+
+// VisualizeOpenBrowser says "Browser"
+// in the language of msgs.
+func (msgs Messages) VisualizeOpenBrowser() string {
+	return Catalog.Format(msgs.locale, "visualizeOpenBrowser", nil)
+}
+
+// VisualizeFileMissing says "Preview file not found"
+// in the language the app shows.
+func VisualizeFileMissing() string { return In(i18n.Locale()).VisualizeFileMissing() }
+
+// VisualizeFileMissing says "Preview file not found"
+// in the language of msgs.
+func (msgs Messages) VisualizeFileMissing() string {
+	return Catalog.Format(msgs.locale, "visualizeFileMissing", nil)
+}
+
 // SettingsAutomationTitle says "Browser & Desktop Control (MCP)"
 // in the language the app shows.
 func SettingsAutomationTitle() string { return In(i18n.Locale()).SettingsAutomationTitle() }

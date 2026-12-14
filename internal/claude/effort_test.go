@@ -70,11 +70,20 @@ func TestEffortSwitchesWhileClaudeRuns(t *testing.T) {
 	if err := <-errs; err != nil {
 		t.Fatal(err)
 	}
-	// max only from a start.
+	// max switches live when the CLI accepts it via apply_flag_settings.
 	go func() { errs <- s.SetModel(ctxT(t), "", "max") }()
+	answer("max")
+	if err := <-errs; err != nil {
+		t.Fatalf("max live = %v", err)
+	}
+	// When an older CLI rejects an effort level via apply_flag_settings,
+	// SetModel falls back to agent.ErrNeedsRestart.
+	go func() { errs <- s.SetModel(ctxT(t), "", "xhigh") }()
 	req := p.read() // set_model
 	p.send(`{"type":"control_response","response":{"subtype":"success","request_id":"` + req["request_id"].(string) + `","response":{}}}`)
+	req = p.read() // apply_flag_settings
+	p.send(`{"type":"control_response","response":{"subtype":"error","request_id":"` + req["request_id"].(string) + `","error":"unsupported effort level"}}`)
 	if err := <-errs; !errors.Is(err, agent.ErrNeedsRestart) {
-		t.Fatalf("max = %v", err)
+		t.Fatalf("rejected effort = %v, want ErrNeedsRestart", err)
 	}
 }

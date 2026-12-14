@@ -76,13 +76,19 @@ type acpSession struct {
 	pendingQuestion *acpPendingQuestion
 	questionWaiters map[string]*acpQuestionWaiter
 	perm            agent.Permission
+	model           string
+	effort          string
+	onModels        func([]agent.Model)
 	sessionAllowed  map[string]bool
 }
 
 type toolState struct {
+	name     string
 	title    string
+	output   string
 	started  bool
 	question bool
+	steps    bool
 }
 
 var (
@@ -254,16 +260,27 @@ func (s *acpSession) runTurn(ctx context.Context, turnID string, blocks []map[st
 	}
 }
 
-// Interrupt cancels the running turn via ACP session/cancel, or cancels a
-// pending ask_question wait if the server already yielded for user input.
+// Interrupt cancels the running turn via ACP session/cancel, cancels any
+// pending permission approvals so the server does not stall waiting for a
+// reply, or cancels a pending ask_question wait if the server already yielded
+// for user input.
 func (s *acpSession) Interrupt(ctx context.Context) error {
 	s.mu.Lock()
-	closed := s.closed
+	if s.closed {
+		s.mu.Unlock()
+		return agent.ErrClosed
+	}
 	waitingQuestion := len(s.questionWaiters) > 0
 	cancel := s.turnCancel
+	var pending map[string]chan agent.Decision
+	if len(s.approvals) > 0 {
+		pending = s.approvals
+		s.approvals = map[string]chan agent.Decision{}
+	}
 	s.mu.Unlock()
-	if closed {
-		return agent.ErrClosed
+	for id, ch := range pending {
+		close(ch)
+		s.emit(agent.ApprovalResolved{ID: id})
 	}
 	if waitingQuestion && cancel != nil {
 		cancel()
@@ -483,6 +500,88 @@ func (s *acpSession) onUpdate(raw json.RawMessage) {
 				s.emit(agent.PermissionChanged{Permission: perm, Allowed: true})
 			}
 		}
+	case "config_option_update":
+		s.onConfigOptionUpdate(raw)
+	}
+}
+
+func (s *acpSession) onConfigOptionUpdate(raw json.RawMessage) {
+	var p struct {
+		ConfigOptions []acpConfigOption `json:"configOptions"`
+		ConfigID      string            `json:"configId"`
+		ID            string            `json:"id"`
+		Category      string            `json:"category"`
+		Value         string            `json:"value"`
+		CurrentValue  string            `json:"currentValue"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	opts := p.ConfigOptions
+	if len(opts) == 0 {
+		id := strings.TrimSpace(p.ConfigID)
+		if id == "" {
+			id = strings.TrimSpace(p.ID)
+		}
+		val := strings.TrimSpace(p.Value)
+		if val == "" {
+			val = strings.TrimSpace(p.CurrentValue)
+		}
+		if id != "" || strings.TrimSpace(p.Category) != "" {
+			opts = []acpConfigOption{{ID: id, Category: p.Category, CurrentValue: val}}
+		}
+	}
+	if len(opts) == 0 {
+		return
+	}
+	if s.onModels != nil {
+		if models := parseModels(acpSessionMeta{ConfigOptions: opts}); len(models) > 0 {
+			s.onModels(models)
+		}
+	}
+
+	var (
+		modelChanged string
+		permChanged  agent.Permission
+		hasPerm      bool
+	)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	for _, opt := range opts {
+		cat := strings.ToLower(strings.TrimSpace(opt.Category))
+		id := strings.ToLower(strings.TrimSpace(opt.ID))
+		val := strings.TrimSpace(opt.CurrentValue)
+		switch {
+		case cat == "model" || id == "model":
+			if val != "" && val != s.model {
+				s.model = val
+				modelChanged = val
+			}
+		case cat == "thought_level" || id == "thought_level" || cat == "reasoning_effort" || id == "reasoning_effort":
+			if val != "" {
+				s.effort = val
+			}
+		case cat == "mode" || id == "mode":
+			if perm, ok := modeToPermission(val); ok && perm != s.perm {
+				s.perm = perm
+				if perm == agent.PermissionAsk || perm == agent.PermissionPlan {
+					clear(s.sessionAllowed)
+				}
+				permChanged = perm
+				hasPerm = true
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	if modelChanged != "" {
+		s.emit(agent.SessionStarted{ProviderID: s.id, Model: modelChanged})
+	}
+	if hasPerm {
+		s.emit(agent.PermissionChanged{Permission: permChanged, Allowed: true})
 	}
 }
 
@@ -566,6 +665,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if isEmptyJSON(rawOutput) {
 		rawOutput = p.Content
 	}
+	toolOut := extractToolOutputs(p.RawOutput, p.Content)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -573,11 +673,21 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	}
 	liveItem, hasLive := s.takeLiveLocked()
 	st := s.tools[p.ToolCallID]
-	if title := formatToolTitle(p.Name, p.Title, rawInput); title != "" {
-		st.title = title
+	if name := strings.TrimSpace(p.Name); name != "" {
+		st.name = name
+	}
+	if title := formatToolTitle(st.name, p.Title, rawInput); title != "" {
+		if strings.TrimSpace(p.Title) != "" || st.title == "" || title != st.name {
+			st.title = title
+		}
+	}
+	if toolOut != "" {
+		st.output = toolOut
 	}
 	// Updates may identify a tool solely by its ID and change its display title.
-	st.question = st.question || isQuestionTool(p.Name, p.Title)
+	st.question = st.question || isQuestionTool(st.name, p.Title) || isQuestionTool(st.name, st.title)
+	st.steps = st.steps || isStepsTool(st.name, p.Title) || isStepsTool(st.name, st.title)
+	isSteps := st.steps
 	var startEv, doneEv agent.Event
 	if !st.started {
 		st.started = true
@@ -605,12 +715,12 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 			ID:     p.ToolCallID,
 			Kind:   agent.ItemTool,
 			Title:  st.title,
-			Text:   extractToolOutput(rawOutput),
+			Text:   st.output,
 			Failed: p.Status == "failed",
 		}}
 		delete(s.tools, p.ToolCallID)
 	}
-	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, p.Name, p.Title, p.Status, rawInput, rawOutput)
+	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, st.name, p.Title, p.Status, rawInput, rawOutput)
 	bgEvs := s.drainPendingEventsLocked()
 	s.mu.Unlock()
 
@@ -629,7 +739,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if needPoll {
 		s.ensureTaskPoller()
 	}
-	if isStepsTool(p.Name, p.Title) && !isEmptyJSON(rawInput) {
+	if isSteps && !isEmptyJSON(rawInput) {
 		s.emitStepsFromToolInput(rawInput)
 	}
 }
@@ -1349,6 +1459,127 @@ func formatToolTitle(name, title string, rawInput json.RawMessage) string {
 	return strings.TrimSpace(name)
 }
 
+func extractToolOutputs(rawOutput, content json.RawMessage) string {
+	if out := extractToolOutput(rawOutput); out != "" {
+		return out
+	}
+	return extractToolOutput(content)
+}
+
+type acpContentBlock struct {
+	Type    string           `json:"type"`
+	Text    string           `json:"text"`
+	Path    string           `json:"path"`
+	OldText *string          `json:"oldText"`
+	NewText *string          `json:"newText"`
+	Content *acpContentBlock `json:"content"`
+}
+
+func (b *acpContentBlock) extract() string {
+	if b == nil {
+		return ""
+	}
+	if b.Type == "diff" || b.OldText != nil || b.NewText != nil {
+		var oldText, newText string
+		if b.OldText != nil {
+			oldText = *b.OldText
+		}
+		if b.NewText != nil {
+			newText = *b.NewText
+		}
+		return formatACPDiff(b.Path, oldText, newText)
+	}
+	if t := strings.TrimSpace(b.Text); t != "" {
+		return t
+	}
+	if b.Content != nil {
+		return b.Content.extract()
+	}
+	return ""
+}
+
+func splitDiffLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.TrimSuffix(s, "\n")
+	return strings.Split(s, "\n")
+}
+
+func formatACPDiff(path, oldText, newText string) string {
+	oldLines := splitDiffLines(oldText)
+	newLines := splitDiffLines(newText)
+	if len(oldLines) == 0 && len(newLines) == 0 {
+		return ""
+	}
+	prefix := 0
+	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
+		prefix++
+	}
+	if prefix == len(oldLines) && len(oldLines) == len(newLines) {
+		return ""
+	}
+	suffix := 0
+	for suffix < len(oldLines)-prefix && suffix < len(newLines)-prefix &&
+		oldLines[len(oldLines)-1-suffix] == newLines[len(newLines)-1-suffix] {
+		suffix++
+	}
+
+	const contextLines = 3
+	ctxBefore := min(prefix, contextLines)
+	ctxAfter := min(suffix, contextLines)
+
+	oldStartIdx := prefix - ctxBefore
+	oldEndIdx := len(oldLines) - suffix + ctxAfter
+	newStartIdx := prefix - ctxBefore
+	newEndIdx := len(newLines) - suffix + ctxAfter
+
+	oldCount := oldEndIdx - oldStartIdx
+	newCount := newEndIdx - newStartIdx
+	oldLineNo := oldStartIdx + 1
+	if oldCount == 0 {
+		oldLineNo = oldStartIdx
+	}
+	newLineNo := newStartIdx + 1
+	if newCount == 0 {
+		newLineNo = newStartIdx
+	}
+
+	var b strings.Builder
+	path = strings.TrimSpace(path)
+	if path != "" {
+		if len(oldLines) == 0 {
+			b.WriteString("--- /dev/null\n")
+		} else {
+			fmt.Fprintf(&b, "--- a/%s\n", path)
+		}
+		if len(newLines) == 0 {
+			b.WriteString("+++ /dev/null\n")
+		} else {
+			fmt.Fprintf(&b, "+++ b/%s\n", path)
+		}
+	}
+	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@", oldLineNo, oldCount, newLineNo, newCount)
+	for i := oldStartIdx; i < prefix; i++ {
+		b.WriteString("\n ")
+		b.WriteString(oldLines[i])
+	}
+	for i := prefix; i < len(oldLines)-suffix; i++ {
+		b.WriteString("\n-")
+		b.WriteString(oldLines[i])
+	}
+	for i := prefix; i < len(newLines)-suffix; i++ {
+		b.WriteString("\n+")
+		b.WriteString(newLines[i])
+	}
+	for i := len(oldLines) - suffix; i < oldEndIdx; i++ {
+		b.WriteString("\n ")
+		b.WriteString(oldLines[i])
+	}
+	return b.String()
+}
+
 func extractToolOutput(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -1364,23 +1595,22 @@ func extractToolOutput(raw json.RawMessage) string {
 				return strings.TrimSpace(v)
 			}
 		}
+		var single acpContentBlock
+		if json.Unmarshal(raw, &single) == nil {
+			if out := single.extract(); out != "" {
+				return out
+			}
+		}
 	}
-	// ACP tool_call_update content array: [{"type":"content","content":{"type":"text","text":"..."}}]
-	var blocks []struct {
-		Text    string `json:"text"`
-		Content *struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
+	// ACP tool_call_update content array:
+	//   [{"type":"content","content":{"type":"text","text":"..."}}]
+	//   [{"type":"diff","path":"...","oldText":"...","newText":"..."}]
+	var blocks []acpContentBlock
 	if json.Unmarshal(raw, &blocks) == nil && len(blocks) > 0 {
 		var parts []string
-		for _, b := range blocks {
-			if t := strings.TrimSpace(b.Text); t != "" {
-				parts = append(parts, t)
-			} else if b.Content != nil {
-				if t := strings.TrimSpace(b.Content.Text); t != "" {
-					parts = append(parts, t)
-				}
+		for i := range blocks {
+			if out := blocks[i].extract(); out != "" {
+				parts = append(parts, out)
 			}
 		}
 		if len(parts) > 0 {

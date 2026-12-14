@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"agent-desk/internal/agent"
@@ -31,6 +32,18 @@ func (t *thread) notify(method string, params json.RawMessage) {
 		t.reasoningDelta(params)
 	case "item/reasoning/summaryPartAdded":
 		t.reasoningPartAdded(params)
+	case "item/fileChange/patchUpdated":
+		t.fileChangePatchUpdated(params)
+	case "item/mcpToolCall/progress":
+		t.mcpToolCallProgress(params)
+	case "model/rerouted":
+		t.modelRerouted(params)
+	case "warning", "guardianWarning":
+		t.warningNotice(params)
+	case "thread/closed":
+		t.threadClosed()
+	case "thread/status/changed":
+		t.threadStatusChanged(params)
 	case "error":
 		t.errorNotice(params)
 	case "serverRequest/resolved":
@@ -289,6 +302,121 @@ func (t *thread) itemDelta(params json.RawMessage) {
 		return
 	}
 	t.emit(agent.ItemDelta{ID: p.ItemID, Delta: p.Delta})
+}
+
+func (t *thread) fileChangePatchUpdated(params json.RawMessage) {
+	var p struct {
+		ItemID  string       `json:"itemId"`
+		Changes []fileChange `json:"changes"`
+	}
+	if !t.decode(params, &p) || p.ItemID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	it, ok := t.started[p.ItemID]
+	if !ok {
+		it = agent.Item{ID: p.ItemID, Kind: agent.ItemTool}
+	}
+	if title := changedPaths(p.Changes, t.cwd); title != "" {
+		it.Title = title
+	}
+	if text := clip(diffs(p.Changes, t.cwd)); text != "" {
+		it.Text = text
+	}
+	t.started[p.ItemID] = it
+	t.emitLocked(agent.ItemStarted{Item: it})
+}
+
+func (t *thread) mcpToolCallProgress(params json.RawMessage) {
+	var p struct {
+		ItemID  string `json:"itemId"`
+		Message string `json:"message"`
+	}
+	if !t.decode(params, &p) || p.ItemID == "" {
+		return
+	}
+	msg := strings.TrimSpace(p.Message)
+	if msg == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	it, ok := t.started[p.ItemID]
+	if !ok {
+		it = agent.Item{ID: p.ItemID, Kind: agent.ItemTool}
+	}
+	if it.Text == "" {
+		it.Text = clip(msg)
+	} else {
+		it.Text = clip(it.Text + "\n" + msg)
+	}
+	t.started[p.ItemID] = it
+	t.emitLocked(agent.ItemStarted{Item: it})
+}
+
+func (t *thread) modelRerouted(params json.RawMessage) {
+	var p struct {
+		FromModel string `json:"fromModel"`
+		ToModel   string `json:"toModel"`
+		Reason    string `json:"reason"`
+	}
+	if !t.decode(params, &p) {
+		return
+	}
+	toModel := strings.TrimSpace(p.ToModel)
+	if toModel == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.activeModel = toModel
+	t.emitLocked(agent.SessionStarted{ProviderID: t.id, Model: toModel})
+}
+
+func (t *thread) warningNotice(params json.RawMessage) {
+	var p struct {
+		Message string `json:"message"`
+	}
+	if !t.decode(params, &p) {
+		return
+	}
+	if msg := strings.TrimSpace(p.Message); msg != "" {
+		t.emit(agent.Notice{Message: msg})
+	}
+}
+
+func (t *thread) threadClosed() {
+	if t.shut(agent.ErrClosed) {
+		t.client.unregister(t)
+	}
+}
+
+func (t *thread) threadStatusChanged(params json.RawMessage) {
+	var p struct {
+		Status struct {
+			Type string `json:"type"`
+		} `json:"status"`
+	}
+	if !t.decode(params, &p) || p.Status.Type != "systemError" {
+		return
+	}
+	t.mu.Lock()
+	turnID := t.turnID
+	if turnID == "" {
+		t.mu.Unlock()
+		return
+	}
+	t.turnID = ""
+	t.compacting, t.stopCompact = false, false
+	t.endedTurn = turnID
+	clear(t.started)
+	clear(t.reasoning)
+	t.finishSubagentsLocked(agent.StatusFailed)
+	t.refuseAllLocked()
+	t.emitLocked(agent.TurnEnded{Status: agent.StatusFailed})
+	t.mu.Unlock()
+	t.client.notifyTurnEnded(t.id, turnID, agent.StatusFailed)
 }
 
 func (t *thread) errorNotice(params json.RawMessage) {

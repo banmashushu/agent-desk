@@ -81,3 +81,65 @@ func TestLoadBackgroundTaskReadsPlainShellOutputFile(t *testing.T) {
 		t.Fatalf("rawOutput = %q", detail.RawOutput)
 	}
 }
+
+func TestSubagentModelPriorityDedupeAndFiltering(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "agent-sub1")
+
+	// meta.json has pickedEffortModel (parent's opus) but no explicit model;
+	// actual assistant transcript runs claude-haiku-5-5 with multi-block usage sharing message.id.
+	metaJSON := `{"agentType":"Explore","pickedEffortModel":"claude-opus-5-5"}`
+	if err := os.WriteFile(base+".meta.json", []byte(metaJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jsonl := strings.Join([]string{
+		`{"isSidechain":true,"type":"user","cwd":"/Users/dev/project","message":{"role":"user","content":"<task-notification>noise</task-notification>"}}`,
+		`{"isSidechain":true,"type":"user","cwd":"/Users/dev/project","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>hidden</system-reminder>"},{"type":"text","text":"Find all handlers"}]}}`,
+		`{"isSidechain":true,"type":"assistant","message":{"id":"m1","model":"claude-haiku-5-5","usage":{"input_tokens":50,"cache_read_input_tokens":450,"output_tokens":20},"content":[{"type":"thinking","thinking":"searching"}]}}`,
+		`{"isSidechain":true,"type":"assistant","message":{"id":"m1","model":"claude-haiku-5-5","usage":{"input_tokens":50,"cache_read_input_tokens":450,"output_tokens":60},"content":[{"type":"tool_use","id":"tu1","name":"ToolSearch","input":{"query":"select:Grep"}}]}}`,
+		`{"isSidechain":true,"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"tool_reference","tool_name":"Grep"},{"type":"text","text":"ok\n<system-reminder>strip</system-reminder>"}]}]}}`,
+		`{"isSidechain":true,"type":"assistant","isApiErrorMessage":true,"message":{"id":"m-err","model":"<synthetic>","content":[{"type":"text","text":"API Error"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(base+".jsonl", []byte(jsonl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	detail := loadClaudeSubagentTranscript(base+".jsonl", "/Users/dev/project")
+	if detail.Model != "claude-haiku-5-5" {
+		t.Fatalf("model = %q, want claude-haiku-5-5", detail.Model)
+	}
+	if detail.Prompt != "Find all handlers" {
+		t.Fatalf("prompt = %q, want Find all handlers", detail.Prompt)
+	}
+	// Deduplicated usage: m1 counted once with max output=60.
+	if detail.Usage.Input != 500 || detail.Usage.Cached != 450 || detail.Usage.Output != 60 {
+		t.Fatalf("usage = %+v, want input=500 cached=450 output=60", detail.Usage)
+	}
+	if len(detail.Items) != 2 || detail.Items[1].Text != "Grep\nok" {
+		t.Fatalf("items = %+v", detail.Items)
+	}
+
+	// Explicit meta.Model takes priority over meta.PickedEffortModel even before assistant records exist.
+	base2 := filepath.Join(dir, "agent-sub2")
+	if err := os.WriteFile(base2+".meta.json", []byte(`{"model":"claude-haiku-5-5","pickedEffortModel":"claude-opus-5-5"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base2+".jsonl", []byte(`{"isSidechain":true,"type":"user","message":{"role":"user","content":"Quick check"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d2 := loadClaudeSubagentTranscript(base2+".jsonl", ""); d2.Model != "claude-haiku-5-5" {
+		t.Fatalf("explicit meta.Model = %q, want claude-haiku-5-5", d2.Model)
+	}
+
+	// Fallback to pickedEffortModel when meta.Model is empty and no assistant message exists yet.
+	base3 := filepath.Join(dir, "agent-sub3")
+	if err := os.WriteFile(base3+".meta.json", []byte(`{"pickedEffortModel":"claude-opus-5-5"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base3+".jsonl", []byte(`{"isSidechain":true,"type":"user","message":{"role":"user","content":"Starting"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d3 := loadClaudeSubagentTranscript(base3+".jsonl", ""); d3.Model != "claude-opus-5-5" {
+		t.Fatalf("fallback pickedEffortModel = %q, want claude-opus-5-5", d3.Model)
+	}
+}

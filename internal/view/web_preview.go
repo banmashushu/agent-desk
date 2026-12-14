@@ -284,7 +284,8 @@ func extractHTMLSnippet(md string) string {
 }
 
 // extractToolURLs finds up to 3 distinct http(s) URLs printed by a tool
-// (such as dev server startup output like http://localhost:5173).
+// (such as dev server startup output like http://localhost:5173), skipping
+// XML/SVG namespace URIs that are not browsable web pages.
 func extractToolURLs(text string) []string {
 	matches := reToolURL.FindAllString(text, 8)
 	if len(matches) == 0 {
@@ -294,7 +295,7 @@ func extractToolURLs(text string) []string {
 	var out []string
 	for _, raw := range matches {
 		u := strings.TrimRight(raw, ".,;:!?")
-		if u == "" || seen[u] {
+		if u == "" || seen[u] || isNonPageNamespaceURL(u) {
 			continue
 		}
 		seen[u] = true
@@ -304,6 +305,23 @@ func extractToolURLs(text string) []string {
 		}
 	}
 	return out
+}
+
+func isNonPageNamespaceURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	switch lower {
+	case "http://www.w3.org/2000/svg",
+		"https://www.w3.org/2000/svg",
+		"http://www.w3.org/1999/xhtml",
+		"https://www.w3.org/1999/xhtml",
+		"http://www.w3.org/1999/xlink",
+		"https://www.w3.org/1999/xlink",
+		"http://www.w3.org/2000/xmlns",
+		"http://www.w3.org/xml/1998/namespace":
+		return true
+	}
+	return strings.HasPrefix(lower, "http://schemas.openxmlformats.org/") ||
+		strings.HasPrefix(lower, "https://schemas.openxmlformats.org/")
 }
 
 func saveTempPreviewHTML(home, html string) (string, error) {

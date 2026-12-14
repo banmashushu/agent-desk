@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	stopGrace          = 2 * time.Second
-	maxHistoryTurns    = 6
-	maxHistoryChars    = 4000
-	maxScannerTokenBuf = 1024 * 1024
+	stopGrace       = 2 * time.Second
+	maxHistoryTurns = 6
+	maxHistoryChars = 4000
 )
 
 // Driver starts universal CLI coding sessions in the session's workspace.
@@ -193,19 +192,25 @@ func (s *cliSession) streamTurn(p *proc.Process, turnID, itemID, userText string
 	s.emit(agent.ItemStarted{Item: agent.Item{ID: itemID, Kind: agent.ItemAgent}})
 
 	var buf strings.Builder
-	scanner := bufio.NewScanner(p.Stdio())
-	scanner.Buffer(make([]byte, 0, 64*1024), maxScannerTokenBuf)
+	reader := bufio.NewReaderSize(p.Stdio(), 64*1024)
 	firstLine := true
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !firstLine {
-			line = "\n" + line
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			if !firstLine {
+				line = "\n" + line
+			}
+			firstLine = false
+			buf.WriteString(line)
+			s.emit(agent.ItemDelta{ID: itemID, Delta: line})
 		}
-		firstLine = false
-		buf.WriteString(line)
-		s.emit(agent.ItemDelta{ID: itemID, Delta: line})
+		if err != nil {
+			break
+		}
 	}
-	_, _ = io.Copy(io.Discard, p.Stdio())
+	_, _ = io.Copy(io.Discard, reader)
 
 	<-p.Done()
 	exitErr := p.Err()
@@ -291,17 +296,25 @@ func (s *cliSession) emit(ev agent.Event) {
 func (s *cliSession) buildPrompt(text string) string {
 	var b strings.Builder
 	if len(s.history) > 0 {
-		b.WriteString("Previous conversation context:\n")
+		var kept []string
 		used := 0
-		for _, h := range s.history {
+		for i := len(s.history) - 1; i >= 0; i-- {
+			h := s.history[i]
 			entry := fmt.Sprintf("User: %s\nAssistant: %s\n\n", h.user, h.reply)
 			if used+len(entry) > maxHistoryChars {
 				break
 			}
-			b.WriteString(entry)
+			kept = append(kept, entry)
 			used += len(entry)
 		}
-		b.WriteString("Current user request:\n")
+		if len(kept) > 0 {
+			slices.Reverse(kept)
+			b.WriteString("Previous conversation context:\n")
+			for _, entry := range kept {
+				b.WriteString(entry)
+			}
+			b.WriteString("Current user request:\n")
+		}
 	}
 	b.WriteString(text)
 	return b.String()

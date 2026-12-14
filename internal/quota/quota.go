@@ -170,7 +170,13 @@ func claudeWindows(rl claude.RateLimits) []Window {
 		if w.win == nil {
 			continue
 		}
-		win := Window{Kind: w.kind, UsedPercent: math.Round(w.win.Utilization*10000) / 100}
+		pct := math.Round(w.win.Utilization*10000) / 100
+		if math.IsNaN(pct) || pct < 0 {
+			pct = 0
+		} else if pct > 100 {
+			pct = 100
+		}
+		win := Window{Kind: w.kind, UsedPercent: pct}
 		if !w.win.ResetsAt.IsZero() {
 			win.ResetsAt = w.win.ResetsAt.UTC()
 		}

@@ -140,3 +140,57 @@ func TestDetailsAreNotHTMLEscaped(t *testing.T) {
 		t.Fatalf("detail = %s", a.Detail)
 	}
 }
+
+func TestExitPlanModeAndMultiEditLargeApprovalsKeepAllow(t *testing.T) {
+	// Large ExitPlanMode (> 16 KiB) truncates plan without marking Partial or stripping Allow.
+	bigPlan := strings.Repeat("# Step details\n", 1500) // ~22.5 KiB
+	planInput, _ := json.Marshal(map[string]any{
+		"plan":           bigPlan,
+		"allowedPrompts": []map[string]string{{"tool": "Bash", "prompt": "run tests"}},
+	})
+	pa := newApproval("p1", "ExitPlanMode", planInput, "/repo")
+	if pa.Partial || !pa.Offers(agent.Allow) || !strings.Contains(pa.Detail, "more bytes") || !strings.Contains(pa.Detail, `"allowedPrompts"`) {
+		t.Fatalf("ExitPlanMode approval = partial:%v offersAllow:%v detail:%.200s", pa.Partial, pa.Offers(agent.Allow), pa.Detail)
+	}
+
+	// Large MultiEdit (> 16 KiB across edits) truncates old_string/new_string safely.
+	bigChunk := strings.Repeat("line\n", 2500) // 12.5 KiB each
+	multiInput, _ := json.Marshal(map[string]any{
+		"file_path": "/repo/internal/app.go",
+		"edits": []map[string]any{
+			{"old_string": bigChunk, "new_string": bigChunk + "v2", "replace_all": true},
+			{"old_string": bigChunk, "new_string": bigChunk + "v3", "replace_all": false},
+		},
+	})
+	ma := newApproval("m1", "MultiEdit", multiInput, "/repo")
+	if ma.Kind != agent.ApprovalFileChange || ma.Title != "internal/app.go" || ma.Partial || !ma.Offers(agent.Allow) {
+		t.Fatalf("MultiEdit approval = kind:%v title:%q partial:%v offersAllow:%v", ma.Kind, ma.Title, ma.Partial, ma.Offers(agent.Allow))
+	}
+	if !strings.Contains(ma.Detail, "more bytes") || !strings.Contains(ma.Detail, `"replace_all":true`) {
+		t.Fatalf("MultiEdit detail = %.300s", ma.Detail)
+	}
+
+	// Many edits (20 entries * 4 KiB = 80 KiB raw) scale down per-entry preview without stripping Allow.
+	manyEdits := make([]map[string]any, 20)
+	for i := range manyEdits {
+		manyEdits[i] = map[string]any{
+			"old_string": strings.Repeat("a", 2000),
+			"new_string": strings.Repeat("b", 2000),
+		}
+	}
+	manyInput, _ := json.Marshal(map[string]any{
+		"file_path": "/repo/many.go",
+		"edits":     manyEdits,
+	})
+	many := newApproval("m2", "MultiEdit", manyInput, "/repo")
+	if many.Partial || !many.Offers(agent.Allow) {
+		t.Fatalf("many MultiEdit approval = partial:%v offersAllow:%v", many.Partial, many.Offers(agent.Allow))
+	}
+}
+
+func TestResultTextExtractsToolReferences(t *testing.T) {
+	raw := json.RawMessage(`[{"type":"tool_reference","tool_name":"mcp__gode__go_test_run"},{"type":"tool_reference","tool_name":"Bash"},{"type":"text","text":"Loaded 2 tools"}]`)
+	if got := resultText(raw); got != "mcp__gode__go_test_run\nBash\nLoaded 2 tools" {
+		t.Fatalf("resultText = %q", got)
+	}
+}

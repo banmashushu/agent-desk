@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -171,5 +172,31 @@ func TestApplyClaudeUpdateShowsTheSessionWindows(t *testing.T) {
 	svc.ApplyClaudeUpdate(claude.RateLimits{})
 	if calls != 2 {
 		t.Fatalf("an empty event changes nothing: calls = %d", calls)
+	}
+}
+
+func TestClaudeWindowsClampsUsedPercent(t *testing.T) {
+	got := claudeWindows(claude.RateLimits{
+		FiveHour: &claude.Window{Utilization: -0.25},
+		SevenDay: &claude.Window{Utilization: 1.42},
+	})
+	if len(got) != 2 || got[0].UsedPercent != 0 || got[1].UsedPercent != 100 {
+		t.Fatalf("clamped = %+v, want [0, 100]", got)
+	}
+
+	special := claudeWindows(claude.RateLimits{
+		FiveHour: &claude.Window{Utilization: math.NaN()},
+		SevenDay: &claude.Window{Utilization: math.Inf(1)},
+	})
+	if len(special) != 2 || special[0].UsedPercent != 0 || special[1].UsedPercent != 100 {
+		t.Fatalf("special clamped = %+v, want [0, 100]", special)
+	}
+
+	normal := claudeWindows(claude.RateLimits{
+		FiveHour: &claude.Window{Utilization: 0.5234},
+		SevenDay: &claude.Window{Utilization: math.Inf(-1)},
+	})
+	if len(normal) != 2 || normal[0].UsedPercent != 52.34 || normal[1].UsedPercent != 0 {
+		t.Fatalf("normal/neg-inf = %+v, want [52.34, 0]", normal)
 	}
 }

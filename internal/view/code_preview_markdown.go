@@ -558,6 +558,16 @@ func (m *Model) handlePreviewMarkdownLink(href string, external bool) {
 		return
 	}
 
+	// Allowlisted out-of-workspace agent artifact image (e.g. Antigravity brain/*.png).
+	if imgPath, ok := resolveAllowlistedArtifactImagePath(href); ok {
+		if external {
+			m.openExternalURL((&url.URL{Scheme: "file", Path: filepath.ToSlash(imgPath)}).String())
+			return
+		}
+		m.openImagePreview(imgPath)
+		return
+	}
+
 	// Allowlisted out-of-workspace agent artifact (e.g. ~/.claude/plans/*.md).
 	if artPath, ok := resolveAllowlistedArtifactPath(href); ok {
 		if external {
@@ -634,7 +644,7 @@ func renderFrontmatterCard(c *ui.Context, tk *theme.Tokens, fields []frontmatter
 			ui.Text(c, locales.CodePreviewFrontmatter()).FontSize(11).FontWeight(600).TextColor(tk.TextDescription)
 		})
 		for i, f := range fields {
-			ui.Row(c.Key(codePreviewKey("fm:"+strconv.Itoa(i)+":"+f.key))).Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Row(c.Key(codePreviewKey("fm:" + strconv.Itoa(i) + ":" + f.key))).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, f.key).Width(110).Shrink(0).Font("monospace").FontSize(11).FontWeight(600).
 					TextColor(tk.TextSecondary).SingleLine()
 				val := f.value

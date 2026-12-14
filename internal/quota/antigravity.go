@@ -36,12 +36,12 @@ type agyUsageGroup struct {
 }
 
 type agyUsageBucket struct {
-	ID                string  `json:"id"`
-	Name              string  `json:"name"`
-	Window            string  `json:"window"`
-	Disabled          bool    `json:"disabled"`
-	RemainingFraction float64 `json:"remaining_fraction"`
-	ResetTime         string  `json:"reset_time"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Window            string   `json:"window"`
+	Disabled          bool     `json:"disabled"`
+	RemainingFraction *float64 `json:"remaining_fraction"`
+	ResetTime         string   `json:"reset_time"`
 }
 
 // Fetch runs `agy usage --json` and converts its quota groups into Windows.
@@ -119,7 +119,10 @@ func parseAntigravityCLIUsage(raw []byte) (Snapshot, error) {
 				}
 				continue
 			}
-			used := math.Round((1.0-b.RemainingFraction)*1000) / 10
+			if b.RemainingFraction == nil {
+				continue
+			}
+			used := math.Round((1.0-*b.RemainingFraction)*1000) / 10
 			if used < 0 {
 				used = 0
 			} else if used > 100 {

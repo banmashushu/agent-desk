@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -57,7 +58,22 @@ const (
 )
 
 // fileBodies are the arguments that only carry a file's text.
-var fileBodies = []string{"content", "old_string", "new_string", "new_source"}
+var (
+	fileBodies      = []string{"content", "old_string", "new_string", "new_source"}
+	multiEditBodies = []string{"content", "old_string", "new_string", "new_source", "edits"}
+	planBodies      = []string{"plan"}
+)
+
+var systemReminderRE = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
+
+// stripSystemReminders removes embedded or trailing <system-reminder>...</system-reminder>
+// blocks injected by Claude Code into tool outputs and user messages.
+func stripSystemReminders(s string) string {
+	if !strings.Contains(s, "<system-reminder>") {
+		return s
+	}
+	return strings.TrimSpace(systemReminderRE.ReplaceAllString(s, ""))
+}
 
 // fields is a tool's input read by exact key, as Claude Code reads it: Go's
 // struct decoding would also match keys that differ only in case.
@@ -127,7 +143,13 @@ func newApproval(id, name string, input json.RawMessage, roots ...string) agent.
 		shown = shown && a.Title != ""
 	case fileTools[name]:
 		a.Kind, a.Title = agent.ApprovalFileChange, relPath(firstNonEmpty(f.str("file_path"), f.str("notebook_path")), roots...)
-		a.Detail, shown = describe(f, fileBodies)
+		bodies := fileBodies
+		if name == "MultiEdit" {
+			bodies = multiEditBodies
+		}
+		a.Detail, shown = describe(f, bodies)
+	case name == "ExitPlanMode":
+		a.Detail, shown = describe(f, planBodies)
 	default:
 		a.Detail, shown = describe(f, nil)
 	}
@@ -140,6 +162,41 @@ func newApproval(id, name string, input json.RawMessage, roots ...string) agent.
 	return a
 }
 
+func shortenString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	kept := cut(s, limit)
+	return fmt.Sprintf("%s… (%d more bytes)", kept, len(s)-len(kept))
+}
+
+func shortenEditEntries(raw json.RawMessage, bodies []string) ([]map[string]any, bool) {
+	var edits []fields
+	if json.Unmarshal(raw, &edits) != nil {
+		return nil, false
+	}
+	limit := maxValue
+	if n := len(edits); n > 4 {
+		if scaled := (maxShown / 2) / (n * 2); scaled < limit {
+			limit = max(scaled, 64)
+		}
+	}
+	out := make([]map[string]any, len(edits))
+	for i, ed := range edits {
+		entry := make(map[string]any, len(ed))
+		for k, v := range ed {
+			var s string
+			if slices.Contains(bodies, k) && json.Unmarshal(v, &s) == nil && len(s) > limit {
+				entry[k] = shortenString(s, limit)
+				continue
+			}
+			entry[k] = v
+		}
+		out[i] = entry
+	}
+	return out, true
+}
+
 // describe shows the arguments but the skipped ones as a JSON object: every
 // key and every value, whole, except the long text of the keys in bodies,
 // which is shortened and marked. It reports false when that does not fit.
@@ -149,10 +206,15 @@ func describe(f fields, bodies []string, skip ...string) (string, bool) {
 		if slices.Contains(skip, key) {
 			continue
 		}
+		if key == "edits" && slices.Contains(bodies, key) {
+			if edits, ok := shortenEditEntries(raw, fileBodies); ok {
+				shown[key] = edits
+				continue
+			}
+		}
 		var s string
 		if slices.Contains(bodies, key) && json.Unmarshal(raw, &s) == nil && len(s) > maxValue {
-			kept := cut(s, maxValue)
-			shown[key] = fmt.Sprintf("%s… (%d more bytes)", kept, len(s)-len(kept))
+			shown[key] = shortenString(s, maxValue)
 			continue
 		}
 		shown[key] = raw
@@ -169,23 +231,29 @@ func describe(f fields, bodies []string, skip ...string) (string, bool) {
 	return strings.TrimSuffix(b.String(), "\n"), true
 }
 
-// resultText is a tool result's text: a string, or text blocks.
+// resultText is a tool result's text: a string, or text / tool_reference blocks.
 func resultText(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		return s
 	}
 	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ToolName string `json:"tool_name"`
 	}
 	if json.Unmarshal(raw, &blocks) != nil {
 		return ""
 	}
 	parts := make([]string, 0, len(blocks))
 	for _, b := range blocks {
-		if b.Type == "text" {
+		switch b.Type {
+		case "text":
 			parts = append(parts, b.Text)
+		case "tool_reference":
+			if name := strings.TrimSpace(b.ToolName); name != "" {
+				parts = append(parts, name)
+			}
 		}
 	}
 	return strings.Join(parts, "\n")

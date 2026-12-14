@@ -21,6 +21,9 @@ const acpProtocolVersion = 1
 // Options configures a Client. Every field is optional.
 type Options struct {
 	Logger *slog.Logger
+	// Source labels slash commands reported by available_commands_update.
+	// Empty defaults to "antigravity" for built-in Antigravity clients.
+	Source string
 }
 
 // Client is a JSON-RPC connection to an `agy acp --stdio` server.
@@ -133,6 +136,10 @@ func (c *Client) maybeCacheCommands(raw json.RawMessage) {
 	if json.Unmarshal(raw, &head) != nil || head.SessionUpdate != "available_commands_update" {
 		return
 	}
+	source := strings.TrimSpace(c.opts.Source)
+	if source == "" {
+		source = "antigravity"
+	}
 	cmds := make([]agent.Skill, 0, len(head.AvailableCommands))
 	for _, cmd := range head.AvailableCommands {
 		if strings.TrimSpace(cmd.Name) == "" {
@@ -141,7 +148,7 @@ func (c *Client) maybeCacheCommands(raw json.RawMessage) {
 		cmds = append(cmds, agent.Skill{
 			Name:        strings.TrimSpace(cmd.Name),
 			Description: strings.TrimSpace(cmd.Description),
-			Source:      "antigravity",
+			Source:      source,
 		})
 	}
 	c.mu.Lock()

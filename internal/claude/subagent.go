@@ -129,7 +129,10 @@ func encodeClaudeProjectDir(cwd string) string {
 
 func loadClaudeSubagentTranscript(path, cwd string) agent.BackgroundTaskDetail {
 	var detail agent.BackgroundTaskDetail
+	var fallbackModel string
 	// Read optional sibling .meta.json for model metadata.
+	// Prefer explicit meta.Model over meta.PickedEffortModel, and let
+	// non-synthetic assistant record models win when meta.Model is empty.
 	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	if data, err := os.ReadFile(metaPath); err == nil {
 		var meta struct {
@@ -137,170 +140,186 @@ func loadClaudeSubagentTranscript(path, cwd string) agent.BackgroundTaskDetail {
 			PickedEffortModel string `json:"pickedEffortModel"`
 		}
 		if json.Unmarshal(data, &meta) == nil {
-			detail.Model = firstNonEmpty(meta.PickedEffortModel, meta.Model)
+			if m := strings.TrimSpace(meta.Model); m != "" && !isSyntheticModel(m) {
+				detail.Model = m
+			}
+			if m := strings.TrimSpace(meta.PickedEffortModel); m != "" && !isSyntheticModel(m) {
+				fallbackModel = m
+			}
 		}
 	}
 	f, err := os.Open(path)
 	if err != nil {
+		if detail.Model == "" {
+			detail.Model = fallbackModel
+		}
 		return detail
 	}
 	defer f.Close()
 
 	roots := rootsOf(cwd)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16<<10), maxClaudeLineLen)
+	r := bufio.NewReaderSize(f, 16<<10)
 
 	var (
 		items   []agent.Item
 		toolIdx = map[string]int{}
 		seq     int
-		usage   agent.Usage
+		tracker claudeUsageTracker
 	)
-	for sc.Scan() {
-		var rec struct {
-			Type    string `json:"type"`
-			IsMeta  bool   `json:"isMeta"`
-			Cwd     string `json:"cwd"`
-			Message struct {
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   *struct {
-					Input       int64 `json:"input_tokens"`
-					CacheCreate int64 `json:"cache_creation_input_tokens"`
-					CacheRead   int64 `json:"cache_read_input_tokens"`
-					Output      int64 `json:"output_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
+	for {
+		line, oversized, eof := readBoundedLine(r, maxClaudeLineLen)
+		if len(line) == 0 && !oversized && eof {
+			break
 		}
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.IsMeta {
-			continue
-		}
-		if len(roots) == 0 && rec.Cwd != "" {
-			roots = rootsOf(rec.Cwd)
-		}
-		switch rec.Type {
-		case "user":
-			var s string
-			if json.Unmarshal(rec.Message.Content, &s) == nil {
-				t := strings.TrimSpace(s)
-				if t == "" || strings.HasPrefix(t, "<command-") {
-					continue
+		if !oversized && len(line) > 0 {
+			var rec struct {
+				Type                      string `json:"type"`
+				IsMeta                    bool   `json:"isMeta"`
+				IsCompactSummary          bool   `json:"isCompactSummary"`
+				IsVisibleInTranscriptOnly bool   `json:"isVisibleInTranscriptOnly"`
+				IsAPIErrorMessage         bool   `json:"isApiErrorMessage"`
+				Cwd                       string `json:"cwd"`
+				ModelUsage                map[string]struct {
+					ContextWindow int64 `json:"contextWindow"`
+				} `json:"modelUsage"`
+				Message struct {
+					ID      string          `json:"id"`
+					Model   string          `json:"model"`
+					Content json.RawMessage `json:"content"`
+					Usage   *struct {
+						Input       int64 `json:"input_tokens"`
+						CacheCreate int64 `json:"cache_creation_input_tokens"`
+						CacheRead   int64 `json:"cache_read_input_tokens"`
+						Output      int64 `json:"output_tokens"`
+					} `json:"usage"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &rec) == nil && !rec.IsMeta && !rec.IsCompactSummary && !rec.IsVisibleInTranscriptOnly && !rec.IsAPIErrorMessage {
+				if len(roots) == 0 && rec.Cwd != "" {
+					roots = rootsOf(rec.Cwd)
 				}
-				if detail.Prompt == "" {
-					detail.Prompt = t
-				} else {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("sub-u-%d", seq), Kind: agent.ItemUser, Text: t})
+				if len(rec.ModelUsage) > 0 {
+					tracker.recordModelUsage(rec.ModelUsage)
 				}
-				continue
-			}
-			var blocks []struct {
-				Type      string          `json:"type"`
-				Text      string          `json:"text"`
-				ToolUseID string          `json:"tool_use_id"`
-				Content   json.RawMessage `json:"content"`
-				IsError   bool            `json:"is_error"`
-			}
-			if json.Unmarshal(rec.Message.Content, &blocks) != nil {
-				continue
-			}
-			var userTexts []string
-			for _, b := range blocks {
-				switch b.Type {
-				case "text":
-					if t := strings.TrimSpace(b.Text); t != "" {
-						userTexts = append(userTexts, t)
-					}
-				case "tool_result":
-					if idx, ok := toolIdx[b.ToolUseID]; ok && idx < len(items) {
-						if out := extractClaudeToolResult(b.Content); out != "" {
-							items[idx].Text = clip(out)
+				switch rec.Type {
+				case "user":
+					var s string
+					if json.Unmarshal(rec.Message.Content, &s) == nil {
+						t := cleanClaudeUserText(s)
+						if t != "" {
+							if detail.Prompt == "" {
+								detail.Prompt = t
+							} else {
+								seq++
+								items = append(items, agent.Item{ID: fmt.Sprintf("sub-u-%d", seq), Kind: agent.ItemUser, Text: t})
+							}
 						}
-						if b.IsError {
-							items[idx].Failed = true
+					} else {
+						var blocks []struct {
+							Type      string          `json:"type"`
+							Text      string          `json:"text"`
+							ToolUseID string          `json:"tool_use_id"`
+							Content   json.RawMessage `json:"content"`
+							IsError   bool            `json:"is_error"`
 						}
-					}
-				}
-			}
-			if len(userTexts) > 0 {
-				joined := strings.Join(userTexts, "\n")
-				if detail.Prompt == "" {
-					detail.Prompt = joined
-				} else {
-					seq++
-					items = append(items, agent.Item{ID: fmt.Sprintf("sub-u-%d", seq), Kind: agent.ItemUser, Text: joined})
-				}
-			}
-		case "assistant":
-			if rec.Message.Model != "" && detail.Model == "" {
-				detail.Model = rec.Message.Model
-			}
-			if u := rec.Message.Usage; u != nil {
-				used := u.Input + u.CacheCreate + u.CacheRead
-				if used > 0 {
-					usage.ContextUsed = used
-					if usage.ContextWindow == 0 {
-						usage.ContextWindow = 200_000
-					}
-					if used > usage.ContextWindow {
-						usage.ContextWindow = 1_000_000
-					}
-				}
-				usage.Input += u.Input + u.CacheCreate + u.CacheRead
-				usage.Cached += u.CacheRead
-				usage.Output += u.Output
-			}
-			var blocks []struct {
-				Type     string          `json:"type"`
-				Text     string          `json:"text"`
-				Thinking string          `json:"thinking"`
-				ID       string          `json:"id"`
-				Name     string          `json:"name"`
-				Input    json.RawMessage `json:"input"`
-			}
-			if json.Unmarshal(rec.Message.Content, &blocks) != nil {
-				continue
-			}
-			for _, b := range blocks {
-				switch b.Type {
-				case "thinking":
-					if t := strings.TrimSpace(b.Thinking); t != "" {
-						seq++
-						items = append(items, agent.Item{ID: fmt.Sprintf("sub-t-%d", seq), Kind: agent.ItemThinking, Text: clip(t)})
-					}
-				case "tool_use":
-					// Claude Code subagents deliver their final structured report via SubagentHandback.
-					if b.Name == "SubagentHandback" {
-						var hb struct {
-							Message string `json:"message"`
-						}
-						if json.Unmarshal(b.Input, &hb) == nil && strings.TrimSpace(hb.Message) != "" {
-							seq++
-							items = append(items, agent.Item{ID: fmt.Sprintf("sub-hb-%d", seq), Kind: agent.ItemAgent, Text: strings.TrimSpace(hb.Message)})
-							continue
+						if json.Unmarshal(rec.Message.Content, &blocks) == nil {
+							var userTexts []string
+							for _, b := range blocks {
+								switch b.Type {
+								case "text":
+									if t := cleanClaudeUserText(b.Text); t != "" {
+										userTexts = append(userTexts, t)
+									}
+								case "tool_result":
+									if idx, ok := toolIdx[b.ToolUseID]; ok && idx < len(items) {
+										if out := extractClaudeToolResult(b.Content); out != "" {
+											items[idx].Text = clip(out)
+										}
+										if b.IsError {
+											items[idx].Failed = true
+										}
+									}
+								}
+							}
+							if len(userTexts) > 0 {
+								joined := strings.Join(userTexts, "\n")
+								if detail.Prompt == "" {
+									detail.Prompt = joined
+								} else {
+									seq++
+									items = append(items, agent.Item{ID: fmt.Sprintf("sub-u-%d", seq), Kind: agent.ItemUser, Text: joined})
+								}
+							}
 						}
 					}
-					seq++
-					title := toolTitle(b.Name, b.Input, roots...)
-					if strings.TrimSpace(title) == "" {
-						title = firstNonEmpty(b.Name, "Tool")
+				case "assistant":
+					if isSyntheticModel(rec.Message.Model) {
+						break
 					}
-					toolIdx[b.ID] = len(items)
-					items = append(items, agent.Item{ID: fmt.Sprintf("sub-tl-%d", seq), Kind: agent.ItemTool, Title: title})
-				case "text":
-					if t := strings.TrimSpace(b.Text); t != "" {
-						seq++
-						items = append(items, agent.Item{ID: fmt.Sprintf("sub-a-%d", seq), Kind: agent.ItemAgent, Text: t})
+					if m := strings.TrimSpace(rec.Message.Model); m != "" && detail.Model == "" {
+						detail.Model = m
+					}
+					if u := rec.Message.Usage; u != nil {
+						tracker.add(rec.Message.ID, u.Input, u.CacheCreate, u.CacheRead, u.Output)
+					}
+					var blocks []struct {
+						Type     string          `json:"type"`
+						Text     string          `json:"text"`
+						Thinking string          `json:"thinking"`
+						ID       string          `json:"id"`
+						Name     string          `json:"name"`
+						Input    json.RawMessage `json:"input"`
+					}
+					if json.Unmarshal(rec.Message.Content, &blocks) == nil {
+						for _, b := range blocks {
+							switch b.Type {
+							case "thinking":
+								if t := strings.TrimSpace(b.Thinking); t != "" {
+									seq++
+									items = append(items, agent.Item{ID: fmt.Sprintf("sub-t-%d", seq), Kind: agent.ItemThinking, Text: clip(t)})
+								}
+							case "tool_use":
+								// Claude Code subagents deliver their final structured report via SubagentHandback.
+								if b.Name == "SubagentHandback" {
+									var hb struct {
+										Message string `json:"message"`
+									}
+									if json.Unmarshal(b.Input, &hb) == nil && strings.TrimSpace(hb.Message) != "" {
+										seq++
+										items = append(items, agent.Item{ID: fmt.Sprintf("sub-hb-%d", seq), Kind: agent.ItemAgent, Text: strings.TrimSpace(hb.Message)})
+										continue
+									}
+								}
+								seq++
+								title := toolTitle(b.Name, b.Input, roots...)
+								if strings.TrimSpace(title) == "" {
+									title = firstNonEmpty(b.Name, "Tool")
+								}
+								toolIdx[b.ID] = len(items)
+								items = append(items, agent.Item{ID: fmt.Sprintf("sub-tl-%d", seq), Kind: agent.ItemTool, Title: title})
+							case "text":
+								if t := strings.TrimSpace(b.Text); t != "" {
+									seq++
+									items = append(items, agent.Item{ID: fmt.Sprintf("sub-a-%d", seq), Kind: agent.ItemAgent, Text: t})
+								}
+							}
+						}
 					}
 				}
 			}
 		}
+		if eof {
+			break
+		}
+	}
+	if detail.Model == "" {
+		detail.Model = fallbackModel
 	}
 	if len(items) > maxSubagentItems {
 		items = items[len(items)-maxSubagentItems:]
 	}
 	detail.Items = items
-	detail.Usage = usage
+	detail.Usage = tracker.finish(detail.Model)
 	return detail
 }
 

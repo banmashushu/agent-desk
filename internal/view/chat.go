@@ -1,8 +1,11 @@
 package view
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -537,12 +540,13 @@ func (m *Model) transcriptLoadEarlierRow(c *ui.Context, tk *theme.Tokens, sessio
 func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	switch it.Kind {
 	case agent.ItemUser:
+		displayText := cleanUserBubbleText(it.Text)
 		msgCol := ui.Column(c).FillWidth().AlignItems(ui.End).Gap(4)
 		msgCol.Children(func() {
-			if it.Text != "" {
-				preview, totalLines, long := userMessagePreview(it.Text)
+			if displayText != "" {
+				preview, totalLines, long := userMessagePreview(displayText)
 				expanded := m.openUserMsgs[key]
-				shown := it.Text
+				shown := displayText
 				if long && !expanded {
 					shown = preview
 				}
@@ -572,7 +576,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 			if len(it.Files) > 0 {
 				m.sentFiles(c, tk, it)
 			}
-			if it.Text != "" || len(it.Files) > 0 || it.Checkpoint != "" {
+			if displayText != "" || len(it.Files) > 0 || it.Checkpoint != "" {
 				actOpacity := float32(0.18)
 				if msgCol.Hovered() || m.forwardMsgOpen[key] {
 					actOpacity = 1
@@ -703,4 +707,189 @@ func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 	default:
 		return locales.NoteLabel(), it.Text, display.TagInfo
 	}
+}
+
+var (
+	reSystemReminderBlock = regexp.MustCompile(`(?is)<system-reminder(?:\s[^>]*)?>[\s\S]*?</system-reminder>`)
+	rePastedContentBlock  = regexp.MustCompile(`(?is)<pasted_content[A-Za-z0-9_-]*(?:\s[^>]*)?>([\s\S]*?)</pasted_content[A-Za-z0-9_-]*(?:\s[^>]*)?>`)
+	reQuestionReplyBlock  = regexp.MustCompile(`(?is)<send_user_message_question_reply(?:\s[^>]*)?>([\s\S]*?)</send_user_message_question_reply>`)
+	reExcessBlankLines    = regexp.MustCompile(`\n{3,}`)
+)
+
+type questionReplyEntry struct {
+	Question string          `json:"question"`
+	Title    string          `json:"title"`
+	Header   string          `json:"header"`
+	Prompt   string          `json:"prompt"`
+	Label    string          `json:"label"`
+	Answer   json.RawMessage `json:"answer"`
+	Answers  json.RawMessage `json:"answers"`
+	Selected json.RawMessage `json:"selected"`
+	Value    json.RawMessage `json:"value"`
+	Text     string          `json:"text"`
+}
+
+// cleanUserBubbleText sanitizes persisted raw protocol XML wrappers in user
+// chat bubbles for display while leaving all normal user messages untouched:
+//   - Strips <system-reminder>...</system-reminder> blocks.
+//   - Unwraps <pasted_content ...>...</pasted_content...> wrappers to show only
+//     the inner pasted text.
+//   - Formats <send_user_message_question_reply>...</send_user_message_question_reply>
+//     JSON answer arrays into clean human-readable lines.
+func cleanUserBubbleText(raw string) string {
+	if !strings.ContainsRune(raw, '<') {
+		return raw
+	}
+	s := raw
+	changed := false
+
+	if reSystemReminderBlock.MatchString(s) {
+		s = reSystemReminderBlock.ReplaceAllString(s, "")
+		changed = true
+	}
+
+	if rePastedContentBlock.MatchString(s) {
+		s = rePastedContentBlock.ReplaceAllStringFunc(s, func(match string) string {
+			sub := rePastedContentBlock.FindStringSubmatch(match)
+			if len(sub) != 2 {
+				return match
+			}
+			return strings.Trim(sub[1], "\r\n")
+		})
+		changed = true
+	}
+
+	if reQuestionReplyBlock.MatchString(s) {
+		s = reQuestionReplyBlock.ReplaceAllStringFunc(s, func(match string) string {
+			sub := reQuestionReplyBlock.FindStringSubmatch(match)
+			if len(sub) != 2 {
+				return match
+			}
+			return formatQuestionReplyPayload(sub[1])
+		})
+		changed = true
+	}
+
+	if !changed {
+		return raw
+	}
+	s = reExcessBlankLines.ReplaceAllString(s, "\n\n")
+	return strings.TrimSpace(s)
+}
+
+func formatQuestionReplyPayload(inner string) string {
+	trimmed := strings.TrimSpace(inner)
+	if trimmed == "" {
+		return ""
+	}
+	var entries []questionReplyEntry
+	if err := json.Unmarshal([]byte(trimmed), &entries); err == nil && len(entries) > 0 {
+		if formatted := formatQuestionReplyEntries(entries); formatted != "" {
+			return formatted
+		}
+	}
+	var wrapped struct {
+		Answers []questionReplyEntry `json:"answers"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &wrapped); err == nil && len(wrapped.Answers) > 0 {
+		if formatted := formatQuestionReplyEntries(wrapped.Answers); formatted != "" {
+			return formatted
+		}
+	}
+	var single questionReplyEntry
+	if err := json.Unmarshal([]byte(trimmed), &single); err == nil {
+		if formatted := formatQuestionReplyEntries([]questionReplyEntry{single}); formatted != "" {
+			return formatted
+		}
+	}
+	return trimmed
+}
+
+func formatQuestionReplyEntries(entries []questionReplyEntry) string {
+	var lines []string
+	for _, e := range entries {
+		label := firstNonEmptyTrimmed(e.Question, e.Title, e.Header, e.Prompt, e.Label)
+		vals := extractQuestionReplyValues(e.Answer)
+		if len(vals) == 0 {
+			vals = extractQuestionReplyValues(e.Answers)
+		}
+		if len(vals) == 0 {
+			vals = extractQuestionReplyValues(e.Selected)
+		}
+		if len(vals) == 0 {
+			vals = extractQuestionReplyValues(e.Value)
+		}
+		if len(vals) == 0 && strings.TrimSpace(e.Text) != "" {
+			vals = []string{strings.TrimSpace(e.Text)}
+		}
+		ans := strings.Join(vals, ", ")
+		switch {
+		case label != "" && ans != "":
+			if strings.HasSuffix(label, ":") || strings.HasSuffix(label, "：") {
+				lines = append(lines, label+" "+ans)
+			} else {
+				lines = append(lines, label+": "+ans)
+			}
+		case ans != "":
+			lines = append(lines, ans)
+		case label != "":
+			lines = append(lines, label)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func firstNonEmptyTrimmed(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func extractQuestionReplyValues(raw json.RawMessage) []string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return nil
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		if t := strings.TrimSpace(str); t != "" {
+			return []string{t}
+		}
+		return nil
+	}
+	var arr []string
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		var out []string
+		for _, item := range arr {
+			if t := strings.TrimSpace(item); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	var anyArr []any
+	if err := json.Unmarshal(raw, &anyArr); err == nil {
+		var out []string
+		for _, item := range anyArr {
+			if item == nil {
+				continue
+			}
+			if t := strings.TrimSpace(fmt.Sprint(item)); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		return []string{strconv.FormatBool(b)}
+	}
+	var num json.Number
+	if err := json.Unmarshal(raw, &num); err == nil && num.String() != "" {
+		return []string{num.String()}
+	}
+	return nil
 }

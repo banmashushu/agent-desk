@@ -105,3 +105,90 @@ func TestAntigravityPrimaryWindowsPrioritizesGemini(t *testing.T) {
 		t.Fatalf("PrimaryWindows = %+v, want only Gemini windows", primary)
 	}
 }
+
+func TestAntigravityOmittedRemainingFractionIsSkippedNotExhausted(t *testing.T) {
+	// Per agy 1.5.30+, an unavailable bucket omits remaining_fraction (or sends null).
+	// It must not be treated as 0.0 remaining (100% used) nor marked disabled.
+	raw := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8,"reset_time":"2026-12-04T13:00:00Z"},
+			{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","reset_time":"2026-12-09T06:00:00Z"}
+		]},
+		{"name":"Claude and GPT models","buckets":[
+			{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":null,"reset_time":"2026-12-04T13:00:00Z"},
+			{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-09T06:00:00Z"}
+		]}
+	]}}}`)
+
+	snap, err := parseAntigravityCLIUsage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.disabled) != 0 {
+		t.Fatalf("disabled = %+v, want empty (omitted remaining_fraction is unavailable, not disabled)", snap.disabled)
+	}
+	if len(snap.Windows) != 2 {
+		t.Fatalf("windows = %+v, want 2 (Gemini 5h and Claude/GPT weekly)", snap.Windows)
+	}
+	if snap.Windows[0].Label != "Gemini" || snap.Windows[0].Kind != FiveHour || snap.Windows[0].UsedPercent != 20 {
+		t.Fatalf("window[0] = %+v, want Gemini 5h at 20%%", snap.Windows[0])
+	}
+	if snap.Windows[1].Label != "Claude / GPT" || snap.Windows[1].Kind != Weekly || snap.Windows[1].UsedPercent != 100 {
+		t.Fatalf("window[1] = %+v, want Claude / GPT weekly explicitly 0 remaining => 100%% used", snap.Windows[1])
+	}
+
+	// Across consecutive polls, an omitted remaining_fraction does not erase an
+	// unexpired prior reading (unlike disabled:true) and never overwrites it with 100%.
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	first := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.9,"reset_time":"2026-12-04T13:00:00Z"},
+			{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7,"reset_time":"2026-12-09T06:00:00Z"}
+		]}
+	]}}}`)
+	second := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.85,"reset_time":"2026-12-04T13:00:00Z"},
+			{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","reset_time":"2026-12-09T06:00:00Z"}
+		]}
+	]}}}`)
+	call := 0
+	src := AntigravityCLI{
+		Path: "/fake/agy",
+		Run: func(context.Context, string, ...string) ([]byte, error) {
+			call++
+			if call == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	}
+	svc := NewService(Options{Antigravity: src, Now: func() time.Time { return now }})
+	svc.Refresh(context.Background())
+	svc.Refresh(context.Background())
+	snaps := svc.Snapshots()
+	ag := snaps[len(snaps)-1]
+	if !ag.Available || len(ag.Windows) != 2 {
+		t.Fatalf("merged snapshot = %+v, want 2 windows", ag)
+	}
+	if ag.Windows[0].Kind != FiveHour || ag.Windows[0].UsedPercent != 15 {
+		t.Fatalf("5h window = %+v, want 15%% used", ag.Windows[0])
+	}
+	if ag.Windows[1].Kind != Weekly || ag.Windows[1].UsedPercent != 30 {
+		t.Fatalf("weekly window = %+v, want prior 30%% preserved (not 100%% or dropped)", ag.Windows[1])
+	}
+
+	// If every bucket omits remaining_fraction and none is disabled, Fetch treats it as no windows.
+	allUnavailable := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h"}
+		]}
+	]}}}`)
+	_, err = (AntigravityCLI{
+		Path: "/fake/agy",
+		Run:  func(context.Context, string, ...string) ([]byte, error) { return allUnavailable, nil },
+	}).Fetch(context.Background())
+	if err == nil {
+		t.Fatal("expected error when all buckets omit remaining_fraction")
+	}
+}

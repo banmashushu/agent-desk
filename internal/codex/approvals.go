@@ -203,7 +203,12 @@ func newApproval(kind agent.ApprovalKind, p approvalParams, id string, started *
 	case agent.ApprovalFileChange:
 		a.Title = deref(p.GrantRoot)
 		if started != nil {
-			a.Title = started.Title
+			if started.Title != "" {
+				a.Title = started.Title
+			}
+			if a.Detail == "" && started.Text != "" {
+				a.Detail = started.Text
+			}
 		}
 		a.Options = allDecisions
 	case agent.ApprovalPermissions:

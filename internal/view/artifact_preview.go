@@ -91,7 +91,16 @@ func artifactExtraRootsKey() string {
 	return strings.Join(artifactExtraRoots, "\x00")
 }
 
-func normalizeArtifactCandidate(candidate string) (cleanPath, home string, ok bool) {
+func isAllowlistedArtifactImageExt(ext string) bool {
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeAllowlistedCandidate(candidate string, allowExt func(string) bool) (cleanPath, home string, ok bool) {
 	candidate = strings.TrimSpace(candidate)
 	if candidate == "" {
 		return "", "", false
@@ -108,12 +117,11 @@ func normalizeArtifactCandidate(candidate string) (cleanPath, home string, ok bo
 			candidate = candidate[1:]
 		}
 		candidate = filepath.FromSlash(candidate)
-	}
-	if idx := strings.IndexByte(candidate, '#'); idx >= 0 {
+	} else if idx := strings.IndexAny(candidate, "?#"); idx >= 0 {
 		candidate = candidate[:idx]
 	}
 	candidate = strings.TrimSpace(candidate)
-	if !strings.HasSuffix(strings.ToLower(candidate), ".md") {
+	if !allowExt(strings.ToLower(filepath.Ext(candidate))) {
 		return "", "", false
 	}
 	if h, err := os.UserHomeDir(); err == nil && h != "" {
@@ -129,6 +137,24 @@ func normalizeArtifactCandidate(candidate string) (cleanPath, home string, ok bo
 		return "", "", false
 	}
 	return filepath.Clean(candidate), home, true
+}
+
+func normalizeArtifactCandidate(candidate string) (cleanPath, home string, ok bool) {
+	return normalizeAllowlistedCandidate(candidate, func(ext string) bool {
+		return ext == ".md"
+	})
+}
+
+// resolveAllowlistedArtifactImagePath validates that candidate refers to an
+// existing regular image (.png, .jpg, .jpeg, .gif, .webp) inside one of the
+// allowlisted agent artifact/brain directories (resolving symlinks so path
+// traversal is impossible).
+func resolveAllowlistedArtifactImagePath(candidate string) (string, bool) {
+	cleanPath, home, ok := normalizeAllowlistedCandidate(candidate, isAllowlistedArtifactImageExt)
+	if !ok {
+		return "", false
+	}
+	return resolveAllowlistedArtifactPathUncached(cleanPath, home)
 }
 
 func resolveAllowlistedArtifactPathUncached(cleanPath, home string) (string, bool) {

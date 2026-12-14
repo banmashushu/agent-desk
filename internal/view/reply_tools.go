@@ -74,6 +74,7 @@ func targetTranslationLang(text string) string {
 }
 
 func (m *Model) toggleReplyTranslation(s agent.Snapshot, key, text string) {
+	text = cleanReplyPlainText(text)
 	if m.replyTranslations == nil {
 		m.replyTranslations = map[string]*replyTranslation{}
 	}
@@ -266,9 +267,10 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 	if m.replyAnnotateExcerpt == nil {
 		m.replyAnnotateExcerpt = map[string]string{}
 	}
+	cleanReply := cleanReplyPlainText(it.Text)
 	excerpt, hasExcerpt := m.replyAnnotateExcerpt[key]
 	if !hasExcerpt {
-		excerpt = firstLine(it.Text)
+		excerpt = firstLine(cleanReply)
 		m.replyAnnotateExcerpt[key] = excerpt
 	}
 	draft := m.replyAnnotateDraft[key]
@@ -277,7 +279,7 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 		ui.Box(c).Width(150).Shrink(0).Children(func() {
 			field.Input(c.Key(replyToolKey("ann-ex:"+key)), &excerpt, field.InputProps{
 				Size:        theme.Small,
-				Placeholder: firstLine(it.Text),
+				Placeholder: firstLine(cleanReply),
 			}).Label("Quoted excerpt " + key)
 		})
 		m.replyAnnotateExcerpt[key] = excerpt
@@ -293,7 +295,7 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 		}).Disabled(strings.TrimSpace(draft) == "").Shrink(0).Clicked() {
 			chosenExcerpt := strings.TrimSpace(excerpt)
 			if chosenExcerpt == "" {
-				chosenExcerpt = firstLine(it.Text)
+				chosenExcerpt = firstLine(cleanReply)
 			}
 			m.addReplyAnnotation(s.ID, it.ID, chosenExcerpt, strings.TrimSpace(draft))
 			delete(m.replyAnnotateDraft, key)
@@ -341,7 +343,7 @@ func (m *Model) replyAnnotationsStrip(c *ui.Context, tk *theme.Tokens, s agent.S
 		})
 		for _, ann := range list {
 			a := ann
-			ui.Row(c.Key(replyToolKey("ann-row:"+a.id))).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(replyToolKey("ann-row:" + a.id))).Gap(6).AlignItems(ui.Center).Children(func() {
 				txt := a.note
 				if a.excerpt != "" {
 					txt = fmt.Sprintf("“%s” → %s", a.excerpt, a.note)

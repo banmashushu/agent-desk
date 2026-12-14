@@ -13,10 +13,11 @@ import (
 const userInputMethod = "item/tool/requestUserInput"
 
 type userInputParams struct {
-	ThreadID  string `json:"threadId"`
-	TurnID    string `json:"turnId"`
-	ItemID    string `json:"itemId"`
-	Questions []struct {
+	ThreadID   string `json:"threadId"`
+	TurnID     string `json:"turnId"`
+	ItemID     string `json:"itemId"`
+	IsBlocking *bool  `json:"isBlocking"`
+	Questions  []struct {
 		ID       string `json:"id"`
 		Header   string `json:"header"`
 		Question string `json:"question"`
@@ -90,7 +91,40 @@ func (c *Client) onUserInput(ctx context.Context, params json.RawMessage) (any, 
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: "no open session for the thread"}
 	}
 	requestID, _ := jsonrpc.RequestID(ctx)
+	if p.IsBlocking != nil && !*p.IsBlocking {
+		return t.emitNonBlockingQuestions(p.TurnID, p.ItemID, qs, requestID), nil
+	}
 	return t.awaitQuestion(ctx, p.TurnID, qs, requestID)
+}
+
+func (t *thread) emitNonBlockingQuestions(turnID, itemID string, qs []agent.Question, requestID string) any {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.staleLocked(approvalParams{TurnID: turnID}, requestID) {
+		return emptyQuestionAnswer()
+	}
+	id := strings.TrimSpace(itemID)
+	if id == "" {
+		id = fmt.Sprintf("codex-q-%d", approvalSeq.Add(1))
+	} else if _, exists := t.started[id]; exists {
+		id += "-questions"
+	}
+	lines := make([]string, 0, len(qs))
+	for _, q := range qs {
+		if q.Header != "" && q.Header != q.Text {
+			lines = append(lines, q.Header+": "+q.Text)
+		} else {
+			lines = append(lines, q.Text)
+		}
+	}
+	t.emitLocked(agent.ItemCompleted{Item: agent.Item{
+		ID:        id,
+		Kind:      agent.ItemAgent,
+		Title:     firstNonEmpty(qs[0].Header, qs[0].Text),
+		Text:      strings.Join(lines, "\n"),
+		Questions: qs,
+	}})
+	return emptyQuestionAnswer()
 }
 
 func (t *thread) awaitQuestion(ctx context.Context, turnID string, qs []agent.Question, requestID string) (any, error) {

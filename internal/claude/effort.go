@@ -9,11 +9,12 @@ import (
 	"agent-desk/internal/agent"
 )
 
-// efforts are the efforts Claude Code knows; liveEfforts those it takes
-// while it runs, as max only from its start.
+// efforts are the efforts Claude Code knows; liveEfforts those it accepts
+// while running via apply_flag_settings (older CLIs that reject a level fall
+// back to agent.ErrNeedsRestart in setEffort).
 var (
 	efforts     = []string{"low", "medium", "high", "xhigh", "max"}
-	liveEfforts = []string{"low", "medium", "high", "xhigh"}
+	liveEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 )
 
 // effortOf is e when Claude Code knows it, "" otherwise: the default.

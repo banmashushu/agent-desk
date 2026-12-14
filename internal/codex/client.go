@@ -145,7 +145,7 @@ func (c *Client) onNotification(method string, params json.RawMessage) {
 	}
 	threadID := firstNonEmpty(head.ThreadID, head.ConversationID, head.ThreadIDSnake)
 	if threadID == "" {
-		if method == "mcpServer/startupStatus/updated" {
+		if method == "mcpServer/startupStatus/updated" || method == "warning" {
 			for _, t := range c.allThreads() {
 				t.notify(method, params)
 			}

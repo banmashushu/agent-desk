@@ -22,7 +22,7 @@ const (
 type replyLinkCache struct {
 	cwd         string
 	text        string
-	renderedMD  string
+	segments    []replySegment
 	htmlSnippet string
 }
 
@@ -100,33 +100,64 @@ func (m *Model) groupToolURLs(sessionID, groupKey string, tools []agent.Item) []
 	return urls
 }
 
-func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (renderedMD, htmlSnippet string) {
-	if streaming || text == "" {
-		return text, ""
+func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (segments []replySegment, htmlSnippet string) {
+	if text == "" {
+		return nil, ""
+	}
+	if streaming {
+		return parseReplySegments(text, true), ""
 	}
 	if c, ok := m.replyCache.get(key); ok && c.cwd == cwd && c.text == text {
-		return c.renderedMD, c.htmlSnippet
+		return c.segments, c.htmlSnippet
 	}
-	rendered := linkifyFileRefs(cwd, text)
+	segs := parseReplySegments(text, false)
+	for i := range segs {
+		if segs[i].visualize == nil && segs[i].markdown != "" {
+			segs[i].markdown = linkifyFileRefs(cwd, segs[i].markdown)
+		}
+	}
 	html := extractHTMLSnippet(text)
 	m.replyCache.put(key, replyLinkCache{
 		cwd:         cwd,
 		text:        text,
-		renderedMD:  rendered,
+		segments:    segs,
 		htmlSnippet: html,
 	})
-	return rendered, html
+	return segs, html
 }
 
 // HandleMarkdownLink handles clicks on Markdown links in assistant replies:
+//   - http://, https://, mailto:, tel:: opens embedded Web Preview (or external
+//     browser/handler on Cmd+Click).
+//   - Allowlisted brain/artifact images (e.g. ~/.gemini/antigravity-cli/brain/*.png):
+//     normal click opens the native image lightbox; Cmd+Click opens externally.
 //   - Workspace code files (e.g. internal/view/sidebar.go:45): normal click
 //     opens built-in Code Preview scrolled to the exact line; Cmd+Click opens
 //     in the configured external IDE at that exact line.
-//   - Local HTML files (without a line number) & web URLs: normal click opens
-//     embedded Web Preview; Cmd+Click opens in the external browser.
+//   - Allowlisted Markdown artifacts (e.g. ~/.claude/plans/*.md, brain/*.md):
+//     opens built-in artifact preview modal (or IDE on Cmd+Click).
+//   - Verified existing local HTML files: normal click opens embedded Web
+//     Preview; Cmd+Click opens in the external browser.
+//   - Out-of-workspace file:// links, non-existent relative paths, and unknown
+//     schemes are ignored rather than falling through to Web Preview / external
+//     openers.
 func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external bool) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
+		return
+	}
+	lower := strings.ToLower(rawURL)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "tel:") {
+		m.HandleWebTargetClick(rawURL, external)
+		return
+	}
+	if imgPath, ok := resolveAllowlistedArtifactImagePath(rawURL); ok {
+		if external {
+			m.openExternalURL((&url.URL{Scheme: "file", Path: filepath.ToSlash(imgPath)}).String())
+			return
+		}
+		m.openImagePreview(imgPath)
 		return
 	}
 	if absPath, relPath, line, anchor, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
@@ -156,7 +187,60 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 		m.OpenArtifactPreview(s.ID, artPath)
 		return
 	}
-	m.HandleWebTargetClick(rawURL, external)
+	if htmlPath, ok := resolveVerifiedLocalHTMLPath(s.Cwd, rawURL); ok {
+		m.HandleWebFileClick(htmlPath, external)
+		return
+	}
+	// Intentionally ignore out-of-workspace file:// links, missing relative
+	// paths, and unknown schemes rather than falling through to Web Preview.
+}
+
+func resolveVerifiedLocalHTMLPath(cwd, raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	lower := strings.ToLower(raw)
+	var p string
+	switch {
+	case strings.HasPrefix(lower, "file://"):
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", false
+		}
+		p = u.Path
+		if len(u.Host) == 2 && u.Host[1] == ':' {
+			p = u.Host + p
+		} else if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+			p = p[1:]
+		}
+		p = filepath.FromSlash(p)
+	case strings.Contains(raw, "://"):
+		return "", false
+	default:
+		s := raw
+		if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+			s = s[:idx]
+		}
+		if decoded, err := url.PathUnescape(s); err == nil {
+			s = decoded
+		}
+		p = filepath.FromSlash(strings.TrimSpace(s))
+	}
+	p = strings.TrimSpace(p)
+	if p == "" || !isHTMLFile(p) {
+		return "", false
+	}
+	if !filepath.IsAbs(p) {
+		abs, _, ok := resolveWorkspaceFile(cwd, p)
+		return abs, ok
+	}
+	clean := filepath.Clean(p)
+	info, err := os.Stat(clean)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return clean, true
 }
 
 func resolveMarkdownFileTarget(cwd, raw string) (absPath, relPath string, line int, anchor string, ok bool) {

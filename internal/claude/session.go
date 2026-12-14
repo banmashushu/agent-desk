@@ -71,7 +71,7 @@ type session struct {
 	blocks          map[string]int    // content blocks seen, by message
 	tools           map[string]string // titles of running tools, by tool_use ID
 	thinking        map[string]bool   // thinking blocks that emitted ItemStarted
-	tasks           []claudeTask      // TaskCreate/TaskUpdate steps
+	tasks           claudeTaskList    // TaskCreate/TaskUpdate steps
 	perm            agent.Permission
 	sessionAllowed  map[string]bool
 	pending         map[string]waiting
@@ -82,6 +82,11 @@ type session struct {
 	background []agent.BackgroundTask
 	taskSeq    int
 	sawLiveSet bool // Claude Code sends its set of live background tasks
+}
+
+type claudeTaskList struct {
+	items  []claudeTask
+	nextID int
 }
 
 type claudeTask struct {

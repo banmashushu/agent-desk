@@ -1,7 +1,10 @@
 package view
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/markdown"
 	"github.com/lobehub/lobe-mygo/pkg/overlay"
@@ -31,18 +35,27 @@ const (
 func rowKey(sessionID, itemID string) string { return sessionID + "/" + itemID }
 
 // agentReply is the agent's reply, with smart clickable file:line links, copy
-// button, and on-demand HTML preview.
+// button, inline Codex visualize preview cards, and on-demand HTML preview.
 func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key string, streaming bool) {
 	tk := theme.TokensOf(c)
-	renderedMD, htmlSnippet := m.cachedReplyView(key, s.Cwd, it.Text, streaming)
+	segments, htmlSnippet := m.cachedReplyView(key, s.Cwd, it.Text, streaming)
 	replyCol := ui.Column(c).MaxWidth(820).Gap(6)
 	replyCol.Children(func() {
-		markdown.Markdown(c, renderedMD, markdown.MarkdownProps{
-			Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
-			OnLink: func(u string) {
-				m.HandleMarkdownLink(s, u, c.Modifiers()&ui.Super != 0)
-			},
-		})
+		for idx, seg := range segments {
+			if seg.visualize != nil {
+				m.visualizeCard(c.Key(itemKey(fmt.Sprintf("vis:%s:%d", key, idx))), tk, s, *seg.visualize)
+				continue
+			}
+			if strings.TrimSpace(seg.markdown) == "" && len(segments) > 1 {
+				continue
+			}
+			markdown.Markdown(c.Key(itemKey(fmt.Sprintf("md:%s:%d", key, idx))), seg.markdown, markdown.MarkdownProps{
+				Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
+				OnLink: func(u string) {
+					m.HandleMarkdownLink(s, u, c.Modifiers()&ui.Super != 0)
+				},
+			})
+		}
 		if streaming {
 			if tps, ok := it.TokensPerSecond(); ok {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -56,15 +69,15 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 				barOpacity = 1
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Opacity(barOpacity).Children(func() {
-				m.copyButton(c, key, it.Text)
+				m.copyButton(c, key, cleanReplyPlainText(it.Text))
 				if s.ID != "" {
 					if action.ActionIcon(c.Key(itemKey("quote:"+key)), lucide.CornerUpLeft(), small(locales.ReplyQuote())).
 						Label(locales.ReplyQuote() + " " + it.ID).Clicked() {
-						m.quoteIntoComposer(s.ID, it.Text)
+						m.quoteIntoComposer(s.ID, cleanReplyPlainText(it.Text))
 					}
 					if action.ActionIcon(c.Key(itemKey("translate:"+key)), lucide.Languages(), small(locales.ReplyTranslate())).
 						Label(locales.ReplyTranslate() + " " + it.ID).Clicked() {
-						m.toggleReplyTranslation(s, key, it.Text)
+						m.toggleReplyTranslation(s, key, cleanReplyPlainText(it.Text))
 					}
 					if action.ActionIcon(c.Key(itemKey("annotate:"+key)), lucide.MessageSquarePlus(), small(locales.ReplyAnnotate())).
 						Label(locales.ReplyAnnotate() + " " + it.ID).Clicked() {
@@ -125,6 +138,7 @@ func (m *Model) copyButton(c *ui.Context, key, text string) {
 }
 
 func (m *Model) quoteIntoComposer(sessionID, reply string) {
+	reply = cleanReplyPlainText(reply)
 	lines := strings.Split(strings.TrimSpace(reply), "\n")
 	if len(lines) > 6 {
 		lines = append(lines[:6], "…")
@@ -590,4 +604,358 @@ func toolPreview(text string) (preview string, lines int, cut bool) {
 		preview = strings.ToValidUTF8(preview[:toolPreviewBytes], "")
 	}
 	return preview, lines, preview != text
+}
+
+const (
+	codexDirectiveStart = "\ue200"
+	codexDirectiveEnd   = "\ue201"
+	codexDirectiveSep   = "\ue202"
+	codexVisualizeTag   = "visualize"
+)
+
+// visualizeDirective represents a Codex inline visualize directive emitted as
+// `\ue200visualize\ue202{"path":"...","mode":"wide"}\ue201`.
+type visualizeDirective struct {
+	Path  string `json:"path"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	Mode  string `json:"mode"`
+	HTML  string `json:"html"`
+}
+
+func (d visualizeDirective) usable() bool {
+	return strings.TrimSpace(d.Path) != "" || strings.TrimSpace(d.URL) != "" || strings.TrimSpace(d.HTML) != ""
+}
+
+type replySegment struct {
+	markdown  string
+	visualize *visualizeDirective
+}
+
+// parseFenceOpen reports whether line opens a Markdown fenced code block
+// (``` or ~~~). Returns the fence byte, its length (>= 3), and true if so.
+func parseFenceOpen(line string) (byte, int, bool) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	// Per CommonMark, backtick fence info strings cannot contain backticks;
+	// this prevents inline triple-backtick code spans (e.g. ```code```) on a
+	// single line from opening a fenced block.
+	if ch == '`' && strings.ContainsRune(trimmed[n:], '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isFenceClose(line string, fenceChar byte, fenceLen int) bool {
+	trimmed := strings.TrimLeft(line, " \t")
+	n := 0
+	for n < len(trimmed) && trimmed[n] == fenceChar {
+		n++
+	}
+	if n < fenceLen {
+		return false
+	}
+	return strings.TrimSpace(trimmed[n:]) == ""
+}
+
+// parseReplySegments splits an assistant reply into interleaved Markdown text
+// and structured Codex `\ue200visualize\ue202<json>\ue201` preview cards.
+// Non-visualize private-use directives (such as cite, filecite, entity,
+// navlist) are stripped cleanly, fenced code blocks (``` and ~~~) are preserved
+// verbatim, and while streaming any incomplete trailing `\ue200...` token is
+// suppressed. Fast-paths to a single segment when no private-use directive
+// marker appears.
+func parseReplySegments(text string, streaming bool) []replySegment {
+	if !strings.Contains(text, codexDirectiveStart) {
+		return []replySegment{{markdown: text}}
+	}
+	var out []replySegment
+	appendMD := func(chunk string) {
+		if chunk == "" {
+			return
+		}
+		if len(out) > 0 && out[len(out)-1].visualize == nil {
+			out[len(out)-1].markdown += chunk
+			return
+		}
+		out = append(out, replySegment{markdown: chunk})
+	}
+
+	inFence := false
+	fenceChar := byte(0)
+	fenceLen := 0
+	pos := 0
+	for pos < len(text) {
+		atLineStart := pos == 0 || text[pos-1] == '\n'
+		nlRel := strings.IndexByte(text[pos:], '\n')
+		lineEnd := len(text)
+		if nlRel >= 0 {
+			lineEnd = pos + nlRel + 1
+		}
+		line := text[pos:lineEnd]
+
+		if inFence {
+			if atLineStart && isFenceClose(line, fenceChar, fenceLen) {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+			}
+			appendMD(line)
+			pos = lineEnd
+			continue
+		}
+		if atLineStart {
+			if ch, n, ok := parseFenceOpen(line); ok {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				appendMD(line)
+				pos = lineEnd
+				continue
+			}
+		}
+
+		startRel := strings.Index(line, codexDirectiveStart)
+		if startRel < 0 {
+			appendMD(line)
+			pos = lineEnd
+			continue
+		}
+		if startRel > 0 {
+			appendMD(line[:startRel])
+		}
+		afterStartPos := pos + startRel + len(codexDirectiveStart)
+		endRel := strings.Index(text[afterStartPos:], codexDirectiveEnd)
+		if endRel < 0 {
+			// While streaming, suppress ANY incomplete trailing `\ue200...`
+			// token regardless of tag so replies never flash PUA replacement
+			// glyphs.
+			if streaming {
+				break
+			}
+			cleaned := strings.NewReplacer(
+				codexDirectiveStart, "",
+				codexDirectiveEnd, "",
+				codexDirectiveSep, "",
+			).Replace(text[afterStartPos:lineEnd])
+			appendMD(cleaned)
+			pos = lineEnd
+			continue
+		}
+
+		body := text[afterStartPos : afterStartPos+endRel]
+		nextPos := afterStartPos + endRel + len(codexDirectiveEnd)
+
+		kind, payload, hasSep := strings.Cut(body, codexDirectiveSep)
+		if hasSep && strings.EqualFold(strings.TrimSpace(kind), codexVisualizeTag) {
+			var d visualizeDirective
+			if err := json.Unmarshal([]byte(strings.TrimSpace(payload)), &d); err == nil && d.usable() {
+				// Trim blank-line clutter immediately around the card so
+				// surrounding paragraphs stay tightly spaced.
+				if len(out) > 0 && out[len(out)-1].visualize == nil {
+					out[len(out)-1].markdown = strings.TrimRight(out[len(out)-1].markdown, "\r\n")
+				}
+				for nextPos < len(text) && (text[nextPos] == '\r' || text[nextPos] == '\n') {
+					nextPos++
+				}
+				cp := d
+				out = append(out, replySegment{visualize: &cp})
+				pos = nextPos
+				continue
+			}
+		}
+		// Any non-visualize private-use directive (cite, filecite, entity,
+		// navlist, etc.) or malformed visualize directive is suppressed cleanly
+		// so opaque IDs and PUA control characters never leak into Markdown.
+		pos = nextPos
+	}
+	if len(out) == 0 {
+		return []replySegment{{markdown: ""}}
+	}
+	return out
+}
+
+func (d visualizeDirective) plainText() string {
+	title := strings.TrimSpace(d.Title)
+	target := strings.TrimSpace(d.Path)
+	if target == "" {
+		target = strings.TrimSpace(d.URL)
+	}
+	switch {
+	case title != "" && target != "" && title != target:
+		return title + " (" + target + ")"
+	case target != "":
+		return target
+	case title != "":
+		return title
+	default:
+		return ""
+	}
+}
+
+// cleanReplyPlainText removes OpenAI/Codex private-use directives (\ue200...\ue201)
+// from an assistant reply so copying, quoting, translating, and KB distillation
+// never leak raw PUA bytes or opaque citation IDs. Valid visualize directives
+// keep their clean title/path; cite and other PUA directives are removed.
+func cleanReplyPlainText(text string) string {
+	hasStart := strings.Contains(text, codexDirectiveStart)
+	if !hasStart {
+		if !strings.Contains(text, codexDirectiveEnd) && !strings.Contains(text, codexDirectiveSep) {
+			return text
+		}
+		return strings.NewReplacer(codexDirectiveEnd, "", codexDirectiveSep, "").Replace(text)
+	}
+	segs := parseReplySegments(text, false)
+	var parts []string
+	for _, seg := range segs {
+		if seg.visualize != nil {
+			if s := seg.visualize.plainText(); s != "" {
+				parts = append(parts, s)
+			}
+			continue
+		}
+		if seg.markdown != "" {
+			parts = append(parts, seg.markdown)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	var out strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			prev := parts[i-1]
+			if !strings.HasSuffix(prev, "\n") && !strings.HasPrefix(p, "\n") {
+				out.WriteString("\n\n")
+			}
+		}
+		out.WriteString(p)
+	}
+	return out.String()
+}
+
+func (d visualizeDirective) displayTitle() string {
+	if t := strings.TrimSpace(d.Title); t != "" {
+		return t
+	}
+	if p := strings.TrimSpace(d.Path); p != "" {
+		return filepath.Base(p)
+	}
+	if u := strings.TrimSpace(d.URL); u != "" {
+		return u
+	}
+	return locales.VisualizeCardTag()
+}
+
+func (d visualizeDirective) displaySubtitle(cwd string) string {
+	if p := strings.TrimSpace(d.Path); p != "" {
+		if cwd != "" {
+			if rel, err := filepath.Rel(cwd, p); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+				return filepath.ToSlash(rel)
+			}
+		}
+		return p
+	}
+	if u := strings.TrimSpace(d.URL); u != "" {
+		return u
+	}
+	return ""
+}
+
+func (m *Model) visualizeCard(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, d visualizeDirective) {
+	title := d.displayTitle()
+	sub := d.displaySubtitle(s.Cwd)
+	mode := strings.TrimSpace(d.Mode)
+
+	ui.Row(c).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusLG).Background(tk.BgElevated).Border(1, tk.Border).Children(func() {
+		ui.Box(c).Size(32, 32).Radius(8).Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder).
+			Center().Shrink(0).Children(func() {
+			ui.Icon(c, lucide.Globe()).FontSize(15).TextColor(tk.Primary)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine().Shrink(1).MinWidth(0)
+				display.Tag(c, locales.VisualizeCardTag(), display.TagProps{
+					Size:  theme.Small,
+					Color: display.TagProcessing,
+				}).Shrink(0)
+				if mode != "" {
+					display.Tag(c, mode, display.TagProps{
+						Size:    theme.Small,
+						Variant: display.TagBorderless,
+					}).Shrink(0)
+				}
+			})
+			if sub != "" {
+				ui.Text(c, sub).Font("monospace").FontSize(11).TextColor(tk.TextDescription).SingleLine()
+			}
+		})
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			prevBtn := action.Button(c, locales.VisualizeOpenEmbedded(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			})
+			overlay.Tooltip(c, prevBtn, locales.WebPreviewHint(), overlay.TooltipProps{})
+			if prevBtn.Clicked() {
+				m.openVisualizeDirective(c, s, d, prevBtn.ClickModifiers()&ui.Super != 0)
+			}
+			extBtn := action.ActionIcon(c, lucide.ExternalLink(), small(locales.VisualizeOpenBrowser())).
+				Label(locales.VisualizeOpenBrowser() + " " + title)
+			if extBtn.Clicked() {
+				m.openVisualizeDirective(c, s, d, true)
+			}
+		})
+	})
+}
+
+func (m *Model) openVisualizeDirective(c *ui.Context, s agent.Snapshot, d visualizeDirective, external bool) {
+	if rawPath := strings.TrimSpace(d.Path); rawPath != "" {
+		abs := rawPath
+		if !filepath.IsAbs(abs) && s.Cwd != "" {
+			abs = filepath.Join(s.Cwd, filepath.FromSlash(rawPath))
+		}
+		abs = filepath.Clean(abs)
+		if info, err := os.Stat(abs); err != nil || info.IsDir() {
+			if c != nil {
+				feedback.ShowToast(c, feedback.ToastProps{
+					Title:       locales.VisualizeFileMissing(),
+					Description: abs,
+					Type:        feedback.ToastWarning,
+				})
+			} else {
+				m.toast(feedback.ToastProps{
+					Title:       locales.VisualizeFileMissing(),
+					Description: abs,
+					Type:        feedback.ToastWarning,
+				})
+			}
+			return
+		}
+		m.HandleWebFileClick(abs, external)
+		return
+	}
+	if u := strings.TrimSpace(d.URL); u != "" {
+		m.HandleWebTargetClick(u, external)
+		return
+	}
+	if h := strings.TrimSpace(d.HTML); h != "" {
+		m.HandleWebHTMLClick(h, external)
+	}
 }

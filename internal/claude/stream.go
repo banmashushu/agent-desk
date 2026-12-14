@@ -97,15 +97,22 @@ func (s *session) onInit(raw json.RawMessage) {
 			s.emitLocked(agent.MCPStatusUpdated{Servers: servers, Replace: true})
 		}
 	}
-	if m.Model == s.model {
+	idChanged := m.SessionID != "" && m.SessionID != s.opts.ID
+	if idChanged {
+		s.opts.ID = m.SessionID
+	}
+	modelChanged := m.Model != "" && m.Model != s.model
+	if modelChanged {
+		s.model = m.Model
+	}
+	if !idChanged && !modelChanged {
 		return
 	}
-	s.model = m.Model
-	id := m.SessionID
+	id := s.opts.ID
 	if id == "" {
-		id = s.opts.ID
+		id = m.SessionID
 	}
-	s.emitLocked(agent.SessionStarted{ProviderID: id, Model: m.Model})
+	s.emitLocked(agent.SessionStarted{ProviderID: id, Model: s.model})
 }
 
 // wireUsage is a turn's tokens as Claude Code reports them: input not read
@@ -299,7 +306,7 @@ func (s *session) onToolResults(raw json.RawMessage) {
 		title := s.tools[b.ToolUseID]
 		delete(s.tools, b.ToolUseID)
 		s.emitLocked(agent.ItemCompleted{Item: agent.Item{
-			ID: b.ToolUseID, Kind: agent.ItemTool, Title: title, Text: clip(resultText(b.Content)), Failed: b.IsError,
+			ID: b.ToolUseID, Kind: agent.ItemTool, Title: title, Text: clip(stripSystemReminders(resultText(b.Content))), Failed: b.IsError,
 		}})
 	}
 }
@@ -419,13 +426,29 @@ func (s *session) onRateLimits(raw json.RawMessage) {
 	}
 	var m struct {
 		Info struct {
-			Windows map[string]wireWindow `json:"unifiedWindows"`
+			Windows       map[string]wireWindow `json:"unifiedWindows"`
+			RateLimitType string                `json:"rateLimitType"`
+			Utilization   *float64              `json:"utilization"`
+			ResetsAt      int64                 `json:"resetsAt"`
 		} `json:"rate_limit_info"`
 	}
 	if !s.decode(raw, &m) {
 		return
 	}
-	s.opts.OnRateLimits(RateLimits{FiveHour: m.Info.Windows["five_hour"].toWindow(), SevenDay: m.Info.Windows["seven_day"].toWindow()})
+	rl := RateLimits{
+		FiveHour: m.Info.Windows["five_hour"].toWindow(),
+		SevenDay: m.Info.Windows["seven_day"].toWindow(),
+	}
+	if rl.FiveHour == nil && rl.SevenDay == nil {
+		w := wireWindow{Utilization: m.Info.Utilization, ResetsAt: m.Info.ResetsAt}.toWindow()
+		switch m.Info.RateLimitType {
+		case "five_hour":
+			rl.FiveHour = w
+		case "seven_day":
+			rl.SevenDay = w
+		}
+	}
+	s.opts.OnRateLimits(rl)
 }
 
 // onControlRequest takes Claude Code's questions: whether a tool may run.

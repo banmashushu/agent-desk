@@ -1,11 +1,14 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"agent-desk/internal/agent"
 )
@@ -34,13 +37,31 @@ type wireItem struct {
 	// fileChange
 	Changes []fileChange `json:"changes"`
 	// mcpToolCall, dynamicToolCall
-	Server  string                    `json:"server"`
-	Tool    string                    `json:"tool"`
-	Result  json.RawMessage           `json:"result"`
-	Error   *struct{ Message string } `json:"error"`
-	Success *bool                     `json:"success"`
+	Server       string                    `json:"server"`
+	Tool         string                    `json:"tool"`
+	Namespace    string                    `json:"namespace"`
+	Arguments    json.RawMessage           `json:"arguments"`
+	Result       json.RawMessage           `json:"result"`
+	ContentItems []contentOutputItem       `json:"contentItems"`
+	Error        *struct{ Message string } `json:"error"`
+	Success      *bool                     `json:"success"`
 	// webSearch
-	Query string `json:"query"`
+	Query   string            `json:"query"`
+	Action  *webSearchAction  `json:"action"`
+	Results []webSearchResult `json:"results"`
+	// imageView
+	Path string `json:"path"`
+	// imageGeneration
+	RevisedPrompt string          `json:"revisedPrompt"`
+	SavedPath     string          `json:"savedPath"`
+	Failure       json.RawMessage `json:"failure"`
+	// enteredReviewMode, exitedReviewMode
+	Review string `json:"review"`
+	// functionCallOutput
+	Name   string          `json:"name"`
+	Output json.RawMessage `json:"output"`
+	// sleep
+	DurationMs int64 `json:"durationMs"`
 	// collabAgentToolCall
 	Prompt            *string                     `json:"prompt"`
 	Model             *string                     `json:"model"`
@@ -73,6 +94,32 @@ type fileChange struct {
 	Diff string `json:"diff"`
 }
 
+type webSearchAction struct {
+	Type    string   `json:"type"`
+	Query   string   `json:"query"`
+	Queries []string `json:"queries"`
+	URL     string   `json:"url"`
+	Pattern string   `json:"pattern"`
+}
+
+type webSearchResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Domain  string `json:"domain"`
+	Snippet string `json:"snippet"`
+}
+
+type contentOutputItem struct {
+	Type          string `json:"type"`
+	Text          string `json:"text"`
+	ImageURL      string `json:"imageUrl"`
+	ImageURLSnake string `json:"image_url"`
+	AudioURL      string `json:"audioUrl"`
+	AudioURLSnake string `json:"audio_url"`
+	MimeType      string `json:"mimeType"`
+	MimeTypeSnake string `json:"mime_type"`
+}
+
 // toItem maps a thread item to a transcript item. It reports false for items
 // the transcript leaves out: the user's own messages, which agent-desk
 // records when they are sent, and empty reasoning items.
@@ -99,14 +146,43 @@ func (w wireItem) toItem(cwd string) (agent.Item, bool) {
 		it.Text = clip(diffs(w.Changes, cwd))
 		it.Failed = failedStatus(w.Status)
 	case "mcpToolCall":
-		it.Title = w.Server + "." + w.Tool
+		it.Title = mcpToolTitle(w)
 		it.Text, it.Failed = toolResult(w)
 	case "dynamicToolCall":
-		it.Title = w.Tool
-		it.Text, it.Failed = toolResult(w)
+		it.Title = dynamicToolTitle(w)
+		if len(w.ContentItems) > 0 {
+			it.Text = clip(formatContentItems(w.ContentItems))
+			it.Failed = failedStatus(w.Status) || w.Error != nil
+			if w.Error != nil && it.Text == "" {
+				it.Text = clip(w.Error.Message)
+			}
+		} else {
+			it.Text, it.Failed = toolResult(w)
+		}
 		it.Failed = it.Failed || (w.Success != nil && !*w.Success)
 	case "webSearch":
-		it.Title = w.Query
+		it.Title = webSearchTitle(w)
+		it.Text = webSearchText(w.Results)
+	case "imageView":
+		p := cleanFilePath(w.Path)
+		if p == "" {
+			it.Title = "View image"
+		} else {
+			it.Title = "View image: " + filepath.Base(p)
+			it.Text = p
+		}
+	case "imageGeneration":
+		it.Title = "Generate image"
+		it.Text, it.Failed = imageGenerationDetails(w)
+	case "enteredReviewMode":
+		it.Title, it.Text = reviewModeItem("Entered review", w.Review)
+	case "exitedReviewMode":
+		it.Title, it.Text = reviewModeItem("Exited review", w.Review)
+	case "functionCallOutput":
+		it.Title = functionCallOutputTitle(w)
+		it.Text = functionCallOutputText(w.Output)
+	case "sleep":
+		it.Title = "Wait " + formatDurationMs(w.DurationMs)
 	case "collabAgentToolCall":
 		it.Title = collabToolTitle(w)
 		it.Text = clip(collabToolText(w))
@@ -308,7 +384,393 @@ func toolResult(w wireItem) (string, bool) {
 	if len(w.Result) == 0 || string(w.Result) == "null" {
 		return "", failedStatus(w.Status)
 	}
+	if text, isErr, ok := formatMCPResult(w.Result); ok {
+		return text, failedStatus(w.Status) || isErr
+	}
 	return clip(string(w.Result)), failedStatus(w.Status)
+}
+
+func mcpToolTitle(w wireItem) string {
+	base := w.Server + "." + w.Tool
+	if w.Server == "" {
+		base = w.Tool
+	}
+	if arg := conciseToolArg(w.Arguments); arg != "" && base != "" {
+		return base + " — " + arg
+	}
+	return base
+}
+
+func dynamicToolTitle(w wireItem) string {
+	base := strings.TrimSpace(w.Tool)
+	if ns := strings.TrimSpace(w.Namespace); ns != "" {
+		if base != "" {
+			base = ns + "." + base
+		} else {
+			base = ns
+		}
+	}
+	if arg := conciseToolArg(w.Arguments); arg != "" && base != "" {
+		return base + " — " + arg
+	}
+	return base
+}
+
+func conciseToolArg(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+		return ""
+	}
+	for _, key := range []string{"title", "url", "path", "query", "command"} {
+		if s, ok := obj[key].(string); ok {
+			if brief := firstLineSummary(s, 72); brief != "" {
+				return brief
+			}
+		}
+	}
+	return ""
+}
+
+func formatMCPResult(raw json.RawMessage) (string, bool, bool) {
+	var res struct {
+		Content           []json.RawMessage `json:"content"`
+		StructuredContent json.RawMessage   `json:"structuredContent"`
+		IsError           bool              `json:"isError"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return "", false, false
+	}
+	hasStructured := len(res.StructuredContent) > 0 && string(res.StructuredContent) != "null"
+	if res.Content == nil && !hasStructured {
+		return "", false, false
+	}
+	var parts []string
+	for _, elem := range res.Content {
+		if blockText := formatMCPContentBlock(elem); blockText != "" {
+			parts = append(parts, blockText)
+		}
+	}
+	if len(parts) == 0 && hasStructured {
+		var buf bytes.Buffer
+		if json.Compact(&buf, res.StructuredContent) == nil {
+			parts = append(parts, buf.String())
+		} else {
+			parts = append(parts, string(res.StructuredContent))
+		}
+	}
+	return clip(strings.Join(parts, "\n\n")), res.IsError, true
+}
+
+func formatMCPContentBlock(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var b struct {
+		Type          string `json:"type"`
+		Text          string `json:"text"`
+		MimeType      string `json:"mimeType"`
+		MimeTypeSnake string `json:"mime_type"`
+		Data          string `json:"data"`
+		URI           string `json:"uri"`
+		Name          string `json:"name"`
+		Resource      *struct {
+			URI           string `json:"uri"`
+			MimeType      string `json:"mimeType"`
+			MimeTypeSnake string `json:"mime_type"`
+			Text          string `json:"text"`
+			Blob          string `json:"blob"`
+		} `json:"resource"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return ""
+	}
+	mime := firstNonEmpty(strings.TrimSpace(b.MimeType), strings.TrimSpace(b.MimeTypeSnake))
+	switch b.Type {
+	case "text", "inputText", "input_text":
+		return strings.TrimSpace(b.Text)
+	case "image", "inputImage", "input_image":
+		if mime != "" {
+			return "[image: " + mime + "]"
+		}
+		return "[image]"
+	case "audio", "inputAudio", "input_audio":
+		if mime != "" {
+			return "[audio: " + mime + "]"
+		}
+		return "[audio]"
+	case "resource":
+		if b.Resource == nil {
+			return ""
+		}
+		if t := strings.TrimSpace(b.Resource.Text); t != "" {
+			return t
+		}
+		rmime := firstNonEmpty(strings.TrimSpace(b.Resource.MimeType), strings.TrimSpace(b.Resource.MimeTypeSnake))
+		if b.Resource.Blob != "" {
+			if rmime != "" {
+				return "[resource: " + rmime + "]"
+			}
+			return "[resource]"
+		}
+		if u := strings.TrimSpace(b.Resource.URI); u != "" {
+			return "[resource: " + u + "]"
+		}
+		return ""
+	case "resource_link":
+		if label := firstNonEmpty(strings.TrimSpace(b.Name), strings.TrimSpace(b.URI)); label != "" {
+			return "[resource: " + label + "]"
+		}
+		return ""
+	default:
+		if t := strings.TrimSpace(b.Text); t != "" {
+			return t
+		}
+		if b.Data != "" {
+			kind := firstNonEmpty(strings.TrimSpace(b.Type), "binary")
+			if mime != "" {
+				return "[" + kind + ": " + mime + "]"
+			}
+			return "[" + kind + "]"
+		}
+		var buf bytes.Buffer
+		if json.Compact(&buf, raw) == nil {
+			return buf.String()
+		}
+		return strings.TrimSpace(string(raw))
+	}
+}
+
+func formatContentItems(items []contentOutputItem) string {
+	var parts []string
+	for _, it := range items {
+		mime := firstNonEmpty(strings.TrimSpace(it.MimeType), strings.TrimSpace(it.MimeTypeSnake))
+		switch it.Type {
+		case "inputText", "input_text", "text", "":
+			if t := strings.TrimSpace(it.Text); t != "" {
+				parts = append(parts, t)
+			}
+		case "inputImage", "input_image", "image":
+			if mime != "" {
+				parts = append(parts, "[image: "+mime+"]")
+			} else {
+				parts = append(parts, "[image]")
+			}
+		case "inputAudio", "input_audio", "audio":
+			if mime != "" {
+				parts = append(parts, "[audio: "+mime+"]")
+			} else {
+				parts = append(parts, "[audio]")
+			}
+		case "encrypted_content":
+			parts = append(parts, "[encrypted]")
+		default:
+			if t := strings.TrimSpace(it.Text); t != "" {
+				parts = append(parts, t)
+			} else if firstNonEmpty(it.ImageURL, it.ImageURLSnake) != "" {
+				parts = append(parts, "[image]")
+			} else if firstNonEmpty(it.AudioURL, it.AudioURLSnake) != "" {
+				parts = append(parts, "[audio]")
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func webSearchTitle(w wireItem) string {
+	if q := strings.TrimSpace(w.Query); q != "" {
+		return q
+	}
+	if w.Action != nil {
+		if q := strings.TrimSpace(w.Action.Query); q != "" {
+			return q
+		}
+		if len(w.Action.Queries) > 0 {
+			var qs []string
+			for _, q := range w.Action.Queries {
+				if t := strings.TrimSpace(q); t != "" {
+					qs = append(qs, t)
+				}
+			}
+			if len(qs) > 0 {
+				return strings.Join(qs, ", ")
+			}
+		}
+		if u := strings.TrimSpace(w.Action.URL); u != "" {
+			return u
+		}
+		if p := strings.TrimSpace(w.Action.Pattern); p != "" {
+			return p
+		}
+	}
+	return "Web search"
+}
+
+func webSearchText(results []webSearchResult) string {
+	var blocks []string
+	for _, r := range results {
+		title := strings.TrimSpace(r.Title)
+		loc := firstNonEmpty(strings.TrimSpace(r.URL), strings.TrimSpace(r.Domain))
+		snippet := strings.TrimSpace(r.Snippet)
+		var lines []string
+		header := title
+		switch {
+		case header != "" && loc != "":
+			header += " — " + loc
+		case header == "":
+			header = loc
+		}
+		if header != "" {
+			lines = append(lines, header)
+		}
+		if snippet != "" {
+			lines = append(lines, snippet)
+		}
+		if len(lines) > 0 {
+			blocks = append(blocks, strings.Join(lines, "\n"))
+		}
+	}
+	return clip(strings.Join(blocks, "\n\n"))
+}
+
+func cleanFilePath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "file://") {
+		return s
+	}
+	if u, err := url.Parse(s); err == nil && u.Scheme == "file" {
+		p := u.Path
+		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+			p = "//" + u.Host + p
+		}
+		if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+			p = p[1:]
+		}
+		if p != "" {
+			return p
+		}
+	}
+	trimmed := strings.TrimPrefix(s, "file://")
+	if unescaped, err := url.PathUnescape(trimmed); err == nil {
+		return unescaped
+	}
+	return trimmed
+}
+
+func imageGenerationDetails(w wireItem) (string, bool) {
+	failMsg, hasFailure := formatImageGenerationFailure(w.Failure)
+	failed := failedStatus(w.Status) || hasFailure
+	var lines []string
+	if st := strings.TrimSpace(w.Status); st != "" {
+		lines = append(lines, "Status: "+st)
+	}
+	if failMsg != "" {
+		lines = append(lines, "Error: "+failMsg)
+	}
+	if saved := cleanFilePath(w.SavedPath); saved != "" {
+		lines = append(lines, "Saved: "+saved)
+	}
+	if prompt := strings.TrimSpace(w.RevisedPrompt); prompt != "" {
+		lines = append(lines, "Prompt: "+prompt)
+	}
+	return clip(strings.Join(lines, "\n")), failed
+}
+
+func formatImageGenerationFailure(raw json.RawMessage) (string, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if msg := strings.TrimSpace(s); msg != "" {
+			return msg, true
+		}
+		return "", false
+	}
+	var obj struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		LimitID string `json:"limitId"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		if msg := firstNonEmpty(strings.TrimSpace(obj.Message), strings.TrimSpace(obj.Reason)); msg != "" {
+			return msg, true
+		}
+		if obj.Type == "usageLimitExceeded" {
+			if id := strings.TrimSpace(obj.LimitID); id != "" {
+				return "usage limit exceeded (" + id + ")", true
+			}
+			return "usage limit exceeded", true
+		}
+		if t := strings.TrimSpace(obj.Type); t != "" {
+			return t, true
+		}
+	}
+	return trimmed, true
+}
+
+func reviewModeItem(prefix, review string) (string, string) {
+	r := strings.TrimSpace(review)
+	if r == "" {
+		return prefix, ""
+	}
+	if brief := firstLineSummary(r, 72); brief != "" {
+		return prefix + ": " + brief, clip(r)
+	}
+	return prefix, clip(r)
+}
+
+func functionCallOutputTitle(w wireItem) string {
+	base := strings.TrimSpace(w.Name)
+	if ns := strings.TrimSpace(w.Namespace); ns != "" {
+		if base != "" {
+			base = ns + "." + base
+		} else {
+			base = ns
+		}
+	}
+	if base == "" {
+		return "Function output"
+	}
+	return base
+}
+
+func functionCallOutputText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return clip(s)
+	}
+	var items []contentOutputItem
+	if json.Unmarshal(raw, &items) == nil {
+		return clip(formatContentItems(items))
+	}
+	return clip(trimmed)
+}
+
+func formatDurationMs(ms int64) string {
+	if ms <= 0 {
+		return "0s"
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	s := (time.Duration(ms) * time.Millisecond).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // commandTitle prefers the parsed commands over the shell wrapper the agent

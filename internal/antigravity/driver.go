@@ -23,6 +23,7 @@ type ClientFunc func(ctx context.Context) (*Client, error)
 type Driver struct {
 	client   ClientFunc
 	brainDir string // optional override for tests
+	generic  bool   // true for third-party generic ACP servers (not Antigravity)
 
 	mu     sync.Mutex
 	models []agent.Model
@@ -117,7 +118,7 @@ func (d *Driver) Resume(ctx context.Context, providerID string, opts agent.Start
 	if err := c.call(ctx, "session/resume", params, &res); err != nil {
 		// Fall back to session/load if resume is unavailable for this session.
 		if loadErr := c.call(ctx, "session/load", params, &res); loadErr != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w (resume failed: %w)", loadErr, err)
 		}
 	}
 	if res.SessionID == "" {
@@ -133,13 +134,12 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 		return nil, errors.New("antigravity: server returned no session ID")
 	}
 	if models := parseModels(res); len(models) > 0 {
-		d.mu.Lock()
-		d.models = models
-		d.mu.Unlock()
+		d.cacheModels(models)
 	}
 	s := newACPSession(c, res.SessionID, opts.OnEvent)
 	s.perm = current
 	s.brainDir = d.brainDir
+	s.onModels = d.cacheModels
 	if err := c.register(s); err != nil {
 		return nil, err
 	}
@@ -164,19 +164,45 @@ func (d *Driver) finishOpen(ctx context.Context, c *Client, res acpSessionMeta, 
 	if model == "" && res.Models != nil {
 		model = res.Models.CurrentModelID
 	}
+	if model == "" {
+		for _, opt := range res.ConfigOptions {
+			if (opt.Category == "model" || opt.ID == "model") && strings.TrimSpace(opt.CurrentValue) != "" {
+				model = strings.TrimSpace(opt.CurrentValue)
+				break
+			}
+		}
+	}
+	s.mu.Lock()
+	s.model = model
+	s.effort = opts.Effort
+	s.mu.Unlock()
 	s.emit(agent.SessionStarted{ProviderID: res.SessionID, Model: model})
 	return s, nil
 }
 
+func (d *Driver) cachedModels() []agent.Model {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.models) == 0 {
+		return nil
+	}
+	return slices.Clone(d.models)
+}
+
+func (d *Driver) cacheModels(models []agent.Model) {
+	if len(models) == 0 {
+		return
+	}
+	d.mu.Lock()
+	d.models = slices.Clone(models)
+	d.mu.Unlock()
+}
+
 // Models returns the models offered by the Antigravity ACP server.
 func (d *Driver) Models(ctx context.Context) ([]agent.Model, error) {
-	d.mu.Lock()
-	if len(d.models) > 0 {
-		out := slices.Clone(d.models)
-		d.mu.Unlock()
+	if out := d.cachedModels(); len(out) > 0 {
 		return out, nil
 	}
-	d.mu.Unlock()
 
 	c, err := d.getClient(ctx)
 	if err != nil {
@@ -194,18 +220,24 @@ func (d *Driver) Models(ctx context.Context) ([]agent.Model, error) {
 		_ = c.call(ctx, "session/close", map[string]any{"sessionId": res.SessionID}, nil)
 	}
 	models := parseModels(res)
-	if len(models) > 0 {
-		d.mu.Lock()
-		d.models = models
-		d.mu.Unlock()
-	}
+	d.cacheModels(models)
 	return slices.Clone(models), nil
 }
 
 // Skills returns Antigravity slash commands and project/user SKILL.md skills.
 func (d *Driver) Skills(ctx context.Context, cwd string) ([]agent.Skill, error) {
+	var c *Client
+	if d.client != nil {
+		if cli, err := d.client(ctx); err == nil {
+			c = cli
+		}
+	}
+	return d.skillsForClient(c, cwd), nil
+}
+
+func (d *Driver) skillsForClient(c *Client, cwd string) []agent.Skill {
 	var serverCmds []agent.Skill
-	if c, err := d.client(ctx); err == nil && c != nil {
+	if c != nil {
 		serverCmds = c.cachedCommands()
 	}
 	var dirs []agent.SkillDir
@@ -213,18 +245,24 @@ func (d *Driver) Skills(ctx context.Context, cwd string) ([]agent.Skill, error) 
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(cwd, ".agents", "skills"), Source: "project"},
 			agent.SkillDir{Path: filepath.Join(cwd, ".agent", "skills"), Source: "project"},
-			agent.SkillDir{Path: filepath.Join(cwd, ".gemini", "skills"), Source: "project"},
 		)
+		if !d.generic {
+			dirs = append(dirs, agent.SkillDir{Path: filepath.Join(cwd, ".gemini", "skills"), Source: "project"})
+		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		dirs = append(dirs,
 			agent.SkillDir{Path: filepath.Join(home, ".agents", "skills"), Source: "user"},
 			agent.SkillDir{Path: filepath.Join(home, ".agent", "skills"), Source: "user"},
-			agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "skills"), Source: "user"},
-			agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "builtin", "skills"), Source: "builtin"},
 		)
+		if !d.generic {
+			dirs = append(dirs,
+				agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "skills"), Source: "user"},
+				agent.SkillDir{Path: filepath.Join(home, ".gemini", "antigravity-cli", "builtin", "skills"), Source: "builtin"},
+			)
+		}
 	}
-	return agent.MergeSkills(serverCmds, agent.ScanSkillDirs(dirs...)), nil
+	return agent.MergeSkills(serverCmds, agent.ScanSkillDirs(dirs...))
 }
 
 // ListExternal lists saved Antigravity CLI sessions for import.
@@ -237,6 +275,9 @@ func (d *Driver) ListExternal(ctx context.Context) ([]agent.ExternalSession, err
 }
 
 func (d *Driver) getClient(ctx context.Context) (*Client, error) {
+	if d.client == nil {
+		return nil, errNoServer
+	}
 	c, err := d.client(ctx)
 	if err != nil {
 		return nil, err

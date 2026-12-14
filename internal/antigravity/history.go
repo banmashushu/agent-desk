@@ -20,6 +20,7 @@ type historyCollector struct {
 	items   []agent.Item
 	steps   []agent.Step
 	toolIdx map[string]int
+	tools   map[string]toolState
 	curKind agent.ItemKind
 	hasCur  bool
 	curBuf  strings.Builder
@@ -28,7 +29,10 @@ type historyCollector struct {
 }
 
 func newHistoryCollector() *historyCollector {
-	return &historyCollector{toolIdx: map[string]int{}}
+	return &historyCollector{
+		toolIdx: map[string]int{},
+		tools:   map[string]toolState{},
+	}
 }
 
 func (c *Client) registerLoader(id string, h *historyCollector) {
@@ -112,25 +116,45 @@ func (h *historyCollector) recordTool(raw json.RawMessage) {
 		Name       string          `json:"name"`
 		Title      string          `json:"title"`
 		Status     string          `json:"status"`
+		Args       json.RawMessage `json:"args"`
 		RawInput   json.RawMessage `json:"rawInput"`
 		RawOutput  json.RawMessage `json:"rawOutput"`
+		Content    json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw, &p) != nil || p.ToolCallID == "" {
 		return
 	}
+	rawInput := p.RawInput
+	if isEmptyJSON(rawInput) {
+		rawInput = p.Args
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if isStepsTool(p.Name, p.Title) && len(p.RawInput) > 0 {
-		if steps := parseStepsFromToolInput(p.RawInput); len(steps) > 0 {
+	if h.tools == nil {
+		h.tools = map[string]toolState{}
+	}
+	st := h.tools[p.ToolCallID]
+	if name := strings.TrimSpace(p.Name); name != "" {
+		st.name = name
+	}
+	if title := formatToolTitle(st.name, p.Title, rawInput); title != "" {
+		if strings.TrimSpace(p.Title) != "" || st.title == "" || title != st.name {
+			st.title = title
+		}
+	}
+	st.steps = st.steps || isStepsTool(st.name, p.Title) || isStepsTool(st.name, st.title)
+	h.tools[p.ToolCallID] = st
+
+	if st.steps && !isEmptyJSON(rawInput) {
+		if steps := parseStepsFromToolInput(rawInput); len(steps) > 0 {
 			h.steps = steps
 		}
 	}
 	h.flushLocked()
-	title := formatToolTitle(p.Name, p.Title, p.RawInput)
-	out := extractToolOutput(p.RawOutput)
+	out := extractToolOutputs(p.RawOutput, p.Content)
 	if idx, ok := h.toolIdx[p.ToolCallID]; ok && idx < len(h.items) {
-		if title != "" {
-			h.items[idx].Title = title
+		if st.title != "" {
+			h.items[idx].Title = st.title
 		}
 		if out != "" {
 			h.items[idx].Text = out
@@ -145,7 +169,7 @@ func (h *historyCollector) recordTool(raw json.RawMessage) {
 	h.items = append(h.items, agent.Item{
 		ID:     fmt.Sprintf("hist-tool-%d", h.seq),
 		Kind:   agent.ItemTool,
-		Title:  title,
+		Title:  st.title,
 		Text:   out,
 		Failed: p.Status == "failed",
 	})

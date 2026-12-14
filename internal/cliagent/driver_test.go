@@ -210,3 +210,93 @@ func TestCLIDriverRepliesOfAResumedConversationHaveNewIDs(t *testing.T) {
 		t.Fatalf("both processes' first reply is %q: the second would be dropped as seen", ids[0])
 	}
 }
+
+func TestBuildPromptKeepsNewestHistoryInChronologicalOrder(t *testing.T) {
+	huge := strings.Repeat("x", maxHistoryChars+500)
+	s := &cliSession{
+		history: []turnRecord{
+			{user: "old-huge", reply: huge},
+			{user: "recent-1", reply: "ans-1"},
+			{user: "recent-2", reply: "ans-2"},
+		},
+	}
+	got := s.buildPrompt("next question")
+	if strings.Contains(got, "old-huge") {
+		t.Fatalf("oversized oldest turn should be dropped, got len=%d", len(got))
+	}
+	idx1 := strings.Index(got, "User: recent-1\nAssistant: ans-1")
+	idx2 := strings.Index(got, "User: recent-2\nAssistant: ans-2")
+	idxCur := strings.Index(got, "Current user request:\nnext question")
+	if idx1 < 0 || idx2 < 0 || idxCur < 0 || !(idx1 < idx2 && idx2 < idxCur) {
+		t.Fatalf("unexpected chronological order in prompt:\n%s", got)
+	}
+
+	// If even the newest turn exceeds maxHistoryChars, omit the empty context header.
+	s2 := &cliSession{
+		history: []turnRecord{{user: "too-big", reply: huge}},
+	}
+	if got2 := s2.buildPrompt("just this"); got2 != "just this" {
+		t.Fatalf("got %q, want bare request", got2)
+	}
+}
+
+func TestCLIDriverStreamsLinesOverOneMiBWithoutTruncation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses /bin/sh")
+	}
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "big.txt")
+	longLine := strings.Repeat("A", (1<<20)+128*1024) // > 1 MiB single line
+	wantBody := longLine + "\ntrailer-ok"
+	if err := os.WriteFile(payloadPath, []byte(wantBody+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "fake-big")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat "+payloadPath+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	events := make(chan agent.Event, 64)
+	drv := &Driver{Name: "BigCLI", Path: script}
+	sess, err := drv.Start(context.Background(), agent.StartOptions{
+		Cwd:        dir,
+		Permission: agent.PermissionAuto,
+		OnEvent:    func(ev agent.Event) { events <- ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	if err := sess.Send(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+
+	var deltas strings.Builder
+	var completed string
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			switch e := ev.(type) {
+			case agent.ItemDelta:
+				deltas.WriteString(e.Delta)
+			case agent.ItemCompleted:
+				completed = e.Item.Text
+			case agent.TurnEnded:
+				if e.Status != agent.StatusDone {
+					t.Fatalf("status = %v (%s), want StatusDone", e.Status, e.Message)
+				}
+				if deltas.String() != wantBody {
+					t.Fatalf("streamed len=%d, want len=%d (has trailer=%v)", deltas.Len(), len(wantBody), strings.HasSuffix(deltas.String(), "trailer-ok"))
+				}
+				if completed != wantBody {
+					t.Fatalf("completed len=%d, want len=%d", len(completed), len(wantBody))
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for >1MiB stream turn")
+		}
+	}
+}
