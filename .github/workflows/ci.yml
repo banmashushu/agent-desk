@@ -3,8 +3,18 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README*.md"
+      - "AGENTS.md"
+      - "LICENSE"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README*.md"
+      - "AGENTS.md"
+      - "LICENSE"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,6 +23,13 @@ concurrency:
 jobs:
   macos:
     name: macOS (arm64) Vet & Race Tests
+    # Release pushes trigger release.yml on the same commit (which already runs
+    # mygo vet, view tests, and full race tests on macOS). Skipping the
+    # duplicate macOS CI job on chore(release): pushes avoids racing for a
+    # second macOS arm64 runner at the exact same moment.
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: macos-15
     env:
       GOTOOLCHAIN: auto

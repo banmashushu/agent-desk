@@ -10,6 +10,15 @@ on:
         description: "Release tag to build & publish (e.g. v0.3.0; defaults to the latest stable version tag)"
         required: false
         type: string
+      macos_runner:
+        description: "macOS runner image (fallback if macos-15 arm64 pool is congested)"
+        required: false
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+          - macos-15-intel
   workflow_call:
     inputs:
       tag:
@@ -40,6 +49,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       commit: ${{ steps.meta.outputs.commit }}
+      macos_runner: ${{ steps.meta.outputs.macos_runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,6 +64,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_MACOS_RUNNER: ${{ inputs.macos_runner }}
           CALLER: ${{ inputs.caller }}
         run: |
           # The release logic lives in this workflow file, the version that
@@ -109,17 +120,23 @@ jobs:
           DEFAULT="$(git show "$COMMIT:internal/buildinfo/buildinfo.go" | sed -n 's/^const DefaultVersion = "\([^"]*\)"$/\1/p')"
           [[ "$MANIFEST" == "$VERSION" ]] || die "$TAG builds app version $MANIFEST (mygo.json), not $VERSION"
           [[ "$DEFAULT" == "$VERSION" ]] || die "$TAG builds DefaultVersion $DEFAULT (internal/buildinfo), not $VERSION"
-          echo "release: $SOURCE $TAG -> $COMMIT, app version $VERSION"
+          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15}"
+          case "$MACOS_RUNNER" in
+            macos-15|macos-26|macos-15-intel) ;;
+            *) die "unsupported macOS runner: $(printf '%q' "$MACOS_RUNNER")" ;;
+          esac
+          echo "release: $SOURCE $TAG -> $COMMIT, app version $VERSION (macOS runner: $MACOS_RUNNER)"
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
             echo "commit=$COMMIT"
+            echo "macos_runner=$MACOS_RUNNER"
           } >> "$GITHUB_OUTPUT"
 
   build-macos:
     name: Build macOS (arm64)
     needs: resolve
-    runs-on: macos-15
+    runs-on: ${{ needs.resolve.outputs.macos_runner || 'macos-15' }}
     outputs:
       sign_mode: ${{ steps.sign.outputs.mode }}
       notarized: ${{ steps.notarize.outputs.notarized }}
