@@ -27,6 +27,16 @@ type Options struct {
 	// block.
 	OnRateLimitsUpdated func(Snapshot)
 	Logger              *slog.Logger
+
+	// Internal lifecycle hooks wired by StartServer to notify external
+	// Codex Computer Use overlays and clean up detached helper processes.
+	onTurnEnded   func(threadID, turnID string, status agent.Status)
+	onThreadsIdle func()
+}
+
+type activeTurn struct {
+	threadID string
+	turnID   string
 }
 
 // Client talks to one app server. Its sessions are threads on it.
@@ -217,9 +227,41 @@ func (c *Client) register(t *thread) error {
 
 func (c *Client) unregister(t *thread) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var becameIdle bool
 	if c.threads[t.id] == t {
 		delete(c.threads, t.id)
+		becameIdle = !c.gone && len(c.threads) == 0
+	}
+	cb := c.opts.onThreadsIdle
+	c.mu.Unlock()
+	if becameIdle && cb != nil {
+		cb()
+	}
+}
+
+func (c *Client) threadCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.threads)
+}
+
+func (c *Client) activeTurns() []activeTurn {
+	threads := c.allThreads()
+	var out []activeTurn
+	for _, t := range threads {
+		t.mu.Lock()
+		tid := t.turnID
+		t.mu.Unlock()
+		if tid != "" {
+			out = append(out, activeTurn{threadID: t.id, turnID: tid})
+		}
+	}
+	return out
+}
+
+func (c *Client) notifyTurnEnded(threadID, turnID string, status agent.Status) {
+	if c.opts.onTurnEnded != nil {
+		c.opts.onTurnEnded(threadID, turnID, status)
 	}
 }
 

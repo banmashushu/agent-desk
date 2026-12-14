@@ -30,6 +30,17 @@ func (m *Model) contentCard(c *ui.Context, tk *theme.Tokens) {
 	if tk.Dark {
 		edge = tk.BorderSecondary
 	}
+	if m.splitID != "" && !m.splitFocusRight {
+		if sel, ok := m.Selected(); ok {
+			if projPath, _ := m.sessionProjectInfo(sel); projPath != "" {
+				edge = projectAccent(tk, projPath).border
+			} else {
+				edge = tk.PrimaryBorder
+			}
+		} else {
+			edge = tk.PrimaryBorder
+		}
+	}
 	card := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, inset).
 		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip()
 	m.takeDroppedFiles(card, tk)
@@ -94,6 +105,9 @@ func (m *Model) emptyContent(c *ui.Context, tk *theme.Tokens) {
 func (m *Model) sessionHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Column(c).Shrink(0).Children(func() {
 		ui.Row(c).Height(46).PaddingX(18).Gap(10).AlignItems(ui.Center).Children(func() {
+			if projPath, projName := m.sessionProjectInfo(s); projName != "" {
+				m.projectPill(c, tk, projPath, projName, false)
+			}
 			m.titleEditor(c, tk, s)
 			// Quiet typographic provider metadata instead of an extra grey capsule.
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -558,9 +572,9 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 			if len(it.Files) > 0 {
 				m.sentFiles(c, tk, it)
 			}
-			if it.Text != "" || it.Checkpoint != "" {
+			if it.Text != "" || len(it.Files) > 0 || it.Checkpoint != "" {
 				actOpacity := float32(0.18)
-				if msgCol.Hovered() {
+				if msgCol.Hovered() || m.forwardMsgOpen[key] {
 					actOpacity = 1
 				}
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Opacity(actOpacity).Children(func() {
@@ -589,6 +603,7 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 							}
 						}
 					}
+					m.userMessageForwardButton(c, tk, s, it, key)
 					if it.Checkpoint != "" {
 						if action.ActionIcon(c, lucide.History(), small(locales.CheckpointRevert())).Label(locales.CheckpointRevert() + " " + it.ID).Disabled(s.AtWork()).Clicked() {
 							m.requestCheckpointRevert(s.ID, it.Checkpoint, it.Text)

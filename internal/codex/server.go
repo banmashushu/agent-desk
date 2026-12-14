@@ -8,10 +8,14 @@ import (
 	"sync"
 	"time"
 
+	"agent-desk/internal/agent"
 	"agent-desk/internal/proc"
 )
 
-const stopGrace = 1 * time.Second
+const (
+	stopGrace        = 1 * time.Second
+	maxNotifiedTurns = 256
+)
 
 // ServerOptions configures StartServer.
 type ServerOptions struct {
@@ -30,10 +34,27 @@ type ServerOptions struct {
 
 // Server is a running `codex app-server` and the client connected to it.
 type Server struct {
-	process *proc.Process
-	client  *Client
-	done    chan struct{}
-	stop    sync.Once
+	process   *proc.Process
+	serverPID int
+	client    *Client
+	env       []string
+	log       *slog.Logger
+	notifyCmd []string
+
+	isCUARunning func() bool
+	runNotify    func(ctx context.Context, cmd []string, threadID, turnID string, env []string, log *slog.Logger)
+	findHelpers  func(serverPID int) []helperProc
+	killHelpers  func(serverPID int, candidates []helperProc, grace time.Duration, log *slog.Logger)
+
+	done        chan struct{}
+	stop        sync.Once
+	cleanupOnce sync.Once
+
+	mu             sync.Mutex
+	trackedHelpers map[int]helperProc
+	notifiedTurns  map[string]struct{}
+	exitActive     []activeTurn
+	exitHelpers    map[int]helperProc
 }
 
 // StartServer starts `codex app-server` and completes the handshake.
@@ -45,7 +66,37 @@ func StartServer(ctx context.Context, opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("codex: start app server: %w", err)
 	}
-	s := &Server{process: p, client: NewClient(p.Stdio(), opts.Client), done: make(chan struct{})}
+	s := &Server{
+		process:        p,
+		serverPID:      p.PID(),
+		env:            opts.Env,
+		log:            logger(opts.Client.Logger),
+		notifyCmd:      resolveComputerUseNotifyCmd(opts.Env),
+		isCUARunning:   isCodexComputerUseRunning,
+		runNotify:      runComputerUseTurnEnded,
+		findHelpers:    findCodexHelperChildren,
+		killHelpers:    terminateCodexHelpers,
+		done:           make(chan struct{}),
+		trackedHelpers: map[int]helperProc{},
+		notifiedTurns:  map[string]struct{}{},
+		exitHelpers:    map[int]helperProc{},
+	}
+	clientOpts := opts.Client
+	prevTurnEnded := clientOpts.onTurnEnded
+	clientOpts.onTurnEnded = func(threadID, turnID string, status agent.Status) {
+		if prevTurnEnded != nil {
+			prevTurnEnded(threadID, turnID, status)
+		}
+		s.handleTurnEnded(threadID, turnID, status)
+	}
+	prevThreadsIdle := clientOpts.onThreadsIdle
+	clientOpts.onThreadsIdle = func() {
+		if prevThreadsIdle != nil {
+			prevThreadsIdle()
+		}
+		s.handleThreadsIdle()
+	}
+	s.client = NewClient(p.Stdio(), clientOpts)
 	go s.watch()
 	if err := s.client.Initialize(ctx, opts.Version); err != nil {
 		// stderr can hold account details: only at debug level, and only its end.
@@ -62,11 +113,15 @@ func (s *Server) Client() *Client { return s.client }
 // Done is closed once the server process has exited or its connection ended.
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-// Stop closes the connection and stops the server process.
+// Stop closes the connection and stops the server process, notifying Codex
+// Computer Use for any interrupted active turns and cleaning up detached
+// helper children (such as node_repl) spawned in their own process groups.
 func (s *Server) Stop() {
 	s.stop.Do(func() {
+		s.stageExitCleanup()
 		_ = s.client.Close()
 		s.process.Stop(stopGrace)
+		s.cleanupAfterExit()
 	})
 	select {
 	case <-s.done:
@@ -77,11 +132,136 @@ func (s *Server) Stop() {
 func (s *Server) watch() {
 	select {
 	case <-s.process.Done():
+		s.stageExitCleanup()
 		_ = s.client.Close()
 	case <-s.client.Done():
+		s.stageExitCleanup()
 		s.process.Stop(stopGrace)
 	}
+	s.cleanupAfterExit()
 	close(s.done)
+}
+
+func (s *Server) stageExitCleanup() {
+	var active []activeTurn
+	if s.client != nil {
+		active = s.client.activeTurns()
+	}
+	helpers := s.snapshotHelpers()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exitHelpers == nil {
+		s.exitHelpers = map[int]helperProc{}
+	}
+	for _, a := range active {
+		s.exitActive = append(s.exitActive, a)
+	}
+	for _, h := range helpers {
+		s.exitHelpers[h.pid] = h
+	}
+}
+
+func (s *Server) handleTurnEnded(threadID, turnID string, _ agent.Status) {
+	go func() {
+		s.recordHelpers()
+		s.notifyTurnEndedOnce(context.Background(), threadID, turnID)
+	}()
+}
+
+func (s *Server) handleThreadsIdle() {
+	go func() {
+		if s.client != nil && s.client.threadCount() > 0 {
+			return
+		}
+		helpers := s.snapshotHelpers()
+		if len(helpers) == 0 {
+			return
+		}
+		// Re-check right before signalling so a newly opened thread's helpers are left intact.
+		if s.client != nil && s.client.threadCount() > 0 {
+			return
+		}
+		if s.killHelpers != nil {
+			s.killHelpers(s.serverPID, helpers, helperStopGrace, s.log)
+		}
+		s.mu.Lock()
+		for _, h := range helpers {
+			delete(s.trackedHelpers, h.pid)
+		}
+		s.mu.Unlock()
+	}()
+}
+
+func (s *Server) recordHelpers() {
+	if s.findHelpers == nil || s.serverPID <= 0 {
+		return
+	}
+	found := s.findHelpers(s.serverPID)
+	if len(found) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range found {
+		s.trackedHelpers[h.pid] = h
+	}
+}
+
+func (s *Server) snapshotHelpers() []helperProc {
+	if s.findHelpers != nil && s.serverPID > 0 {
+		s.recordHelpers()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.trackedHelpers) == 0 {
+		return nil
+	}
+	out := make([]helperProc, 0, len(s.trackedHelpers))
+	for _, h := range s.trackedHelpers {
+		out = append(out, h)
+	}
+	return out
+}
+
+func (s *Server) notifyTurnEndedOnce(ctx context.Context, threadID, turnID string) {
+	if len(s.notifyCmd) == 0 || threadID == "" || s.runNotify == nil {
+		return
+	}
+	if s.isCUARunning != nil && !s.isCUARunning() {
+		return
+	}
+	key := threadID + "\x00" + turnID
+	s.mu.Lock()
+	if _, already := s.notifiedTurns[key]; already {
+		s.mu.Unlock()
+		return
+	}
+	if len(s.notifiedTurns) >= maxNotifiedTurns {
+		clear(s.notifiedTurns)
+	}
+	s.notifiedTurns[key] = struct{}{}
+	s.mu.Unlock()
+
+	s.runNotify(ctx, s.notifyCmd, threadID, turnID, s.env, s.log)
+}
+
+func (s *Server) cleanupAfterExit() {
+	s.cleanupOnce.Do(func() {
+		s.mu.Lock()
+		active := append([]activeTurn(nil), s.exitActive...)
+		helpers := make([]helperProc, 0, len(s.exitHelpers))
+		for _, h := range s.exitHelpers {
+			helpers = append(helpers, h)
+		}
+		s.mu.Unlock()
+
+		for _, t := range active {
+			s.notifyTurnEndedOnce(context.Background(), t.threadID, t.turnID)
+		}
+		if len(helpers) > 0 && s.killHelpers != nil {
+			s.killHelpers(s.serverPID, helpers, helperStopGrace, s.log)
+		}
+	})
 }
 
 func logger(l *slog.Logger) *slog.Logger {

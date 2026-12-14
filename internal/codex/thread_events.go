@@ -172,7 +172,7 @@ func (t *thread) turnCompleted(params json.RawMessage) {
 		end.Message = p.Turn.Error.Message
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	turnID := firstNonEmpty(p.Turn.ID, t.turnID)
 	if t.turnID == p.Turn.ID {
 		t.turnID = ""
 	}
@@ -183,6 +183,8 @@ func (t *thread) turnCompleted(params json.RawMessage) {
 	t.finishSubagentsLocked(end.Status)
 	t.refuseAllLocked()
 	t.emitLocked(end)
+	t.mu.Unlock()
+	t.client.notifyTurnEnded(t.id, turnID, end.Status)
 }
 
 func (t *thread) itemStarted(params json.RawMessage) {

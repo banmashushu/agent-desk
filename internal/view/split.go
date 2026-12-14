@@ -109,6 +109,13 @@ func (m *Model) splitCard(c *ui.Context, tk *theme.Tokens) {
 	if tk.Dark {
 		edge = tk.BorderSecondary
 	}
+	if m.splitFocusRight {
+		if projPath, _ := m.sessionProjectInfo(s); projPath != "" {
+			edge = projectAccent(tk, projPath).border
+		} else {
+			edge = tk.PrimaryBorder
+		}
+	}
 	card := ui.Column(c.Key(splitPaneKey("card"))).Grow(1).Basis(0).MinWidth(0).Margin(0, 8, 8, 0).
 		Radius(tk.BorderRadiusLG).Background(tk.BgContainer).Border(1, edge).Clip()
 	card.Children(func() {
@@ -128,6 +135,9 @@ func (m *Model) splitCard(c *ui.Context, tk *theme.Tokens) {
 
 func (m *Model) splitHeader(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	ui.Row(c).Height(46).Shrink(0).PaddingX(14).Gap(6).AlignItems(ui.Center).Children(func() {
+		if projPath, projName := m.sessionProjectInfo(s); projName != "" {
+			m.projectPill(c, tk, projPath, projName, true)
+		}
 		chosen := s.ID
 		if opts := m.splitOptions(); len(opts) > 0 {
 			picker(c.Key(splitPaneKey("pick")), &chosen, opts, pickerProps{Small: true}).Label(locales.SplitSelectSession())

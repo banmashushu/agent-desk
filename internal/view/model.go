@@ -172,6 +172,12 @@ type Model struct {
 	replyAnnotateDraft   map[string]string
 	replyAnnotateExcerpt map[string]string
 	contextMenuOpen      map[string]bool
+	moveDraftOpen        map[string]bool
+	moveDraftQuery       map[string]string
+	forwardMsgOpen       map[string]bool
+	forwardMsgQuery      map[string]string
+	splitFocusRight      bool
+	focusSplitComposer   bool
 	thinkingStart        map[string]time.Time
 	thinkingDur          map[string]time.Duration
 	findActiveKey        string

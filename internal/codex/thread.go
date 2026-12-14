@@ -477,16 +477,21 @@ func (t *thread) Close() error {
 // also reports the disconnection. It reports whether it closed the session.
 func (t *thread) shut(cause error) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.closed {
+		t.mu.Unlock()
 		return false
 	}
+	activeTurn := t.turnID
 	t.closed = true
 	t.turnID = ""
 	t.compacting, t.stopCompact = false, false
 	t.refuseAllLocked()
 	if cause != nil {
 		t.emitLocked(agent.Disconnected{Err: cause})
+	}
+	t.mu.Unlock()
+	if activeTurn != "" {
+		t.client.notifyTurnEnded(t.id, activeTurn, agent.StatusInterrupted)
 	}
 	return true
 }

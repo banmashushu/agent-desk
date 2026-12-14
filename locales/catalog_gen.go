@@ -12520,6 +12520,156 @@ func (msgs Messages) DraftClose() string {
 	return Catalog.Format(msgs.locale, "draftClose", nil)
 }
 
+// ComposerPlaceholderTarget says "Message {target} · Enter to send, Shift+Enter for a new line"
+// in the language the app shows.
+func ComposerPlaceholderTarget(target string) string {
+	return In(i18n.Locale()).ComposerPlaceholderTarget(target)
+}
+
+// ComposerPlaceholderTarget says "Message {target} · Enter to send, Shift+Enter for a new line"
+// in the language of msgs.
+func (msgs Messages) ComposerPlaceholderTarget(target string) string {
+	return Catalog.Format(msgs.locale, "composerPlaceholderTarget", map[string]any{"target": target})
+}
+
+// ComposerTargetSendingTo says "Sending to {project}"
+// in the language the app shows.
+func ComposerTargetSendingTo(project string) string {
+	return In(i18n.Locale()).ComposerTargetSendingTo(project)
+}
+
+// ComposerTargetSendingTo says "Sending to {project}"
+// in the language of msgs.
+func (msgs Messages) ComposerTargetSendingTo(project string) string {
+	return Catalog.Format(msgs.locale, "composerTargetSendingTo", map[string]any{"project": project})
+}
+
+// ComposerTargetTooltip says "Current target: {target}"
+// in the language the app shows.
+func ComposerTargetTooltip(target string) string {
+	return In(i18n.Locale()).ComposerTargetTooltip(target)
+}
+
+// ComposerTargetTooltip says "Current target: {target}"
+// in the language of msgs.
+func (msgs Messages) ComposerTargetTooltip(target string) string {
+	return Catalog.Format(msgs.locale, "composerTargetTooltip", map[string]any{"target": target})
+}
+
+// ComposerMoveDraft says "Move draft"
+// in the language the app shows.
+func ComposerMoveDraft() string { return In(i18n.Locale()).ComposerMoveDraft() }
+
+// ComposerMoveDraft says "Move draft"
+// in the language of msgs.
+func (msgs Messages) ComposerMoveDraft() string {
+	return Catalog.Format(msgs.locale, "composerMoveDraft", nil)
+}
+
+// ComposerMoveDraftTitle says "Move draft & attachments to…"
+// in the language the app shows.
+func ComposerMoveDraftTitle() string { return In(i18n.Locale()).ComposerMoveDraftTitle() }
+
+// ComposerMoveDraftTitle says "Move draft & attachments to…"
+// in the language of msgs.
+func (msgs Messages) ComposerMoveDraftTitle() string {
+	return Catalog.Format(msgs.locale, "composerMoveDraftTitle", nil)
+}
+
+// ComposerMoveDraftSearch says "Filter sessions or projects…"
+// in the language the app shows.
+func ComposerMoveDraftSearch() string { return In(i18n.Locale()).ComposerMoveDraftSearch() }
+
+// ComposerMoveDraftSearch says "Filter sessions or projects…"
+// in the language of msgs.
+func (msgs Messages) ComposerMoveDraftSearch() string {
+	return Catalog.Format(msgs.locale, "composerMoveDraftSearch", nil)
+}
+
+// ComposerMoveDraftEmpty says "No other sessions"
+// in the language the app shows.
+func ComposerMoveDraftEmpty() string { return In(i18n.Locale()).ComposerMoveDraftEmpty() }
+
+// ComposerMoveDraftEmpty says "No other sessions"
+// in the language of msgs.
+func (msgs Messages) ComposerMoveDraftEmpty() string {
+	return Catalog.Format(msgs.locale, "composerMoveDraftEmpty", nil)
+}
+
+// ComposerMovedDraftToast says "Moved draft to {target}"
+// in the language the app shows.
+func ComposerMovedDraftToast(target string) string {
+	return In(i18n.Locale()).ComposerMovedDraftToast(target)
+}
+
+// ComposerMovedDraftToast says "Moved draft to {target}"
+// in the language of msgs.
+func (msgs Messages) ComposerMovedDraftToast(target string) string {
+	return Catalog.Format(msgs.locale, "composerMovedDraftToast", map[string]any{"target": target})
+}
+
+// MsgRetractForward says "Retract & move to another chat"
+// in the language the app shows.
+func MsgRetractForward() string { return In(i18n.Locale()).MsgRetractForward() }
+
+// MsgRetractForward says "Retract & move to another chat"
+// in the language of msgs.
+func (msgs Messages) MsgRetractForward() string {
+	return Catalog.Format(msgs.locale, "msgRetractForward", nil)
+}
+
+// MsgForward says "Move to another chat"
+// in the language the app shows.
+func MsgForward() string { return In(i18n.Locale()).MsgForward() }
+
+// MsgForward says "Move to another chat"
+// in the language of msgs.
+func (msgs Messages) MsgForward() string {
+	return Catalog.Format(msgs.locale, "msgForward", nil)
+}
+
+// MsgRetractForwardTitle says "Stop current turn & move message to…"
+// in the language the app shows.
+func MsgRetractForwardTitle() string { return In(i18n.Locale()).MsgRetractForwardTitle() }
+
+// MsgRetractForwardTitle says "Stop current turn & move message to…"
+// in the language of msgs.
+func (msgs Messages) MsgRetractForwardTitle() string {
+	return Catalog.Format(msgs.locale, "msgRetractForwardTitle", nil)
+}
+
+// MsgForwardTitle says "Move message & attachments to…"
+// in the language the app shows.
+func MsgForwardTitle() string { return In(i18n.Locale()).MsgForwardTitle() }
+
+// MsgForwardTitle says "Move message & attachments to…"
+// in the language of msgs.
+func (msgs Messages) MsgForwardTitle() string {
+	return Catalog.Format(msgs.locale, "msgForwardTitle", nil)
+}
+
+// MsgRetractedMovedToast says "Stopped turn & moved message to {target}"
+// in the language the app shows.
+func MsgRetractedMovedToast(target string) string {
+	return In(i18n.Locale()).MsgRetractedMovedToast(target)
+}
+
+// MsgRetractedMovedToast says "Stopped turn & moved message to {target}"
+// in the language of msgs.
+func (msgs Messages) MsgRetractedMovedToast(target string) string {
+	return Catalog.Format(msgs.locale, "msgRetractedMovedToast", map[string]any{"target": target})
+}
+
+// MsgForwardedToast says "Moved message to {target}"
+// in the language the app shows.
+func MsgForwardedToast(target string) string { return In(i18n.Locale()).MsgForwardedToast(target) }
+
+// MsgForwardedToast says "Moved message to {target}"
+// in the language of msgs.
+func (msgs Messages) MsgForwardedToast(target string) string {
+	return Catalog.Format(msgs.locale, "msgForwardedToast", map[string]any{"target": target})
+}
+
 // SettingsAutomationTitle says "Browser & Desktop Control (MCP)"
 // in the language the app shows.
 func SettingsAutomationTitle() string { return In(i18n.Locale()).SettingsAutomationTitle() }

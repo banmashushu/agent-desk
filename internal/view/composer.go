@@ -56,11 +56,11 @@ func (m *Model) queueDraftReplace(id, next string) {
 
 func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, handle *ui.Handle, primary bool) {
 	id := s.ID
-	planOn := isPlanModeActive(s)
-	edge := tk.Border
-	if planOn {
-		edge = tk.PrimaryBorder
+	focused := handle.Focused(c)
+	if m.splitID != "" && focused {
+		m.splitFocusRight = !primary
 	}
+	edge := m.composerBorderColor(tk, s, focused)
 	text := m.draft(id)
 	bound := m.boundDraft(id)
 	ui.Column(c.Key(sessionKey(id))).Radius(16).Border(1, edge).Background(tk.BgElevated).
@@ -68,14 +68,19 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 		Shadow(0, 2, 6, 0, ui.RGBA(15, 23, 42, 0.045)).Shadow(0, 10, 28, 0, ui.RGBA(15, 23, 42, 0.06)).
 		Children(func() {
 			draftMode := isDraftSession(id)
-			placeholder := locales.ComposerPlaceholder()
+			a11yLabel := locales.ComposerPlaceholder()
+			placeholder := a11yLabel
 			if draftMode {
-				placeholder = locales.DraftPlaceholder(providerName(s.Provider))
+				a11yLabel = locales.DraftPlaceholder(providerName(s.Provider))
+				placeholder = a11yLabel
+			} else if tgt := m.composerTargetLabel(s); tgt != "" {
+				placeholder = locales.ComposerPlaceholderTarget(tgt)
 			}
 			ghostSug := ""
 			if primary && !draftMode && *text == "" && *bound == "" {
 				ghostSug = m.activeSuggestion(s)
 			}
+			m.composerContextBar(c, tk, s)
 			m.attachedChips(c, tk, id)
 			m.planModeChip(c, tk, s)
 			m.editResendChip(c, tk, s)
@@ -88,7 +93,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 			renderTextArea := func() {
 				area := ui.TextAreaBase(c, bound).Lines(1, 10).FocusRing(false).
 					Placeholder(placeholder).PlaceholderColor(tk.TextPlaceholder).
-					Bind(handle).Label(placeholder).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
+					Bind(handle).Label(a11yLabel).Padding(0).FontSize(m.chatSize()).LineHeight(1.4).
 					TextColor(tk.Text).Cursor(ui.CursorText).
 					OnTextKey(func(k ui.TextKey) bool { return m.onComposerKey(id, k) }).
 					OnPaste(func(pasted string) bool { return m.onComposerPaste(id, svc, pasted) })
@@ -119,6 +124,9 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 				delete(m.historyEdits, id)
 				if primary && m.focusComposer {
 					m.focusComposer = false
+					handle.Focus(c)
+				} else if !primary && m.focusSplitComposer {
+					m.focusSplitComposer = false
 					handle.Focus(c)
 				}
 			}
@@ -197,7 +205,7 @@ func (m *Model) composerInto(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, 
 
 func (m *Model) composerPlanPill(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 	on := isPlanModeActive(s)
-	btn := ui.ButtonBase(c.Key(menuKey{"plan-pill", s.ID})).Label(locales.PlanModeLabel() + " (Shift+Tab)").
+	btn := ui.ButtonBase(c.Key(menuKey{"plan-pill", s.ID})).Label(locales.PlanModeLabel()+" (Shift+Tab)").
 		Row().Gap(4).Padding(0, 8).Height(24).Radius(12).AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
 	if on {
 		btn.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
