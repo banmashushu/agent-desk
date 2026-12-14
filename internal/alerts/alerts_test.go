@@ -85,3 +85,32 @@ func TestWaitingCountsEveryApproval(t *testing.T) {
 		t.Fatalf("waiting = %d", got)
 	}
 }
+
+func TestMidTurnAsyncQuestionAlertsOnceWhileWorking(t *testing.T) {
+	var w Watcher
+	s := snap("a", agent.StatusWorking)
+	w.Look([]agent.Snapshot{s})
+
+	s.Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "go"},
+		{
+			ID: "call-1", Kind: agent.ItemAgent, Text: "Pick one",
+			Questions: []agent.Question{{ID: "call-1-q1", Text: "Where to open Gantt?"}},
+		},
+		{ID: "a2", Kind: agent.ItemAgent, Text: "Working on default meanwhile..."},
+	}
+	got := w.Look([]agent.Snapshot{s})
+	if len(got) != 1 || got[0] != (Alert{ID: "a/q/call-1", Kind: Approval, SessionID: "a", Session: "Task a", Detail: "Where to open Gantt?"}) {
+		t.Fatalf("alerts = %+v", got)
+	}
+	// Same question stays silent on subsequent polls.
+	if got := w.Look([]agent.Snapshot{s}); len(got) != 0 {
+		t.Fatalf("duplicate async question alert: %+v", got)
+	}
+	// An idle/lazy-reloaded session with a historical structured question must not fire an approval alert.
+	idle := snap("hist", agent.StatusDone)
+	idle.Items = s.Items
+	if got := w.Look([]agent.Snapshot{s, idle}); len(got) != 0 {
+		t.Fatalf("historical idle question alerted: %+v", got)
+	}
+}

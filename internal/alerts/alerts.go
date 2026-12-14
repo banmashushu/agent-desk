@@ -58,6 +58,15 @@ func (w *Watcher) Look(sessions []agent.Snapshot) []Alert {
 				out = append(out, Alert{ID: key, Kind: Approval, SessionID: s.ID, Session: s.Title, Detail: a.Title})
 			}
 		}
+		if s.AtWork() {
+			if qID, qTitle, ok := activeAsyncQuestion(s); ok {
+				key := s.ID + "/q/" + qID
+				approvals[key] = true
+				if w.primed && !w.approvals[key] {
+					out = append(out, Alert{ID: key, Kind: Approval, SessionID: s.ID, Session: s.Title, Detail: shorten(qTitle)})
+				}
+			}
+		}
 		busy[s.ID] = s.AtWork() // done once its background work is too
 		if w.primed && w.busy[s.ID] && !busy[s.ID] && s.ParentID == "" {
 			if a, ok := finished(s); ok {
@@ -91,6 +100,23 @@ func lastReply(s agent.Snapshot) string {
 		}
 	}
 	return ""
+}
+
+func activeAsyncQuestion(s agent.Snapshot) (id, title string, ok bool) {
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := s.Items[i]
+		if it.Kind == agent.ItemUser {
+			return "", "", false
+		}
+		if it.Kind == agent.ItemAgent && len(it.Questions) > 0 {
+			title := strings.TrimSpace(it.Questions[0].Text)
+			if title == "" {
+				title = strings.TrimSpace(it.Text)
+			}
+			return it.ID, strings.Join(strings.Fields(title), " "), true
+		}
+	}
+	return "", "", false
 }
 
 func shorten(s string) string {

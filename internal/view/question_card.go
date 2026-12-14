@@ -266,6 +266,10 @@ func (m *Model) asyncQuestionCard(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 						feedback.ShowToast(c, feedback.ToastProps{Title: locales.QuestionFailed(), Type: feedback.ToastError})
 						return
 					}
+					if m.dismissedAsyncQ == nil {
+						m.dismissedAsyncQ = map[string]bool{}
+					}
+					m.dismissedAsyncQ[stateKey] = true
 					delete(m.questions, stateKey)
 					m.Refresh()
 				}
@@ -285,24 +289,36 @@ func (m *Model) asyncQuestionCard(c *ui.Context, tk *theme.Tokens, s agent.Snaps
 }
 
 func latestAsyncQuestions(s agent.Snapshot) (string, []agent.Question, bool) {
-	if s.ID == "" || s.AtWork() || len(s.Approvals) > 0 {
+	if s.ID == "" || len(s.Approvals) > 0 {
 		return "", nil, false
 	}
+	// Structured async questions (e.g. Codex request_user_input_async) arrive
+	// mid-turn while the agent keeps running and may emit further tool calls or
+	// commentary before the user answers. Keep the latest unanswered structured
+	// question since the last user message visible even while s.AtWork().
+	var lastAgent *agent.Item
 	for i := len(s.Items) - 1; i >= 0; i-- {
 		it := s.Items[i]
 		if it.Kind == agent.ItemUser {
-			return "", nil, false
+			break
 		}
 		if it.Kind != agent.ItemAgent {
 			continue
 		}
+		if lastAgent == nil {
+			cp := it
+			lastAgent = &cp
+		}
 		if len(it.Questions) > 0 {
 			return it.ID, it.Questions, true
 		}
-		if qs := extractTrailingChoices(it.ID, it.Text); len(qs) > 0 {
-			return it.ID, qs, true
+	}
+	// Plain Markdown trailing choice detection only inspects the latest
+	// assistant reply once the turn is idle to avoid matching partial streams.
+	if !s.AtWork() && lastAgent != nil {
+		if qs := extractTrailingChoices(lastAgent.ID, lastAgent.Text); len(qs) > 0 {
+			return lastAgent.ID, qs, true
 		}
-		return "", nil, false
 	}
 	return "", nil, false
 }

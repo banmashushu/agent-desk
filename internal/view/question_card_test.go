@@ -225,3 +225,61 @@ func TestAsyncQuestionCardFromCodexV2AndMarkdownChoices(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncQuestionCardRendersWhileCodexIsWorkingAndAcrossFollowUpCommentary(t *testing.T) {
+	core := newFakeCore()
+	sessions := core.Sessions()
+	sessions[0].Provider = agent.Codex
+	sessions[0].Status = agent.StatusWorking
+	sessions[0].Items = []agent.Item{
+		{ID: "u1", Kind: agent.ItemUser, Text: "不搭配 Atlassian Cloud 也没影响吧？"},
+		{
+			ID: "call-q1", Kind: agent.ItemAgent,
+			Text: "不安装 Atlassian 时，你希望从哪里打开甘特图？\n- 直接预览 Markdown 里的 Mermaid 甘特图和 .mmd 文件\n- 打开本地 CSV 排期表",
+			Questions: []agent.Question{{
+				ID:         "call-q1-q1",
+				Text:       "不安装 Atlassian 时，你希望从哪里打开甘特图？",
+				AllowOther: true,
+				Options: []agent.QuestionOption{
+					{Label: "直接预览 Markdown 里的 Mermaid 甘特图和 .mmd 文件"},
+					{Label: "打开本地 CSV 排期表"},
+				},
+			}},
+		},
+		{ID: "tool-1", Kind: agent.ItemTool, Title: "sed -n '214,245p' internal/ui/plugin_schedule.go"},
+		{ID: "a-commentary", Kind: agent.ItemAgent, Text: "我先按常见的 Mermaid 甘特图做本地预览。"},
+	}
+	core.replace(sessions)
+
+	m := NewModel(core)
+	tt := newTester(t, m)
+
+	btn, ok := tt.AccessByRole(ui.RoleButton, "打开本地 CSV 排期表")
+	if !ok {
+		t.Fatal("expected clickable async question option while Codex is still working")
+	}
+	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.Frame()
+	if err := tt.Click(locales.QuestionSubmit()); err != nil {
+		t.Fatalf("click submit mid-turn async question: %v", err)
+	}
+	tt.Frame()
+	if sent := core.sent; len(sent) != 1 || sent[0].text != "打开本地 CSV 排期表" {
+		t.Fatalf("sent = %+v, want 打开本地 CSV 排期表", sent)
+	}
+	if _, stillShown := tt.AccessByRole(ui.RoleButton, "打开本地 CSV 排期表"); stillShown {
+		t.Fatal("expected async question card to hide immediately after submit")
+	}
+
+	// Plain Markdown trailing choices must still stay hidden while streaming/working.
+	sessions[0].Items = []agent.Item{
+		{ID: "u2", Kind: agent.ItemUser, Text: "问一下"},
+		{ID: "a-stream", Kind: agent.ItemAgent, Text: "选哪个？\n- 方案 A\n- 方案 B"},
+	}
+	core.replace(sessions)
+	m.Refresh()
+	tt.Frame()
+	if _, shown := tt.AccessByRole(ui.RoleButton, "方案 A"); shown {
+		t.Fatal("plain Markdown choices must not render while StatusWorking")
+	}
+}
