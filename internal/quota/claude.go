@@ -92,7 +92,20 @@ func parseClaudeAuthPlan(raw []byte) string {
 	return strings.TrimSpace(st.SubscriptionType)
 }
 
-var claudeUsageLineRe = regexp.MustCompile(`(?i)^\s*(Current session|Current week(?:\s*\(([^)]+)\))?)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*%\s*used(?:\s*[·•|-]\s*resets\s+(.+))?\s*$`)
+var (
+	claudeUsageLineRe = regexp.MustCompile(`(?i)^\s*(Current session|Current week(?:\s*\(([^)]+)\))?)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*%\s*used(?:\s*[·•|-]\s*(.+))?\s*$`)
+	claudeSegmentRe   = regexp.MustCompile(`\s*(?:[·•|]|\s-\s)\s*`)
+)
+
+func extractClaudeReset(meta string) string {
+	for _, seg := range claudeSegmentRe.Split(meta, -1) {
+		seg = strings.TrimSpace(seg)
+		if len(seg) > len("resets") && strings.EqualFold(seg[:len("resets")], "resets") && (seg[len("resets")] == ' ' || seg[len("resets")] == '\t') {
+			return strings.TrimSpace(seg[len("resets"):])
+		}
+	}
+	return ""
+}
 
 func parseClaudeCLIUsage(raw []byte, now time.Time) (Snapshot, error) {
 	var payload claudeUsageJSON
@@ -128,7 +141,7 @@ func parseClaudeCLIUsage(raw []byte, now time.Time) (Snapshot, error) {
 				w.Label = subset
 			}
 		}
-		if resetStr := strings.TrimSpace(m[4]); resetStr != "" {
+		if resetStr := extractClaudeReset(m[4]); resetStr != "" {
 			if t, ok := parseClaudeResetTime(resetStr, now); ok {
 				w.ResetsAt = t
 			}
