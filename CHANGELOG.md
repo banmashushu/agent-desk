@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.29 (2026-12-14)
+
+### Highlights
+- **Claude CLI 2.1.340+ Quota Parsing Fix (`internal/quota/claude.go`)**:
+  - Updated `claude /usage` line parsing (`claudeUsageLineRe` + `extractClaudeReset`) to handle intermediate elapsed-time segments inserted by newer Claude Code releases (such as `· 1h 29m of 5h` and `· day 7 of 7`) as well as hyphenated timezone names and trailing segments, restoring 5-hour session and weekly all-models quota readings.
+
+### Commits
+- fix(quota): parse Claude CLI /usage lines with elapsed-time segments (2f8ada6)
+
+
 ## v0.7.28 (2026-12-11)
 
 - feat(claude): enable Claude in Chrome by default with settings toggle (#4 by @zhuiyiccc)
@@ -18,7 +28,6 @@
 
 ### Commits
 - feat(claude,mcp,approvals): add Claude update_plan checklist and unified Computer Use policy approvals (d284d96)
-
 
 ## v0.7.26 (2026-12-11)
 
