@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.7.31 (2026-12-14)
+
+### Highlights
+- **Codex Computer Use Auto-Close & Detached `node_repl` Cleanup (`internal/codex/server.go`, `cua_cleanup.go`, `cua_cleanup_unix.go`)**:
+  - Automatically triggers `SkyComputerUseClient turn-ended` (when `Codex Computer Use.app` is running, deduplicated per thread/turn) on completed, interrupted, or failed Codex turns as well as mid-turn thread closes and server shutdowns so Codex Computer Use releases control instead of staying open indefinitely.
+  - Tracks and cleanly terminates detached `node_repl` / `codex-code-mode-host` helper processes spawned in their own process groups by Agent Desk's `codex app-server` when all threads close or when the server exits, strictly scoping to the owned `serverPID` tree so unrelated ChatGPT.app processes are never touched.
+- **Anti-Mis-Send Multi-Agent UX — L1/L2/L3 (`internal/view/composer_context.go`, `composer.go`, `chat.go`, `split.go`)**:
+  - Added deterministic per-project color pills across the chat header, split header, and composer target identity strip (`[● project] · session · provider`), dynamic target-aware composer placeholder, project-tinted composer borders when drafting or attaching files, explicit `Sending to {project}` badge on attached screenshots/files, and active-pane border highlighting in Split View.
+  - Added one-click **Move draft** (`转到其他对话`) on the composer bar to transfer draft text, collapsed pasted blocks, and attached screenshots/files into another session (prioritizing the open split partner and recent sessions).
+  - Added one-click **Retract & move to another chat** (`撤回并转到其他对话` / `转到其他对话`) on sent user message bubbles (including image-only messages) to interrupt an active mistakenly triggered turn and move the text + attachments straight into the intended session's composer.
+
+### Commits
+- feat(codex,view): auto-close Codex Computer Use on turn end/exit and add anti-mis-send session target UX (a1f48f3)
+
+
 ## v0.7.30 (2026-12-14)
 
 ### Highlights
@@ -9,7 +24,6 @@
 
 ### Commits
 - fix(view,alerts): surface mid-turn Codex async question cards while working (a968bfc)
-
 
 ## v0.7.29 (2026-12-14)
 
