@@ -49,12 +49,16 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 			if strings.TrimSpace(seg.markdown) == "" && len(segments) > 1 {
 				continue
 			}
-			markdown.Markdown(c.Key(itemKey(fmt.Sprintf("md:%s:%d", key, idx))), seg.markdown, markdown.MarkdownProps{
+			props := markdown.MarkdownProps{
 				Variant: markdown.Chat, Animated: streaming, FontSize: m.chatSize(), LineHeight: chatLineHeight,
 				OnLink: func(u string) {
 					m.HandleMarkdownLink(s, u, c.Modifiers()&ui.Super != 0)
 				},
-			})
+			}
+			if strings.Contains(seg.markdown, "![") {
+				props.LoadImage = chatMarkdownImageLoader(m.chatWorkspaceRoots(s.Cwd))
+			}
+			markdown.Markdown(c.Key(itemKey(fmt.Sprintf("md:%s:%d", key, idx))), seg.markdown, props)
 		}
 		if streaming {
 			if tps, ok := it.TokensPerSecond(); ok {

@@ -112,6 +112,37 @@ func TestAFailedTurnNotesItsErrorOnce(t *testing.T) {
 	}
 }
 
+func TestWarningNoticeUsesNoteWarningNotAgentError(t *testing.T) {
+	h := newHarness(t)
+	id := h.newSession()
+	agentSide := h.sendAndStart(id, "check")
+	agentSide.emit(
+		agent.TurnStarted{TurnID: "t1"},
+		agent.Notice{Message: "Guardian flagged command", Warning: true},
+		agent.Notice{Message: "Guardian flagged command", Warning: true}, // consecutive duplicate ignored
+		agent.TurnEnded{Status: agent.StatusDone},
+	)
+	s := h.session(id, status(agent.StatusDone))
+	var warnings, errs int
+	for _, it := range s.Items {
+		if it.Kind != agent.ItemNote {
+			continue
+		}
+		if it.Code == agent.NoteWarning {
+			warnings++
+			if it.Text != "Guardian flagged command" {
+				t.Fatalf("warning text = %q", it.Text)
+			}
+		}
+		if it.Code == agent.NoteAgentError {
+			errs++
+		}
+	}
+	if warnings != 1 || errs != 0 {
+		t.Fatalf("warnings=%d errs=%d items=%+v", warnings, errs, s.Items)
+	}
+}
+
 func TestLiveTextIsBounded(t *testing.T) {
 	h := newHarness(t)
 	id := h.newSession()

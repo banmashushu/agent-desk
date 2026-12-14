@@ -94,9 +94,13 @@ func (a *actor) apply(ctx context.Context, e agent.Event) {
 	case agent.TurnEnded:
 		a.endTurn(ctx, e)
 	case agent.Notice:
-		// A retry is the agent's business; a give-up is the user's.
+		// A retry is the agent's business; a give-up or warning is the user's.
 		if !e.Retrying {
-			a.noteAgentError(e.Message)
+			if e.Warning {
+				a.noteAgentWarning(e.Message)
+			} else {
+				a.noteAgentError(e.Message)
+			}
 		}
 	case agent.Disconnected:
 		a.disconnected(e)
@@ -292,6 +296,23 @@ func (a *actor) noteAgentError(msg string) {
 	}
 	a.turnError = msg
 	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteAgentError, Text: head(msg, maxNoteText)})
+}
+
+// noteAgentWarning records a non-fatal advisory warning from the agent without
+// marking it as a hard agent error.
+func (a *actor) noteAgentWarning(msg string) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	trimmed := head(msg, maxNoteText)
+	if len(a.items) > 0 {
+		last := a.items[len(a.items)-1]
+		if last.Kind == agent.ItemNote && last.Code == agent.NoteWarning && last.Text == trimmed {
+			return
+		}
+	}
+	a.appendItem(agent.Item{ID: "n-" + newID(), Kind: agent.ItemNote, Local: true, Code: agent.NoteWarning, Text: trimmed})
 }
 
 // head keeps the start of s within n bytes, cut at a character.

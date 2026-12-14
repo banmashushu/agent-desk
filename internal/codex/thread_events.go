@@ -374,6 +374,12 @@ func (t *thread) modelRerouted(params json.RawMessage) {
 	t.emitLocked(agent.SessionStarted{ProviderID: t.id, Model: toModel})
 }
 
+func isRoutineGuardianApprovalNotice(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	return strings.HasPrefix(lower, "automatic approval review approved") ||
+		strings.HasPrefix(lower, "approved using a current low-risk async score")
+}
+
 func (t *thread) warningNotice(params json.RawMessage) {
 	var p struct {
 		Message string `json:"message"`
@@ -381,9 +387,15 @@ func (t *thread) warningNotice(params json.RawMessage) {
 	if !t.decode(params, &p) {
 		return
 	}
-	if msg := strings.TrimSpace(p.Message); msg != "" {
-		t.emit(agent.Notice{Message: msg})
+	msg := strings.TrimSpace(p.Message)
+	if msg == "" {
+		return
 	}
+	if isRoutineGuardianApprovalNotice(msg) {
+		logger(t.client.opts.Logger).Debug("codex: suppressing routine guardian auto-approval notice", "thread", t.id, "message", msg)
+		return
+	}
+	t.emit(agent.Notice{Message: msg, Warning: true})
 }
 
 func (t *thread) threadClosed() {

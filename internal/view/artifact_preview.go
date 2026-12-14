@@ -434,12 +434,16 @@ func (m *Model) artifactPreviewModal(c *ui.Context, tk *theme.Tokens) {
 				if sess.Cwd != "" {
 					mdText = linkifyFileRefs(sess.Cwd, mdText)
 				}
-				markdown.Markdown(c, mdText, markdown.MarkdownProps{
+				props := markdown.MarkdownProps{
 					Variant: markdown.Chat, FontSize: 13, LineHeight: 1.55,
 					OnLink: func(href string) {
 						m.HandleMarkdownLink(sess, href, c.Modifiers()&ui.Super != 0)
 					},
-				})
+				}
+				if strings.Contains(mdText, "![") {
+					props.LoadImage = chatMarkdownImageLoader(m.chatWorkspaceRoots(sess.Cwd))
+				}
+				markdown.Markdown(c, mdText, props)
 			})
 		})
 	})

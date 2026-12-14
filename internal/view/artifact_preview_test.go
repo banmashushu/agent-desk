@@ -1,11 +1,17 @@
 package view
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lobehub/lobe-mygo/pkg/display"
 
 	"agent-desk/internal/agent"
 	"agent-desk/locales"
@@ -242,5 +248,142 @@ func TestHandleMarkdownLinkSecurityBoundary(t *testing.T) {
 	m.HandleMarkdownLink(core.sessions[0], "main.go", false)
 	if !m.codePreview.open || m.codePreview.relPath != "main.go" {
 		t.Fatalf("expected workspace file main.go to open in code preview, got open=%v rel=%q", m.codePreview.open, m.codePreview.relPath)
+	}
+}
+
+func testValidPNGBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.RGBA{R: 30, G: 120, B: 220, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestChatMarkdownLocalImageLoaderAndCrossProjectLinks(t *testing.T) {
+	cwd := t.TempDir()
+	siblingProject := t.TempDir()
+	outside := t.TempDir()
+	pngData := testValidPNGBytes(t)
+
+	localImg := filepath.Join(cwd, "shot.png")
+	siblingDir := filepath.Join(siblingProject, "dist", "activity-rail")
+	if err := os.MkdirAll(siblingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	siblingImg := filepath.Join(siblingDir, "native-hub.png")
+	siblingLinkImg := filepath.Join(siblingDir, "native-narrow.png")
+	outsideImg := filepath.Join(outside, "secret.png")
+	for _, p := range []string{localImg, siblingImg, siblingLinkImg, outsideImg} {
+		if err := os.WriteFile(p, pngData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	escapedLink := filepath.Join(cwd, "escape.png")
+	if err := os.Symlink(outsideImg, escapedLink); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	core := newFakeCore()
+	core.sessions = []agent.Snapshot{
+		{ID: "s-plugins", Title: "Plugins", Cwd: cwd, Status: agent.StatusDone, UpdatedAt: time.Now()},
+		{ID: "s-gode", Title: "Gode", Cwd: siblingProject, Status: agent.StatusDone, UpdatedAt: time.Now()},
+	}
+	m := syncModel(core)
+	var externalURLs []string
+	m.openExternal = func(raw string) error {
+		externalURLs = append(externalURLs, raw)
+		return nil
+	}
+
+	roots := m.chatWorkspaceRoots(cwd)
+	loader := chatMarkdownImageLoader(roots)
+
+	// 1. Relative and absolute PNG inside active session cwd load cleanly.
+	if src, err := loader("shot.png"); err != nil || src == nil {
+		t.Fatalf("expected relative cwd image to load, got src=%v err=%v", src, err)
+	}
+	if src, err := loader(localImg); err != nil || src == nil {
+		t.Fatalf("expected absolute cwd image to load, got src=%v err=%v", src, err)
+	}
+
+	// 2. Absolute PNG inside another registered Agent Desk project loads cleanly
+	//    (including angle-bracketed Markdown paths).
+	if src, err := loader("<" + siblingImg + ">"); err != nil || src == nil {
+		t.Fatalf("expected sibling registered project image to load, got src=%v err=%v", src, err)
+	}
+
+	// 3. Relative path must NOT resolve against secondary projects; outside files,
+	//    symlink escapes, and remote URLs must be rejected.
+	for _, denied := range []string{
+		"dist/activity-rail/native-hub.png",
+		outsideImg,
+		escapedLink,
+		"https://example.com/pixel.png",
+	} {
+		if src, err := loader(denied); err == nil || src != nil {
+			t.Fatalf("expected %q to be rejected by chatMarkdownImageLoader, got src=%v err=%v", denied, src, err)
+		}
+	}
+
+	// 4. Clicking a cross-project image link opens the native lightbox; Cmd+Click opens externally.
+	wantSiblingLinkImg := siblingLinkImg
+	if resolved, err := filepath.EvalSymlinks(siblingLinkImg); err == nil {
+		wantSiblingLinkImg = resolved
+	}
+	m.HandleMarkdownLink(core.sessions[0], "<"+siblingLinkImg+">", false)
+	if !m.imagePreview.open || m.imagePreview.path != wantSiblingLinkImg {
+		t.Fatalf("expected sibling image link to open lightbox at %q, got open=%v path=%q", wantSiblingLinkImg, m.imagePreview.open, m.imagePreview.path)
+	}
+	m.imagePreview = imagePreviewState{}
+	m.HandleMarkdownLink(core.sessions[0], siblingLinkImg, true)
+	if len(externalURLs) != 1 || !strings.HasPrefix(externalURLs[0], "file://") || !strings.HasSuffix(externalURLs[0], "/native-narrow.png") {
+		t.Fatalf("expected Cmd+Click on sibling image to open external file URL, got %v", externalURLs)
+	}
+
+	// 5. Clicking an unregistered outside image or symlink escape remains blocked.
+	m.imagePreview = imagePreviewState{}
+	m.HandleMarkdownLink(core.sessions[0], outsideImg, false)
+	m.HandleMarkdownLink(core.sessions[0], escapedLink, false)
+	if m.imagePreview.open {
+		t.Fatalf("expected outside/escaped image link to stay blocked, got %q", m.imagePreview.path)
+	}
+}
+
+func TestRoutineGuardianApprovalNoteSuppressedAndWarningStyled(t *testing.T) {
+	label, text, color := noteWords(agent.Item{
+		ID:   "w1",
+		Kind: agent.ItemNote,
+		Code: agent.NoteWarning,
+		Text: "Approaching context limit",
+	})
+	if label != locales.NoteLabel() || text != "Approaching context limit" || color != display.TagWarning {
+		t.Fatalf("noteWords(NoteWarning) = (%q, %q, %v)", label, text, color)
+	}
+
+	core := newFakeCore()
+	core.sessions = []agent.Snapshot{{
+		ID:        "s1",
+		Title:     "Codex",
+		Provider:  agent.Codex,
+		Cwd:       t.TempDir(),
+		Status:    agent.StatusDone,
+		UpdatedAt: time.Now(),
+		Items: []agent.Item{
+			{ID: "u1", Kind: agent.ItemUser, Text: "Verify page"},
+			{ID: "n1", Kind: agent.ItemNote, Code: agent.NoteAgentError, Text: "Automatic approval review approved (risk: low, authorization: high): 仅读取本地 HTML"},
+			{ID: "n2", Kind: agent.ItemNote, Code: agent.NoteWarning, Text: "Guardian flagged command"},
+			{ID: "a1", Kind: agent.ItemAgent, Text: "Done."},
+		},
+	}}
+	m := syncModel(core)
+	tt := newTester(t, m)
+	if tt.HasText("Automatic approval review approved") {
+		t.Fatalf("routine guardian auto-approval note should be hidden from transcript")
+	}
+	if !tt.HasText("Guardian flagged command") {
+		t.Fatalf("real NoteWarning should still render in transcript")
 	}
 }

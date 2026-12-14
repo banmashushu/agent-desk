@@ -630,6 +630,9 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 		}
 		m.toolCard(c, tk, it, key)
 	case agent.ItemNote:
+		if (it.Code == agent.NoteAgentError || it.Code == agent.NoteWarning) && isRoutineApprovalReviewNote(it.Text) {
+			return
+		}
 		if it.Code == agent.NoteInterrupted {
 			_, text, _ := noteWords(it)
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(2, 0).Children(func() {
@@ -673,10 +676,18 @@ func isStepsMetaTool(it agent.Item) bool {
 	return false
 }
 
+func isRoutineApprovalReviewNote(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	return strings.HasPrefix(lower, "automatic approval review approved") ||
+		strings.HasPrefix(lower, "approved using a current low-risk async score")
+}
+
 func noteWords(it agent.Item) (label, text string, color display.TagColor) {
 	switch it.Code {
 	case agent.NoteAgentError:
 		return locales.NoteAgentError(), it.Text, display.TagError
+	case agent.NoteWarning:
+		return locales.NoteLabel(), it.Text, display.TagWarning
 	case agent.NoteDisconnected:
 		return locales.NoteLabel(), locales.NoteDisconnected(), display.TagWarning
 	case agent.NoteSendFailed, agent.NoteSendRateLimited:

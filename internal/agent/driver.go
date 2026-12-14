@@ -75,11 +75,13 @@ type ApprovalRequested struct{ Approval Approval }
 // ApprovalResolved reports that an approval no longer waits.
 type ApprovalResolved struct{ ID string }
 
-// Notice reports a problem the agent ran into.
+// Notice reports a problem or warning the agent ran into.
 type Notice struct {
 	Message string
 	// Retrying means the agent retries on its own.
 	Retrying bool
+	// Warning means a non-fatal advisory warning rather than an agent error.
+	Warning bool
 }
 
 // Disconnected reports that the agent's process or connection ended.

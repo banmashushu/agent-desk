@@ -145,6 +145,8 @@ type NoteCode string
 const (
 	// NoteAgentError carries an error the agent reported, in Text.
 	NoteAgentError NoteCode = "agentError"
+	// NoteWarning carries a non-fatal advisory warning from the agent, in Text.
+	NoteWarning NoteCode = "warning"
 	// NoteDisconnected means the agent's process or connection went away.
 	NoteDisconnected NoteCode = "disconnected"
 	// NoteSendFailed means agent-desk could not reach the agent.

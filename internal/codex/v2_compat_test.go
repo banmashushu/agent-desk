@@ -384,17 +384,20 @@ func TestV2NotificationsModelReroutedWarningsProgressStatusAndClosed(t *testing.
 		t.Fatalf("activeModel = %q, want m2-fast", gotActiveModel)
 	}
 
-	// warning (both thread-scoped and threadless) and guardianWarning emit Notice.
+	// Routine Guardian auto-approval audit messages are silently suppressed, while
+	// real warnings (thread-scoped or threadless) and guardian warnings emit Notice{Warning: true}.
+	s.notify("guardianWarning", `{"threadId":"`+tid+`","message":"Automatic approval review approved (risk: low, authorization: high): read-only local HTML verification"}`)
+	s.notify("warning", `{"threadId":"`+tid+`","message":"Approved using a current low-risk async score."}`)
 	s.notify("warning", `{"threadId":"`+tid+`","message":"Approaching context limit"}`)
-	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Approaching context limit" || n.Retrying {
+	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Approaching context limit" || n.Retrying || !n.Warning {
 		t.Fatalf("warning notice = %+v", n)
 	}
 	s.notify("warning", `{"threadId":null,"message":"Global server warning"}`)
-	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Global server warning" {
+	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Global server warning" || !n.Warning {
 		t.Fatalf("global warning notice = %+v", n)
 	}
 	s.notify("guardianWarning", `{"threadId":"`+tid+`","message":"Guardian flagged command"}`)
-	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Guardian flagged command" {
+	if n := rec.next(t, is[agent.Notice]).(agent.Notice); n.Message != "Guardian flagged command" || !n.Warning {
 		t.Fatalf("guardianWarning notice = %+v", n)
 	}
 

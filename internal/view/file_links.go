@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/agent"
 )
 
@@ -126,14 +128,136 @@ func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (segments
 	return segs, html
 }
 
+// chatWorkspaceRoots returns the ordered, deduplicated list of trusted local
+// project roots for chat Markdown image loading and cross-project file links:
+// the active session's cwd first, followed by registered Agent Desk projects.
+func (m *Model) chatWorkspaceRoots(cwd string) []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		p = filepath.Clean(p)
+		if !seen[p] {
+			seen[p] = true
+			roots = append(roots, p)
+		}
+	}
+	add(cwd)
+	for _, p := range m.allSidebarProjects() {
+		add(p)
+	}
+	return roots
+}
+
+func isChatInlineImageExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
+func isLightboxImageExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return true
+	default:
+		return false
+	}
+}
+
+func stripOptionalAngleBrackets(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
+func isAbsoluteOrFileURL(raw string) bool {
+	s := stripOptionalAngleBrackets(raw)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "file://") {
+		return true
+	}
+	return filepath.IsAbs(s)
+}
+
+// resolveChatLocalImagePath resolves a local image reference safely confined to
+// allowlisted brain/artifact roots or trusted workspace/project roots.
+// Relative paths are only resolved against roots[0] (the active session cwd);
+// secondary registered project roots only accept absolute paths or file:// URLs.
+func resolveChatLocalImagePath(roots []string, rawURL string) (string, bool) {
+	raw := stripOptionalAngleBrackets(rawURL)
+	if raw == "" {
+		return "", false
+	}
+	if imgPath, ok := resolveAllowlistedArtifactImagePath(raw); ok {
+		return imgPath, true
+	}
+	absOrFile := isAbsoluteOrFileURL(raw)
+	for i, root := range roots {
+		if root == "" {
+			continue
+		}
+		if i > 0 && !absOrFile {
+			continue
+		}
+		full, _, ok := resolvePreviewRelativeFile(root, "", raw)
+		if !ok || !isChatInlineImageExt(filepath.Ext(full)) {
+			continue
+		}
+		return full, true
+	}
+	return "", false
+}
+
+// chatMarkdownImageLoader returns a goroutine-safe LoadImage callback for chat
+// and artifact Markdown views, confined to allowlisted artifact roots and the
+// provided workspace/project roots via previewPath + O_NOFOLLOW.
+func chatMarkdownImageLoader(roots []string) func(rawURL string) (ui.ImageSource, error) {
+	rootsCopy := slices.Clone(roots)
+	return func(rawURL string) (ui.ImageSource, error) {
+		full, ok := resolveChatLocalImagePath(rootsCopy, rawURL)
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		isSVG := strings.EqualFold(filepath.Ext(full), ".svg")
+		limit := int64(maxPreviewImageBytes)
+		if isSVG {
+			limit = maxCodePreviewBytes
+		}
+		data, _, err := readPreviewFile(full, limit)
+		if err != nil {
+			return nil, err
+		}
+		if isSVG {
+			return ui.ParseSVG(data)
+		}
+		src, _, _, _, err := decodePreviewBitmap(data, full)
+		if err != nil {
+			return nil, err
+		}
+		return src, nil
+	}
+}
+
 // HandleMarkdownLink handles clicks on Markdown links in assistant replies:
 //   - http://, https://, mailto:, tel:: opens embedded Web Preview (or external
 //     browser/handler on Cmd+Click).
-//   - Allowlisted brain/artifact images (e.g. ~/.gemini/antigravity-cli/brain/*.png):
-//     normal click opens the native image lightbox; Cmd+Click opens externally.
-//   - Workspace code files (e.g. internal/view/sidebar.go:45): normal click
-//     opens built-in Code Preview scrolled to the exact line; Cmd+Click opens
-//     in the configured external IDE at that exact line.
+//   - Allowlisted brain/artifact images and local images inside the session cwd
+//     or registered Agent Desk project roots: normal click opens the native
+//     image lightbox; Cmd+Click opens externally.
+//   - Workspace code files (e.g. internal/view/sidebar.go:45) and files inside
+//     registered Agent Desk project roots: normal click opens built-in Code
+//     Preview scrolled to the exact line; Cmd+Click opens in the configured
+//     external IDE at that exact line.
 //   - Allowlisted Markdown artifacts (e.g. ~/.claude/plans/*.md, brain/*.md):
 //     opens built-in artifact preview modal (or IDE on Cmd+Click).
 //   - Verified existing local HTML files: normal click opens embedded Web
@@ -142,7 +266,7 @@ func (m *Model) cachedReplyView(key, cwd, text string, streaming bool) (segments
 //     schemes are ignored rather than falling through to Web Preview / external
 //     openers.
 func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external bool) {
-	rawURL = strings.TrimSpace(rawURL)
+	rawURL = stripOptionalAngleBrackets(rawURL)
 	if rawURL == "" {
 		return
 	}
@@ -152,7 +276,8 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 		m.HandleWebTargetClick(rawURL, external)
 		return
 	}
-	if imgPath, ok := resolveAllowlistedArtifactImagePath(rawURL); ok {
+	roots := m.chatWorkspaceRoots(s.Cwd)
+	if imgPath, ok := resolveChatLocalImagePath(roots, rawURL); ok && isLightboxImageExt(filepath.Ext(imgPath)) {
 		if external {
 			m.openExternalURL((&url.URL{Scheme: "file", Path: filepath.ToSlash(imgPath)}).String())
 			return
@@ -160,7 +285,7 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 		m.openImagePreview(imgPath)
 		return
 	}
-	if absPath, relPath, line, anchor, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
+	openWorkspaceTarget := func(root, absPath, relPath string, line int, anchor string) {
 		if isHTMLFile(absPath) && line == 0 {
 			m.HandleWebFileClick(absPath, external)
 			return
@@ -171,13 +296,30 @@ func (m *Model) HandleMarkdownLink(s agent.Snapshot, rawURL string, external boo
 		}
 		switch {
 		case line > 0:
-			m.OpenCodePreviewAtLine(s.ID, s.Cwd, relPath, line)
+			m.OpenCodePreviewAtLine(s.ID, root, relPath, line)
 		case anchor != "" && isMarkdownFile(absPath):
-			m.OpenCodePreviewAtAnchor(s.ID, s.Cwd, relPath, anchor)
+			m.OpenCodePreviewAtAnchor(s.ID, root, relPath, anchor)
 		default:
-			m.OpenCodePreview(s.ID, s.Cwd, relPath)
+			m.OpenCodePreview(s.ID, root, relPath)
 		}
+	}
+	if absPath, relPath, line, anchor, ok := resolveMarkdownFileTarget(s.Cwd, rawURL); ok {
+		openWorkspaceTarget(s.Cwd, absPath, relPath, line, anchor)
 		return
+	}
+	if isAbsoluteOrFileURL(rawURL) {
+		for _, root := range roots {
+			if root == "" || root == filepath.Clean(s.Cwd) {
+				continue
+			}
+			if absPath, relPath, line, anchor, ok := resolveMarkdownFileTarget(root, rawURL); ok {
+				if _, _, err := previewPath(root, relPath); err != nil {
+					continue
+				}
+				openWorkspaceTarget(root, absPath, relPath, line, anchor)
+				return
+			}
+		}
 	}
 	if artPath, ok := resolveAllowlistedArtifactPath(rawURL); ok {
 		if external {
