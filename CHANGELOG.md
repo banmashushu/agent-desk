@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.33 (2026-12-14)
+
+### Highlights
+- **Codex Guardian Auto-Approval Notice Cleanup (`internal/codex/thread_events.go`, `internal/session/events.go`, `internal/view/chat.go`)**:
+  - Silently suppresses routine Codex Guardian approval audit notifications (`Automatic approval review approved...` / `Approved using a current low-risk async score...`) instead of surfacing them as red `agent 报错` rows, and hides legacy persisted rows of the same pattern in existing transcripts.
+  - Introduces `agent.Notice.Warning` + `agent.NoteWarning` so genuine non-fatal `warning` and `guardianWarning` notifications render with an amber warning badge (`提示` / `Note`) rather than an error badge.
+- **Inline Chat & Artifact Markdown Local Images + Cross-Project Image Links (`internal/view/file_links.go`, `transcript_items.go`, `artifact_preview.go`)**:
+  - Wires a goroutine-safe `LoadImage` callback into chat replies and artifact preview Markdown views so `![alt](/path/to/image.png)` renders inline instead of falling back to a gray alt-text pill.
+  - Safely resolves local images across the active session workspace (`cwd`), registered Agent Desk project roots (for sibling-repo screenshots), and allowlisted brain/artifact roots via `previewPath` + `O_NOFOLLOW` confinement, while opening clicked workspace/cross-project image links directly in the native image lightbox (`Cmd+Click` opens externally) and continuing to block out-of-workspace paths and symlink escapes.
+
+### Commits
+- fix(codex,view): suppress routine Guardian approval errors and render local Markdown images (716f1f8)
+
+
 ## v0.7.32 (2026-12-14)
 
 ### Highlights
@@ -21,7 +35,6 @@
 
 ### Commits
 - feat(agents,view): add Codex visualize card and fix multi-agent protocol compatibility (006003a)
-
 
 ## v0.7.31 (2026-12-14)
 
