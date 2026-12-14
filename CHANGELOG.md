@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.7.32 (2026-12-14)
+
+### Highlights
+- **Codex `visualize` Prototype Cards & PUA Directive Sanitization (`internal/view/transcript_items.go`, `web_preview.go`, `reply_tools.go`, `memory_modal.go`)**:
+  - Parses Codex `\ue200visualize\ue202{"path":"...","mode":"wide"}\ue201` blocks into interactive preview cards that open directly in the built-in `WKWebView` previewer (and filters XML/SVG namespace URLs such as `http://www.w3.org/2000/svg` from tool link pills).
+  - Hardens OpenAI PUA directive handling to suppress non-`visualize` markers (`cite`, `filecite`, `entity`, `navlist`) and incomplete streaming tokens, preserve literal directives inside fenced code blocks, and strip control markers from copy, quote, translate, and knowledge-base distillation.
+- **Codex v2 Protocol Compatibility (`internal/codex/`)**:
+  - Completes `webSearch` (`action` + `results`), `mcpToolCall` (`arguments` title summary, MCP `content` unwrapping, `[image]` base64 placeholder), `dynamicToolCall` (`namespace` + `contentItems`), and v2 `ThreadItem` variants (`imageView`, `imageGeneration`, `enteredReviewMode`, `exitedReviewMode`, `functionCallOutput`, `sleep`).
+  - Adds support for external history media/mention/skill inputs, `item/fileChange/patchUpdated`, `item/mcpToolCall/progress`, `model/rerouted`, `warning`/`guardianWarning`, `thread/closed`, `thread/status/changed` (`systemError`), `ApprovalFileChange` `grantRoot`/diff preservation, and non-blocking `request_user_input_async` (`isBlocking: false`).
+- **Claude Code Protocol & History Compatibility (`internal/claude/`, `internal/quota/quota.go`)**:
+  - Deduplicates token usage by `message.id` across multi-block JSONL records, preserves forked `ProviderID` after pre-init `SetModel`, keeps `Allow` intact on large `ExitPlanMode` (>16 KiB) and `MultiEdit` approvals, and supports live `"max"` effort plus `onRateLimits` top-level fallbacks.
+  - Filters synthetic/compact/API-error records and `<system-reminder>` tags, honors `custom-title`/`ai-title` and 1M context window inference, improves subagent model priority, parses `ToolSearch` `tool_reference` results, and makes `TaskCreate` IDs monotonic across deletions.
+- **Antigravity, Generic ACP & CLI Agent Fixes (`internal/antigravity/`, `internal/quota/antigravity.go`, `internal/cliagent/`, `internal/session/import.go`)**:
+  - Prevents omitted `remaining_fraction` in `agy usage --json` from misreporting `100%` used; formats ACP `diff` content blocks as unified diffs with `content` fallback; cancels pending `session/request_permission` requests on `Interrupt()`.
+  - Fixes sparse `tool_call_update` handling for `update_steps`/`update_plan` (and `"Run update_steps"` backfill), prevents `LazyACPDriver` eager spawning and Antigravity skill leakage into third-party ACP drivers, handles `config_option_update`, preserves both errors on `Resume` failure, and switches `cliagent` to newest-first history budgeting + unbounded-line `bufio.Reader`.
+- **Transcript Link Security & User Bubble Cleanup (`internal/view/chat.go`, `artifact_preview.go`, `file_links.go`)**:
+  - Opens allowlisted Antigravity brain `file://` image links directly in the native image lightbox while blocking out-of-workspace `file://` and missing relative links from falling through to Web Preview.
+  - Formats persisted `<send_user_message_question_reply>` and `<pasted_content>` tags cleanly and strips `<system-reminder>` in user chat bubbles.
+
+### Commits
+- feat(agents,view): add Codex visualize card and fix multi-agent protocol compatibility (006003a)
+
+
 ## v0.7.31 (2026-12-14)
 
 ### Highlights
@@ -13,7 +36,6 @@
 
 ### Commits
 - feat(codex,view): auto-close Codex Computer Use on turn end/exit and add anti-mis-send session target UX (a1f48f3)
-
 
 ## v0.7.30 (2026-12-14)
 
