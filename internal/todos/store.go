@@ -1,0 +1,1131 @@
+// Package todos persists personal and chat-sourced workbench todo items,
+// inbox triage drafts, idempotent message fingerprints, and Slack MCP sync
+// preferences.
+package todos
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"agent-desk/internal/agent"
+	"agent-desk/internal/store"
+)
+
+const (
+	currentFileVersion = 1
+	maxIgnoredRecords  = 500
+	defaultLookbackHrs = 24
+	maxLookbackHrs     = 168 // 7 days
+)
+
+// ErrCorruptStore refuses writes while an existing todos.json could not be parsed.
+var ErrCorruptStore = errors.New("todos: todos.json is unreadable; refusing to overwrite")
+
+// Status represents a todo item's lifecycle stage.
+type Status string
+
+const (
+	StatusInbox Status = "inbox"
+	StatusTodo  Status = "todo"
+	StatusDoing Status = "doing"
+	StatusDone  Status = "done"
+)
+
+// Category classifies the nature of a work todo item.
+type Category string
+
+const (
+	CategoryDev     Category = "dev"
+	CategoryReview  Category = "review"
+	CategoryComm    Category = "comm"
+	CategoryMeeting Category = "meeting"
+	CategoryOps     Category = "ops"
+	CategoryGeneral Category = "general"
+)
+
+// Priority ranks how urgently a todo item needs attention.
+type Priority string
+
+const (
+	PriorityHigh   Priority = "high"
+	PriorityMedium Priority = "medium"
+	PriorityLow    Priority = "low"
+)
+
+// Platform identifies where a todo item originated.
+type Platform string
+
+const (
+	PlatformManual   Platform = "manual"
+	PlatformSlack    Platform = "slack"
+	PlatformPaste    Platform = "paste"
+	PlatformFeishu   Platform = "feishu"
+	PlatformDingTalk Platform = "dingtalk"
+	PlatformWeCom    Platform = "wecom"
+	PlatformWeChat   Platform = "wechat"
+)
+
+// SubTask is one checkable step inside a todo item.
+type SubTask struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Done  bool   `json:"done,omitempty"`
+}
+
+// Source records the provenance of a chat-extracted todo item so the user can
+// inspect the original message context and jump back to the conversation.
+type Source struct {
+	Platform    Platform  `json:"platform,omitempty"`
+	Connector   string    `json:"connector,omitempty"`
+	ChannelID   string    `json:"channelId,omitempty"`
+	ChannelName string    `json:"channelName,omitempty"`
+	SenderName  string    `json:"senderName,omitempty"`
+	MessageTS   string    `json:"messageTs,omitempty"`
+	ThreadTS    string    `json:"threadTs,omitempty"`
+	Permalink   string    `json:"permalink,omitempty"`
+	RawSnippet  string    `json:"rawSnippet,omitempty"`
+	MessageAt   time.Time `json:"messageAt,omitempty"`
+}
+
+// Item is a personal or chat-extracted todo item on the Workbench.
+type Item struct {
+	ID              string         `json:"id"`
+	Title           string         `json:"title"`
+	Notes           string         `json:"notes,omitempty"`
+	Checklist       []SubTask      `json:"checklist,omitempty"`
+	Status          Status         `json:"status"`
+	Category        Category       `json:"category"`
+	Priority        Priority       `json:"priority"`
+	PinnedToday     bool           `json:"pinnedToday,omitempty"`
+	DueAt           *time.Time     `json:"dueAt,omitempty"`
+	ProjectDir      string         `json:"projectDir,omitempty"`
+	Provider        agent.Provider `json:"provider,omitempty"`
+	Worktree        bool           `json:"worktree,omitempty"`
+	Source          Source         `json:"source,omitempty"`
+	Fingerprint     string         `json:"fingerprint,omitempty"`
+	LinkedSessionID string         `json:"linkedSessionId,omitempty"`
+	LinkedTaskID    string         `json:"linkedTaskId,omitempty"`
+	CreatedAt       time.Time      `json:"createdAt"`
+	UpdatedAt       time.Time      `json:"updatedAt"`
+}
+
+// IsInbox reports whether the item is an unconfirmed chat-extracted draft.
+func (it Item) IsInbox() bool { return it.Status == StatusInbox }
+
+// IsDone reports whether the item is completed.
+func (it Item) IsDone() bool { return it.Status == StatusDone }
+
+// IsToday reports whether an active item belongs in Today's Focus (pinned,
+// currently in progress, or due on or before the end of now's local day).
+func (it Item) IsToday(now time.Time) bool {
+	if it.IsInbox() || it.IsDone() {
+		return false
+	}
+	if it.PinnedToday || it.Status == StatusDoing {
+		return true
+	}
+	if it.DueAt == nil || it.DueAt.IsZero() {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	loc := now.Location()
+	y, m, d := now.In(loc).Date()
+	endOfDay := time.Date(y, m, d, 23, 59, 59, int(time.Second-time.Nanosecond), loc)
+	return !it.DueAt.In(loc).After(endOfDay)
+}
+
+// ChecklistProgress returns completed and total checklist step counts.
+func (it Item) ChecklistProgress() (done, total int) {
+	total = len(it.Checklist)
+	for _, st := range it.Checklist {
+		if st.Done {
+			done++
+		}
+	}
+	return done, total
+}
+
+// BuildAgentPrompt formats the todo item and any original chat provenance into
+// a clear, actionable initial prompt for an AI coding session.
+func (it Item) BuildAgentPrompt() string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(it.Title))
+	if notes := strings.TrimSpace(it.Notes); notes != "" {
+		b.WriteString("\n\n")
+		b.WriteString(notes)
+	}
+	if len(it.Checklist) > 0 {
+		b.WriteString("\n\nChecklist:\n")
+		for _, st := range it.Checklist {
+			mark := "[ ]"
+			if st.Done {
+				mark = "[x]"
+			}
+			b.WriteString("- ")
+			b.WriteString(mark)
+			b.WriteString(" ")
+			b.WriteString(strings.TrimSpace(st.Title))
+			b.WriteString("\n")
+		}
+	}
+	if it.Source.Platform != "" && it.Source.Platform != PlatformManual {
+		var meta []string
+		meta = append(meta, string(it.Source.Platform))
+		if ch := strings.TrimSpace(it.Source.ChannelName); ch != "" {
+			meta = append(meta, ch)
+		}
+		if sender := strings.TrimSpace(it.Source.SenderName); sender != "" {
+			meta = append(meta, "@"+strings.TrimPrefix(sender, "@"))
+		}
+		b.WriteString("\n\n---\nSource (")
+		b.WriteString(strings.Join(meta, " · "))
+		b.WriteString("):")
+		if link := strings.TrimSpace(it.Source.Permalink); link != "" {
+			b.WriteString("\nLink: ")
+			b.WriteString(link)
+		}
+		if snippet := strings.TrimSpace(it.Source.RawSnippet); snippet != "" {
+			b.WriteString("\nContext:\n")
+			b.WriteString(snippet)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// Counts summarizes todo item totals across primary views.
+type Counts struct {
+	Inbox  int
+	Today  int
+	Active int
+	Done   int
+}
+
+// SlackSyncConfig stores user preferences and incremental cursor state for
+// pulling Slack messages via Claude's connected Slack MCP.
+type SlackSyncConfig struct {
+	IncludeMentions bool      `json:"includeMentions"`
+	IncludeSaved    bool      `json:"includeSaved"`
+	Channels        string    `json:"channels,omitempty"`
+	LookbackHours   int       `json:"lookbackHours,omitempty"`
+	AutoSyncMinutes int       `json:"autoSyncMinutes,omitempty"`
+	Model           string    `json:"model,omitempty"`
+	LastSyncedAt    time.Time `json:"lastSyncedAt,omitempty"`
+	LastConnector   string    `json:"lastConnector,omitempty"`
+	KnownChannels   []string  `json:"knownChannels,omitempty"`
+}
+
+// DefaultSlackSyncConfig returns balanced defaults for first-time Slack sync.
+func DefaultSlackSyncConfig() SlackSyncConfig {
+	return SlackSyncConfig{
+		IncludeMentions: true,
+		IncludeSaved:    true,
+		LookbackHours:   defaultLookbackHrs,
+	}
+}
+
+// EffectiveLookbackHours clamps LookbackHours into a safe range [1, 168].
+func (c SlackSyncConfig) EffectiveLookbackHours() int {
+	if c.LookbackHours <= 0 {
+		return defaultLookbackHrs
+	}
+	if c.LookbackHours > maxLookbackHrs {
+		return maxLookbackHrs
+	}
+	return c.LookbackHours
+}
+
+// ChannelList parses Channels into deduplicated, trimmed channel names.
+func (c SlackSyncConfig) ChannelList() []string {
+	fields := strings.FieldsFunc(c.Channels, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		s := strings.TrimSpace(f)
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimPrefix(s, "#"))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !strings.HasPrefix(s, "#") && !strings.HasPrefix(s, "@") && !strings.HasPrefix(s, "C") && !strings.HasPrefix(s, "G") {
+			s = "#" + s
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// NormalizeStatus maps raw status text to a valid Status.
+func NormalizeStatus(raw Status) Status {
+	switch Status(strings.ToLower(strings.TrimSpace(string(raw)))) {
+	case StatusInbox:
+		return StatusInbox
+	case StatusDoing, "in_progress", "active":
+		return StatusDoing
+	case StatusDone, "completed":
+		return StatusDone
+	default:
+		return StatusTodo
+	}
+}
+
+// NormalizeCategory maps raw category labels or LLM aliases to a valid Category.
+func NormalizeCategory(raw Category) Category {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "dev", "code", "coding", "engineering", "bug", "feature", "fix":
+		return CategoryDev
+	case "review", "pr", "cr", "code_review", "audit":
+		return CategoryReview
+	case "comm", "communication", "chat", "reply", "followup", "follow-up", "align":
+		return CategoryComm
+	case "meeting", "sync", "call", "calendar":
+		return CategoryMeeting
+	case "ops", "deploy", "release", "infra", "oncall", "incident":
+		return CategoryOps
+	default:
+		return CategoryGeneral
+	}
+}
+
+// NormalizePriority maps raw priority strings or aliases to a valid Priority.
+func NormalizePriority(raw Priority) Priority {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "high", "urgent", "critical", "p0", "p1":
+		return PriorityHigh
+	case "low", "minor", "p3", "p4", "later":
+		return PriorityLow
+	default:
+		return PriorityMedium
+	}
+}
+
+// ComputeFingerprint returns a stable deduplication digest for chat-extracted
+// items so repeated pulls over overlapping time windows never duplicate drafts
+// or resurrect ignored/completed items. Manual items return "" unless they carry
+// an explicit external source anchor.
+func ComputeFingerprint(src Source) string {
+	plat := strings.ToLower(strings.TrimSpace(string(src.Platform)))
+	if plat == "" || plat == string(PlatformManual) {
+		return ""
+	}
+	anchor := firstNonEmpty(
+		strings.TrimSpace(src.ThreadTS),
+		strings.TrimSpace(src.MessageTS),
+		strings.TrimSpace(src.Permalink),
+	)
+	ch := strings.ToLower(firstNonEmpty(
+		strings.TrimSpace(src.ChannelID),
+		strings.TrimPrefix(strings.TrimSpace(src.ChannelName), "#"),
+	))
+	if anchor != "" {
+		sum := sha1.Sum([]byte(plat + "\x00" + ch + "\x00" + anchor))
+		return hex.EncodeToString(sum[:12])
+	}
+	snippet := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(src.RawSnippet))), " ")
+	if snippet != "" {
+		sum := sha1.Sum([]byte(plat + "\x00" + ch + "\x00" + snippet))
+		return hex.EncodeToString(sum[:12])
+	}
+	return ""
+}
+
+type ignoredRecord struct {
+	Fingerprint string    `json:"fingerprint"`
+	IgnoredAt   time.Time `json:"ignoredAt"`
+}
+
+type diskFile struct {
+	Version   int             `json:"version"`
+	Items     []Item          `json:"items"`
+	Ignored   []ignoredRecord `json:"ignored,omitempty"`
+	SlackSync SlackSyncConfig `json:"slackSync"`
+}
+
+// Store persists workbench todos, ignored message fingerprints, and Slack MCP
+// sync configuration with atomic writes and corruption protection.
+type Store struct {
+	mu        sync.Mutex
+	path      string
+	readErr   error
+	items     []Item
+	ignored   []ignoredRecord
+	slackSync SlackSyncConfig
+}
+
+var todoIDSeq atomic.Uint64
+
+// NewMemoryStore creates an in-memory todo store with default Slack settings.
+func NewMemoryStore() *Store {
+	return &Store{
+		slackSync: DefaultSlackSyncConfig(),
+	}
+}
+
+// Open loads or initializes a persistent todo store at path. If an existing
+// file cannot be parsed, both a non-nil *Store (marked read-only to prevent
+// clobbering the file) and the parse error are returned.
+func Open(path string) (*Store, error) {
+	st := &Store{
+		path:      strings.TrimSpace(path),
+		slackSync: DefaultSlackSyncConfig(),
+	}
+	if st.path == "" {
+		return st, nil
+	}
+	if err := st.Reload(); err != nil {
+		return st, err
+	}
+	return st, nil
+}
+
+// Reload re-reads the disk file into memory.
+func (s *Store) Reload() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" {
+		s.readErr = nil
+		return nil
+	}
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			s.readErr = nil
+			return nil
+		}
+		s.readErr = err
+		return err
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		s.items = nil
+		s.ignored = nil
+		s.slackSync = DefaultSlackSyncConfig()
+		s.readErr = nil
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var list []Item
+		if err := json.Unmarshal(raw, &list); err != nil {
+			s.readErr = err
+			return err
+		}
+		for i := range list {
+			list[i] = sanitizeItem(list[i])
+		}
+		s.items = list
+		s.ignored = nil
+		s.slackSync = DefaultSlackSyncConfig()
+		s.readErr = nil
+		return nil
+	}
+	var df diskFile
+	if err := json.Unmarshal(raw, &df); err != nil {
+		s.readErr = err
+		return err
+	}
+	for i := range df.Items {
+		df.Items[i] = sanitizeItem(df.Items[i])
+	}
+	s.items = df.Items
+	s.ignored = df.Ignored
+	if !df.SlackSync.IncludeMentions && !df.SlackSync.IncludeSaved &&
+		df.SlackSync.Channels == "" && df.SlackSync.LookbackHours == 0 &&
+		df.SlackSync.AutoSyncMinutes == 0 && df.SlackSync.LastSyncedAt.IsZero() &&
+		df.Version == 0 {
+		s.slackSync = DefaultSlackSyncConfig()
+	} else {
+		if df.SlackSync.LookbackHours <= 0 {
+			df.SlackSync.LookbackHours = defaultLookbackHrs
+		}
+		s.slackSync = df.SlackSync
+	}
+	s.readErr = nil
+	return nil
+}
+
+// ReadErr returns any parse/read failure preventing writes to disk.
+func (s *Store) ReadErr() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readErr
+}
+
+// List returns a deep copy of all todo items.
+func (s *Store) List() []Item {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Item, len(s.items))
+	for i := range s.items {
+		out[i] = cloneItem(s.items[i])
+	}
+	return out
+}
+
+// ByID looks up a single todo item by ID.
+func (s *Store) ByID(id string) (Item, bool) {
+	if s == nil || id == "" {
+		return Item{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.items {
+		if s.items[i].ID == id {
+			return cloneItem(s.items[i]), true
+		}
+	}
+	return Item{}, false
+}
+
+// Counts returns live item counts for Inbox, Today, Active (Todo+Doing), and Done.
+func (s *Store) Counts(now time.Time) Counts {
+	if s == nil {
+		return Counts{}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var c Counts
+	for _, it := range s.items {
+		switch it.Status {
+		case StatusInbox:
+			c.Inbox++
+		case StatusDone:
+			c.Done++
+		default:
+			c.Active++
+			if it.IsToday(now) {
+				c.Today++
+			}
+		}
+	}
+	return c
+}
+
+// Save creates or updates a todo item and persists the store.
+func (s *Store) Save(it Item) (Item, error) {
+	if s == nil {
+		return Item{}, errors.New("todos: store is nil")
+	}
+	it.Title = strings.TrimSpace(it.Title)
+	if it.Title == "" {
+		return Item{}, errors.New("todos: title is required")
+	}
+	now := time.Now()
+	if it.ID == "" {
+		it.ID = nextTodoID(now)
+	}
+	if it.Status == "" {
+		it.Status = StatusTodo
+	}
+	it = sanitizeItem(it)
+	if it.Source.Platform == "" {
+		it.Source.Platform = PlatformManual
+	}
+	if it.Fingerprint == "" {
+		it.Fingerprint = ComputeFingerprint(it.Source)
+	}
+	if it.CreatedAt.IsZero() {
+		it.CreatedAt = now
+	}
+	it.UpdatedAt = now
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	replaced := false
+	for i := range s.items {
+		if s.items[i].ID == it.ID {
+			if it.CreatedAt.IsZero() && !s.items[i].CreatedAt.IsZero() {
+				it.CreatedAt = s.items[i].CreatedAt
+			}
+			s.items[i] = cloneItem(it)
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		// Prepend new items so fresh todos appear at the top of their list.
+		s.items = append([]Item{cloneItem(it)}, s.items...)
+	}
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(it), nil
+}
+
+// IngestDrafts deduplicates and inserts chat-extracted todo candidates into the
+// Inbox. Items whose fingerprint already exists in active/done todos or in the
+// ignored history are skipped.
+func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) {
+	if s == nil || len(drafts) == 0 {
+		return 0, 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, 0, ErrCorruptStore
+	}
+	seenFP := make(map[string]bool, len(s.items)+len(s.ignored)+len(drafts))
+	for _, it := range s.items {
+		if it.Fingerprint != "" {
+			seenFP[it.Fingerprint] = true
+		}
+	}
+	for _, ig := range s.ignored {
+		if ig.Fingerprint != "" {
+			seenFP[ig.Fingerprint] = true
+		}
+	}
+
+	now := time.Now()
+	var fresh []Item
+	for _, d := range drafts {
+		d.Title = strings.TrimSpace(d.Title)
+		if d.Title == "" {
+			continue
+		}
+		if d.Source.Platform == "" {
+			d.Source.Platform = PlatformSlack
+		}
+		if d.Fingerprint == "" {
+			d.Fingerprint = ComputeFingerprint(d.Source)
+		}
+		if d.Fingerprint == "" {
+			// Ensure every ingested draft has a deterministic dedup fingerprint
+			// even if the model omitted message_ts and raw_snippet.
+			sum := sha1.Sum([]byte(string(d.Source.Platform) + "\x00" + strings.ToLower(d.Source.ChannelName) + "\x00" + strings.ToLower(d.Title)))
+			d.Fingerprint = hex.EncodeToString(sum[:12])
+		}
+		if seenFP[d.Fingerprint] {
+			skipped++
+			continue
+		}
+		seenFP[d.Fingerprint] = true
+		d.ID = nextTodoID(now)
+		d.Status = StatusInbox
+		d = sanitizeItem(d)
+		if d.CreatedAt.IsZero() {
+			d.CreatedAt = now
+		}
+		d.UpdatedAt = now
+		fresh = append(fresh, cloneItem(d))
+		added++
+	}
+	if added == 0 {
+		return 0, skipped, nil
+	}
+	s.items = append(fresh, s.items...)
+	if err := s.saveLocked(); err != nil {
+		return 0, skipped, err
+	}
+	return added, skipped, nil
+}
+
+// Approve promotes an Inbox draft into an active Todo (optionally pinned to Today).
+func (s *Store) Approve(id string, pinToday bool) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(id)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", id)
+	}
+	s.items[idx].Status = StatusTodo
+	if pinToday {
+		s.items[idx].PinnedToday = true
+	}
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// ApproveAll promotes every pending Inbox draft into StatusTodo.
+func (s *Store) ApproveAll() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	count := 0
+	for i := range s.items {
+		if s.items[i].Status == StatusInbox {
+			s.items[i].Status = StatusTodo
+			s.items[i].UpdatedAt = now
+			count++
+		}
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// Ignore dismisses an item and remembers its fingerprint so future chat pulls
+// will not recreate it.
+func (s *Store) Ignore(id string) error {
+	return s.removeAndRemember(id, true)
+}
+
+// Delete removes a todo item (and remembers chat fingerprints so overlapping
+// sync windows do not resurrect deleted chat todos).
+func (s *Store) Delete(id string) error {
+	return s.removeAndRemember(id, true)
+}
+
+func (s *Store) removeAndRemember(id string, rememberFP bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	idx := s.indexLocked(id)
+	if idx < 0 {
+		return nil
+	}
+	fp := s.items[idx].Fingerprint
+	s.items = slices.Delete(s.items, idx, idx+1)
+	if rememberFP && fp != "" {
+		s.rememberIgnoredLocked(fp, time.Now())
+	}
+	return s.saveLocked()
+}
+
+// ClearCompleted removes all StatusDone items while remembering their source
+// fingerprints so completed chat items are never re-imported.
+func (s *Store) ClearCompleted() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	removed := 0
+	kept := s.items[:0]
+	for _, it := range s.items {
+		if it.Status == StatusDone {
+			removed++
+			if it.Fingerprint != "" {
+				s.rememberIgnoredLocked(it.Fingerprint, now)
+			}
+			continue
+		}
+		kept = append(kept, it)
+	}
+	s.items = kept
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+// SetStatus updates a todo item's status.
+func (s *Store) SetStatus(id string, st Status) (Item, error) {
+	st = NormalizeStatus(st)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(id)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", id)
+	}
+	s.items[idx].Status = st
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// TogglePinnedToday flips PinnedToday on an item (promoting Inbox items to Todo).
+func (s *Store) TogglePinnedToday(id string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(id)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", id)
+	}
+	s.items[idx].PinnedToday = !s.items[idx].PinnedToday
+	if s.items[idx].Status == StatusInbox && s.items[idx].PinnedToday {
+		s.items[idx].Status = StatusTodo
+	}
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// ToggleSubTask flips Done on one checklist step of todoID.
+func (s *Store) ToggleSubTask(todoID, subID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	for j := range s.items[idx].Checklist {
+		if s.items[idx].Checklist[j].ID == subID {
+			s.items[idx].Checklist[j].Done = !s.items[idx].Checklist[j].Done
+			s.items[idx].UpdatedAt = time.Now()
+			if err := s.saveLocked(); err != nil {
+				return Item{}, err
+			}
+			return cloneItem(s.items[idx]), nil
+		}
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// AddSubTask appends a new checklist item to todoID.
+func (s *Store) AddSubTask(todoID, title string) (Item, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return Item{}, errors.New("todos: subtask title is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	now := time.Now()
+	s.items[idx].Checklist = append(s.items[idx].Checklist, SubTask{
+		ID:    fmt.Sprintf("sub-%d-%d", now.UnixNano(), todoIDSeq.Add(1)),
+		Title: title,
+	})
+	s.items[idx].UpdatedAt = now
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// DeleteSubTask removes a checklist item from todoID.
+func (s *Store) DeleteSubTask(todoID, subID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	s.items[idx].Checklist = slices.DeleteFunc(s.items[idx].Checklist, func(st SubTask) bool {
+		return st.ID == subID
+	})
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// LinkSession associates an AI Agent session with todoID and advances Inbox/Todo
+// items to StatusDoing.
+func (s *Store) LinkSession(todoID, sessionID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	s.items[idx].LinkedSessionID = strings.TrimSpace(sessionID)
+	if s.items[idx].Status == StatusInbox || s.items[idx].Status == StatusTodo {
+		s.items[idx].Status = StatusDoing
+	}
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// LinkTask associates a Kanban engineering task with todoID (promoting Inbox
+// items to StatusTodo).
+func (s *Store) LinkTask(todoID, taskID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	s.items[idx].LinkedTaskID = strings.TrimSpace(taskID)
+	if s.items[idx].Status == StatusInbox {
+		s.items[idx].Status = StatusTodo
+	}
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// SlackConfig returns a copy of the current Slack MCP sync settings.
+func (s *Store) SlackConfig() SlackSyncConfig {
+	if s == nil {
+		return DefaultSlackSyncConfig()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.slackSync
+	out.KnownChannels = slices.Clone(s.slackSync.KnownChannels)
+	if out.LookbackHours <= 0 {
+		out.LookbackHours = defaultLookbackHrs
+	}
+	return out
+}
+
+// SaveSlackConfig updates user-editable Slack MCP sync preferences while
+// preserving LastSyncedAt, LastConnector, and KnownChannels when unset in cfg.
+func (s *Store) SaveSlackConfig(cfg SlackSyncConfig) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	cfg.LookbackHours = cfg.EffectiveLookbackHours()
+	if cfg.AutoSyncMinutes < 0 {
+		cfg.AutoSyncMinutes = 0
+	}
+	if cfg.LastSyncedAt.IsZero() {
+		cfg.LastSyncedAt = s.slackSync.LastSyncedAt
+	}
+	if cfg.LastConnector == "" {
+		cfg.LastConnector = s.slackSync.LastConnector
+	}
+	if len(cfg.KnownChannels) == 0 && len(s.slackSync.KnownChannels) > 0 {
+		cfg.KnownChannels = slices.Clone(s.slackSync.KnownChannels)
+	} else {
+		cfg.KnownChannels = slices.Clone(cfg.KnownChannels)
+	}
+	s.slackSync = cfg
+	return s.saveLocked()
+}
+
+// RecordSlackSync stamps the latest successful Slack sync timestamp and
+// connected MCP server name.
+func (s *Store) RecordSlackSync(at time.Time, connector string) error {
+	if s == nil {
+		return nil
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	s.slackSync.LastSyncedAt = at
+	if c := strings.TrimSpace(connector); c != "" {
+		s.slackSync.LastConnector = c
+	}
+	return s.saveLocked()
+}
+
+// ClearSlackCursor resets LastSyncedAt to zero so the next Slack sync scans
+// the full initial lookback window.
+func (s *Store) ClearSlackCursor() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return
+	}
+	s.slackSync.LastSyncedAt = time.Time{}
+	_ = s.saveLocked()
+}
+
+// SetKnownChannels caches discovered Slack channel names for quick picking.
+func (s *Store) SetKnownChannels(channels []string) error {
+	if s == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var clean []string
+	for _, ch := range channels {
+		c := strings.TrimSpace(ch)
+		if c == "" {
+			continue
+		}
+		if !strings.HasPrefix(c, "#") && !strings.HasPrefix(c, "@") {
+			c = "#" + c
+		}
+		key := strings.ToLower(c)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		clean = append(clean, c)
+	}
+	slices.SortFunc(clean, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	s.slackSync.KnownChannels = clean
+	return s.saveLocked()
+}
+
+func (s *Store) indexLocked(id string) int {
+	for i := range s.items {
+		if s.items[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *Store) rememberIgnoredLocked(fp string, now time.Time) {
+	fp = strings.TrimSpace(fp)
+	if fp == "" {
+		return
+	}
+	for i := range s.ignored {
+		if s.ignored[i].Fingerprint == fp {
+			s.ignored[i].IgnoredAt = now
+			return
+		}
+	}
+	s.ignored = append(s.ignored, ignoredRecord{
+		Fingerprint: fp,
+		IgnoredAt:   now,
+	})
+	if len(s.ignored) > maxIgnoredRecords {
+		s.ignored = slices.Clone(s.ignored[len(s.ignored)-maxIgnoredRecords:])
+	}
+}
+
+func (s *Store) saveLocked() error {
+	if s.path == "" {
+		return nil
+	}
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	df := diskFile{
+		Version:   currentFileVersion,
+		Items:     s.items,
+		Ignored:   s.ignored,
+		SlackSync: s.slackSync,
+	}
+	raw, err := json.MarshalIndent(df, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.WriteFileAtomic(s.path, append(raw, '\n'))
+}
+
+func nextTodoID(now time.Time) string {
+	return fmt.Sprintf("todo-%d-%d", now.UnixNano(), todoIDSeq.Add(1))
+}
+
+func sanitizeItem(it Item) Item {
+	it.Title = strings.TrimSpace(it.Title)
+	it.Notes = strings.TrimSpace(it.Notes)
+	it.Status = NormalizeStatus(it.Status)
+	it.Category = NormalizeCategory(it.Category)
+	it.Priority = NormalizePriority(it.Priority)
+	it.ProjectDir = strings.TrimSpace(it.ProjectDir)
+	now := time.Now()
+	cleanSub := make([]SubTask, 0, len(it.Checklist))
+	for _, st := range it.Checklist {
+		t := strings.TrimSpace(st.Title)
+		if t == "" {
+			continue
+		}
+		id := strings.TrimSpace(st.ID)
+		if id == "" {
+			id = fmt.Sprintf("sub-%d-%d", now.UnixNano(), todoIDSeq.Add(1))
+		}
+		cleanSub = append(cleanSub, SubTask{ID: id, Title: t, Done: st.Done})
+	}
+	it.Checklist = cleanSub
+	return it
+}
+
+func cloneItem(it Item) Item {
+	out := it
+	if len(it.Checklist) > 0 {
+		out.Checklist = slices.Clone(it.Checklist)
+	}
+	if it.DueAt != nil {
+		t := *it.DueAt
+		out.DueAt = &t
+	}
+	return out
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

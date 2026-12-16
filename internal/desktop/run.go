@@ -107,6 +107,7 @@ func Run() {
 	}
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.model.SetTasksStore(openTasks(dir, logger))
+	sh.attachTodos(openTodos(dir, logger))
 	sh.model.SetAccountsStore(openAccounts(dir, logger))
 	sh.model.SetRefineMemoryDraft(eng.refineMemoryDraft)
 	if eng.titler != nil {

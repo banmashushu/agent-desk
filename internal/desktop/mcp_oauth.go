@@ -227,12 +227,18 @@ func parseClaudeMCPList(raw string) map[string]view.MCPAuthInfo {
 			continue
 		}
 		info := classifyClaudeMCPStatus(right)
+		info.DisplayName = name
 		key := strings.ToLower(name)
+		if strings.HasPrefix(key, "claude.ai ") {
+			info.IsCloud = true
+		}
 		out[key] = info
 		if short, ok := strings.CutPrefix(key, "claude.ai "); ok {
 			short = strings.TrimSpace(short)
 			if short != "" {
-				cloudAliases[short] = info
+				alias := info
+				alias.IsCloud = false
+				cloudAliases[short] = alias
 			}
 		}
 	}

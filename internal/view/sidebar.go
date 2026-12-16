@@ -163,6 +163,16 @@ func (m *Model) sidebarNav(c *ui.Context, tk *theme.Tokens) {
 			},
 		},
 		{
+			icon: lucide.ListTodo(), label: locales.TodosNavTitle(), active: m.todos.open, badge: m.todoSidebarBadge(),
+			click: func() {
+				if m.todos.open {
+					m.todos.open = false
+				} else {
+					m.OpenTodos()
+				}
+			},
+		},
+		{
 			icon: lucide.Kanban(), label: locales.TasksNavTitle(), active: m.taskBoard.open,
 			click: func() {
 				if m.taskBoard.open {

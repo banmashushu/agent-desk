@@ -15,6 +15,7 @@ import (
 	"agent-desk/internal/quota"
 	"agent-desk/internal/store"
 	"agent-desk/internal/tasks"
+	"agent-desk/internal/todos"
 	"agent-desk/internal/workflow"
 )
 
@@ -116,6 +117,14 @@ func openTasks(dir string, logger *slog.Logger) *tasks.Store {
 	if err != nil {
 		logger.Warn("kanban tasks unreadable", "error", err)
 		return tasks.NewMemoryStore()
+	}
+	return s
+}
+
+func openTodos(dir string, logger *slog.Logger) *todos.Store {
+	s, err := todos.Open(filepath.Join(dir, "todos.json"))
+	if err != nil {
+		logger.Warn("workbench todos unreadable", "error", err)
 	}
 	return s
 }

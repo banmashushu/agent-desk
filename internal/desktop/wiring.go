@@ -187,6 +187,7 @@ type engine struct {
 	workflows *workflow.Engine
 	workspace *workspaceControlPlane
 	titler    *autoTitler
+	todoSync  *todoSyncer
 	remote    *remote.Bridge
 	settings  *config.Store
 	// tools are the programs found at start, which the settings page shows.
@@ -301,6 +302,7 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	})
 	e.desk = app.NewDesk(e.sessions, e.quotas).WithDelegator(e.agents)
 	e.titler = newAutoTitler(e.ctx, e.sessions, func() config.Tools { return e.tools }, e.env, logger)
+	e.todoSync = newTodoSyncer(func() config.Tools { return e.tools }, e.env, logger)
 	childModel := func(p agent.Provider) string { return settings.Get().ChildModel(p) }
 	orchRoute := func(preferred agent.Provider, allowFallback bool) (router.Decision, error) {
 		return e.routeProvider(preferred, allowFallback, false, nil)
