@@ -57,8 +57,10 @@ const (
 
 // MCPAuthInfo carries a server's live auth status and optional diagnostic text.
 type MCPAuthInfo struct {
-	Status MCPAuthStatus
-	Detail string
+	Status      MCPAuthStatus
+	Detail      string
+	DisplayName string
+	IsCloud     bool
 }
 
 // MCPAuthStatusLoader probes live OAuth/connection status for one provider's
@@ -490,7 +492,14 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 			unconnectedCount++
 		}
 	}
-	totalCodex := len(m.mcpMgr.codexConnectors)
+	for _, srv := range claudeConns {
+		if mcpHealthy(srv.Status) {
+			connectedCount++
+		} else {
+			unconnectedCount++
+		}
+	}
+	totalAll := len(m.mcpMgr.codexConnectors) + len(claudeConns)
 
 	// Filter pills + search input keep hundreds of connectors fast and easy to browse.
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -499,7 +508,7 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 			label string
 		}{
 			{cloudFilterConnected, locales.ConnectorsFilterConnected(strconv.Itoa(connectedCount))},
-			{cloudFilterAll, locales.ConnectorsFilterAll(strconv.Itoa(totalCodex))},
+			{cloudFilterAll, locales.ConnectorsFilterAll(strconv.Itoa(totalAll))},
 			{cloudFilterUnconnected, locales.ConnectorsFilterUnconnected(strconv.Itoa(unconnectedCount))},
 		}
 		for _, f := range filters {
@@ -523,7 +532,7 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 	// If the user hasn't connected any Codex app yet and hasn't typed a filter,
 	// show all Codex apps on the default filter so the list isn't unexpectedly blank.
 	effectiveFilter := m.mcpMgr.cloudFilter
-	if effectiveFilter == cloudFilterConnected && connectedCount == 0 && totalCodex > 0 && query == "" {
+	if effectiveFilter == cloudFilterConnected && connectedCount == 0 && totalAll > 0 && query == "" {
 		effectiveFilter = cloudFilterAll
 	}
 
@@ -565,12 +574,33 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 
 	var claudeMatches []agent.MCPStatus
 	for _, srv := range claudeConns {
+		healthy := mcpHealthy(srv.Status)
+		switch effectiveFilter {
+		case cloudFilterConnected:
+			if !healthy {
+				continue
+			}
+		case cloudFilterUnconnected:
+			if healthy {
+				continue
+			}
+		}
 		if query != "" && !strings.Contains(strings.ToLower(srv.Name), query) &&
 			!strings.Contains(strings.ToLower(srv.Source), query) {
 			continue
 		}
 		claudeMatches = append(claudeMatches, srv)
 	}
+	slices.SortStableFunc(claudeMatches, func(a, b agent.MCPStatus) int {
+		ha, hb := mcpHealthy(a.Status), mcpHealthy(b.Status)
+		if ha != hb {
+			if ha {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 
 	items := make([]cloudListItem, 0, len(codexMatches)+len(claudeMatches)+4)
 	items = append(items, cloudListItem{kind: cloudItemCodexHeader})
@@ -622,6 +652,9 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					providerAvatar(c, tk, agent.Claude, agent.StatusIdle, 18)
 					ui.Text(c, locales.ConnectorsClaudeHeader()).Grow(1).FontSize(13).FontWeight(600).TextColor(tk.Text)
+					if m.mcpMgr.loadingAuth[agent.Claude] {
+						display.Tag(c, locales.ConnectorsOAuthChecking(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+					}
 					if action.Button(c, locales.ConnectorsManageClaude(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
 						_ = mygo.Shell.OpenExternal(claudeConnectorsURL)
 					}
@@ -629,7 +662,11 @@ func (m *Model) connectorsCloudTab(c *ui.Context, tk *theme.Tokens) {
 			})
 		case cloudItemClaudeEmpty:
 			ui.Column(c).Padding(10, 12).Radius(tk.BorderRadius).Border(1, tk.BorderSecondary).Background(tk.FillQuaternary).Children(func() {
-				ui.Text(c, locales.ConnectorsEmptyClaude()).FontSize(12).TextColor(tk.TextDescription)
+				emptyMsg := locales.ConnectorsEmptyClaude()
+				if m.mcpMgr.loadingAuth[agent.Claude] {
+					emptyMsg = locales.ConnectorsOAuthChecking()
+				}
+				ui.Text(c, emptyMsg).FontSize(12).TextColor(tk.TextDescription)
 			})
 		case cloudItemClaudeRow:
 			m.claudeConnectorRow(c, tk, it.claude)
@@ -716,19 +753,51 @@ func (m *Model) claudeCloudConnectors() []agent.MCPStatus {
 			continue
 		}
 		for _, srv := range s.MCPServers {
-			if srv.Name == "" {
+			name := strings.TrimSpace(srv.Name)
+			if name == "" {
 				continue
 			}
-			// Prefer cloud / claude.ai managed connectors, or any live Claude MCP.
-			if prev, ok := seen[srv.Name]; !ok || (!mcpHealthy(prev.Status) && mcpHealthy(srv.Status)) {
-				seen[srv.Name] = srv
+			key := strings.ToLower(name)
+			if prev, ok := seen[key]; !ok || (!mcpHealthy(prev.Status) && mcpHealthy(srv.Status)) {
+				seen[key] = srv
 			}
 		}
 	}
-	names := slices.Sorted(maps.Keys(seen))
-	out := make([]agent.MCPStatus, 0, len(names))
-	for _, n := range names {
-		out = append(out, seen[n])
+	// Also populate claude.ai cloud connectors discovered via `claude mcp list`
+	// so users see their connected Slack / Gmail / Atlassian cloud connectors
+	// immediately on startup without having to run a Claude session first.
+	if pm := m.mcpMgr.authStatus[agent.Claude]; pm != nil {
+		for key, info := range pm {
+			if !info.IsCloud {
+				continue
+			}
+			name := strings.TrimSpace(info.DisplayName)
+			if name == "" {
+				name = key
+			}
+			status := ""
+			switch info.Status {
+			case MCPAuthConnected:
+				status = "connected"
+			case MCPAuthNeedsAuth:
+				status = "needs-auth"
+			case MCPAuthFailed:
+				status = "failed"
+			}
+			cand := agent.MCPStatus{
+				Name:   name,
+				Status: status,
+				Source: "claudeai",
+			}
+			if prev, ok := seen[key]; !ok || (!mcpHealthy(prev.Status) && mcpHealthy(cand.Status)) {
+				seen[key] = cand
+			}
+		}
+	}
+	keys := slices.Sorted(maps.Keys(seen))
+	out := make([]agent.MCPStatus, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, seen[k])
 	}
 	return out
 }

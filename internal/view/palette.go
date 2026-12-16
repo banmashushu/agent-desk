@@ -82,6 +82,9 @@ func (m *Model) paletteItems() []paletteItem {
 	addAction("squads", locales.SquadsNavTitle(), "agent profiles squads team roles reviewer tester analyst", lucide.Users(), func(*ui.Context) {
 		m.OpenSquads()
 	})
+	addAction("todos", locales.TodosNavTitle(), "todos inbox slack chat work items 待办 事项 收件箱 聊天 提取", lucide.ListTodo(), func(*ui.Context) {
+		m.OpenTodos()
+	})
 	addAction("task-board", locales.TasksNavTitle(), "task board kanban dependencies todo review done", lucide.Kanban(), func(*ui.Context) {
 		m.OpenTaskBoard()
 	})

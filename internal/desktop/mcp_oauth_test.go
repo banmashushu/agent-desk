@@ -130,8 +130,11 @@ func TestParseCodexAndClaudeMCPAuthStatus(t *testing.T) {
 	if claudeMap["gendo"].Status != view.MCPAuthConnected {
 		t.Fatalf("claude gendo = %+v, want Connected", claudeMap["gendo"])
 	}
-	if claudeMap["atlassian"].Status != view.MCPAuthConnected {
-		t.Fatalf("claude atlassian alias = %+v, want Connected", claudeMap["atlassian"])
+	if claudeMap["claude.ai atlassian"].DisplayName != "claude.ai Atlassian" || !claudeMap["claude.ai atlassian"].IsCloud {
+		t.Fatalf("claude.ai atlassian cloud metadata = %+v", claudeMap["claude.ai atlassian"])
+	}
+	if claudeMap["atlassian"].Status != view.MCPAuthConnected || claudeMap["atlassian"].IsCloud {
+		t.Fatalf("claude atlassian alias = %+v, want Connected non-cloud alias", claudeMap["atlassian"])
 	}
 	if claudeMap["notion"].Status != view.MCPAuthNeedsAuth {
 		t.Fatalf("claude notion alias = %+v, want NeedsAuth", claudeMap["notion"])

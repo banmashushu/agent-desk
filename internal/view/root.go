@@ -76,6 +76,10 @@ func (m *Model) Root(c *ui.Context) {
 				m.taskBoardPage(c, tk)
 				return
 			}
+			if m.todos.open {
+				m.todosPage(c, tk)
+				return
+			}
 			m.contentCard(c, tk)
 			m.splitCard(c, tk)
 			m.sidePanel(c, tk)
@@ -121,6 +125,8 @@ func (m *Model) Root(c *ui.Context) {
 		m.artifactPreviewModal(c, tk)
 		m.backgroundTaskModal(c, tk)
 		m.companionModal(c, tk)
+		m.todosPasteModal(c, tk)
+		m.todosSlackSettingsModal(c, tk)
 		m.chromeLivePreviewOverlay(c, tk)
 	})
 }
@@ -173,6 +179,8 @@ func (m *Model) windowTitle() string {
 		return locales.SquadsTitle()
 	case m.taskBoard.open:
 		return locales.TasksBoardTitle()
+	case m.todos.open:
+		return locales.TodosPageTitle()
 	}
 	if s, ok := m.Selected(); ok {
 		if proj := projectOf(s); proj != "" && proj != "." {

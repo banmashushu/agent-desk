@@ -23,6 +23,7 @@ import (
 	"agent-desk/internal/quota"
 	"agent-desk/internal/schedule"
 	"agent-desk/internal/tasks"
+	"agent-desk/internal/todos"
 	"agent-desk/locales"
 )
 
@@ -159,6 +160,9 @@ type Model struct {
 	// tasksStore and taskBoard power the 4-column Kanban Task Board with dependency auto-start.
 	tasksStore *tasks.Store
 	taskBoard  taskBoardState
+	// todosStore and todos power the Workbench Todos page with Claude Slack MCP sync.
+	todosStore *todos.Store
+	todos      todosPageState
 	// accountsStore powers multi-account switching per provider.
 	accountsStore    *config.AccountsStore
 	accountsMenuOpen bool
@@ -513,6 +517,7 @@ func (m *Model) Follow(post func(func())) (cancel func()) {
 func (m *Model) OnWindowClosed() {
 	m.stopGitAutoFetch()
 	m.stopCodeSearch()
+	m.cancelTodoSync()
 	if m.mcpMgr.oauthActive || m.mcpMgr.oauthCancel != nil {
 		m.cancelMCPOAuth()
 	}

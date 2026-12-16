@@ -21,6 +21,7 @@ import (
 	"agent-desk/internal/remote"
 	"agent-desk/internal/router"
 	"agent-desk/internal/schedule"
+	"agent-desk/internal/todos"
 	"agent-desk/internal/view"
 	"agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -35,6 +36,7 @@ type shell struct {
 	alerter           *alerter
 	automations       *automationScheduler
 	schedules         *schedule.Runner
+	todosStore        *todos.Store
 	guard             *quitGuard
 	tray              *trayController
 	quickAsk          *quickAskController
@@ -468,6 +470,7 @@ func (s *shell) install() {
 			s.schedules.Start(s.eng.ctx)
 		}
 		go s.watchBinaryRebuild(s.eng.ctx)
+		go s.runTodoAutoSync(s.eng.ctx)
 		s.eng.desk.Subscribe(s.alerter.poke)
 		s.eng.desk.Subscribe(s.sleep.sync)
 		s.eng.desk.Subscribe(s.syncChromeSessions)
@@ -518,6 +521,43 @@ func (s *shell) install() {
 
 func (s *shell) menu() *mygo.Menu {
 	return mygo.NewMenu(s.model.Menu(view.MenuHooks{Do: s.do, Dev: mygo.IsDev()}))
+}
+
+func (s *shell) attachTodos(st *todos.Store) {
+	s.todosStore = st
+	s.model.SetTodosStore(st)
+	if s.eng != nil && s.eng.todoSync != nil {
+		s.model.SetTodoSlackSyncer(s.eng.todoSync.SyncSlack, s.eng.todoSync.DiscoverSlackChannels)
+		s.model.SetTodoPasteExtractor(s.eng.todoSync.ExtractFromPaste)
+	}
+}
+
+func (s *shell) runTodoAutoSync(ctx context.Context) {
+	if s.todosStore == nil || s.eng == nil || s.eng.todoSync == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			cfg := s.todosStore.SlackConfig()
+			if cfg.AutoSyncMinutes <= 0 {
+				continue
+			}
+			if !cfg.LastSyncedAt.IsZero() && now.Sub(cfg.LastSyncedAt) < time.Duration(cfg.AutoSyncMinutes)*time.Minute {
+				continue
+			}
+			if _, err := s.eng.routeProvider(agent.Claude, false, true, nil); err != nil {
+				continue
+			}
+			s.updateWindow(func() {
+				s.model.TriggerSlackTodoSync(true)
+			})
+		}
+	}
 }
 
 // updateWindow schedules fn on the active main window if one is open,

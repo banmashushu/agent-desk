@@ -63,7 +63,10 @@ type acpSession struct {
 	// sparse later updates of one merge with what came before.
 	subagentCalls map[string]subagentCall
 	background    []agent.BackgroundTask
-	pendingEvents []agent.Event
+	pendingEvents []versionedBgEvent
+	bgSeq         uint64
+	bgEmitMu      sync.Mutex
+	bgEmittedSeq  uint64
 	pollStop      chan struct{}
 	pollKick      chan struct{}
 	pollRunning   bool
@@ -150,12 +153,10 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 	s.pendingQuestion = nil
 	clear(s.tools)
 	s.forgetEndedTasksLocked()
-	bgEvs := s.drainPendingEventsLocked()
+	bgEvs := s.drainVersionedBgEventsLocked()
 	s.mu.Unlock()
 
-	for _, ev := range bgEvs {
-		s.emit(ev)
-	}
+	s.emitBgEvents(bgEvs)
 	s.emit(agent.TurnStarted{TurnID: turnID})
 
 	go s.runTurn(turnCtx, turnID, blocks)
@@ -721,7 +722,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 		delete(s.tools, p.ToolCallID)
 	}
 	needPoll := s.trackSubagentToolCallLocked(p.ToolCallID, st.name, p.Title, p.Status, rawInput, rawOutput)
-	bgEvs := s.drainPendingEventsLocked()
+	bgEvs := s.drainVersionedBgEventsLocked()
 	s.mu.Unlock()
 
 	if hasLive {
@@ -733,9 +734,7 @@ func (s *acpSession) onToolCall(raw json.RawMessage, isUpdate bool) {
 	if doneEv != nil {
 		s.emit(doneEv)
 	}
-	for _, ev := range bgEvs {
-		s.emit(ev)
-	}
+	s.emitBgEvents(bgEvs)
 	if needPoll {
 		s.ensureTaskPoller()
 	}
