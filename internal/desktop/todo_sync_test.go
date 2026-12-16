@@ -299,6 +299,7 @@ func TestSyncSlackDetectsNeedsAuthAndMissingMCP(t *testing.T) {
 					"mcp_servers": servers,
 				})
 				_, _ = serverW.Write(append(b2, '\n'))
+				_, _ = io.Copy(io.Discard, serverR)
 			}()
 			return syncProcess{
 				stdio: pipeRWC{Reader: clientR, Writer: clientW, closeFn: func() error {

@@ -346,6 +346,15 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 		mu.Unlock()
 		return out.text, srv, out.err
 	case <-conn.Done():
+		// Prefer any terminal outcome already queued by OnMessage before EOF.
+		select {
+		case out := <-doneCh:
+			mu.Lock()
+			srv := detectedServer
+			mu.Unlock()
+			return out.text, srv, out.err
+		default:
+		}
 		mu.Lock()
 		srv := detectedServer
 		fallbackTxt := strings.Join(assistantParts, "\n")

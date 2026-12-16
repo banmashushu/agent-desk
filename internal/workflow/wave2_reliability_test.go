@@ -278,15 +278,21 @@ func TestNodeWorktreeMergeConflictMarksNodeFailedAndFailsRun(t *testing.T) {
 	var mu sync.Mutex
 	sessionCwds := map[string]string{}
 	deployRan := map[string]bool{}
+	var bothReady sync.WaitGroup
+	bothReady.Add(2)
 	agents := newFakeAgentRunner(func(sid, prompt string) (string, agent.Status) {
 		mu.Lock()
 		cwd := sessionCwds[sid]
 		mu.Unlock()
 		switch {
 		case strings.HasPrefix(prompt, "EDIT_A"):
+			bothReady.Done()
+			bothReady.Wait()
 			_ = os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("line1\nA\nline3\n"), 0o600)
 			return "edited A", agent.StatusDone
 		case strings.HasPrefix(prompt, "EDIT_B"):
+			bothReady.Done()
+			bothReady.Wait()
 			_ = os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("line1\nB\nline3\n"), 0o600)
 			return "edited B", agent.StatusDone
 		case strings.HasPrefix(prompt, "DEPLOY_A"):
