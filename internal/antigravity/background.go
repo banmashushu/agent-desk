@@ -36,6 +36,11 @@ type subagentTask struct {
 	info       agent.BackgroundTask
 }
 
+type versionedBgEvent struct {
+	seq uint64
+	ev  agent.Event
+}
+
 type transcriptStat struct {
 	size    int64
 	modTime time.Time
@@ -687,11 +692,9 @@ func (s *acpSession) finishTurnTasksForTurn(turnID string, endStatus agent.Statu
 		}
 	}
 	s.reportTasksLocked()
-	evs := s.drainPendingEventsLocked()
+	evs := s.drainVersionedBgEventsLocked()
 	s.mu.Unlock()
-	for _, ev := range evs {
-		s.emit(ev)
-	}
+	s.emitBgEvents(evs)
 }
 
 // reportTasksLocked emits agent.BackgroundTasks sorted by start order whenever
@@ -710,16 +713,51 @@ func (s *acpSession) reportTasksLocked() {
 		return
 	}
 	s.background = out
-	s.pendingEvents = append(s.pendingEvents, agent.BackgroundTasks{Tasks: slices.Clone(out)})
+	s.bgSeq++
+	s.pendingEvents = append(s.pendingEvents, versionedBgEvent{
+		seq: s.bgSeq,
+		ev:  agent.BackgroundTasks{Tasks: slices.Clone(out)},
+	})
 }
 
-func (s *acpSession) drainPendingEventsLocked() []agent.Event {
+func (s *acpSession) drainVersionedBgEventsLocked() []versionedBgEvent {
 	if len(s.pendingEvents) == 0 {
 		return nil
 	}
 	evs := s.pendingEvents
 	s.pendingEvents = nil
 	return evs
+}
+
+func (s *acpSession) drainPendingEventsLocked() []agent.Event {
+	vevs := s.drainVersionedBgEventsLocked()
+	if len(vevs) == 0 {
+		return nil
+	}
+	out := make([]agent.Event, len(vevs))
+	for i, v := range vevs {
+		out[i] = v.ev
+	}
+	return out
+}
+
+// emitBgEvents serializes full-replacement BackgroundTasks snapshot delivery
+// and drops any stale snapshot superseded by a newer one emitted concurrently
+// (e.g. when the background poller marks subagents completed before an earlier
+// onUpdate goroutine resumes after releasing s.mu).
+func (s *acpSession) emitBgEvents(evs []versionedBgEvent) {
+	if len(evs) == 0 {
+		return
+	}
+	s.bgEmitMu.Lock()
+	defer s.bgEmitMu.Unlock()
+	for _, v := range evs {
+		if v.seq <= s.bgEmittedSeq {
+			continue
+		}
+		s.bgEmittedSeq = v.seq
+		s.emit(v.ev)
+	}
 }
 
 func (s *acpSession) hasObservableRunningSubagentLocked() bool {
@@ -1001,13 +1039,11 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 		s.subagents[r.id] = t
 	}
 	s.reportTasksLocked()
-	evs := s.drainPendingEventsLocked()
+	evs := s.drainVersionedBgEventsLocked()
 	stillRunning := s.hasObservableRunningSubagentLocked()
 	s.mu.Unlock()
 
-	for _, ev := range evs {
-		s.emit(ev)
-	}
+	s.emitBgEvents(evs)
 	return stillRunning
 }
 
