@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.34 (2026-12-16)
+
+- feat(todos,view,desktop): add workbench Todos with Claude Slack MCP sync (#5 by @zhuiyiccc)
+- fix(antigravity): prevent stale BackgroundTasks snapshot from overwriting newer poller completion (98e911f)
+- fix(desktop,workflow): drain terminal Slack sync outcome before EOF and stabilize parallel worktree conflict test (555adfa)
+- feat(todos,view,desktop): add workbench Todos with Claude Slack MCP sync (1ed9b72)
+- ci: avoid macOS runner contention on release pushes and allow manual runner fallback (7daeb73)
+
 ## v0.7.33 (2026-12-14)
 
 ### Highlights
