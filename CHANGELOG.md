@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.35 (2026-12-17)
+
+- ci(release): allow repository collaborators to trigger auto-release on PR merge (#7 by @zhuiyiccc)
+- ci(release): allow repository collaborators to trigger auto-release on PR merge (ed45489)
+- fix(todos,view): decouple linked session chip from todo status and persist status edits (127f191)
+
 ## v0.7.34 (2026-12-16)
 
 - feat(todos,view,desktop): add workbench Todos with Claude Slack MCP sync (#5 by @zhuiyiccc)
