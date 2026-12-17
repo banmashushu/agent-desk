@@ -87,7 +87,7 @@ func TestTodosPageSlackSyncTriageAndAgentBoardLinkage(t *testing.T) {
 		},
 	)
 
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// Click "Todos" / "待办事项" in the left workspace navigation bar.
 	if err := tt.Click(locales.TodosNavTitle()); err != nil {
@@ -190,7 +190,7 @@ func TestTodosModalsAndSlackAuthGuidance(t *testing.T) {
 	})
 
 	m.OpenTodos()
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// Missing Slack MCP surfaces actionable guidance banner with button to Connectors & MCP.
 	if err := tt.Click(locales.TodosSyncSlack()); err != nil {
@@ -260,7 +260,7 @@ func TestClaudeCloudSlackConnectorShowsOnColdStartInMCPModalAndTodos(t *testing.
 	// 1. Opening Todos on cold start (no running Claude session yet) probes and
 	// displays the connected "claude.ai Slack" badge right in the header.
 	m.OpenTodos()
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 	if !tt.HasText("claude.ai Slack · " + locales.ConnectorsConnected()) {
 		t.Fatalf("expected claude.ai Slack connected badge in Todos header, got %v", tt.Texts())
 	}
@@ -300,7 +300,7 @@ func TestTodosLinkedSessionFinishedDoesNotLockOrMislabelTodoStatus(t *testing.T)
 	m.todos.tab = todosTabActive
 	m.ensureTodoSelection()
 
-	tt := ui.NewTester(m.Root, 1280, 1500)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// 1. Dispatch todo to Claude session -> status becomes StatusDoing.
 	if err := tt.Click(locales.TodosStartWithAgent()); err != nil {
@@ -415,7 +415,7 @@ func TestTodosChatToTodoAgentPreviewFollowUpAndReplyDraft(t *testing.T) {
 	})
 	m.Select("sess-chat-1")
 
-	tt := ui.NewTester(m.Root, 1280, 1500)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// 1. Click "Add to Todos" action icon directly on the Agent reply in chat.
 	if err := tt.Click(locales.TodosAddFromChat() + " a1"); err != nil {
@@ -489,7 +489,7 @@ func TestTodosSortingGroupingBatchAndQuickDuePresets(t *testing.T) {
 	m.todos.tab = todosTabActive
 	m.selectTodoItem(highItem)
 
-	tt := ui.NewTester(m.Root, 1280, 1200)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// 1. Quick due-date preset sets and persists DueAt immediately, and Clear removes it.
 	if err := tt.Click(locales.TodosDueTomorrowPreset()); err != nil {
@@ -637,7 +637,7 @@ func TestTodosWorkflowAndSquadDispatchWithLiveStageProgress(t *testing.T) {
 	m.todos.tab = todosTabActive
 	m.selectTodoItem(item)
 
-	tt := ui.NewTester(m.Root, 1280, 1400)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// 1. Switch to Multi-Stage Workflow mode and run Plan-Code-Review workflow.
 	if err := tt.Click(locales.TodosExecModeWorkflow()); err != nil {
@@ -731,7 +731,7 @@ func TestTodosLinkCreationAutoResolveAndAIFirstDispatch(t *testing.T) {
 
 	// Paste a Jira URL into the composer -> live link recognition badge appears.
 	m.todos.quickAddTitle = "https://chowbus.atlassian.net/browse/POS-60536"
-	tt := ui.NewTester(m.Root, 1280, 1500)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	wantDetect := locales.TodosLinkDetectedBadge("Jira · POS-60536")
 	if !tt.HasText(wantDetect) {

@@ -127,6 +127,7 @@ jobs:
             ./internal/schedule/... `
             ./internal/store/... `
             ./internal/tasks/... `
+            ./internal/todos/... `
             ./internal/textfold/... `
             ./internal/view/... `
             ./internal/workflow/...
