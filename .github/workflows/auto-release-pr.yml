@@ -3,8 +3,8 @@ name: Auto Release on PR Merge
 # Triggers on `push` to `main` instead of `pull_request_target`, which GitHub
 # restricts by default on public repositories. Only runs on commits already
 # merged into `main`, resolves the associated merged PR via the GitHub API, and
-# releases only when the PR was merged into `main` by the repository owner
-# without `skip-release`/`no-release` labels.
+# releases only when the PR was merged into `main` by a human maintainer with
+# repository merge access (non-bot) without `skip-release`/`no-release` labels.
 on:
   push:
     branches: [main]
@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.actor == github.repository_owner &&
+      !endsWith(github.actor, '[bot]') &&
       !startsWith(github.event.head_commit.message, 'chore(release):')
     outputs:
       released: ${{ steps.bump.outputs.released || 'false' }}
@@ -35,7 +35,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PUSH_SHA: ${{ github.sha }}
-          REPO_OWNER: ${{ github.repository_owner }}
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
@@ -96,11 +95,10 @@ jobs:
             exit 0
           fi
           PR_DETAIL="$(gh api "repos/${GH_REPO}/pulls/${PR_NUM}")"
-          PR_DETAIL="$PR_DETAIL" PUSH_SHA="$PUSH_SHA" REPO_OWNER="$REPO_OWNER" GITHUB_OUTPUT="$GITHUB_OUTPUT" python3 - <<'PY'
+          PR_DETAIL="$PR_DETAIL" PUSH_SHA="$PUSH_SHA" GITHUB_OUTPUT="$GITHUB_OUTPUT" python3 - <<'PY'
           import json, os
           pr = json.loads(os.environ["PR_DETAIL"])
           push_sha = os.environ["PUSH_SHA"]
-          owner = os.environ["REPO_OWNER"]
           out_path = os.environ["GITHUB_OUTPUT"]
 
           def write_out(kv):
@@ -114,7 +112,9 @@ jobs:
                           f.write(f"{k}={val}\n")
 
           labels = {l.get("name", "") for l in (pr.get("labels") or [])}
-          merged_by = (pr.get("merged_by") or {}).get("login", "")
+          merged_by_obj = pr.get("merged_by") or {}
+          merged_by = merged_by_obj.get("login", "")
+          merged_by_type = merged_by_obj.get("type", "")
           base_ref = (pr.get("base") or {}).get("ref", "")
           merge_sha = pr.get("merge_commit_sha") or ""
 
@@ -124,14 +124,14 @@ jobs:
           elif merge_sha != push_sha:
               print(f"PR #{pr.get('number')} merge_commit_sha ({merge_sha}) != pushed SHA ({push_sha}); skipping.")
               write_out({"should_release": "false"})
-          elif merged_by != owner:
-              print(f"PR #{pr.get('number')} was merged by {merged_by!r}, not owner {owner!r}; skipping.")
+          elif not merged_by or merged_by.endswith("[bot]") or merged_by_type == "Bot":
+              print(f"PR #{pr.get('number')} was merged by bot/unknown {merged_by!r}; skipping.")
               write_out({"should_release": "false"})
           elif "skip-release" in labels or "no-release" in labels:
               print(f"PR #{pr.get('number')} has skip/no-release label; skipping.")
               write_out({"should_release": "false"})
           else:
-              print(f"Resolved merged PR #{pr['number']} ({pr.get('title', '')}) by @{(pr.get('user') or {}).get('login', '')}")
+              print(f"Resolved merged PR #{pr['number']} ({pr.get('title', '')}) by @{(pr.get('user') or {}).get('login', '')} (merged by @{merged_by})")
               write_out({
                   "should_release": "true",
                   "number": pr["number"],
