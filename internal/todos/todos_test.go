@@ -195,6 +195,17 @@ func TestLinkSessionTaskAndPromptFormatting(t *testing.T) {
 		t.Fatalf("unexpected linked item: %+v", linked)
 	}
 
+	if reset, err := st.SetStatus(item.ID, StatusTodo); err != nil || reset.Status != StatusTodo {
+		t.Fatalf("SetStatus(StatusTodo): item=%+v err=%v", reset, err)
+	}
+	unlinked, err := st.UnlinkSession(item.ID)
+	if err != nil {
+		t.Fatalf("UnlinkSession: %v", err)
+	}
+	if unlinked.LinkedSessionID != "" || unlinked.Status != StatusTodo {
+		t.Fatalf("expected unlinked item to stay StatusTodo, got %+v", unlinked)
+	}
+
 	linked, err = st.LinkTask(item.ID, "task-99")
 	if err != nil || linked.LinkedTaskID != "task-99" {
 		t.Fatalf("LinkTask: item=%+v err=%v", linked, err)

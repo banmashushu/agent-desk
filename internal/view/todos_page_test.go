@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"agent-desk/internal/agent"
 	"agent-desk/internal/tasks"
 	"agent-desk/internal/todos"
@@ -83,7 +85,7 @@ func TestTodosPageSlackSyncTriageAndAgentBoardLinkage(t *testing.T) {
 		},
 	)
 
-	tt := newTester(t, m)
+	tt := ui.NewTester(m.Root, 1280, 1000)
 
 	// Click "Todos" / "待办事项" in the left workspace navigation bar.
 	if err := tt.Click(locales.TodosNavTitle()); err != nil {
@@ -186,7 +188,7 @@ func TestTodosModalsAndSlackAuthGuidance(t *testing.T) {
 	})
 
 	m.OpenTodos()
-	tt := newTester(t, m)
+	tt := ui.NewTester(m.Root, 1280, 1000)
 
 	// Missing Slack MCP surfaces actionable guidance banner with button to Connectors & MCP.
 	if err := tt.Click(locales.TodosSyncSlack()); err != nil {
@@ -256,7 +258,7 @@ func TestClaudeCloudSlackConnectorShowsOnColdStartInMCPModalAndTodos(t *testing.
 	// 1. Opening Todos on cold start (no running Claude session yet) probes and
 	// displays the connected "claude.ai Slack" badge right in the header.
 	m.OpenTodos()
-	tt := newTester(t, m)
+	tt := ui.NewTester(m.Root, 1280, 1000)
 	if !tt.HasText("claude.ai Slack · " + locales.ConnectorsConnected()) {
 		t.Fatalf("expected claude.ai Slack connected badge in Todos header, got %v", tt.Texts())
 	}
@@ -267,5 +269,114 @@ func TestClaudeCloudSlackConnectorShowsOnColdStartInMCPModalAndTodos(t *testing.
 	tt.Frame()
 	if !tt.HasText("claude.ai Slack") {
 		t.Fatalf("expected claude.ai Slack in Cloud Connectors tab, got %v", tt.Texts())
+	}
+}
+
+func TestTodosLinkedSessionFinishedDoesNotLockOrMislabelTodoStatus(t *testing.T) {
+	core := newFakeCore()
+	now := time.Now()
+	core.replace([]agent.Snapshot{
+		{ID: "s1", Title: "Main Repo", Cwd: "/src/agent-desk", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now},
+	})
+
+	todoSt := todos.NewMemoryStore()
+	saved, err := todoSt.Save(todos.Item{
+		Title:      "修复订单导出超时",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryDev,
+		Priority:   todos.PriorityHigh,
+		ProjectDir: "/src/agent-desk",
+		Provider:   agent.Claude,
+	})
+	if err != nil {
+		t.Fatalf("todoSt.Save: %v", err)
+	}
+
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+	m.ensureTodoSelection()
+
+	tt := ui.NewTester(m.Root, 1280, 1000)
+
+	// 1. Dispatch todo to Claude session -> status becomes StatusDoing.
+	if err := tt.Click(locales.TodosStartWithAgent()); err != nil {
+		t.Fatalf("Click Dispatch to Agent: %v", err)
+	}
+	linked, ok := todoSt.ByID(saved.ID)
+	if !ok || linked.LinkedSessionID == "" || linked.Status != todos.StatusDoing {
+		t.Fatalf("expected linked session in StatusDoing, got %+v", linked)
+	}
+
+	// 2. Linked Claude session finishes its turn (agent.StatusDone).
+	sessions := core.Sessions()
+	for i := range sessions {
+		if sessions[i].ID == linked.LinkedSessionID {
+			sessions[i].Status = agent.StatusDone
+		}
+	}
+	core.replace(sessions)
+	m.Refresh()
+	tt.Frame()
+
+	// The linked session chip must clearly say "{Provider} · Replied" rather than
+	// rendering an ambiguous raw "Done"/"已完成" badge on an uncompleted todo.
+	wantReplied := locales.TodosLinkedSessionReplied(providerName(agent.Claude))
+	if !tt.HasText(wantReplied) {
+		t.Fatalf("expected %q chip on todo linked to finished session, got %v", wantReplied, tt.Texts())
+	}
+
+	// 3. Clicking status pills in the detail inspector persists immediately without
+	// requiring a separate Save click, and re-selecting the row does not revert it.
+	if err := tt.Click(locales.TodosFieldStatus() + ": " + locales.TodosStatusTodo()); err != nil {
+		t.Fatalf("Click Status To Do pill: %v", err)
+	}
+	afterTodo, _ := todoSt.ByID(saved.ID)
+	if afterTodo.Status != todos.StatusTodo {
+		t.Fatalf("expected immediate status persistence to StatusTodo, got %q", afterTodo.Status)
+	}
+	if err := tt.Click("Todo: 修复订单导出超时"); err != nil {
+		t.Fatalf("Click todo row: %v", err)
+	}
+	if m.todos.editDraft.Status != todos.StatusTodo {
+		t.Fatalf("re-selecting row reverted editDraft.Status to %q", m.todos.editDraft.Status)
+	}
+
+	// 4. Clicking Status Done pill immediately completes the todo and moves it to Completed tab.
+	if err := tt.Click(locales.TodosFieldStatus() + ": " + locales.TodosStatusDone()); err != nil {
+		t.Fatalf("Click Status Done pill: %v", err)
+	}
+	afterDone, _ := todoSt.ByID(saved.ID)
+	if afterDone.Status != todos.StatusDone {
+		t.Fatalf("expected immediate status persistence to StatusDone, got %q", afterDone.Status)
+	}
+
+	// 5. Switch to Completed tab and reopen back to To Do via the status pill even
+	// while the linked conversation remains in agent.StatusDone.
+	if err := tt.Click(locales.TodosTabDone("1")); err != nil {
+		t.Fatalf("Click Completed tab: %v", err)
+	}
+	if err := tt.Click(locales.TodosFieldStatus() + ": " + locales.TodosStatusTodo()); err != nil {
+		t.Fatalf("Click Status To Do pill from Completed tab: %v", err)
+	}
+	reopened, _ := todoSt.ByID(saved.ID)
+	if reopened.Status != todos.StatusTodo {
+		t.Fatalf("expected reopened status StatusTodo, got %q", reopened.Status)
+	}
+
+	// 6. Switch back to Active tab, unlink the session, and verify Dispatch button returns.
+	if err := tt.Click(locales.TodosTabAll("1")); err != nil {
+		t.Fatalf("Click Active tab: %v", err)
+	}
+	if err := tt.Click(locales.TodosUnlinkSession()); err != nil {
+		t.Fatalf("Click Unlink Session: %v", err)
+	}
+	unlinked, _ := todoSt.ByID(saved.ID)
+	if unlinked.LinkedSessionID != "" || unlinked.Status != todos.StatusTodo {
+		t.Fatalf("expected unlinked todo in StatusTodo, got %+v", unlinked)
+	}
+	if !tt.HasText(locales.TodosStartWithAgent()) {
+		t.Fatalf("expected Dispatch to Agent button after unlinking session, got %v", tt.Texts())
 	}
 }

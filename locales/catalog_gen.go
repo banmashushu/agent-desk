@@ -20330,6 +20330,60 @@ func (msgs Messages) TodosOpenLinkedSession() string {
 	return Catalog.Format(msgs.locale, "todosOpenLinkedSession", nil)
 }
 
+// TodosUnlinkSession says "Unlink Session"
+// in the language the app shows.
+func TodosUnlinkSession() string { return In(i18n.Locale()).TodosUnlinkSession() }
+
+// TodosUnlinkSession says "Unlink Session"
+// in the language of msgs.
+func (msgs Messages) TodosUnlinkSession() string {
+	return Catalog.Format(msgs.locale, "todosUnlinkSession", nil)
+}
+
+// TodosMarkDone says "Mark as Done"
+// in the language the app shows.
+func TodosMarkDone() string { return In(i18n.Locale()).TodosMarkDone() }
+
+// TodosMarkDone says "Mark as Done"
+// in the language of msgs.
+func (msgs Messages) TodosMarkDone() string {
+	return Catalog.Format(msgs.locale, "todosMarkDone", nil)
+}
+
+// TodosMarkTodo says "Reopen as To Do"
+// in the language the app shows.
+func TodosMarkTodo() string { return In(i18n.Locale()).TodosMarkTodo() }
+
+// TodosMarkTodo says "Reopen as To Do"
+// in the language of msgs.
+func (msgs Messages) TodosMarkTodo() string {
+	return Catalog.Format(msgs.locale, "todosMarkTodo", nil)
+}
+
+// TodosLinkedSessionReplied says "{provider} · Replied"
+// in the language the app shows.
+func TodosLinkedSessionReplied(provider string) string {
+	return In(i18n.Locale()).TodosLinkedSessionReplied(provider)
+}
+
+// TodosLinkedSessionReplied says "{provider} · Replied"
+// in the language of msgs.
+func (msgs Messages) TodosLinkedSessionReplied(provider string) string {
+	return Catalog.Format(msgs.locale, "todosLinkedSessionReplied", map[string]any{"provider": provider})
+}
+
+// TodosLinkedSessionStatus says "{provider} · {status}"
+// in the language the app shows.
+func TodosLinkedSessionStatus(provider string, status string) string {
+	return In(i18n.Locale()).TodosLinkedSessionStatus(provider, status)
+}
+
+// TodosLinkedSessionStatus says "{provider} · {status}"
+// in the language of msgs.
+func (msgs Messages) TodosLinkedSessionStatus(provider string, status string) string {
+	return Catalog.Format(msgs.locale, "todosLinkedSessionStatus", map[string]any{"provider": provider, "status": status})
+}
+
 // TodosPromoteToBoard says "Send to Task Board"
 // in the language the app shows.
 func TodosPromoteToBoard() string { return In(i18n.Locale()).TodosPromoteToBoard() }

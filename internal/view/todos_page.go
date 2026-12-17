@@ -479,6 +479,7 @@ func (m *Model) todosCorruptBanner(c *ui.Context, tk *theme.Tokens) {
 		ui.Text(c, locales.TodosCorruptBanner()).Grow(1).FontSize(12).TextColor(tk.ErrorText)
 		if action.Button(c.Key(todosKey("corrupt-reload")), locales.TodosReloadDisk(), action.ButtonProps{Size: theme.Small}).Shrink(0).Clicked() {
 			if err := m.todoStore().Reload(); err == nil {
+				m.todos.editID = ""
 				m.ensureTodoSelection()
 			}
 		}
@@ -537,6 +538,7 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 				}).Shrink(0).Clicked() {
 					if n, err := m.todoStore().ApproveAll(); err == nil && n > 0 {
 						m.todos.tab = todosTabActive
+						m.todos.editID = ""
 						m.ensureTodoSelection()
 						m.toast(feedback.ToastProps{Title: locales.TodosApprovedAllToast(strconv.Itoa(n)), Type: feedback.ToastSuccess})
 					}
@@ -739,27 +741,36 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 		bg = tk.PrimaryBg
 	}
 
-	row := ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).
+	row := ui.Row(c).Label("Todo: "+it.Title).Padding(10, 12).Gap(10).AlignItems(ui.Center).
 		Radius(tk.BorderRadius).Background(bg).Border(1, borderCol).Cursor(ui.CursorPointer)
 	row.Children(func() {
 		// Check / Complete toggle button.
+		chkTip := locales.TodosMarkDone()
+		if it.IsDone() {
+			chkTip = locales.TodosMarkTodo()
+		}
+		chkBtn := ui.ButtonBase(c.Key(todosKey("chk:"+it.ID))).Label(chkTip).
+			Row().Size(22, 22).Center().Radius(11).Cursor(ui.CursorPointer).Shrink(0)
+		hoveredChk := chkBtn.Hovered()
+		if hoveredChk {
+			chkBtn.Background(tk.FillTertiary)
+		}
 		chkIcon := lucide.Circle()
 		chkCol := tk.TextTertiary
 		if it.IsDone() {
 			chkIcon = lucide.CircleCheck()
 			chkCol = tk.Success
+		} else if hoveredChk {
+			chkIcon = lucide.CircleCheck()
+			chkCol = tk.Success
 		} else if it.Status == todos.StatusDoing {
-			chkIcon = lucide.Loader()
+			chkIcon = lucide.CircleDot()
 			chkCol = tk.Primary
-		}
-		chkBtn := ui.ButtonBase(c.Key(todosKey("chk:"+it.ID))).Label(locales.TodosStatusDone()).
-			Row().Size(22, 22).Center().Radius(11).Cursor(ui.CursorPointer).Shrink(0)
-		if chkBtn.Hovered() {
-			chkBtn.Background(tk.FillTertiary)
 		}
 		chkBtn.Children(func() {
 			ui.Icon(c, chkIcon).FontSize(15).TextColor(chkCol)
 		})
+		overlay.Tooltip(c, chkBtn, chkTip, overlay.TooltipProps{})
 		if chkBtn.Clicked() {
 			next := todos.StatusDone
 			if it.IsDone() {
@@ -785,6 +796,9 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 			})
 
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				if it.Status == todos.StatusDoing {
+					display.Tag(c, locales.TodosStatusDoing(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+				}
 				display.Tag(c, todoCategoryLabel(it.Category), display.TagProps{Size: theme.Small})
 				if it.PinnedToday && !it.IsDone() {
 					display.Tag(c, locales.TodosTodayBadge(), display.TagProps{Size: theme.Small, Color: display.TagWarning})
@@ -805,10 +819,7 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 				}
 				if it.LinkedSessionID != "" {
 					if snap, ok := m.taskSessionSnapshot(it.LinkedSessionID); ok {
-						display.Tag(c, sessionStatusText(snap.Status), display.TagProps{
-							Size:  theme.Small,
-							Color: sessionStatusTagColor(snap.Status),
-						})
+						m.todoLinkedSessionChip(c.Key(todosKey("row-sess:"+it.ID)), tk, snap)
 					}
 				}
 			})
@@ -833,7 +844,8 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 			overlay.Tooltip(c, pinBtn, pinTip, overlay.TooltipProps{})
 			if pinBtn.Clicked() {
 				if updated, err := m.todoStore().TogglePinnedToday(it.ID); err == nil && m.todos.selectedID == it.ID {
-					m.selectTodoItem(updated)
+					m.todos.editDraft.PinnedToday = updated.PinnedToday
+					m.todos.editDraft.Status = updated.Status
 				}
 			}
 		}
@@ -853,7 +865,7 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 		providers = append(slices.Clone(providers), d.Provider)
 	}
 
-	ui.Scroll(c.Key(todosKey("detail-scroll:"+live.ID))).Grow(1).Basis(0).MinHeight(0).Padding(14).Gap(12).Children(func() {
+	ui.Scroll(c.Key(todosKey("detail-scroll:"+live.ID))).Grow(1).Basis(0).MinHeight(0).Padding(12).Gap(9).Children(func() {
 		// 1. Original Chat Context card (when pulled from Slack / pasted chat).
 		if live.Source.Platform != "" && live.Source.Platform != todos.PlatformManual {
 			ui.Column(c).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
@@ -879,21 +891,24 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 		// 2. Editable fields: Title, Notes, Status, Category, Priority, Due Date.
 		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.TodosFieldTitle())
-			field.Input(c.Key(todosKey("dt-title:"+live.ID)), &d.Title, field.InputProps{
+			titleIn := field.Input(c.Key(todosKey("dt-title:"+live.ID)), &d.Title, field.InputProps{
 				Size: theme.Small,
 			}).Label(locales.TodosFieldTitle())
+			if titleIn.Submitted() && strings.TrimSpace(d.Title) != "" {
+				m.saveSelectedTodoDetail()
+			}
 		})
 
 		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.TodosFieldNotes())
 			field.TextArea(c.Key(todosKey("dt-notes:"+live.ID)), &d.Notes, field.TextAreaProps{
-				MinRows:     3,
+				MinRows:     2,
 				MaxRows:     7,
 				Placeholder: locales.TodosFieldNotesPlaceholder(),
 			}).Label(locales.TodosFieldNotes())
 		})
 
-		// Status pills.
+		// Status pills (persist immediately on click).
 		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.TodosFieldStatus())
 			ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
@@ -915,14 +930,15 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 					if action.Button(c.Key(todosKey("dt-st:"+string(stVal))), entry.label, action.ButtonProps{
 						Size:    theme.Small,
 						Variant: v,
-					}).Clicked() {
+					}).Label(locales.TodosFieldStatus() + ": " + entry.label).Clicked() {
 						d.Status = stVal
+						m.persistTodoDraftField(live.ID)
 					}
 				}
 			})
 		})
 
-		// Category & Priority pills.
+		// Category & Priority pills (persist immediately on click).
 		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.TodosFieldCategory())
 			ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
@@ -940,6 +956,7 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 						Variant: v,
 					}).Clicked() {
 						d.Category = catVal
+						m.persistTodoDraftField(live.ID)
 					}
 				}
 			})
@@ -959,18 +976,25 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 						Variant: v,
 					}).Clicked() {
 						d.Priority = pVal
+						m.persistTodoDraftField(live.ID)
 					}
 				}
-				choice.Checkbox(c.Key(todosKey("dt-today:"+live.ID)), &d.PinnedToday, locales.TodosTodayBadge(), choice.CheckboxProps{})
+				choice.Checkbox(c.Key(todosKey("dt-today:"+live.ID)), &d.PinnedToday, locales.TodosTodayBadge(), choice.CheckboxProps{}).
+					OnClick(func() {
+						m.persistTodoDraftField(live.ID)
+					})
 			})
 		})
 
 		ui.Column(c).Gap(4).Children(func() {
 			formLabel(c, tk, locales.TodosFieldDue())
-			field.Input(c.Key(todosKey("dt-due:"+live.ID)), &m.todos.editDueText, field.InputProps{
+			dueIn := field.Input(c.Key(todosKey("dt-due:"+live.ID)), &m.todos.editDueText, field.InputProps{
 				Size:        theme.Small,
 				Placeholder: "2026-12-18 18:00",
 			}).Label(locales.TodosFieldDue())
+			if dueIn.Submitted() && strings.TrimSpace(d.Title) != "" {
+				m.saveSelectedTodoDetail()
+			}
 		})
 
 		// Save & Delete row.
@@ -1064,10 +1088,13 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 				formLabel(c, tk, locales.TodosFieldProject())
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						field.Input(c.Key(todosKey("dt-proj:"+live.ID)), &d.ProjectDir, field.InputProps{
+						projIn := field.Input(c.Key(todosKey("dt-proj:"+live.ID)), &d.ProjectDir, field.InputProps{
 							Size:        theme.Small,
 							Placeholder: locales.TodosProjectNone(),
 						}).Label(locales.TodosFieldProject())
+						if projIn.Submitted() && strings.TrimSpace(d.Title) != "" {
+							m.saveSelectedTodoDetail()
+						}
 					})
 					if m.pickFolder != nil {
 						if action.Button(c.Key(todosKey("dt-pick:"+live.ID)), locales.NewSessionChoose(), action.ButtonProps{
@@ -1093,15 +1120,28 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 							Variant: v,
 						}).Clicked() {
 							d.Provider = prov
+							m.persistTodoDraftField(live.ID)
 						}
 					}
 				})
 			}
-			choice.Checkbox(c.Key(todosKey("dt-wt:"+live.ID)), &d.Worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{})
+			choice.Checkbox(c.Key(todosKey("dt-wt:"+live.ID)), &d.Worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{}).
+				OnClick(func() {
+					m.persistTodoDraftField(live.ID)
+				})
+
+			// Live linked session summary (distinct from the todo item's own status).
+			snap, hasLiveSess := m.taskSessionSnapshot(live.LinkedSessionID)
+			if hasLiveSess {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(6, 8).Radius(tk.BorderRadiusSM).
+					Background(tk.FillQuaternary).Border(1, tk.BorderSecondary).Children(func() {
+					m.todoLinkedSessionChip(c.Key(todosKey("dt-sess-chip:"+live.ID)), tk, snap)
+					ui.Text(c, sessionTitle(snap)).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tk.TextSecondary).SingleLine()
+				})
+			}
 
 			// Action buttons: Dispatch/Open Agent Session & Send/View on Task Board.
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				_, hasLiveSess := m.taskSessionSnapshot(live.LinkedSessionID)
 				if hasLiveSess {
 					if action.Button(c.Key(todosKey("open-sess:"+live.ID)), locales.TodosOpenLinkedSession(), action.ButtonProps{
 						Size:    theme.Small,
@@ -1109,6 +1149,21 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 					}).Clicked() {
 						m.showSession()
 						m.Select(live.LinkedSessionID)
+					}
+					if !live.IsDone() {
+						if action.Button(c.Key(todosKey("mark-done:"+live.ID)), locales.TodosMarkDone(), action.ButtonProps{
+							Size: theme.Small,
+						}).Clicked() {
+							d.Status = todos.StatusDone
+							m.persistTodoDraftField(live.ID)
+						}
+					}
+					if action.Button(c.Key(todosKey("unlink-sess:"+live.ID)), locales.TodosUnlinkSession(), action.ButtonProps{
+						Size: theme.Small,
+					}).Clicked() {
+						if updated, err := m.todoStore().UnlinkSession(live.ID); err == nil {
+							m.todos.editDraft.LinkedSessionID = updated.LinkedSessionID
+						}
 					}
 				} else {
 					launching := m.todos.startingAgent[live.ID]
@@ -1137,6 +1192,42 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 			})
 		})
 	})
+}
+
+func (m *Model) persistTodoDraftField(todoID string) {
+	live, ok := m.todoStore().ByID(todoID)
+	if !ok {
+		return
+	}
+	d := m.todos.editDraft
+	if strings.TrimSpace(d.Title) == "" {
+		d.Title = live.Title
+	} else {
+		d.Title = strings.TrimSpace(d.Title)
+	}
+	d.ID = live.ID
+	d.Checklist = slices.Clone(live.Checklist)
+	d.LinkedSessionID = live.LinkedSessionID
+	d.LinkedTaskID = live.LinkedTaskID
+	if parsed := parseTodoDueInput(m.todos.editDueText); parsed != nil || strings.TrimSpace(m.todos.editDueText) == "" {
+		d.DueAt = parsed
+	} else {
+		d.DueAt = live.DueAt
+	}
+	saved, err := m.todoStore().Save(d)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	m.todos.editID = saved.ID
+	m.todos.editDraft = saved
+	m.todos.editDraft.Checklist = slices.Clone(saved.Checklist)
+	if m.todos.editDraft.ProjectDir == "" {
+		m.todos.editDraft.ProjectDir = m.defaultTodoProjectDir()
+	}
+	if m.todos.editDraft.Provider == "" {
+		m.todos.editDraft.Provider = m.defaultTodoProvider()
+	}
 }
 
 func (m *Model) saveSelectedTodoDetail() {
@@ -1494,35 +1585,67 @@ func todoSourceBadgeText(src todos.Source) string {
 	return strings.Join(parts, " · ")
 }
 
-func sessionStatusText(st agent.Status) string {
-	switch st {
-	case agent.StatusWorking:
-		return locales.StatusWorking()
-	case agent.StatusWaiting:
-		return locales.StatusWaiting()
+func todoLinkedSessionLabel(snap agent.Snapshot) string {
+	prov := strings.TrimSpace(providerName(snap.Provider))
+	if prov == "" {
+		prov = "Agent"
+	}
+	switch snap.Status {
 	case agent.StatusDone:
-		return locales.StatusDone()
+		return locales.TodosLinkedSessionReplied(prov)
+	case agent.StatusWorking:
+		return locales.TodosLinkedSessionStatus(prov, locales.StatusWorking())
+	case agent.StatusWaiting:
+		return locales.TodosLinkedSessionStatus(prov, locales.StatusWaiting())
 	case agent.StatusFailed:
-		return locales.StatusFailed()
+		return locales.TodosLinkedSessionStatus(prov, locales.StatusFailed())
 	case agent.StatusInterrupted:
-		return locales.StatusInterrupted()
+		return locales.TodosLinkedSessionStatus(prov, locales.StatusInterrupted())
 	default:
-		return locales.StatusIdle()
+		return locales.TodosLinkedSessionStatus(prov, locales.StatusIdle())
 	}
 }
 
-func sessionStatusTagColor(st agent.Status) display.TagColor {
-	switch st {
+func (m *Model) todoLinkedSessionChip(c *ui.Context, tk *theme.Tokens, snap agent.Snapshot) {
+	lbl := todoLinkedSessionLabel(snap)
+	bg := tk.FillQuaternary
+	hoverBg := tk.FillTertiary
+	border := tk.BorderSecondary
+	txtCol := tk.TextSecondary
+	switch snap.Status {
 	case agent.StatusWorking:
-		return display.TagProcessing
+		bg = tk.PrimaryBg
+		hoverBg = tk.PrimaryBg
+		border = tk.PrimaryBorder
+		txtCol = tk.PrimaryText
 	case agent.StatusWaiting:
-		return display.TagWarning
-	case agent.StatusDone:
-		return display.TagSuccess
+		border = tk.Warning
+		txtCol = tk.WarningText
 	case agent.StatusFailed:
-		return display.TagError
-	default:
-		return ""
+		border = tk.Error
+		txtCol = tk.ErrorText
+	}
+
+	chip := ui.ButtonBase(c).Label(lbl).
+		Row().Height(20).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Border(1, border).Cursor(ui.CursorPointer).Shrink(0)
+	if chip.Hovered() {
+		chip.Background(hoverBg)
+	} else {
+		chip.Background(bg)
+	}
+	chip.Children(func() {
+		if snap.Status == agent.StatusWorking {
+			spinningStepIcon(c, lucide.LoaderCircle(), 11, tk.Primary)
+		} else {
+			ui.Icon(c, lucide.Bot()).FontSize(11).TextColor(txtCol).Shrink(0)
+		}
+		ui.Text(c, lbl).FontSize(11).TextColor(txtCol).SingleLine()
+	})
+	overlay.Tooltip(c, chip, locales.TodosOpenLinkedSession(), overlay.TooltipProps{})
+	if chip.Clicked() {
+		m.showSession()
+		m.Select(snap.ID)
 	}
 }
 

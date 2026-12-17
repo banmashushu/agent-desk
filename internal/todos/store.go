@@ -872,7 +872,7 @@ func (s *Store) DeleteSubTask(todoID, subID string) (Item, error) {
 }
 
 // LinkSession associates an AI Agent session with todoID and advances Inbox/Todo
-// items to StatusDoing.
+// items to StatusDoing when sessionID is non-empty.
 func (s *Store) LinkSession(todoID, sessionID string) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -883,8 +883,9 @@ func (s *Store) LinkSession(todoID, sessionID string) (Item, error) {
 	if idx < 0 {
 		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
 	}
-	s.items[idx].LinkedSessionID = strings.TrimSpace(sessionID)
-	if s.items[idx].Status == StatusInbox || s.items[idx].Status == StatusTodo {
+	sid := strings.TrimSpace(sessionID)
+	s.items[idx].LinkedSessionID = sid
+	if sid != "" && (s.items[idx].Status == StatusInbox || s.items[idx].Status == StatusTodo) {
 		s.items[idx].Status = StatusDoing
 	}
 	s.items[idx].UpdatedAt = time.Now()
@@ -892,6 +893,12 @@ func (s *Store) LinkSession(todoID, sessionID string) (Item, error) {
 		return Item{}, err
 	}
 	return cloneItem(s.items[idx]), nil
+}
+
+// UnlinkSession detaches any linked AI Agent session from todoID without
+// forcing a status change.
+func (s *Store) UnlinkSession(todoID string) (Item, error) {
+	return s.LinkSession(todoID, "")
 }
 
 // LinkTask associates a Kanban engineering task with todoID (promoting Inbox
