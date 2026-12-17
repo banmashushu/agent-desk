@@ -120,11 +120,12 @@ func (s *todoSyncer) DiscoverSlackChannels(ctx context.Context, model string) ([
 	runCtx, cancel := context.WithTimeout(ctx, slackDiscoverTimeout)
 	defer cancel()
 
-	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 40 active public or private Slack channels I participate in.\n" +
+	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 35 active public/private Slack channels (`#channel`) AND recent direct-message contacts (`@username`) I communicate with.\n" +
 		"Strict rules:\n" +
-		"- ONLY call read-only channel listing/searching tools; NEVER post messages or modify anything.\n" +
+		"- ONLY call read-only channel/DM listing or searching tools; NEVER post messages or modify anything.\n" +
+		"- Prefix channels with `#` and 1-on-1 DM contacts with `@`.\n" +
 		"- Respond with ONLY a single valid JSON object (no markdown fences, no commentary):\n" +
-		`  {"channels":["#general","#backend","#oncall"]}`
+		`  {"channels":["#general","#backend","@alice"]}`
 
 	raw, connector, err := s.runClaudeSlackReadOnly(runCtx, model, prompt, nil)
 	if err != nil {
@@ -874,18 +875,27 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 	}
 
 	var scopes []string
+	if cfg.EffectiveDirectMessages() {
+		scopes = append(scopes,
+			"- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so you MUST explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"` and date filter `after:...`, and/or list recent `im,mpim` DM channels and read them with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a DM is actionable!")
+	}
 	if cfg.IncludeMentions {
-		scopes = append(scopes, "- Direct mentions of me (@me), direct messages (DMs), and threads asking me to act or reply")
+		scopes = append(scopes,
+			"- Channel mentions of me (`@me` / `<@MY_USER_ID>`) and active threads awaiting my reply or action (identify my own Slack user ID first via `slack_read_user_profile` if needed)")
+	}
+	if cfg.EffectiveSelfMessages() {
+		scopes = append(scopes,
+			"- Actionable messages sent BY ME (`from:me`): (a) Self-DM / personal memo messages I sent to myself (notes, links, tickets, reminders, TODOs), AND (b) commitments I made in any DM or channel (e.g. '我来看下', '我晚点修', '我跟进一下', 'I will check/fix this', 'TODO') that represent work I need to do")
 	}
 	if cfg.IncludeSaved {
 		scopes = append(scopes, "- Messages I starred / saved for later (if the Slack MCP exposes saved/starred search or list)")
 	}
 	channels := cfg.ChannelList()
 	if len(channels) > 0 {
-		scopes = append(scopes, "- Recent discussions and action items in watched channels: "+strings.Join(channels, ", "))
+		scopes = append(scopes, "- Recent discussions and action items in watched channels or specific `@person` DM contacts: "+strings.Join(channels, ", "))
 	}
 	if len(scopes) == 0 {
-		scopes = append(scopes, "- Direct mentions, DMs, and recent work discussions relevant to me")
+		scopes = append(scopes, "- Personal 1-on-1 DMs, direct mentions, self-memos, and recent work discussions relevant to me")
 	}
 
 	existingHint := "(none)"
@@ -894,38 +904,46 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		existingHint = strings.Join(existingTitles[:limit], " | ")
 	}
 
+	selfRule := "3. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
+	if cfg.EffectiveSelfMessages() {
+		selfRule += " Do NOT discard actionable self-notes/links I sent in my Self-DM or tasks I explicitly committed to handle myself."
+	}
+
 	return fmt.Sprintf(
 		"You are syncing actionable personal work todo items from Slack using the connected read-only Slack MCP tools.\n"+
 			"Current local time: %s\n"+
 			"Incremental sync window: messages/threads updated since %s (search date filter hint: after:%s).\n\n"+
-			"Target Slack scopes to check (keep tool calls focused, max 2-5 read-only calls):\n%s\n\n"+
+			"Target Slack scopes to check (keep tool calls focused, max 3-8 read-only calls):\n%s\n\n"+
 			"Existing active todo titles (do NOT duplicate these): %s\n\n"+
 			"Strict rules:\n"+
 			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools. NEVER send messages, react, or access local files.\n"+
-			"2. Aggregate replies belonging to the same thread into ONE cohesive todo item.\n"+
-			"3. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me.\n"+
-			"4. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
-			"5. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
-			"6. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
-			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context, acceptance details, or key asks","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C...","channelName":"#channel or @user","senderName":"display name","messageTs":"1734314400.001200","threadTs":"optional thread_ts","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote"}]}`,
+			"2. Aggregate replies belonging to the same thread or consecutive DM exchange on the same topic into ONE cohesive todo item.\n"+
+			"%s\n"+
+			"4. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"5. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
+			"6. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
+			"7. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
+			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context, acceptance details, or key asks","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name","messageTs":"1734314400.001200","threadTs":"optional thread_ts","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote"}]}`,
 		now.Format("2006-01-02 15:04:05 -07:00 (Monday)"),
 		since.In(now.Location()).Format("2006-01-02 15:04 -07:00"),
 		since.In(now.Location()).Add(-24*time.Hour).Format("2006-01-02"),
 		strings.Join(scopes, "\n"),
 		existingHint,
+		selfRule,
 	)
 }
 
 func buildPasteExtractPrompt(rawText string, now time.Time) string {
 	return fmt.Sprintf(
-		"Extract concrete, actionable work todo items from the pasted chat messages below.\n"+
+		"Extract concrete, actionable work todo items from the pasted chat messages below (including 1-on-1 personal DMs without @mentions, personal memo notes, and tasks the speaker committed to handle).\n"+
 			"Current local time: %s\n\n"+
 			"Strict rules:\n"+
 			"- Do NOT call any tools, shell commands, or file reads.\n"+
 			"- Group messages discussing the same task into a single todo item; ignore casual chatter ('收到', 'ok', '+1', greetings).\n"+
+			"- Extract both requests from others (even in 1-on-1 private chat with no @mention) AND self-notes or commitments ('我稍后看下', '我来处理', personal reminders/links).\n"+
 			"- Keep the primary language of the pasted text (Simplified Chinese if Chinese).\n"+
 			"- Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching:\n"+
-			`  {"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context & details","subtasks":["optional step"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional YYYY-MM-DD HH:MM","channelName":"optional group/channel if visible","senderName":"optional sender if visible","rawSnippet":"<= 200 chars key quote"}]}`+"\n\n"+
+			`  {"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context & details","subtasks":["optional step"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional YYYY-MM-DD HH:MM","channelName":"optional #channel or @person if visible","senderName":"optional sender if visible","rawSnippet":"<= 200 chars key quote"}]}`+"\n\n"+
 			"Pasted Chat Log:\n%s",
 		now.Format("2006-01-02 15:04 -07:00 (Monday)"),
 		smartTruncate(rawText, 4000),
@@ -1013,16 +1031,15 @@ func parseExtractedTodosJSON(
 		}
 		due := parseFlexibleDueTime(cand.DueAt, loc)
 		msgAt := parseSlackTS(cand.MessageTS)
-		chName := strings.TrimSpace(cand.ChannelName)
-		if chName != "" && !strings.HasPrefix(chName, "#") && !strings.HasPrefix(chName, "@") && platform == todos.PlatformSlack {
-			chName = "#" + chName
-		}
+		chID := strings.TrimSpace(cand.ChannelID)
+		sender := strings.TrimPrefix(strings.TrimSpace(cand.SenderName), "@")
+		chName := normalizeExtractedSlackChannelName(cand.ChannelName, chID, sender, platform)
 		src := todos.Source{
 			Platform:    platform,
 			Connector:   outConnector,
-			ChannelID:   strings.TrimSpace(cand.ChannelID),
+			ChannelID:   chID,
 			ChannelName: chName,
-			SenderName:  strings.TrimPrefix(strings.TrimSpace(cand.SenderName), "@"),
+			SenderName:  sender,
 			MessageTS:   strings.TrimSpace(cand.MessageTS),
 			ThreadTS:    strings.TrimSpace(cand.ThreadTS),
 			Permalink:   sanitizeSlackLink(cand.Permalink),
@@ -1042,6 +1059,40 @@ func parseExtractedTodosJSON(
 		})
 	}
 	return out, outConnector, env.Channels, nil
+}
+
+func normalizeExtractedSlackChannelName(rawName, channelID, sender string, platform todos.Platform) string {
+	ch := strings.TrimSpace(rawName)
+	if platform != todos.PlatformSlack {
+		return ch
+	}
+	low := strings.ToLower(ch)
+	isDM := strings.HasPrefix(channelID, "D") ||
+		low == "dm" ||
+		low == "direct message" ||
+		low == "私信" ||
+		strings.HasPrefix(low, "dm ") ||
+		strings.HasPrefix(low, "dm·") ||
+		strings.HasPrefix(low, "dm:")
+	if isDM {
+		if ch == "" || low == "dm" || low == "direct message" || low == "私信" {
+			if sender != "" {
+				return "@" + sender
+			}
+			return "DM"
+		}
+		if strings.HasPrefix(ch, "#") {
+			return "@" + strings.TrimPrefix(ch, "#")
+		}
+		if !strings.HasPrefix(ch, "@") && !strings.HasPrefix(low, "dm") {
+			return "@" + ch
+		}
+		return ch
+	}
+	if ch != "" && !strings.HasPrefix(ch, "#") && !strings.HasPrefix(ch, "@") {
+		return "#" + ch
+	}
+	return ch
 }
 
 func extractTodoJSONPayload(raw string) string {

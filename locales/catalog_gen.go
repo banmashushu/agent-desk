@@ -20550,14 +20550,34 @@ func (msgs Messages) TodosSlackConnectorConnected(name string) string {
 	return Catalog.Format(msgs.locale, "todosSlackConnectorConnected", map[string]any{"name": name})
 }
 
-// TodosSlackPullMentions says "Direct mentions (@me) & direct messages"
+// TodosSlackPullDMs says "Personal 1-on-1 DMs & group DMs (even without @me)"
+// in the language the app shows.
+func TodosSlackPullDMs() string { return In(i18n.Locale()).TodosSlackPullDMs() }
+
+// TodosSlackPullDMs says "Personal 1-on-1 DMs & group DMs (even without @me)"
+// in the language of msgs.
+func (msgs Messages) TodosSlackPullDMs() string {
+	return Catalog.Format(msgs.locale, "todosSlackPullDMs", nil)
+}
+
+// TodosSlackPullMentions says "Channel mentions (@me) & threads awaiting my reply"
 // in the language the app shows.
 func TodosSlackPullMentions() string { return In(i18n.Locale()).TodosSlackPullMentions() }
 
-// TodosSlackPullMentions says "Direct mentions (@me) & direct messages"
+// TodosSlackPullMentions says "Channel mentions (@me) & threads awaiting my reply"
 // in the language of msgs.
 func (msgs Messages) TodosSlackPullMentions() string {
 	return Catalog.Format(msgs.locale, "todosSlackPullMentions", nil)
+}
+
+// TodosSlackPullSelf says "My own memo messages (Self-DM) & tasks I committed to handle"
+// in the language the app shows.
+func TodosSlackPullSelf() string { return In(i18n.Locale()).TodosSlackPullSelf() }
+
+// TodosSlackPullSelf says "My own memo messages (Self-DM) & tasks I committed to handle"
+// in the language of msgs.
+func (msgs Messages) TodosSlackPullSelf() string {
+	return Catalog.Format(msgs.locale, "todosSlackPullSelf", nil)
 }
 
 // TodosSlackPullSaved says "Saved for later / starred items"
@@ -20570,31 +20590,31 @@ func (msgs Messages) TodosSlackPullSaved() string {
 	return Catalog.Format(msgs.locale, "todosSlackPullSaved", nil)
 }
 
-// TodosSlackChannelsLabel says "Watched channels (comma or newline separated)"
+// TodosSlackChannelsLabel says "Watched channels & key DM contacts (comma or newline separated)"
 // in the language the app shows.
 func TodosSlackChannelsLabel() string { return In(i18n.Locale()).TodosSlackChannelsLabel() }
 
-// TodosSlackChannelsLabel says "Watched channels (comma or newline separated)"
+// TodosSlackChannelsLabel says "Watched channels & key DM contacts (comma or newline separated)"
 // in the language of msgs.
 func (msgs Messages) TodosSlackChannelsLabel() string {
 	return Catalog.Format(msgs.locale, "todosSlackChannelsLabel", nil)
 }
 
-// TodosSlackChannelsPlaceholder says "#backend, #release, #oncall"
+// TodosSlackChannelsPlaceholder says "#backend, #release, @alice"
 // in the language the app shows.
 func TodosSlackChannelsPlaceholder() string { return In(i18n.Locale()).TodosSlackChannelsPlaceholder() }
 
-// TodosSlackChannelsPlaceholder says "#backend, #release, #oncall"
+// TodosSlackChannelsPlaceholder says "#backend, #release, @alice"
 // in the language of msgs.
 func (msgs Messages) TodosSlackChannelsPlaceholder() string {
 	return Catalog.Format(msgs.locale, "todosSlackChannelsPlaceholder", nil)
 }
 
-// TodosSlackDiscoverBtn says "Load Channels from Slack"
+// TodosSlackDiscoverBtn says "Load Channels & DMs"
 // in the language the app shows.
 func TodosSlackDiscoverBtn() string { return In(i18n.Locale()).TodosSlackDiscoverBtn() }
 
-// TodosSlackDiscoverBtn says "Load Channels from Slack"
+// TodosSlackDiscoverBtn says "Load Channels & DMs"
 // in the language of msgs.
 func (msgs Messages) TodosSlackDiscoverBtn() string {
 	return Catalog.Format(msgs.locale, "todosSlackDiscoverBtn", nil)

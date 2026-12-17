@@ -104,10 +104,13 @@ func classifyLinkURL(rawURL string) (plat Platform, refLabel string, fallbackTit
 		return PlatformGitHub, "GitHub", rawURL, CategoryDev
 	}
 
-	// 2. Slack message permalink.
+	// 2. Slack message permalink (public/private channel C/G or direct message D).
 	if strings.HasSuffix(host, ".slack.com") || host == "app.slack.com" {
 		if m := slackArchiveRE.FindStringSubmatch(path); len(m) == 4 {
 			ch := m[1]
+			if strings.HasPrefix(ch, "D") {
+				return PlatformSlack, "DM · " + ch, "Slack DM · " + ch, CategoryComm
+			}
 			return PlatformSlack, ch, "Slack · " + ch, CategoryComm
 		}
 		return PlatformSlack, "Slack", "Slack Thread", CategoryComm

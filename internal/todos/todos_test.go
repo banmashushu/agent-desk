@@ -214,10 +214,13 @@ func TestLinkSessionTaskAndPromptFormatting(t *testing.T) {
 
 func TestSlackConfigChannelList(t *testing.T) {
 	cfg := SlackSyncConfig{
-		Channels: "backend, #oncall\n #Backend ; @alice , C01234567",
+		Channels: "backend, #oncall\n #Backend ; @alice , C01234567, D09876543, Design",
+	}
+	if !cfg.EffectiveDirectMessages() || !cfg.EffectiveSelfMessages() {
+		t.Fatalf("expected personal DMs and self-messages enabled by default")
 	}
 	got := cfg.ChannelList()
-	want := []string{"#backend", "#oncall", "@alice", "C01234567"}
+	want := []string{"#backend", "#oncall", "@alice", "C01234567", "D09876543", "#Design"}
 	if len(got) != len(want) {
 		t.Fatalf("ChannelList() = %v, want %v", got, want)
 	}

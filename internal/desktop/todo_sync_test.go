@@ -542,3 +542,34 @@ func TestResolveFromLinkReadOnlyGateAndEnrichment(t *testing.T) {
 		t.Fatalf("expected resolved checklist and high priority, got %+v", resolved)
 	}
 }
+
+func TestSlackSyncPromptIncludesPersonalDMsAndSelfMessagesAndFormatsDMChannel(t *testing.T) {
+	now := time.Date(2026, 12, 17, 18, 0, 0, 0, time.Local)
+	cfg := todos.DefaultSlackSyncConfig()
+	prompt := buildSlackMCPSyncPrompt(cfg, nil, now)
+	for _, want := range []string{
+		`channel_types: "im,mpim"`,
+		"from:me",
+		"Self-DM",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("buildSlackMCPSyncPrompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	// Verify 1-on-1 DM extraction formats channelName as @person rather than #channel.
+	rawDM := `{"items":[
+		{"actionable":true,"title":"核对线上退款流水","channelId":"D07DMUSER1","channelName":"DM","senderName":"wangwu","messageTs":"1734420000.0001"},
+		{"actionable":true,"title":"今晚升级网关证书","channelId":"D07SELFME","channelName":"@me (Self-DM)","senderName":"me","messageTs":"1734420100.0002"}
+	]}`
+	items, _, _, err := parseExtractedTodosJSON(rawDM, todos.PlatformSlack, "claude.ai Slack", now)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("parseExtractedTodosJSON DM = (%+v, %v)", items, err)
+	}
+	if items[0].Source.ChannelName != "@wangwu" {
+		t.Fatalf("DM channelName = %q, want @wangwu", items[0].Source.ChannelName)
+	}
+	if items[1].Source.ChannelName != "@me (Self-DM)" {
+		t.Fatalf("Self-DM channelName = %q, want @me (Self-DM)", items[1].Source.ChannelName)
+	}
+}

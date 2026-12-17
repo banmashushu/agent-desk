@@ -232,16 +232,31 @@ type Counts struct {
 // SlackSyncConfig stores user preferences and incremental cursor state for
 // pulling Slack messages via Claude's connected Slack MCP.
 type SlackSyncConfig struct {
-	IncludeMentions     bool      `json:"includeMentions"`
-	IncludeSaved        bool      `json:"includeSaved"`
-	Channels            string    `json:"channels,omitempty"`
-	LookbackHours       int       `json:"lookbackHours,omitempty"`
-	AutoSyncMinutes     int       `json:"autoSyncMinutes,omitempty"`
-	DisableDueReminders bool      `json:"disableDueReminders,omitempty"`
-	Model               string    `json:"model,omitempty"`
-	LastSyncedAt        time.Time `json:"lastSyncedAt,omitempty"`
-	LastConnector       string    `json:"lastConnector,omitempty"`
-	KnownChannels       []string  `json:"knownChannels,omitempty"`
+	IncludeMentions       bool      `json:"includeMentions"`
+	IncludeSaved          bool      `json:"includeSaved"`
+	DisableDirectMessages bool      `json:"disableDirectMessages,omitempty"`
+	DisableSelfMessages   bool      `json:"disableSelfMessages,omitempty"`
+	Channels              string    `json:"channels,omitempty"`
+	LookbackHours         int       `json:"lookbackHours,omitempty"`
+	AutoSyncMinutes       int       `json:"autoSyncMinutes,omitempty"`
+	DisableDueReminders   bool      `json:"disableDueReminders,omitempty"`
+	Model                 string    `json:"model,omitempty"`
+	LastSyncedAt          time.Time `json:"lastSyncedAt,omitempty"`
+	LastConnector         string    `json:"lastConnector,omitempty"`
+	KnownChannels         []string  `json:"knownChannels,omitempty"`
+}
+
+// EffectiveDirectMessages reports whether 1-on-1 DMs and group DMs (even
+// without @mentions) should be scanned for actionable work items (default true).
+func (c SlackSyncConfig) EffectiveDirectMessages() bool {
+	return !c.DisableDirectMessages
+}
+
+// EffectiveSelfMessages reports whether actionable messages sent by the user
+// themselves (self-DM memos and commitments made in chats) should be extracted
+// (default true).
+func (c SlackSyncConfig) EffectiveSelfMessages() bool {
+	return !c.DisableSelfMessages
 }
 
 // DefaultSlackSyncConfig returns balanced defaults for first-time Slack sync.
@@ -281,12 +296,35 @@ func (c SlackSyncConfig) ChannelList() []string {
 			continue
 		}
 		seen[key] = true
-		if !strings.HasPrefix(s, "#") && !strings.HasPrefix(s, "@") && !strings.HasPrefix(s, "C") && !strings.HasPrefix(s, "G") {
+		if !strings.HasPrefix(s, "#") && !strings.HasPrefix(s, "@") && !looksLikeSlackConversationID(s) {
 			s = "#" + s
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+func looksLikeSlackConversationID(s string) bool {
+	if len(s) < 6 {
+		return false
+	}
+	switch s[0] {
+	case 'C', 'G', 'D', 'W', 'U':
+	default:
+		return false
+	}
+	hasDigit := false
+	for i := 1; i < len(s); i++ {
+		ch := s[i]
+		if ch >= '0' && ch <= '9' {
+			hasDigit = true
+			continue
+		}
+		if ch < 'A' || ch > 'Z' {
+			return false
+		}
+	}
+	return hasDigit
 }
 
 // NormalizeStatus maps raw status text to a valid Status.

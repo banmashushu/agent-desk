@@ -1564,8 +1564,11 @@ func todoSourceBadgeText(src todos.Source) string {
 	if ch := strings.TrimSpace(src.ChannelName); ch != "" && !strings.EqualFold(ch, platLabel) {
 		parts = append(parts, ch)
 	}
-	if sender := strings.TrimSpace(src.SenderName); sender != "" {
-		parts = append(parts, "@"+strings.TrimPrefix(sender, "@"))
+	if sender := strings.TrimPrefix(strings.TrimSpace(src.SenderName), "@"); sender != "" {
+		chClean := strings.TrimPrefix(strings.TrimSpace(src.ChannelName), "@")
+		if !strings.EqualFold(chClean, sender) {
+			parts = append(parts, "@"+sender)
+		}
 	}
 	return strings.Join(parts, " · ")
 }

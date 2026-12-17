@@ -191,7 +191,17 @@ func (m *Model) todosSlackSettingsModal(c *ui.Context, tk *theme.Tokens) {
 
 					// Scope checkboxes.
 					ui.Column(c).Gap(6).Children(func() {
+						pullDMs := !d.DisableDirectMessages
+						choice.Checkbox(c.Key(todosKey("sc-dms")), &pullDMs, locales.TodosSlackPullDMs(), choice.CheckboxProps{}).
+							OnClick(func() {
+								d.DisableDirectMessages = !pullDMs
+							})
 						choice.Checkbox(c.Key(todosKey("sc-mentions")), &d.IncludeMentions, locales.TodosSlackPullMentions(), choice.CheckboxProps{})
+						pullSelf := !d.DisableSelfMessages
+						choice.Checkbox(c.Key(todosKey("sc-self")), &pullSelf, locales.TodosSlackPullSelf(), choice.CheckboxProps{}).
+							OnClick(func() {
+								d.DisableSelfMessages = !pullSelf
+							})
 						choice.Checkbox(c.Key(todosKey("sc-saved")), &d.IncludeSaved, locales.TodosSlackPullSaved(), choice.CheckboxProps{})
 					})
 
