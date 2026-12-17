@@ -435,3 +435,110 @@ func TestExtractFromPasteAIAndFallback(t *testing.T) {
 		t.Fatalf("fallback ExtractFromPaste = (%+v, %v)", fb, err)
 	}
 }
+
+func TestDraftReplyAndDesktopDueReminderNotices(t *testing.T) {
+	syncer := newTodoSyncer(nil, nil, nil)
+	syncer.runPrompt = func(_ context.Context, prompt string) (string, error) {
+		if !strings.Contains(prompt, "修复导出接口超时") || !strings.Contains(prompt, "游标索引优化") {
+			t.Fatalf("DraftReply prompt missing context:\n%s", prompt)
+		}
+		return "```text\n@alice 账单导出接口超时已通过游标索引优化修复，可随时验证。\n```", nil
+	}
+
+	it := todos.Item{
+		ID:     "todo-1",
+		Title:  "修复导出接口超时",
+		Status: todos.StatusDone,
+		Source: todos.Source{
+			Platform:    todos.PlatformSlack,
+			ChannelName: "#backend",
+			SenderName:  "alice",
+		},
+	}
+	reply, err := syncer.DraftReply(context.Background(), it, "已完成游标索引优化并通过单测")
+	if err != nil || !strings.Contains(reply, "@alice") || strings.Contains(reply, "```") {
+		t.Fatalf("unexpected DraftReply = (%q, %v)", reply, err)
+	}
+
+	// Due reminder desktop notification emission (once per due timestamp).
+	st := todos.NewMemoryStore()
+	now := time.Date(2026, 12, 17, 16, 0, 0, 0, time.Local)
+	due := now.Add(10 * time.Minute)
+	saved, err := st.Save(todos.Item{
+		Title:  "16:10 线上灰度检查",
+		Status: todos.StatusTodo,
+		DueAt:  &due,
+	})
+	if err != nil {
+		t.Fatalf("st.Save: %v", err)
+	}
+
+	var notices []notice
+	checkTodoDueReminders(st, now, func(n notice) {
+		notices = append(notices, n)
+	})
+	if len(notices) != 1 || notices[0].ID != "todo/"+saved.ID || !strings.Contains(notices[0].Title, "16:10 线上灰度检查") {
+		t.Fatalf("unexpected due notices: %+v", notices)
+	}
+	// Calling again for the same DueAt must not emit a duplicate notice.
+	checkTodoDueReminders(st, now.Add(2*time.Minute), func(n notice) {
+		notices = append(notices, n)
+	})
+	if len(notices) != 1 {
+		t.Fatalf("expected 1 notice after second tick, got %d", len(notices))
+	}
+}
+
+func TestResolveFromLinkReadOnlyGateAndEnrichment(t *testing.T) {
+	allowed := []string{
+		"ToolSearch",
+		"WebFetch",
+		"mcp__claude_ai_Atlassian__getJiraIssue",
+		"mcp__claude_ai_Atlassian__getConfluencePage",
+		"mcp__claude_ai_Atlassian__executeRead",
+		"mcp__claude_ai_Slack__slack_read_thread",
+	}
+	for _, name := range allowed {
+		if !isAllowedLinkResolveTool(name) {
+			t.Fatalf("expected read-only link resolve tool %q to be allowed", name)
+		}
+	}
+	denied := []string{
+		"Bash",
+		"Write",
+		"Edit",
+		"mcp__claude_ai_Atlassian__editJiraIssue",
+		"mcp__claude_ai_Atlassian__addOrEditJiraIssueComment",
+		"mcp__claude_ai_Atlassian__executeWrite",
+		"mcp__claude_ai_Atlassian__executeDestructive",
+		"mcp__claude_ai_Slack__slack_post_message",
+		"mcp__chrome__click",
+	}
+	for _, name := range denied {
+		if isAllowedLinkResolveTool(name) {
+			t.Fatalf("expected mutating/unsafe tool %q to be denied", name)
+		}
+	}
+
+	syncer := newTodoSyncer(nil, nil, nil)
+	syncer.runPrompt = func(_ context.Context, prompt string) (string, error) {
+		if !strings.Contains(prompt, "POS-60536") {
+			t.Fatalf("expected Jira link in prompt:\n%s", prompt)
+		}
+		return `{"connector":"claude.ai Atlassian","items":[{"title":"POS-60536: 修复小费同步偶发 401","notes":"结账后切后台唤醒时 token 未刷新","category":"dev","priority":"high","senderName":"pm","checklist":["复现 token 过期路径","补充幂等重试单测"]}]}`, nil
+	}
+
+	resolved, err := syncer.ResolveFromLink(context.Background(), "https://chowbus.atlassian.net/browse/POS-60536", "重点检查重试幂等性")
+	if err != nil {
+		t.Fatalf("ResolveFromLink: %v", err)
+	}
+	if resolved.Title != "POS-60536: 修复小费同步偶发 401" || resolved.Source.Platform != todos.PlatformJira {
+		t.Fatalf("unexpected resolved item: %+v", resolved)
+	}
+	if !strings.Contains(resolved.Notes, "重点检查重试幂等性") || !strings.Contains(resolved.Notes, "token 未刷新") {
+		t.Fatalf("expected both user hint and fetched notes, got %q", resolved.Notes)
+	}
+	if len(resolved.Checklist) != 2 || resolved.Priority != todos.PriorityHigh {
+		t.Fatalf("expected resolved checklist and high priority, got %+v", resolved)
+	}
+}

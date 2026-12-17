@@ -227,3 +227,146 @@ func TestSlackConfigChannelList(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchOperationsWorkflowLinkageAndDueReminders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todos.json")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	now := time.Date(2026, 12, 17, 15, 0, 0, 0, time.Local)
+	dueSoon := now.Add(10 * time.Minute)
+	dueLater := now.Add(3 * time.Hour)
+
+	a, err := st.Save(Item{
+		Title:    "核对结算报表",
+		Status:   StatusTodo,
+		Category: CategoryOps,
+		Priority: PriorityLow,
+		DueAt:    &dueSoon,
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelName: "#finance",
+			SenderName:  "bob",
+			MessageTS:   "1734400001.0001",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save a: %v", err)
+	}
+	b, err := st.Save(Item{
+		Title:    "重构缓存失效策略",
+		Status:   StatusTodo,
+		Category: CategoryDev,
+		Priority: PriorityMedium,
+		DueAt:    &dueLater,
+	})
+	if err != nil {
+		t.Fatalf("Save b: %v", err)
+	}
+
+	// 1. Workflow linkage advances StatusTodo -> StatusDoing and unlinks cleanly.
+	wfLinked, err := st.LinkWorkflowRun(b.ID, "wf-run-7")
+	if err != nil || wfLinked.LinkedWorkflowRunID != "wf-run-7" || wfLinked.Status != StatusDoing {
+		t.Fatalf("LinkWorkflowRun: item=%+v err=%v", wfLinked, err)
+	}
+	wfUnlinked, err := st.UnlinkWorkflowRun(b.ID)
+	if err != nil || wfUnlinked.LinkedWorkflowRunID != "" {
+		t.Fatalf("UnlinkWorkflowRun: item=%+v err=%v", wfUnlinked, err)
+	}
+
+	// 2. Due reminder claims only due-soon/overdue active items once, persists across
+	// reload, and re-arms if DueAt is rescheduled.
+	claimed := st.ClaimDueReminders(now, 15*time.Minute)
+	if len(claimed) != 1 || claimed[0].ID != a.ID {
+		t.Fatalf("first ClaimDueReminders = %+v, want only %s", claimed, a.ID)
+	}
+	if again := st.ClaimDueReminders(now.Add(time.Minute), 15*time.Minute); len(again) != 0 {
+		t.Fatalf("expected no duplicate reminder before reschedule, got %+v", again)
+	}
+	reloaded, err := Open(path)
+	if err != nil {
+		t.Fatalf("reload Open: %v", err)
+	}
+	if afterReload := reloaded.ClaimDueReminders(now.Add(2*time.Minute), 15*time.Minute); len(afterReload) != 0 {
+		t.Fatalf("expected persisted LastNotifiedDueUnix to suppress duplicate after reload, got %+v", afterReload)
+	}
+	// Rescheduling DueAt re-arms notification.
+	rescheduled := now.Add(5 * time.Minute)
+	aLatest, _ := reloaded.ByID(a.ID)
+	aLatest.DueAt = &rescheduled
+	if _, err := reloaded.Save(aLatest); err != nil {
+		t.Fatalf("Save rescheduled: %v", err)
+	}
+	if rearmed := reloaded.ClaimDueReminders(now, 15*time.Minute); len(rearmed) != 1 || rearmed[0].ID != a.ID {
+		t.Fatalf("expected rescheduled DueAt to re-arm reminder, got %+v", rearmed)
+	}
+
+	// 3. Batch priority, pin-today, status, and delete (with Slack fingerprint memory).
+	ids := []string{a.ID, b.ID}
+	if n, err := reloaded.BatchSetPriority(ids, PriorityHigh); err != nil || n != 2 {
+		t.Fatalf("BatchSetPriority = (%d, %v)", n, err)
+	}
+	if n, err := reloaded.BatchSetPinnedToday(ids, true); err != nil || n != 2 {
+		t.Fatalf("BatchSetPinnedToday = (%d, %v)", n, err)
+	}
+	if n, err := reloaded.BatchSetStatus(ids, StatusDone); err != nil || n != 2 {
+		t.Fatalf("BatchSetStatus = (%d, %v)", n, err)
+	}
+	aDone, _ := reloaded.ByID(a.ID)
+	reply := BuildReplyDraftFallback(aDone, "已修复分页并完成对账验证")
+	if !strings.Contains(reply, "@bob") || !strings.Contains(reply, "已修复分页") {
+		t.Fatalf("unexpected BuildReplyDraftFallback: %q", reply)
+	}
+
+	if n, err := reloaded.BatchDelete([]string{a.ID}); err != nil || n != 1 {
+		t.Fatalf("BatchDelete = (%d, %v)", n, err)
+	}
+	// Re-ingesting the deleted Slack item must be skipped via remembered fingerprint.
+	added, skipped, err := reloaded.IngestDrafts([]Item{{
+		Title:  "核对结算报表",
+		Source: a.Source,
+	}})
+	if err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("IngestDrafts after BatchDelete = (added=%d, skipped=%d, err=%v)", added, skipped, err)
+	}
+}
+
+func TestParseInputWithLinkAndAgentPromptLinkInclusion(t *testing.T) {
+	jiraOnly := ParseInputWithLink("https://chowbus.atlassian.net/browse/POS-60536", "")
+	if !jiraOnly.HasLink || jiraOnly.Platform != PlatformJira || jiraOnly.RefLabel != "POS-60536" || !jiraOnly.IsPlaceholderTitle {
+		t.Fatalf("unexpected jiraOnly parse: %+v", jiraOnly)
+	}
+
+	jiraWithHint := ParseInputWithLink("https://chowbus.atlassian.net/browse/POS-60536 排查小费同步失败", "")
+	if !jiraWithHint.HasLink || jiraWithHint.RemainingText != "排查小费同步失败" || jiraWithHint.IsPlaceholderTitle {
+		t.Fatalf("unexpected jiraWithHint parse: %+v", jiraWithHint)
+	}
+
+	ghPR := ParseInputWithLink("https://github.com/banmashushu/agent-desk/pull/6", "")
+	if !ghPR.HasLink || ghPR.Platform != PlatformGitHub || ghPR.RefLabel != "banmashushu/agent-desk#6" || ghPR.SuggestedCategory != CategoryReview {
+		t.Fatalf("unexpected ghPR parse: %+v", ghPR)
+	}
+
+	linear := ParseInputWithLink("", "https://linear.app/acme/issue/ENG-88/fix-auth-timeout")
+	if !linear.HasLink || linear.Platform != PlatformLinear || linear.RefLabel != "ENG-88" {
+		t.Fatalf("unexpected linear parse: %+v", linear)
+	}
+
+	it := Item{
+		Title: "POS-60536",
+		Notes: "重点检查重试幂等性",
+		Source: Source{
+			Platform:    PlatformJira,
+			ChannelName: "POS-60536",
+			Permalink:   "https://chowbus.atlassian.net/browse/POS-60536",
+		},
+	}
+	prompt := it.BuildAgentPrompt()
+	for _, want := range []string{"https://chowbus.atlassian.net/browse/POS-60536", "POS-60536", "重点检查重试幂等性", "MCP connectors"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("BuildAgentPrompt() missing %q:\n%s", want, prompt)
+		}
+	}
+}

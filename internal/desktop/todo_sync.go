@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 const (
 	slackSyncTimeout     = 150 * time.Second
 	slackDiscoverTimeout = 60 * time.Second
+	linkResolveTimeout   = 45 * time.Second
 	pasteExtractTimeout  = 30 * time.Second
 	syncStopGrace        = time.Second
 )
@@ -186,12 +188,214 @@ func (s *todoSyncer) ExtractFromPaste(ctx context.Context, text string) ([]todos
 	return fallbackExtractPaste(trimmed, now), nil
 }
 
+// DraftReply generates a concise, polite status or completion reply message
+// (suitable for pasting back into Slack/IM) from the todo context and any
+// linked Agent output summary, falling back to a deterministic template when
+// no local AI CLI is available.
+func (s *todoSyncer) DraftReply(ctx context.Context, it todos.Item, agentSummary string) (string, error) {
+	if s != nil && s.runPrompt != nil {
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		raw, err := s.runPrompt(runCtx, buildTodoReplyDraftPrompt(it, agentSummary))
+		cancel()
+		if err == nil {
+			cleaned := cleanDraftedReplyText(raw)
+			if cleaned != "" {
+				return cleaned, nil
+			}
+		}
+	}
+	return todos.BuildReplyDraftFallback(it, agentSummary), nil
+}
+
+func buildTodoReplyDraftPrompt(it todos.Item, agentSummary string) string {
+	var b strings.Builder
+	b.WriteString("Write a concise, natural, ready-to-send chat reply (2-4 short lines) for a teammate in Slack or IM about the following work item.\n")
+	b.WriteString("Match the language of the work item title/context (Chinese if Chinese, English if English). Output ONLY the reply text itself with no surrounding quotes or markdown fences.\n\n")
+	fmt.Fprintf(&b, "Todo Title: %s\n", strings.TrimSpace(it.Title))
+	fmt.Fprintf(&b, "Current Status: %s\n", it.Status)
+	if done, total := it.ChecklistProgress(); total > 0 {
+		fmt.Fprintf(&b, "Checklist Progress: %d/%d completed\n", done, total)
+	}
+	if sender := strings.TrimSpace(it.Source.SenderName); sender != "" {
+		fmt.Fprintf(&b, "Original Requester: @%s\n", strings.TrimPrefix(sender, "@"))
+	}
+	if snippet := strings.TrimSpace(it.Source.RawSnippet); snippet != "" {
+		fmt.Fprintf(&b, "Original Chat Message:\n%s\n", snippet)
+	}
+	if notes := strings.TrimSpace(it.Notes); notes != "" {
+		fmt.Fprintf(&b, "Notes:\n%s\n", notes)
+	}
+	if sum := strings.TrimSpace(agentSummary); sum != "" {
+		fmt.Fprintf(&b, "AI Agent Execution Summary:\n%s\n", smartTruncate(sum, 800))
+	}
+	return b.String()
+}
+
+func cleanDraftedReplyText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "```") {
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			s = s[nl+1:]
+		}
+		if end := strings.LastIndex(s, "```"); end >= 0 {
+			s = s[:end]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// ResolveFromLink fetches and distills actionable todo metadata (title, notes,
+// subtasks, category, priority, author/ref) for a pasted URL (Jira, GitHub
+// PR/Issue, Slack thread, Linear, Notion, Confluence, Feishu, or web doc) under
+// a strict read-only tool gate.
+func (s *todoSyncer) ResolveFromLink(ctx context.Context, rawURL string, userHint string) (todos.Item, error) {
+	parsed := todos.ParseInputWithLink(userHint, rawURL)
+	if !parsed.HasLink {
+		return todos.Item{}, errors.New("todos: no valid http(s) link provided")
+	}
+	now := s.now()
+	base := todos.Item{
+		Title:    firstNonEmptySync(parsed.RemainingText, parsed.FallbackTitle),
+		Category: parsed.SuggestedCategory,
+		Priority: todos.PriorityMedium,
+		Source: todos.Source{
+			Platform:    parsed.Platform,
+			ChannelName: parsed.RefLabel,
+			Permalink:   parsed.URL,
+		},
+	}
+
+	// 1. Fast zero-token path for GitHub Issues & PRs when local `gh` is signed in.
+	if parsed.Platform == todos.PlatformGitHub && strings.Contains(parsed.RefLabel, "#") {
+		if ghItem, ok := resolveGitHubLinkViaCLI(ctx, parsed); ok {
+			return ghItem, nil
+		}
+	}
+
+	// 2. Read-only Claude MCP + WebFetch path (supports claude.ai Atlassian/Jira/Confluence,
+	//    Slack, Linear, Notion, Feishu, and web pages without allowing any mutations).
+	prompt := buildLinkResolvePrompt(parsed)
+	runCtx, cancel := context.WithTimeout(ctx, linkResolveTimeout)
+	defer cancel()
+
+	raw, connector, err := s.runClaudeReadOnlyGate(runCtx, "sonnet", prompt, false, isAllowedLinkResolveTool, nil)
+	if (err != nil || strings.TrimSpace(raw) == "") && s != nil && s.runPrompt != nil {
+		raw, err = s.runPrompt(runCtx, prompt)
+	}
+	if err == nil && strings.TrimSpace(raw) != "" {
+		items, parsedConn, _, perr := parseExtractedTodosJSON(raw, parsed.Platform, connector, now)
+		if perr == nil && len(items) > 0 {
+			resolved := items[0]
+			if resolved.Source.Permalink == "" {
+				resolved.Source.Permalink = parsed.URL
+			}
+			if resolved.Source.Platform == "" {
+				resolved.Source.Platform = parsed.Platform
+			}
+			if resolved.Source.ChannelName == "" && parsed.RefLabel != "" {
+				resolved.Source.ChannelName = parsed.RefLabel
+			}
+			if resolved.Source.Connector == "" {
+				resolved.Source.Connector = firstNonEmptySync(parsedConn, connector)
+			}
+			// Preserve explicit user instructions in Notes if the user typed extra context.
+			if parsed.RemainingText != "" && !strings.Contains(resolved.Notes, parsed.RemainingText) {
+				if resolved.Notes == "" {
+					resolved.Notes = parsed.RemainingText
+				} else {
+					resolved.Notes = parsed.RemainingText + "\n\n" + resolved.Notes
+				}
+			}
+			return resolved, nil
+		}
+	}
+	return base, nil
+}
+
+func resolveGitHubLinkViaCLI(ctx context.Context, parsed todos.ParsedLinkInput) (todos.Item, bool) {
+	isPR := strings.Contains(parsed.URL, "/pull/")
+	subcmd := "issue"
+	if isPR {
+		subcmd = "pr"
+	}
+	ghCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ghCtx, "gh", subcmd, "view", parsed.URL, "--json", "title,body,author")
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return todos.Item{}, false
+	}
+	var payload struct {
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Author struct {
+			Login string `json:"login"`
+		} `json:"author"`
+	}
+	if json.Unmarshal(out, &payload) != nil || strings.TrimSpace(payload.Title) == "" {
+		return todos.Item{}, false
+	}
+	title := strings.TrimSpace(payload.Title)
+	if parsed.RefLabel != "" && !strings.Contains(title, parsed.RefLabel) {
+		title = parsed.RefLabel + ": " + title
+	}
+	notes := strings.TrimSpace(parsed.RemainingText)
+	snippet := smartTruncate(strings.TrimSpace(payload.Body), 500)
+	if notes == "" && snippet != "" {
+		notes = snippet
+	}
+	return todos.Item{
+		Title:    title,
+		Notes:    notes,
+		Category: parsed.SuggestedCategory,
+		Priority: todos.PriorityMedium,
+		Source: todos.Source{
+			Platform:    todos.PlatformGitHub,
+			Connector:   "gh",
+			ChannelName: parsed.RefLabel,
+			SenderName:  strings.TrimSpace(payload.Author.Login),
+			Permalink:   parsed.URL,
+			RawSnippet:  snippet,
+		},
+	}, true
+}
+
+func buildLinkResolvePrompt(parsed todos.ParsedLinkInput) string {
+	var b strings.Builder
+	b.WriteString("Inspect the following work link using read-only MCP connector tools (use `ToolSearch` first if needed for Jira/Atlassian, Confluence, Slack, Linear, Notion, GitHub, Feishu) or `WebFetch`, and extract 1 structured todo item.\n")
+	b.WriteString("Strict rules:\n")
+	b.WriteString("1. READ-ONLY: NEVER post comments, edit tickets, transition statuses, or modify anything.\n")
+	b.WriteString("2. Prefix the title with the ticket/PR identifier when applicable (e.g. `POS-60536: ...` or `owner/repo#42: ...`).\n")
+	b.WriteString("3. Summarize key problem context / acceptance criteria in `notes` and break down 2-4 concrete implementation/verification steps in `checklist` when appropriate.\n")
+	b.WriteString("4. Output ONLY valid JSON matching:\n")
+	b.WriteString(`   {"connector":"server name","items":[{"title":"...","notes":"...","category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","channelName":"ref","senderName":"author","permalink":"url","rawSnippet":"excerpt","checklist":["step 1","step 2"]}]}` + "\n\n")
+	fmt.Fprintf(&b, "Target Link: %s\nPlatform Hint: %s (%s)\n", parsed.URL, parsed.Platform, parsed.RefLabel)
+	if parsed.RemainingText != "" {
+		fmt.Fprintf(&b, "User Instructions: %s\n", parsed.RemainingText)
+	}
+	return b.String()
+}
+
 func (s *todoSyncer) runClaudeSlackReadOnly(
 	ctx context.Context,
 	model string,
 	prompt string,
 	onProgress func(stage string),
 ) (resultText string, connector string, err error) {
+	return s.runClaudeReadOnlyGate(ctx, model, prompt, true, isAllowedSlackSyncTool, onProgress)
+}
+
+func (s *todoSyncer) runClaudeReadOnlyGate(
+	ctx context.Context,
+	model string,
+	prompt string,
+	requireSlack bool,
+	allowTool func(string) bool,
+	onProgress func(stage string),
+) (resultText string, connector string, err error) {
+	if s == nil {
+		return "", "", todos.ErrClaudeMissing
+	}
 	var bin string
 	if s.tools != nil {
 		bin = strings.TrimSpace(s.tools().Claude)
@@ -274,7 +478,7 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 		OnMessage: func(m claude.Message) {
 			switch m.Type {
 			case "system":
-				if m.Subtype == "init" {
+				if m.Subtype == "init" && requireSlack {
 					srvName, initErr := inspectSlackMCPInit(m.Raw)
 					if srvName != "" {
 						mu.Lock()
@@ -304,7 +508,7 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 					mu.Unlock()
 				}
 			case "control_request":
-				go handleReadOnlySlackControl(conn, m, report)
+				go handleReadOnlyToolControl(conn, m, allowTool, report)
 			case "result":
 				txt, rerr := parseTurnResult(m.Raw)
 				if txt == "" {
@@ -424,6 +628,10 @@ func inspectSlackMCPInit(raw json.RawMessage) (serverName string, err error) {
 }
 
 func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func(string)) {
+	handleReadOnlyToolControl(conn, m, isAllowedSlackSyncTool, report)
+}
+
+func handleReadOnlyToolControl(conn *claude.Conn, m claude.Message, allowFn func(string) bool, report func(string)) {
 	if m.Subtype != "can_use_tool" {
 		_ = conn.ReplyError(m.RequestID, fmt.Sprintf("unsupported control request %q", m.Subtype))
 		return
@@ -439,7 +647,7 @@ func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func
 		return
 	}
 	toolName := strings.TrimSpace(req.Request.ToolName)
-	if isAllowedSlackSyncTool(toolName) {
+	if allowFn != nil && allowFn(toolName) {
 		if label := friendlySlackToolStage(toolName); label != "" && report != nil {
 			report(label)
 		}
@@ -456,7 +664,7 @@ func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func
 	_ = conn.Reply(m.RequestID, map[string]any{
 		"behavior":  "deny",
 		"interrupt": false,
-		"message":   "Blocked by Agent Desk read-only todo sync gate: only read/search Slack MCP tools are permitted.",
+		"message":   "Blocked by Agent Desk read-only todo gate: only read/fetch/search tools are permitted.",
 	})
 }
 
@@ -507,6 +715,68 @@ func isAllowedSlackSyncTool(name string) bool {
 		}
 	}
 	return false
+}
+
+var linkMutatingExtraTokens = []string{
+	"comment", "transition", "assign", "merge", "executewrite", "executedestructive",
+	"publish", "trigger", "exec_", "_exec", "shell", "terminal", "click", "navigate", "eval", "javascript",
+}
+
+var linkReadOnlyExtraTokens = []string{
+	"issue", "page", "content", "document", "doc", "pull", "commit", "diff",
+	"discover", "resource", "jira", "confluence", "executeread", "lookup",
+}
+
+// isAllowedLinkResolveTool permits read-only MCP lookup tools across connected
+// providers (Jira/Atlassian, Confluence, Slack, Linear, Notion, GitHub, Feishu)
+// plus ToolSearch and WebFetch, while blocking all mutating, browser-control,
+// shell, and filesystem tools.
+func isAllowedLinkResolveTool(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	switch trimmed {
+	case "ToolSearch", "MCPSearch", "WebFetch", "ReadMcpResourceTool", "ListMcpResourcesTool":
+		return true
+	}
+	low := strings.ToLower(trimmed)
+	rest, ok := strings.CutPrefix(low, "mcp__")
+	if !ok {
+		return false
+	}
+	sep := strings.LastIndex(rest, "__")
+	if sep <= 0 || sep+2 >= len(rest) {
+		return false
+	}
+	tool := rest[sep+2:]
+	for _, bad := range slackMutatingTokens {
+		if strings.Contains(tool, bad) {
+			return false
+		}
+	}
+	for _, bad := range linkMutatingExtraTokens {
+		if strings.Contains(tool, bad) {
+			return false
+		}
+	}
+	for _, good := range slackReadOnlyTokens {
+		if strings.Contains(tool, good) {
+			return true
+		}
+	}
+	for _, good := range linkReadOnlyExtraTokens {
+		if strings.Contains(tool, good) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptySync(ss ...string) string {
+	for _, s := range ss {
+		if t := strings.TrimSpace(s); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func friendlySlackToolStage(toolName string) string {
@@ -674,6 +944,7 @@ type rawExtractedTodo struct {
 	Title       string   `json:"title"`
 	Notes       string   `json:"notes"`
 	Subtasks    []string `json:"subtasks"`
+	Checklist   []string `json:"checklist"`
 	Category    string   `json:"category"`
 	Priority    string   `json:"priority"`
 	DueAt       string   `json:"dueAt"`
@@ -730,8 +1001,12 @@ func parseExtractedTodosJSON(
 		if title == "" {
 			continue
 		}
+		stepsRaw := cand.Subtasks
+		if len(stepsRaw) == 0 {
+			stepsRaw = cand.Checklist
+		}
 		var checklist []todos.SubTask
-		for _, st := range cand.Subtasks {
+		for _, st := range stepsRaw {
 			if s := strings.TrimSpace(st); s != "" {
 				checklist = append(checklist, todos.SubTask{Title: s})
 			}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -494,7 +495,15 @@ func (s *shell) install() {
 		mygo.App.WhenReady(func() { s.do(func() {}) })
 	})
 	mygo.App.OnNotificationClick(func(id string) {
-		mygo.App.WhenReady(func() { s.do(func() { s.model.OpenSession(noticeSession(id)) }) })
+		mygo.App.WhenReady(func() {
+			s.do(func() {
+				if todoID, ok := strings.CutPrefix(id, "todo/"); ok && todoID != "" {
+					s.model.OpenTodoByID(todoID)
+					return
+				}
+				s.model.OpenSession(noticeSession(id))
+			})
+		})
 	})
 	// What the user sees in the window does not wait in Notification Center.
 	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
@@ -529,13 +538,40 @@ func (s *shell) attachTodos(st *todos.Store) {
 	if s.eng != nil && s.eng.todoSync != nil {
 		s.model.SetTodoSlackSyncer(s.eng.todoSync.SyncSlack, s.eng.todoSync.DiscoverSlackChannels)
 		s.model.SetTodoPasteExtractor(s.eng.todoSync.ExtractFromPaste)
+		s.model.SetTodoReplyDrafter(s.eng.todoSync.DraftReply)
+		s.model.SetTodoLinkResolver(s.eng.todoSync.ResolveFromLink)
+	}
+}
+
+const todoDueReminderLead = 15 * time.Minute
+
+func checkTodoDueReminders(st *todos.Store, now time.Time, emit func(notice)) {
+	if st == nil || emit == nil {
+		return
+	}
+	claimed := st.ClaimDueReminders(now, todoDueReminderLead)
+	for _, it := range claimed {
+		title := locales.TodosNotifyDueTitle(it.Title)
+		if it.DueAt != nil && !it.DueAt.After(now) {
+			title = locales.TodosNotifyOverdueTitle(it.Title)
+		}
+		dueStr := ""
+		if it.DueAt != nil {
+			dueStr = it.DueAt.In(time.Local).Format("2006-01-02 15:04")
+		}
+		emit(notice{
+			ID:    "todo/" + it.ID,
+			Title: title,
+			Body:  locales.TodosNotifyDueBody(dueStr),
+		})
 	}
 }
 
 func (s *shell) runTodoAutoSync(ctx context.Context) {
-	if s.todosStore == nil || s.eng == nil || s.eng.todoSync == nil {
+	if s.todosStore == nil {
 		return
 	}
+	checkTodoDueReminders(s.todosStore, time.Now(), showNotice)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -543,6 +579,10 @@ func (s *shell) runTodoAutoSync(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
+			checkTodoDueReminders(s.todosStore, now, showNotice)
+			if s.eng == nil || s.eng.todoSync == nil {
+				continue
+			}
 			cfg := s.todosStore.SlackConfig()
 			if cfg.AutoSyncMinutes <= 0 {
 				continue

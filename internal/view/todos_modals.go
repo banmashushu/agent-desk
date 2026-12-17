@@ -289,6 +289,13 @@ func (m *Model) todosSlackSettingsModal(c *ui.Context, tk *theme.Tokens) {
 						})
 					})
 
+					// Desktop due-date reminder notifications toggle.
+					dueRemindersEnabled := !d.DisableDueReminders
+					choice.Checkbox(c.Key(todosKey("sc-due-remind")), &dueRemindersEnabled, locales.TodosSlackDueReminders(), choice.CheckboxProps{}).
+						OnClick(func() {
+							d.DisableDueReminders = !dueRemindersEnabled
+						})
+
 					// Cursor reset & quick link to Connectors & MCP Hub.
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 						if !d.LastSyncedAt.IsZero() {

@@ -65,13 +65,20 @@ const (
 type Platform string
 
 const (
-	PlatformManual   Platform = "manual"
-	PlatformSlack    Platform = "slack"
-	PlatformPaste    Platform = "paste"
-	PlatformFeishu   Platform = "feishu"
-	PlatformDingTalk Platform = "dingtalk"
-	PlatformWeCom    Platform = "wecom"
-	PlatformWeChat   Platform = "wechat"
+	PlatformManual     Platform = "manual"
+	PlatformSlack      Platform = "slack"
+	PlatformPaste      Platform = "paste"
+	PlatformChat       Platform = "chat"
+	PlatformJira       Platform = "jira"
+	PlatformConfluence Platform = "confluence"
+	PlatformGitHub     Platform = "github"
+	PlatformLinear     Platform = "linear"
+	PlatformNotion     Platform = "notion"
+	PlatformLink       Platform = "link"
+	PlatformFeishu     Platform = "feishu"
+	PlatformDingTalk   Platform = "dingtalk"
+	PlatformWeCom      Platform = "wecom"
+	PlatformWeChat     Platform = "wechat"
 )
 
 // SubTask is one checkable step inside a todo item.
@@ -98,24 +105,28 @@ type Source struct {
 
 // Item is a personal or chat-extracted todo item on the Workbench.
 type Item struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title"`
-	Notes           string         `json:"notes,omitempty"`
-	Checklist       []SubTask      `json:"checklist,omitempty"`
-	Status          Status         `json:"status"`
-	Category        Category       `json:"category"`
-	Priority        Priority       `json:"priority"`
-	PinnedToday     bool           `json:"pinnedToday,omitempty"`
-	DueAt           *time.Time     `json:"dueAt,omitempty"`
-	ProjectDir      string         `json:"projectDir,omitempty"`
-	Provider        agent.Provider `json:"provider,omitempty"`
-	Worktree        bool           `json:"worktree,omitempty"`
-	Source          Source         `json:"source,omitempty"`
-	Fingerprint     string         `json:"fingerprint,omitempty"`
-	LinkedSessionID string         `json:"linkedSessionId,omitempty"`
-	LinkedTaskID    string         `json:"linkedTaskId,omitempty"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
+	ID                  string         `json:"id"`
+	Title               string         `json:"title"`
+	Notes               string         `json:"notes,omitempty"`
+	Checklist           []SubTask      `json:"checklist,omitempty"`
+	Status              Status         `json:"status"`
+	Category            Category       `json:"category"`
+	Priority            Priority       `json:"priority"`
+	PinnedToday         bool           `json:"pinnedToday,omitempty"`
+	DueAt               *time.Time     `json:"dueAt,omitempty"`
+	LastNotifiedDueUnix int64          `json:"lastNotifiedDueUnix,omitempty"`
+	ProjectDir          string         `json:"projectDir,omitempty"`
+	Provider            agent.Provider `json:"provider,omitempty"`
+	WorkflowID          string         `json:"workflowId,omitempty"`
+	SquadID             string         `json:"squadId,omitempty"`
+	Worktree            bool           `json:"worktree,omitempty"`
+	Source              Source         `json:"source,omitempty"`
+	Fingerprint         string         `json:"fingerprint,omitempty"`
+	LinkedSessionID     string         `json:"linkedSessionId,omitempty"`
+	LinkedWorkflowRunID string         `json:"linkedWorkflowRunId,omitempty"`
+	LinkedTaskID        string         `json:"linkedTaskId,omitempty"`
+	CreatedAt           time.Time      `json:"createdAt"`
+	UpdatedAt           time.Time      `json:"updatedAt"`
 }
 
 // IsInbox reports whether the item is an unconfirmed chat-extracted draft.
@@ -179,9 +190,15 @@ func (it Item) BuildAgentPrompt() string {
 			b.WriteString("\n")
 		}
 	}
-	if it.Source.Platform != "" && it.Source.Platform != PlatformManual {
+	link := strings.TrimSpace(it.Source.Permalink)
+	hasExternalSource := (it.Source.Platform != "" && it.Source.Platform != PlatformManual) || link != ""
+	if hasExternalSource {
 		var meta []string
-		meta = append(meta, string(it.Source.Platform))
+		if it.Source.Platform != "" && it.Source.Platform != PlatformManual {
+			meta = append(meta, string(it.Source.Platform))
+		} else if link != "" {
+			meta = append(meta, "link")
+		}
 		if ch := strings.TrimSpace(it.Source.ChannelName); ch != "" {
 			meta = append(meta, ch)
 		}
@@ -191,9 +208,10 @@ func (it Item) BuildAgentPrompt() string {
 		b.WriteString("\n\n---\nSource (")
 		b.WriteString(strings.Join(meta, " · "))
 		b.WriteString("):")
-		if link := strings.TrimSpace(it.Source.Permalink); link != "" {
+		if link != "" {
 			b.WriteString("\nLink: ")
 			b.WriteString(link)
+			b.WriteString("\n(Inspect the linked ticket, PR, thread, or document via available MCP connectors, gh CLI, or web fetch tools for full context.)")
 		}
 		if snippet := strings.TrimSpace(it.Source.RawSnippet); snippet != "" {
 			b.WriteString("\nContext:\n")
@@ -214,15 +232,16 @@ type Counts struct {
 // SlackSyncConfig stores user preferences and incremental cursor state for
 // pulling Slack messages via Claude's connected Slack MCP.
 type SlackSyncConfig struct {
-	IncludeMentions bool      `json:"includeMentions"`
-	IncludeSaved    bool      `json:"includeSaved"`
-	Channels        string    `json:"channels,omitempty"`
-	LookbackHours   int       `json:"lookbackHours,omitempty"`
-	AutoSyncMinutes int       `json:"autoSyncMinutes,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	LastSyncedAt    time.Time `json:"lastSyncedAt,omitempty"`
-	LastConnector   string    `json:"lastConnector,omitempty"`
-	KnownChannels   []string  `json:"knownChannels,omitempty"`
+	IncludeMentions     bool      `json:"includeMentions"`
+	IncludeSaved        bool      `json:"includeSaved"`
+	Channels            string    `json:"channels,omitempty"`
+	LookbackHours       int       `json:"lookbackHours,omitempty"`
+	AutoSyncMinutes     int       `json:"autoSyncMinutes,omitempty"`
+	DisableDueReminders bool      `json:"disableDueReminders,omitempty"`
+	Model               string    `json:"model,omitempty"`
+	LastSyncedAt        time.Time `json:"lastSyncedAt,omitempty"`
+	LastConnector       string    `json:"lastConnector,omitempty"`
+	KnownChannels       []string  `json:"knownChannels,omitempty"`
 }
 
 // DefaultSlackSyncConfig returns balanced defaults for first-time Slack sync.
@@ -565,6 +584,15 @@ func (s *Store) Save(it Item) (Item, error) {
 		if s.items[i].ID == it.ID {
 			if it.CreatedAt.IsZero() && !s.items[i].CreatedAt.IsZero() {
 				it.CreatedAt = s.items[i].CreatedAt
+			}
+			if it.DueAt == nil || it.DueAt.IsZero() {
+				it.LastNotifiedDueUnix = 0
+			} else if s.items[i].DueAt != nil && s.items[i].DueAt.Unix() == it.DueAt.Unix() {
+				if it.LastNotifiedDueUnix == 0 {
+					it.LastNotifiedDueUnix = s.items[i].LastNotifiedDueUnix
+				}
+			} else {
+				it.LastNotifiedDueUnix = 0
 			}
 			s.items[i] = cloneItem(it)
 			replaced = true
@@ -922,6 +950,266 @@ func (s *Store) LinkTask(todoID, taskID string) (Item, error) {
 		return Item{}, err
 	}
 	return cloneItem(s.items[idx]), nil
+}
+
+// LinkWorkflowRun associates a multi-stage Workflow run with todoID and advances
+// Inbox/Todo items to StatusDoing when runID is non-empty.
+func (s *Store) LinkWorkflowRun(todoID, runID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	rid := strings.TrimSpace(runID)
+	s.items[idx].LinkedWorkflowRunID = rid
+	if rid != "" && (s.items[idx].Status == StatusInbox || s.items[idx].Status == StatusTodo) {
+		s.items[idx].Status = StatusDoing
+	}
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// UnlinkWorkflowRun detaches any linked Workflow run from todoID without
+// forcing a status change.
+func (s *Store) UnlinkWorkflowRun(todoID string) (Item, error) {
+	return s.LinkWorkflowRun(todoID, "")
+}
+
+// BatchSetStatus updates Status on all matching item IDs in one atomic write.
+func (s *Store) BatchSetStatus(ids []string, st Status) (int, error) {
+	if s == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	st = NormalizeStatus(st)
+	idSet := toIDSet(ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	changed := 0
+	for i := range s.items {
+		if !idSet[s.items[i].ID] {
+			continue
+		}
+		if s.items[i].Status != st {
+			s.items[i].Status = st
+			s.items[i].UpdatedAt = now
+			changed++
+		}
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// BatchSetPinnedToday pins or unpins matching item IDs to Today in one write.
+func (s *Store) BatchSetPinnedToday(ids []string, pinned bool) (int, error) {
+	if s == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	idSet := toIDSet(ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	changed := 0
+	for i := range s.items {
+		if !idSet[s.items[i].ID] {
+			continue
+		}
+		if s.items[i].PinnedToday != pinned || (pinned && s.items[i].Status == StatusInbox) {
+			s.items[i].PinnedToday = pinned
+			if pinned && s.items[i].Status == StatusInbox {
+				s.items[i].Status = StatusTodo
+			}
+			s.items[i].UpdatedAt = now
+			changed++
+		}
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// BatchSetPriority sets Priority on all matching item IDs in one atomic write.
+func (s *Store) BatchSetPriority(ids []string, prio Priority) (int, error) {
+	if s == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	prio = NormalizePriority(prio)
+	idSet := toIDSet(ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	changed := 0
+	for i := range s.items {
+		if !idSet[s.items[i].ID] {
+			continue
+		}
+		if s.items[i].Priority != prio {
+			s.items[i].Priority = prio
+			s.items[i].UpdatedAt = now
+			changed++
+		}
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// BatchDelete removes all matching item IDs while remembering their chat
+// fingerprints so deleted items are not resurrected on future Slack syncs.
+func (s *Store) BatchDelete(ids []string) (int, error) {
+	if s == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	idSet := toIDSet(ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	removed := 0
+	kept := s.items[:0]
+	for _, it := range s.items {
+		if idSet[it.ID] {
+			removed++
+			if it.Fingerprint != "" {
+				s.rememberIgnoredLocked(it.Fingerprint, now)
+			}
+			continue
+		}
+		kept = append(kept, it)
+	}
+	s.items = kept
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+// ClaimDueReminders atomically claims active todos whose due time is within
+// lead of now (or already overdue) and have not yet fired a notification for
+// their current DueAt timestamp.
+func (s *Store) ClaimDueReminders(now time.Time, lead time.Duration) []Item {
+	if s == nil {
+		return nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if lead < 0 {
+		lead = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil || s.slackSync.DisableDueReminders {
+		return nil
+	}
+	var claimed []Item
+	for i := range s.items {
+		it := &s.items[i]
+		if it.IsInbox() || it.IsDone() || it.DueAt == nil || it.DueAt.IsZero() {
+			continue
+		}
+		dueUnix := it.DueAt.Unix()
+		if it.LastNotifiedDueUnix == dueUnix {
+			continue
+		}
+		if now.Before(it.DueAt.Add(-lead)) {
+			continue
+		}
+		it.LastNotifiedDueUnix = dueUnix
+		claimed = append(claimed, cloneItem(*it))
+	}
+	if len(claimed) > 0 {
+		_ = s.saveLocked()
+	}
+	return claimed
+}
+
+// BuildReplyDraftFallback synthesizes a concise, ready-to-send chat reply draft
+// from the todo item, its checklist progress, and any linked Agent summary when
+// no local AI CLI is available.
+func BuildReplyDraftFallback(it Item, agentSummary string) string {
+	var b strings.Builder
+	if sender := strings.TrimPrefix(strings.TrimSpace(it.Source.SenderName), "@"); sender != "" {
+		b.WriteString("@")
+		b.WriteString(sender)
+		b.WriteString(" ")
+	}
+	title := strings.TrimSpace(it.Title)
+	switch it.Status {
+	case StatusDone:
+		fmt.Fprintf(&b, "「%s」已处理完成。", title)
+	case StatusDoing:
+		fmt.Fprintf(&b, "「%s」正在跟进处理中。", title)
+	default:
+		fmt.Fprintf(&b, "收到，关于「%s」我这边已记录跟进。", title)
+	}
+	if done, total := it.ChecklistProgress(); total > 0 {
+		fmt.Fprintf(&b, "（当前进度：%d/%d）", done, total)
+	}
+	if sum := strings.TrimSpace(agentSummary); sum != "" {
+		first := strings.TrimSpace(strings.Split(sum, "\n")[0])
+		if r := []rune(first); len(r) > 180 {
+			first = string(r[:180]) + "…"
+		}
+		if first != "" {
+			b.WriteString("\n处理进展：")
+			b.WriteString(first)
+		}
+	} else if notes := strings.TrimSpace(it.Notes); notes != "" {
+		first := strings.TrimSpace(strings.Split(notes, "\n")[0])
+		if r := []rune(first); len(r) > 140 {
+			first = string(r[:140]) + "…"
+		}
+		if first != "" {
+			b.WriteString("\n补充说明：")
+			b.WriteString(first)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func toIDSet(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if clean := strings.TrimSpace(id); clean != "" {
+			out[clean] = true
+		}
+	}
+	return out
 }
 
 // SlackConfig returns a copy of the current Slack MCP sync settings.

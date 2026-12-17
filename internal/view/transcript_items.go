@@ -96,6 +96,10 @@ func (m *Model) agentReply(c *ui.Context, s agent.Snapshot, it agent.Item, key s
 							m.distillReplyToMemory(s, it)
 						}
 					}
+					if action.ActionIcon(c.Key(itemKey("add-todo:"+key)), lucide.ListTodo(), small(locales.TodosAddFromChat())).
+						Label(locales.TodosAddFromChat() + " " + it.ID).Clicked() {
+						m.createTodoFromChatItem(s, it)
+					}
 				}
 				if htmlSnippet != "" {
 					btn := ui.ButtonBase(c.Key(itemKey("html-preview:"+key))).Label(locales.WebPreviewHTML()).

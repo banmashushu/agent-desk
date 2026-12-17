@@ -606,6 +606,10 @@ func (m *Model) item(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, it agent
 								m.Refresh()
 							}
 						}
+						if action.ActionIcon(c.Key(itemKey("user-todo:"+key)), lucide.ListTodo(), small(locales.TodosAddFromChat())).
+							Label(locales.TodosAddFromChat() + " " + it.ID).Clicked() {
+							m.createTodoFromChatItem(s, it)
+						}
 					}
 					m.userMessageForwardButton(c, tk, s, it, key)
 					if it.Checkpoint != "" {
