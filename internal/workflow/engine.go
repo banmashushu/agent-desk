@@ -2918,7 +2918,10 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 			}
 			ctx, cancel := context.WithTimeout(r.baseCtx(), worktreeCreateTimeout)
 			wt, err := r.eng.worktrees.Create(ctx, r.workCwd, title)
-			if err == nil {
+			nonGitFallback := errors.Is(err, gitx.ErrNotRepo) || errors.Is(err, gitx.ErrNoCommits)
+			if nonGitFallback {
+				err = nil
+			} else if err == nil {
 				if carrier, ok := r.eng.worktrees.(worktreeDirtyCarrier); ok {
 					var carryErr error
 					wt, carryErr = carrier.CarryDirty(ctx, wt, r.workCwd)
@@ -2933,16 +2936,18 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 			if err != nil {
 				return "", "", nil, fmt.Errorf("workflow: node %s worktree: %w", op.node.ID, err)
 			}
-			if !r.agentOpActive(op) {
-				r.removeUnusedWorktree(&wt)
-				return "", "", nil, context.Canceled
+			if !nonGitFallback {
+				if !r.agentOpActive(op) {
+					r.removeUnusedWorktree(&wt)
+					return "", "", nil, context.Canceled
+				}
+				wtCwd := wt.Cwd
+				if wtCwd == "" {
+					wtCwd = wt.Path
+				}
+				cwd = wtCwd
+				nodeWT = &wt
 			}
-			wtCwd := wt.Cwd
-			if wtCwd == "" {
-				wtCwd = wt.Path
-			}
-			cwd = wtCwd
-			nodeWT = &wt
 		} else {
 			delegateWT = true
 		}
@@ -2958,7 +2963,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		nodeForPerm.Permission = string(profile.Permission)
 	}
 
-	id, err := r.eng.agents.NewSession(app.NewSessionRequest{
+	req := app.NewSessionRequest{
 		Provider:       p,
 		Cwd:            cwd,
 		Model:          model,
@@ -2968,7 +2973,12 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		Env:            r.env,
 		WorkflowRunID:  r.id,
 		WorkflowNodeID: op.node.ID,
-	})
+	}
+	id, err := r.eng.agents.NewSession(req)
+	if err != nil && req.Worktree && (errors.Is(err, app.ErrNotRepo) || errors.Is(err, app.ErrNoCommits)) {
+		req.Worktree = false
+		id, err = r.eng.agents.NewSession(req)
+	}
 	if err != nil {
 		r.removeUnusedWorktree(nodeWT)
 		return "", "", nil, err

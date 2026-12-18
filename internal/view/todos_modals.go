@@ -191,7 +191,17 @@ func (m *Model) todosSlackSettingsModal(c *ui.Context, tk *theme.Tokens) {
 
 					// Scope checkboxes.
 					ui.Column(c).Gap(6).Children(func() {
+						pullDMs := !d.DisableDirectMessages
+						choice.Checkbox(c.Key(todosKey("sc-dms")), &pullDMs, locales.TodosSlackPullDMs(), choice.CheckboxProps{}).
+							OnClick(func() {
+								d.DisableDirectMessages = !pullDMs
+							})
 						choice.Checkbox(c.Key(todosKey("sc-mentions")), &d.IncludeMentions, locales.TodosSlackPullMentions(), choice.CheckboxProps{})
+						pullSelf := !d.DisableSelfMessages
+						choice.Checkbox(c.Key(todosKey("sc-self")), &pullSelf, locales.TodosSlackPullSelf(), choice.CheckboxProps{}).
+							OnClick(func() {
+								d.DisableSelfMessages = !pullSelf
+							})
 						choice.Checkbox(c.Key(todosKey("sc-saved")), &d.IncludeSaved, locales.TodosSlackPullSaved(), choice.CheckboxProps{})
 					})
 
@@ -288,6 +298,13 @@ func (m *Model) todosSlackSettingsModal(c *ui.Context, tk *theme.Tokens) {
 							}
 						})
 					})
+
+					// Desktop due-date reminder notifications toggle.
+					dueRemindersEnabled := !d.DisableDueReminders
+					choice.Checkbox(c.Key(todosKey("sc-due-remind")), &dueRemindersEnabled, locales.TodosSlackDueReminders(), choice.CheckboxProps{}).
+						OnClick(func() {
+							d.DisableDueReminders = !dueRemindersEnabled
+						})
 
 					// Cursor reset & quick link to Connectors & MCP Hub.
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {

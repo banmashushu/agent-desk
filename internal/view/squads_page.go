@@ -585,7 +585,7 @@ func (m *Model) launchSquad(team config.Squad) {
 		if err != nil {
 			return "", err
 		}
-		id, err := m.core.NewSession(app.NewSessionRequest{
+		req := app.NewSessionRequest{
 			Provider:    lead.Provider,
 			Cwd:         cwd,
 			Model:       lead.Model,
@@ -593,7 +593,12 @@ func (m *Model) launchSquad(team config.Squad) {
 			Worktree:    team.Worktree,
 			Env:         envList,
 			SetupScript: setupScript,
-		})
+		}
+		id, err := m.core.NewSession(req)
+		if err != nil && req.Worktree && isNonGitWorktreeErr(err) {
+			req.Worktree = false
+			id, err = m.core.NewSession(req)
+		}
 		if err != nil {
 			return "", err
 		}

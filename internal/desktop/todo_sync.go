@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 const (
 	slackSyncTimeout     = 150 * time.Second
 	slackDiscoverTimeout = 60 * time.Second
+	linkResolveTimeout   = 45 * time.Second
 	pasteExtractTimeout  = 30 * time.Second
 	syncStopGrace        = time.Second
 )
@@ -118,11 +120,12 @@ func (s *todoSyncer) DiscoverSlackChannels(ctx context.Context, model string) ([
 	runCtx, cancel := context.WithTimeout(ctx, slackDiscoverTimeout)
 	defer cancel()
 
-	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 40 active public or private Slack channels I participate in.\n" +
+	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 35 active public/private Slack channels (`#channel`) AND recent direct-message contacts (`@username`) I communicate with.\n" +
 		"Strict rules:\n" +
-		"- ONLY call read-only channel listing/searching tools; NEVER post messages or modify anything.\n" +
+		"- ONLY call read-only channel/DM listing or searching tools; NEVER post messages or modify anything.\n" +
+		"- Prefix channels with `#` and 1-on-1 DM contacts with `@`.\n" +
 		"- Respond with ONLY a single valid JSON object (no markdown fences, no commentary):\n" +
-		`  {"channels":["#general","#backend","#oncall"]}`
+		`  {"channels":["#general","#backend","@alice"]}`
 
 	raw, connector, err := s.runClaudeSlackReadOnly(runCtx, model, prompt, nil)
 	if err != nil {
@@ -186,12 +189,214 @@ func (s *todoSyncer) ExtractFromPaste(ctx context.Context, text string) ([]todos
 	return fallbackExtractPaste(trimmed, now), nil
 }
 
+// DraftReply generates a concise, polite status or completion reply message
+// (suitable for pasting back into Slack/IM) from the todo context and any
+// linked Agent output summary, falling back to a deterministic template when
+// no local AI CLI is available.
+func (s *todoSyncer) DraftReply(ctx context.Context, it todos.Item, agentSummary string) (string, error) {
+	if s != nil && s.runPrompt != nil {
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		raw, err := s.runPrompt(runCtx, buildTodoReplyDraftPrompt(it, agentSummary))
+		cancel()
+		if err == nil {
+			cleaned := cleanDraftedReplyText(raw)
+			if cleaned != "" {
+				return cleaned, nil
+			}
+		}
+	}
+	return todos.BuildReplyDraftFallback(it, agentSummary), nil
+}
+
+func buildTodoReplyDraftPrompt(it todos.Item, agentSummary string) string {
+	var b strings.Builder
+	b.WriteString("Write a concise, natural, ready-to-send chat reply (2-4 short lines) for a teammate in Slack or IM about the following work item.\n")
+	b.WriteString("Match the language of the work item title/context (Chinese if Chinese, English if English). Output ONLY the reply text itself with no surrounding quotes or markdown fences.\n\n")
+	fmt.Fprintf(&b, "Todo Title: %s\n", strings.TrimSpace(it.Title))
+	fmt.Fprintf(&b, "Current Status: %s\n", it.Status)
+	if done, total := it.ChecklistProgress(); total > 0 {
+		fmt.Fprintf(&b, "Checklist Progress: %d/%d completed\n", done, total)
+	}
+	if sender := strings.TrimSpace(it.Source.SenderName); sender != "" {
+		fmt.Fprintf(&b, "Original Requester: @%s\n", strings.TrimPrefix(sender, "@"))
+	}
+	if snippet := strings.TrimSpace(it.Source.RawSnippet); snippet != "" {
+		fmt.Fprintf(&b, "Original Chat Message:\n%s\n", snippet)
+	}
+	if notes := strings.TrimSpace(it.Notes); notes != "" {
+		fmt.Fprintf(&b, "Notes:\n%s\n", notes)
+	}
+	if sum := strings.TrimSpace(agentSummary); sum != "" {
+		fmt.Fprintf(&b, "AI Agent Execution Summary:\n%s\n", smartTruncate(sum, 800))
+	}
+	return b.String()
+}
+
+func cleanDraftedReplyText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "```") {
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			s = s[nl+1:]
+		}
+		if end := strings.LastIndex(s, "```"); end >= 0 {
+			s = s[:end]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// ResolveFromLink fetches and distills actionable todo metadata (title, notes,
+// subtasks, category, priority, author/ref) for a pasted URL (Jira, GitHub
+// PR/Issue, Slack thread, Linear, Notion, Confluence, Feishu, or web doc) under
+// a strict read-only tool gate.
+func (s *todoSyncer) ResolveFromLink(ctx context.Context, rawURL string, userHint string) (todos.Item, error) {
+	parsed := todos.ParseInputWithLink(userHint, rawURL)
+	if !parsed.HasLink {
+		return todos.Item{}, errors.New("todos: no valid http(s) link provided")
+	}
+	now := s.now()
+	base := todos.Item{
+		Title:    firstNonEmptySync(parsed.RemainingText, parsed.FallbackTitle),
+		Category: parsed.SuggestedCategory,
+		Priority: todos.PriorityMedium,
+		Source: todos.Source{
+			Platform:    parsed.Platform,
+			ChannelName: parsed.RefLabel,
+			Permalink:   parsed.URL,
+		},
+	}
+
+	// 1. Fast zero-token path for GitHub Issues & PRs when local `gh` is signed in.
+	if parsed.Platform == todos.PlatformGitHub && strings.Contains(parsed.RefLabel, "#") {
+		if ghItem, ok := resolveGitHubLinkViaCLI(ctx, parsed); ok {
+			return ghItem, nil
+		}
+	}
+
+	// 2. Read-only Claude MCP + WebFetch path (supports claude.ai Atlassian/Jira/Confluence,
+	//    Slack, Linear, Notion, Feishu, and web pages without allowing any mutations).
+	prompt := buildLinkResolvePrompt(parsed)
+	runCtx, cancel := context.WithTimeout(ctx, linkResolveTimeout)
+	defer cancel()
+
+	raw, connector, err := s.runClaudeReadOnlyGate(runCtx, "sonnet", prompt, false, isAllowedLinkResolveTool, nil)
+	if (err != nil || strings.TrimSpace(raw) == "") && s != nil && s.runPrompt != nil {
+		raw, err = s.runPrompt(runCtx, prompt)
+	}
+	if err == nil && strings.TrimSpace(raw) != "" {
+		items, parsedConn, _, perr := parseExtractedTodosJSON(raw, parsed.Platform, connector, now)
+		if perr == nil && len(items) > 0 {
+			resolved := items[0]
+			if resolved.Source.Permalink == "" {
+				resolved.Source.Permalink = parsed.URL
+			}
+			if resolved.Source.Platform == "" {
+				resolved.Source.Platform = parsed.Platform
+			}
+			if resolved.Source.ChannelName == "" && parsed.RefLabel != "" {
+				resolved.Source.ChannelName = parsed.RefLabel
+			}
+			if resolved.Source.Connector == "" {
+				resolved.Source.Connector = firstNonEmptySync(parsedConn, connector)
+			}
+			// Preserve explicit user instructions in Notes if the user typed extra context.
+			if parsed.RemainingText != "" && !strings.Contains(resolved.Notes, parsed.RemainingText) {
+				if resolved.Notes == "" {
+					resolved.Notes = parsed.RemainingText
+				} else {
+					resolved.Notes = parsed.RemainingText + "\n\n" + resolved.Notes
+				}
+			}
+			return resolved, nil
+		}
+	}
+	return base, nil
+}
+
+func resolveGitHubLinkViaCLI(ctx context.Context, parsed todos.ParsedLinkInput) (todos.Item, bool) {
+	isPR := strings.Contains(parsed.URL, "/pull/")
+	subcmd := "issue"
+	if isPR {
+		subcmd = "pr"
+	}
+	ghCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ghCtx, "gh", subcmd, "view", parsed.URL, "--json", "title,body,author")
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return todos.Item{}, false
+	}
+	var payload struct {
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Author struct {
+			Login string `json:"login"`
+		} `json:"author"`
+	}
+	if json.Unmarshal(out, &payload) != nil || strings.TrimSpace(payload.Title) == "" {
+		return todos.Item{}, false
+	}
+	title := strings.TrimSpace(payload.Title)
+	if parsed.RefLabel != "" && !strings.Contains(title, parsed.RefLabel) {
+		title = parsed.RefLabel + ": " + title
+	}
+	notes := strings.TrimSpace(parsed.RemainingText)
+	snippet := smartTruncate(strings.TrimSpace(payload.Body), 500)
+	if notes == "" && snippet != "" {
+		notes = snippet
+	}
+	return todos.Item{
+		Title:    title,
+		Notes:    notes,
+		Category: parsed.SuggestedCategory,
+		Priority: todos.PriorityMedium,
+		Source: todos.Source{
+			Platform:    todos.PlatformGitHub,
+			Connector:   "gh",
+			ChannelName: parsed.RefLabel,
+			SenderName:  strings.TrimSpace(payload.Author.Login),
+			Permalink:   parsed.URL,
+			RawSnippet:  snippet,
+		},
+	}, true
+}
+
+func buildLinkResolvePrompt(parsed todos.ParsedLinkInput) string {
+	var b strings.Builder
+	b.WriteString("Inspect the following work link using read-only MCP connector tools (use `ToolSearch` first if needed for Jira/Atlassian, Confluence, Slack, Linear, Notion, GitHub, Feishu) or `WebFetch`, and extract 1 structured todo item.\n")
+	b.WriteString("Strict rules:\n")
+	b.WriteString("1. READ-ONLY: NEVER post comments, edit tickets, transition statuses, or modify anything.\n")
+	b.WriteString("2. Prefix the title with the ticket/PR identifier when applicable (e.g. `POS-60536: ...` or `owner/repo#42: ...`).\n")
+	b.WriteString("3. Summarize key problem context / acceptance criteria in `notes` and break down 2-4 concrete implementation/verification steps in `checklist` when appropriate.\n")
+	b.WriteString("4. Output ONLY valid JSON matching:\n")
+	b.WriteString(`   {"connector":"server name","items":[{"title":"...","notes":"...","category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","channelName":"ref","senderName":"author","permalink":"url","rawSnippet":"excerpt","checklist":["step 1","step 2"]}]}` + "\n\n")
+	fmt.Fprintf(&b, "Target Link: %s\nPlatform Hint: %s (%s)\n", parsed.URL, parsed.Platform, parsed.RefLabel)
+	if parsed.RemainingText != "" {
+		fmt.Fprintf(&b, "User Instructions: %s\n", parsed.RemainingText)
+	}
+	return b.String()
+}
+
 func (s *todoSyncer) runClaudeSlackReadOnly(
 	ctx context.Context,
 	model string,
 	prompt string,
 	onProgress func(stage string),
 ) (resultText string, connector string, err error) {
+	return s.runClaudeReadOnlyGate(ctx, model, prompt, true, isAllowedSlackSyncTool, onProgress)
+}
+
+func (s *todoSyncer) runClaudeReadOnlyGate(
+	ctx context.Context,
+	model string,
+	prompt string,
+	requireSlack bool,
+	allowTool func(string) bool,
+	onProgress func(stage string),
+) (resultText string, connector string, err error) {
+	if s == nil {
+		return "", "", todos.ErrClaudeMissing
+	}
 	var bin string
 	if s.tools != nil {
 		bin = strings.TrimSpace(s.tools().Claude)
@@ -212,7 +417,6 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 		"--verbose",
 		"--permission-prompt-tool", "stdio",
 		"--permission-mode", "plan",
-		"--effort", "low",
 	}
 	chosenModel := strings.TrimSpace(model)
 	if chosenModel == "" {
@@ -274,7 +478,7 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 		OnMessage: func(m claude.Message) {
 			switch m.Type {
 			case "system":
-				if m.Subtype == "init" {
+				if m.Subtype == "init" && requireSlack {
 					srvName, initErr := inspectSlackMCPInit(m.Raw)
 					if srvName != "" {
 						mu.Lock()
@@ -304,7 +508,7 @@ func (s *todoSyncer) runClaudeSlackReadOnly(
 					mu.Unlock()
 				}
 			case "control_request":
-				go handleReadOnlySlackControl(conn, m, report)
+				go handleReadOnlyToolControl(conn, m, allowTool, report)
 			case "result":
 				txt, rerr := parseTurnResult(m.Raw)
 				if txt == "" {
@@ -424,6 +628,10 @@ func inspectSlackMCPInit(raw json.RawMessage) (serverName string, err error) {
 }
 
 func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func(string)) {
+	handleReadOnlyToolControl(conn, m, isAllowedSlackSyncTool, report)
+}
+
+func handleReadOnlyToolControl(conn *claude.Conn, m claude.Message, allowFn func(string) bool, report func(string)) {
 	if m.Subtype != "can_use_tool" {
 		_ = conn.ReplyError(m.RequestID, fmt.Sprintf("unsupported control request %q", m.Subtype))
 		return
@@ -439,7 +647,7 @@ func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func
 		return
 	}
 	toolName := strings.TrimSpace(req.Request.ToolName)
-	if isAllowedSlackSyncTool(toolName) {
+	if allowFn != nil && allowFn(toolName) {
 		if label := friendlySlackToolStage(toolName); label != "" && report != nil {
 			report(label)
 		}
@@ -456,7 +664,7 @@ func handleReadOnlySlackControl(conn *claude.Conn, m claude.Message, report func
 	_ = conn.Reply(m.RequestID, map[string]any{
 		"behavior":  "deny",
 		"interrupt": false,
-		"message":   "Blocked by Agent Desk read-only todo sync gate: only read/search Slack MCP tools are permitted.",
+		"message":   "Blocked by Agent Desk read-only todo gate: only read/fetch/search tools are permitted.",
 	})
 }
 
@@ -507,6 +715,68 @@ func isAllowedSlackSyncTool(name string) bool {
 		}
 	}
 	return false
+}
+
+var linkMutatingExtraTokens = []string{
+	"comment", "transition", "assign", "merge", "executewrite", "executedestructive",
+	"publish", "trigger", "exec_", "_exec", "shell", "terminal", "click", "navigate", "eval", "javascript",
+}
+
+var linkReadOnlyExtraTokens = []string{
+	"issue", "page", "content", "document", "doc", "pull", "commit", "diff",
+	"discover", "resource", "jira", "confluence", "executeread", "lookup",
+}
+
+// isAllowedLinkResolveTool permits read-only MCP lookup tools across connected
+// providers (Jira/Atlassian, Confluence, Slack, Linear, Notion, GitHub, Feishu)
+// plus ToolSearch and WebFetch, while blocking all mutating, browser-control,
+// shell, and filesystem tools.
+func isAllowedLinkResolveTool(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	switch trimmed {
+	case "ToolSearch", "MCPSearch", "WebFetch", "ReadMcpResourceTool", "ListMcpResourcesTool":
+		return true
+	}
+	low := strings.ToLower(trimmed)
+	rest, ok := strings.CutPrefix(low, "mcp__")
+	if !ok {
+		return false
+	}
+	sep := strings.LastIndex(rest, "__")
+	if sep <= 0 || sep+2 >= len(rest) {
+		return false
+	}
+	tool := rest[sep+2:]
+	for _, bad := range slackMutatingTokens {
+		if strings.Contains(tool, bad) {
+			return false
+		}
+	}
+	for _, bad := range linkMutatingExtraTokens {
+		if strings.Contains(tool, bad) {
+			return false
+		}
+	}
+	for _, good := range slackReadOnlyTokens {
+		if strings.Contains(tool, good) {
+			return true
+		}
+	}
+	for _, good := range linkReadOnlyExtraTokens {
+		if strings.Contains(tool, good) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptySync(ss ...string) string {
+	for _, s := range ss {
+		if t := strings.TrimSpace(s); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func friendlySlackToolStage(toolName string) string {
@@ -594,68 +864,102 @@ func parseTurnResult(raw json.RawMessage) (string, error) {
 }
 
 func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string, now time.Time) string {
-	since := cfg.LastSyncedAt
-	if since.IsZero() {
-		since = now.Add(-time.Duration(cfg.EffectiveLookbackHours()) * time.Hour)
-	} else {
-		// Overlap by 10 minutes to catch late thread replies; Go-side fingerprint
-		// deduplication prevents duplicate Inbox drafts.
-		since = since.Add(-10 * time.Minute)
+	// Always scan at least the rolling lookback window (default 24h) even when
+	// LastSyncedAt is recent: Slack search indexing can lag by several minutes,
+	// and Go-side messageTs/threadTs watermark deduplication guarantees zero
+	// duplicate drafts while catching new @mentions inside older threads.
+	lookback := time.Duration(cfg.EffectiveLookbackHours()) * time.Hour
+	since := now.Add(-lookback)
+	checkpointNote := ""
+	if !cfg.LastSyncedAt.IsZero() {
+		cursor := cfg.LastSyncedAt.Add(-15 * time.Minute)
+		if cursor.Before(since) {
+			since = cursor
+		}
+		maxSince := now.Add(-168 * time.Hour)
+		if since.Before(maxSince) {
+			since = maxSince
+		}
+		checkpointNote = fmt.Sprintf(" (last sync checkpoint: %s — prioritize messages & new thread replies after this checkpoint, plus any unsynced @mentions within the window)",
+			cfg.LastSyncedAt.In(now.Location()).Format("2006-01-02 15:04 -07:00"))
 	}
 
 	var scopes []string
 	if cfg.IncludeMentions {
-		scopes = append(scopes, "- Direct mentions of me (@me), direct messages (DMs), and threads asking me to act or reply")
+		scopes = append(scopes,
+			"- Direct `@mentions` of me (`<@MY_USER_ID>`) across ALL public channels, private channels, group DMs, AND **new replies inside older/existing threads**:\n"+
+				"  * STEP 1 (Mandatory): Call `slack_read_user_profile` (with empty args `{}`) FIRST to get my real Slack `user_id` (e.g. `U04...`) and username/display name. Note: in Slack search, `to:me` ONLY searches 1-on-1 DMs and misses all channel/thread `@mentions`, and literal `\"@me\"` does NOT match `<@MY_USER_ID>`!\n"+
+				"  * STEP 2 (Mandatory): Call `slack_search_public_and_private` with `query: \"<@MY_USER_ID> after:YYYY-MM-DD\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"` (NEVER leave `sort` on default relevance score, which buries short recent thread replies like `@me 这个再看下`!).\n"+
+				"  * STEP 3 (Thread expansion): Whenever ANY search hit is inside a thread (has `thread_ts` or `?thread_ts=` in `permalink`, even if the parent thread started days/weeks ago!), call `slack_read_thread` on `(channel_id, thread_ts)` to read the parent context + latest replies.")
+	}
+	if cfg.EffectiveDirectMessages() {
+		scopes = append(scopes,
+			"- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`, and/or read recent `im,mpim` channels with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a DM is actionable!")
+	}
+	if cfg.EffectiveSelfMessages() {
+		scopes = append(scopes,
+			"- Actionable messages sent BY ME (`from:me`, searched with `sort: \"timestamp\"`, `sort_dir: \"desc\"`): (a) Self-DM / personal memo messages I sent to myself (notes, links, tickets, reminders, TODOs), (b) commitments I made in any DM or channel (e.g. '我来看下', '我晚点修', '我跟进一下', 'I will check/fix this', 'TODO'), AND (c) threads I recently participated in where a teammate subsequently posted a newer reply asking me a follow-up question or action (inspect via `slack_read_thread`)")
 	}
 	if cfg.IncludeSaved {
 		scopes = append(scopes, "- Messages I starred / saved for later (if the Slack MCP exposes saved/starred search or list)")
 	}
 	channels := cfg.ChannelList()
 	if len(channels) > 0 {
-		scopes = append(scopes, "- Recent discussions and action items in watched channels: "+strings.Join(channels, ", "))
+		scopes = append(scopes,
+			"- Watched channels or specific `@person` DM contacts ("+strings.Join(channels, ", ")+"): when calling `slack_read_channel`, remember Slack channel history lists parent messages by parent `ts` — also check parent messages whose `latest_reply` falls within the sync window and call `slack_read_thread` on them so new `@mentions` or replies in older threads are never missed")
 	}
 	if len(scopes) == 0 {
-		scopes = append(scopes, "- Direct mentions, DMs, and recent work discussions relevant to me")
+		scopes = append(scopes, "- Personal 1-on-1 DMs, direct mentions, thread replies mentioning me, self-memos, and recent work discussions relevant to me")
 	}
 
 	existingHint := "(none)"
 	if len(existingTitles) > 0 {
-		limit := min(len(existingTitles), 20)
+		limit := min(len(existingTitles), 25)
 		existingHint = strings.Join(existingTitles[:limit], " | ")
+	}
+
+	selfRule := "4. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
+	if cfg.EffectiveSelfMessages() {
+		selfRule += " Do NOT discard actionable self-notes/links I sent in my Self-DM or tasks I explicitly committed to handle myself."
 	}
 
 	return fmt.Sprintf(
 		"You are syncing actionable personal work todo items from Slack using the connected read-only Slack MCP tools.\n"+
 			"Current local time: %s\n"+
-			"Incremental sync window: messages/threads updated since %s (search date filter hint: after:%s).\n\n"+
-			"Target Slack scopes to check (keep tool calls focused, max 2-5 read-only calls):\n%s\n\n"+
-			"Existing active todo titles (do NOT duplicate these): %s\n\n"+
+			"Sync scan window: messages and thread replies updated since %s%s (Slack search date filter hint: after:%s).\n\n"+
+			"Target Slack scopes & retrieval steps (keep tool calls focused, up to 4-10 read-only calls):\n%s\n\n"+
+			"Already-synced todos & thread watermarks: %s\n\n"+
 			"Strict rules:\n"+
-			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools. NEVER send messages, react, or access local files.\n"+
-			"2. Aggregate replies belonging to the same thread into ONE cohesive todo item.\n"+
-			"3. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me.\n"+
-			"4. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
-			"5. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
-			"6. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
-			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context, acceptance details, or key asks","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C...","channelName":"#channel or @user","senderName":"display name","messageTs":"1734314400.001200","threadTs":"optional thread_ts","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote"}]}`,
+			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools (`ToolSearch` first if needed). NEVER send messages, react, or access local files.\n"+
+			"2. CRITICAL — NEW `@MENTIONS` OR FOLLOW-UPS IN EXISTING THREADS: An older thread (even one started days ago, or one already listed in `Already-synced todos`) often receives a NEW reply that `@mentions` me or asks me for a follow-up / re-check / additional change. NEVER skip a new actionable reply whose timestamp `ts` is NEWER than the item's `syncedUpToTs`! Only skip a thread when its latest actionable message for me has `ts <= syncedUpToTs`.\n"+
+			"3. CRITICAL — TIMESTAMPS FOR THREAD REPLIES: When the actionable request comes from a reply inside a thread, you MUST set `\"messageTs\"` to that **latest actionable reply's `ts`** (NEVER put the old parent root `thread_ts` into `\"messageTs\"`!), set `\"threadTs\"` to the parent root `thread_ts`, and set `\"permalink\"` to that specific reply's permalink (`.../archives/.../p...?thread_ts=...`). Combine consecutive replies from the same burst into one todo anchored at the newest actionable reply's `messageTs`.\n"+
+			"%s\n"+
+			"5. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"6. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
+			"7. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
+			"8. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
+			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context (include parent thread topic + what the latest @mention/reply asks)","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name of latest requester","messageTs":"1734410500.002300 (MUST be the latest actionable reply ts, not old root ts)","threadTs":"1734314400.001000 (parent thread_ts when in a thread)","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote of the latest actionable @mention/message"}]}`,
 		now.Format("2006-01-02 15:04:05 -07:00 (Monday)"),
 		since.In(now.Location()).Format("2006-01-02 15:04 -07:00"),
+		checkpointNote,
 		since.In(now.Location()).Add(-24*time.Hour).Format("2006-01-02"),
 		strings.Join(scopes, "\n"),
 		existingHint,
+		selfRule,
 	)
 }
 
 func buildPasteExtractPrompt(rawText string, now time.Time) string {
 	return fmt.Sprintf(
-		"Extract concrete, actionable work todo items from the pasted chat messages below.\n"+
+		"Extract concrete, actionable work todo items from the pasted chat messages below (including 1-on-1 personal DMs without @mentions, personal memo notes, and tasks the speaker committed to handle).\n"+
 			"Current local time: %s\n\n"+
 			"Strict rules:\n"+
 			"- Do NOT call any tools, shell commands, or file reads.\n"+
 			"- Group messages discussing the same task into a single todo item; ignore casual chatter ('收到', 'ok', '+1', greetings).\n"+
+			"- Extract both requests from others (even in 1-on-1 private chat with no @mention) AND self-notes or commitments ('我稍后看下', '我来处理', personal reminders/links).\n"+
 			"- Keep the primary language of the pasted text (Simplified Chinese if Chinese).\n"+
 			"- Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching:\n"+
-			`  {"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context & details","subtasks":["optional step"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional YYYY-MM-DD HH:MM","channelName":"optional group/channel if visible","senderName":"optional sender if visible","rawSnippet":"<= 200 chars key quote"}]}`+"\n\n"+
+			`  {"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context & details","subtasks":["optional step"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional YYYY-MM-DD HH:MM","channelName":"optional #channel or @person if visible","senderName":"optional sender if visible","rawSnippet":"<= 200 chars key quote"}]}`+"\n\n"+
 			"Pasted Chat Log:\n%s",
 		now.Format("2006-01-02 15:04 -07:00 (Monday)"),
 		smartTruncate(rawText, 4000),
@@ -674,6 +978,7 @@ type rawExtractedTodo struct {
 	Title       string   `json:"title"`
 	Notes       string   `json:"notes"`
 	Subtasks    []string `json:"subtasks"`
+	Checklist   []string `json:"checklist"`
 	Category    string   `json:"category"`
 	Priority    string   `json:"priority"`
 	DueAt       string   `json:"dueAt"`
@@ -730,30 +1035,31 @@ func parseExtractedTodosJSON(
 		if title == "" {
 			continue
 		}
+		stepsRaw := cand.Subtasks
+		if len(stepsRaw) == 0 {
+			stepsRaw = cand.Checklist
+		}
 		var checklist []todos.SubTask
-		for _, st := range cand.Subtasks {
+		for _, st := range stepsRaw {
 			if s := strings.TrimSpace(st); s != "" {
 				checklist = append(checklist, todos.SubTask{Title: s})
 			}
 		}
 		due := parseFlexibleDueTime(cand.DueAt, loc)
-		msgAt := parseSlackTS(cand.MessageTS)
-		chName := strings.TrimSpace(cand.ChannelName)
-		if chName != "" && !strings.HasPrefix(chName, "#") && !strings.HasPrefix(chName, "@") && platform == todos.PlatformSlack {
-			chName = "#" + chName
-		}
-		src := todos.Source{
-			Platform:    platform,
-			Connector:   outConnector,
-			ChannelID:   strings.TrimSpace(cand.ChannelID),
-			ChannelName: chName,
-			SenderName:  strings.TrimPrefix(strings.TrimSpace(cand.SenderName), "@"),
-			MessageTS:   strings.TrimSpace(cand.MessageTS),
-			ThreadTS:    strings.TrimSpace(cand.ThreadTS),
-			Permalink:   sanitizeSlackLink(cand.Permalink),
-			RawSnippet:  strings.TrimSpace(cand.RawSnippet),
-			MessageAt:   msgAt,
-		}
+		chID := strings.TrimSpace(cand.ChannelID)
+		sender := strings.TrimPrefix(strings.TrimSpace(cand.SenderName), "@")
+		src := todos.NormalizeSlackSource(todos.Source{
+			Platform:   platform,
+			Connector:  outConnector,
+			ChannelID:  chID,
+			SenderName: sender,
+			MessageTS:  strings.TrimSpace(cand.MessageTS),
+			ThreadTS:   strings.TrimSpace(cand.ThreadTS),
+			Permalink:  sanitizeSlackLink(cand.Permalink),
+			RawSnippet: strings.TrimSpace(cand.RawSnippet),
+		})
+		src.ChannelName = normalizeExtractedSlackChannelName(cand.ChannelName, src.ChannelID, sender, platform)
+		src.MessageAt = parseSlackTS(firstNonEmptySync(src.MessageTS, src.ThreadTS))
 		out = append(out, todos.Item{
 			Title:       title,
 			Notes:       strings.TrimSpace(cand.Notes),
@@ -767,6 +1073,40 @@ func parseExtractedTodosJSON(
 		})
 	}
 	return out, outConnector, env.Channels, nil
+}
+
+func normalizeExtractedSlackChannelName(rawName, channelID, sender string, platform todos.Platform) string {
+	ch := strings.TrimSpace(rawName)
+	if platform != todos.PlatformSlack {
+		return ch
+	}
+	low := strings.ToLower(ch)
+	isDM := strings.HasPrefix(channelID, "D") ||
+		low == "dm" ||
+		low == "direct message" ||
+		low == "私信" ||
+		strings.HasPrefix(low, "dm ") ||
+		strings.HasPrefix(low, "dm·") ||
+		strings.HasPrefix(low, "dm:")
+	if isDM {
+		if ch == "" || low == "dm" || low == "direct message" || low == "私信" {
+			if sender != "" {
+				return "@" + sender
+			}
+			return "DM"
+		}
+		if strings.HasPrefix(ch, "#") {
+			return "@" + strings.TrimPrefix(ch, "#")
+		}
+		if !strings.HasPrefix(ch, "@") && !strings.HasPrefix(low, "dm") {
+			return "@" + ch
+		}
+		return ch
+	}
+	if ch != "" && !strings.HasPrefix(ch, "#") && !strings.HasPrefix(ch, "@") {
+		return "#" + ch
+	}
+	return ch
 }
 
 func extractTodoJSONPayload(raw string) string {

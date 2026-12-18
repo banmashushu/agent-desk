@@ -20550,14 +20550,34 @@ func (msgs Messages) TodosSlackConnectorConnected(name string) string {
 	return Catalog.Format(msgs.locale, "todosSlackConnectorConnected", map[string]any{"name": name})
 }
 
-// TodosSlackPullMentions says "Direct mentions (@me) & direct messages"
+// TodosSlackPullDMs says "Personal 1-on-1 DMs & group DMs (even without @me)"
+// in the language the app shows.
+func TodosSlackPullDMs() string { return In(i18n.Locale()).TodosSlackPullDMs() }
+
+// TodosSlackPullDMs says "Personal 1-on-1 DMs & group DMs (even without @me)"
+// in the language of msgs.
+func (msgs Messages) TodosSlackPullDMs() string {
+	return Catalog.Format(msgs.locale, "todosSlackPullDMs", nil)
+}
+
+// TodosSlackPullMentions says "Channel mentions (@me) & threads awaiting my reply"
 // in the language the app shows.
 func TodosSlackPullMentions() string { return In(i18n.Locale()).TodosSlackPullMentions() }
 
-// TodosSlackPullMentions says "Direct mentions (@me) & direct messages"
+// TodosSlackPullMentions says "Channel mentions (@me) & threads awaiting my reply"
 // in the language of msgs.
 func (msgs Messages) TodosSlackPullMentions() string {
 	return Catalog.Format(msgs.locale, "todosSlackPullMentions", nil)
+}
+
+// TodosSlackPullSelf says "My own memo messages (Self-DM) & tasks I committed to handle"
+// in the language the app shows.
+func TodosSlackPullSelf() string { return In(i18n.Locale()).TodosSlackPullSelf() }
+
+// TodosSlackPullSelf says "My own memo messages (Self-DM) & tasks I committed to handle"
+// in the language of msgs.
+func (msgs Messages) TodosSlackPullSelf() string {
+	return Catalog.Format(msgs.locale, "todosSlackPullSelf", nil)
 }
 
 // TodosSlackPullSaved says "Saved for later / starred items"
@@ -20570,31 +20590,31 @@ func (msgs Messages) TodosSlackPullSaved() string {
 	return Catalog.Format(msgs.locale, "todosSlackPullSaved", nil)
 }
 
-// TodosSlackChannelsLabel says "Watched channels (comma or newline separated)"
+// TodosSlackChannelsLabel says "Watched channels & key DM contacts (comma or newline separated)"
 // in the language the app shows.
 func TodosSlackChannelsLabel() string { return In(i18n.Locale()).TodosSlackChannelsLabel() }
 
-// TodosSlackChannelsLabel says "Watched channels (comma or newline separated)"
+// TodosSlackChannelsLabel says "Watched channels & key DM contacts (comma or newline separated)"
 // in the language of msgs.
 func (msgs Messages) TodosSlackChannelsLabel() string {
 	return Catalog.Format(msgs.locale, "todosSlackChannelsLabel", nil)
 }
 
-// TodosSlackChannelsPlaceholder says "#backend, #release, #oncall"
+// TodosSlackChannelsPlaceholder says "#backend, #release, @alice"
 // in the language the app shows.
 func TodosSlackChannelsPlaceholder() string { return In(i18n.Locale()).TodosSlackChannelsPlaceholder() }
 
-// TodosSlackChannelsPlaceholder says "#backend, #release, #oncall"
+// TodosSlackChannelsPlaceholder says "#backend, #release, @alice"
 // in the language of msgs.
 func (msgs Messages) TodosSlackChannelsPlaceholder() string {
 	return Catalog.Format(msgs.locale, "todosSlackChannelsPlaceholder", nil)
 }
 
-// TodosSlackDiscoverBtn says "Load Channels from Slack"
+// TodosSlackDiscoverBtn says "Load Channels & DMs"
 // in the language the app shows.
 func TodosSlackDiscoverBtn() string { return In(i18n.Locale()).TodosSlackDiscoverBtn() }
 
-// TodosSlackDiscoverBtn says "Load Channels from Slack"
+// TodosSlackDiscoverBtn says "Load Channels & DMs"
 // in the language of msgs.
 func (msgs Messages) TodosSlackDiscoverBtn() string {
 	return Catalog.Format(msgs.locale, "todosSlackDiscoverBtn", nil)
@@ -20720,4 +20740,826 @@ func TodosSlackSavedToast() string { return In(i18n.Locale()).TodosSlackSavedToa
 // in the language of msgs.
 func (msgs Messages) TodosSlackSavedToast() string {
 	return Catalog.Format(msgs.locale, "todosSlackSavedToast", nil)
+}
+
+// TodosAddFromChat says "Add to Todos"
+// in the language the app shows.
+func TodosAddFromChat() string { return In(i18n.Locale()).TodosAddFromChat() }
+
+// TodosAddFromChat says "Add to Todos"
+// in the language of msgs.
+func (msgs Messages) TodosAddFromChat() string {
+	return Catalog.Format(msgs.locale, "todosAddFromChat", nil)
+}
+
+// TodosAddedFromChatToast says "Added to Todos: \"{title}\""
+// in the language the app shows.
+func TodosAddedFromChatToast(title string) string {
+	return In(i18n.Locale()).TodosAddedFromChatToast(title)
+}
+
+// TodosAddedFromChatToast says "Added to Todos: \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosAddedFromChatToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosAddedFromChatToast", map[string]any{"title": title})
+}
+
+// TodosSourceChat says "Agent Chat"
+// in the language the app shows.
+func TodosSourceChat() string { return In(i18n.Locale()).TodosSourceChat() }
+
+// TodosSourceChat says "Agent Chat"
+// in the language of msgs.
+func (msgs Messages) TodosSourceChat() string {
+	return Catalog.Format(msgs.locale, "todosSourceChat", nil)
+}
+
+// TodosSortDefault says "Sort: Smart"
+// in the language the app shows.
+func TodosSortDefault() string { return In(i18n.Locale()).TodosSortDefault() }
+
+// TodosSortDefault says "Sort: Smart"
+// in the language of msgs.
+func (msgs Messages) TodosSortDefault() string {
+	return Catalog.Format(msgs.locale, "todosSortDefault", nil)
+}
+
+// TodosSortPriority says "Sort: Priority"
+// in the language the app shows.
+func TodosSortPriority() string { return In(i18n.Locale()).TodosSortPriority() }
+
+// TodosSortPriority says "Sort: Priority"
+// in the language of msgs.
+func (msgs Messages) TodosSortPriority() string {
+	return Catalog.Format(msgs.locale, "todosSortPriority", nil)
+}
+
+// TodosSortDue says "Sort: Due Date"
+// in the language the app shows.
+func TodosSortDue() string { return In(i18n.Locale()).TodosSortDue() }
+
+// TodosSortDue says "Sort: Due Date"
+// in the language of msgs.
+func (msgs Messages) TodosSortDue() string {
+	return Catalog.Format(msgs.locale, "todosSortDue", nil)
+}
+
+// TodosSortUpdated says "Sort: Updated"
+// in the language the app shows.
+func TodosSortUpdated() string { return In(i18n.Locale()).TodosSortUpdated() }
+
+// TodosSortUpdated says "Sort: Updated"
+// in the language of msgs.
+func (msgs Messages) TodosSortUpdated() string {
+	return Catalog.Format(msgs.locale, "todosSortUpdated", nil)
+}
+
+// TodosGroupNone says "Group: None"
+// in the language the app shows.
+func TodosGroupNone() string { return In(i18n.Locale()).TodosGroupNone() }
+
+// TodosGroupNone says "Group: None"
+// in the language of msgs.
+func (msgs Messages) TodosGroupNone() string {
+	return Catalog.Format(msgs.locale, "todosGroupNone", nil)
+}
+
+// TodosGroupPriority says "Group: Priority"
+// in the language the app shows.
+func TodosGroupPriority() string { return In(i18n.Locale()).TodosGroupPriority() }
+
+// TodosGroupPriority says "Group: Priority"
+// in the language of msgs.
+func (msgs Messages) TodosGroupPriority() string {
+	return Catalog.Format(msgs.locale, "todosGroupPriority", nil)
+}
+
+// TodosGroupProject says "Group: Project"
+// in the language the app shows.
+func TodosGroupProject() string { return In(i18n.Locale()).TodosGroupProject() }
+
+// TodosGroupProject says "Group: Project"
+// in the language of msgs.
+func (msgs Messages) TodosGroupProject() string {
+	return Catalog.Format(msgs.locale, "todosGroupProject", nil)
+}
+
+// TodosGroupCategory says "Group: Category"
+// in the language the app shows.
+func TodosGroupCategory() string { return In(i18n.Locale()).TodosGroupCategory() }
+
+// TodosGroupCategory says "Group: Category"
+// in the language of msgs.
+func (msgs Messages) TodosGroupCategory() string {
+	return Catalog.Format(msgs.locale, "todosGroupCategory", nil)
+}
+
+// TodosGroupNoProject says "Unassigned Project"
+// in the language the app shows.
+func TodosGroupNoProject() string { return In(i18n.Locale()).TodosGroupNoProject() }
+
+// TodosGroupNoProject says "Unassigned Project"
+// in the language of msgs.
+func (msgs Messages) TodosGroupNoProject() string {
+	return Catalog.Format(msgs.locale, "todosGroupNoProject", nil)
+}
+
+// TodosBatchMode says "Batch"
+// in the language the app shows.
+func TodosBatchMode() string { return In(i18n.Locale()).TodosBatchMode() }
+
+// TodosBatchMode says "Batch"
+// in the language of msgs.
+func (msgs Messages) TodosBatchMode() string {
+	return Catalog.Format(msgs.locale, "todosBatchMode", nil)
+}
+
+// TodosBatchExit says "Exit Batch"
+// in the language the app shows.
+func TodosBatchExit() string { return In(i18n.Locale()).TodosBatchExit() }
+
+// TodosBatchExit says "Exit Batch"
+// in the language of msgs.
+func (msgs Messages) TodosBatchExit() string {
+	return Catalog.Format(msgs.locale, "todosBatchExit", nil)
+}
+
+// TodosBatchSelectAll says "Select All"
+// in the language the app shows.
+func TodosBatchSelectAll() string { return In(i18n.Locale()).TodosBatchSelectAll() }
+
+// TodosBatchSelectAll says "Select All"
+// in the language of msgs.
+func (msgs Messages) TodosBatchSelectAll() string {
+	return Catalog.Format(msgs.locale, "todosBatchSelectAll", nil)
+}
+
+// TodosBatchClearSel says "Clear"
+// in the language the app shows.
+func TodosBatchClearSel() string { return In(i18n.Locale()).TodosBatchClearSel() }
+
+// TodosBatchClearSel says "Clear"
+// in the language of msgs.
+func (msgs Messages) TodosBatchClearSel() string {
+	return Catalog.Format(msgs.locale, "todosBatchClearSel", nil)
+}
+
+// TodosBatchSelectedCount says "{count} selected"
+// in the language the app shows.
+func TodosBatchSelectedCount(count string) string {
+	return In(i18n.Locale()).TodosBatchSelectedCount(count)
+}
+
+// TodosBatchSelectedCount says "{count} selected"
+// in the language of msgs.
+func (msgs Messages) TodosBatchSelectedCount(count string) string {
+	return Catalog.Format(msgs.locale, "todosBatchSelectedCount", map[string]any{"count": count})
+}
+
+// TodosBatchComplete says "Complete"
+// in the language the app shows.
+func TodosBatchComplete() string { return In(i18n.Locale()).TodosBatchComplete() }
+
+// TodosBatchComplete says "Complete"
+// in the language of msgs.
+func (msgs Messages) TodosBatchComplete() string {
+	return Catalog.Format(msgs.locale, "todosBatchComplete", nil)
+}
+
+// TodosBatchReopen says "To Do"
+// in the language the app shows.
+func TodosBatchReopen() string { return In(i18n.Locale()).TodosBatchReopen() }
+
+// TodosBatchReopen says "To Do"
+// in the language of msgs.
+func (msgs Messages) TodosBatchReopen() string {
+	return Catalog.Format(msgs.locale, "todosBatchReopen", nil)
+}
+
+// TodosBatchPinToday says "Pin Today"
+// in the language the app shows.
+func TodosBatchPinToday() string { return In(i18n.Locale()).TodosBatchPinToday() }
+
+// TodosBatchPinToday says "Pin Today"
+// in the language of msgs.
+func (msgs Messages) TodosBatchPinToday() string {
+	return Catalog.Format(msgs.locale, "todosBatchPinToday", nil)
+}
+
+// TodosBatchHighPrio says "High Priority"
+// in the language the app shows.
+func TodosBatchHighPrio() string { return In(i18n.Locale()).TodosBatchHighPrio() }
+
+// TodosBatchHighPrio says "High Priority"
+// in the language of msgs.
+func (msgs Messages) TodosBatchHighPrio() string {
+	return Catalog.Format(msgs.locale, "todosBatchHighPrio", nil)
+}
+
+// TodosBatchDelete says "Delete"
+// in the language the app shows.
+func TodosBatchDelete() string { return In(i18n.Locale()).TodosBatchDelete() }
+
+// TodosBatchDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) TodosBatchDelete() string {
+	return Catalog.Format(msgs.locale, "todosBatchDelete", nil)
+}
+
+// TodosBatchUpdatedToast says "Updated {count} todo(s)"
+// in the language the app shows.
+func TodosBatchUpdatedToast(count string) string {
+	return In(i18n.Locale()).TodosBatchUpdatedToast(count)
+}
+
+// TodosBatchUpdatedToast says "Updated {count} todo(s)"
+// in the language of msgs.
+func (msgs Messages) TodosBatchUpdatedToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosBatchUpdatedToast", map[string]any{"count": count})
+}
+
+// TodosBatchDeletedToast says "Deleted {count} todo(s)"
+// in the language the app shows.
+func TodosBatchDeletedToast(count string) string {
+	return In(i18n.Locale()).TodosBatchDeletedToast(count)
+}
+
+// TodosBatchDeletedToast says "Deleted {count} todo(s)"
+// in the language of msgs.
+func (msgs Messages) TodosBatchDeletedToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosBatchDeletedToast", map[string]any{"count": count})
+}
+
+// TodosDueTodayPreset says "Today 18:00"
+// in the language the app shows.
+func TodosDueTodayPreset() string { return In(i18n.Locale()).TodosDueTodayPreset() }
+
+// TodosDueTodayPreset says "Today 18:00"
+// in the language of msgs.
+func (msgs Messages) TodosDueTodayPreset() string {
+	return Catalog.Format(msgs.locale, "todosDueTodayPreset", nil)
+}
+
+// TodosDueTomorrowPreset says "Tomorrow 18:00"
+// in the language the app shows.
+func TodosDueTomorrowPreset() string { return In(i18n.Locale()).TodosDueTomorrowPreset() }
+
+// TodosDueTomorrowPreset says "Tomorrow 18:00"
+// in the language of msgs.
+func (msgs Messages) TodosDueTomorrowPreset() string {
+	return Catalog.Format(msgs.locale, "todosDueTomorrowPreset", nil)
+}
+
+// TodosDueFridayPreset says "Fri 18:00"
+// in the language the app shows.
+func TodosDueFridayPreset() string { return In(i18n.Locale()).TodosDueFridayPreset() }
+
+// TodosDueFridayPreset says "Fri 18:00"
+// in the language of msgs.
+func (msgs Messages) TodosDueFridayPreset() string {
+	return Catalog.Format(msgs.locale, "todosDueFridayPreset", nil)
+}
+
+// TodosDueClearPreset says "Clear"
+// in the language the app shows.
+func TodosDueClearPreset() string { return In(i18n.Locale()).TodosDueClearPreset() }
+
+// TodosDueClearPreset says "Clear"
+// in the language of msgs.
+func (msgs Messages) TodosDueClearPreset() string {
+	return Catalog.Format(msgs.locale, "todosDueClearPreset", nil)
+}
+
+// TodosSlackDueReminders says "Desktop notifications for upcoming & overdue due dates (15 min lead)"
+// in the language the app shows.
+func TodosSlackDueReminders() string { return In(i18n.Locale()).TodosSlackDueReminders() }
+
+// TodosSlackDueReminders says "Desktop notifications for upcoming & overdue due dates (15 min lead)"
+// in the language of msgs.
+func (msgs Messages) TodosSlackDueReminders() string {
+	return Catalog.Format(msgs.locale, "todosSlackDueReminders", nil)
+}
+
+// TodosNotifyDueTitle says "Todo Due Soon · {title}"
+// in the language the app shows.
+func TodosNotifyDueTitle(title string) string { return In(i18n.Locale()).TodosNotifyDueTitle(title) }
+
+// TodosNotifyDueTitle says "Todo Due Soon · {title}"
+// in the language of msgs.
+func (msgs Messages) TodosNotifyDueTitle(title string) string {
+	return Catalog.Format(msgs.locale, "todosNotifyDueTitle", map[string]any{"title": title})
+}
+
+// TodosNotifyOverdueTitle says "Todo Overdue · {title}"
+// in the language the app shows.
+func TodosNotifyOverdueTitle(title string) string {
+	return In(i18n.Locale()).TodosNotifyOverdueTitle(title)
+}
+
+// TodosNotifyOverdueTitle says "Todo Overdue · {title}"
+// in the language of msgs.
+func (msgs Messages) TodosNotifyOverdueTitle(title string) string {
+	return Catalog.Format(msgs.locale, "todosNotifyOverdueTitle", map[string]any{"title": title})
+}
+
+// TodosNotifyDueBody says "Due at {time}"
+// in the language the app shows.
+func TodosNotifyDueBody(time_ string) string { return In(i18n.Locale()).TodosNotifyDueBody(time_) }
+
+// TodosNotifyDueBody says "Due at {time}"
+// in the language of msgs.
+func (msgs Messages) TodosNotifyDueBody(time_ string) string {
+	return Catalog.Format(msgs.locale, "todosNotifyDueBody", map[string]any{"time": time_})
+}
+
+// TodosSessionSummaryLabel says "Latest Agent Output"
+// in the language the app shows.
+func TodosSessionSummaryLabel() string { return In(i18n.Locale()).TodosSessionSummaryLabel() }
+
+// TodosSessionSummaryLabel says "Latest Agent Output"
+// in the language of msgs.
+func (msgs Messages) TodosSessionSummaryLabel() string {
+	return Catalog.Format(msgs.locale, "todosSessionSummaryLabel", nil)
+}
+
+// TodosFollowUpPlaceholder says "Send a quick follow-up to linked session…"
+// in the language the app shows.
+func TodosFollowUpPlaceholder() string { return In(i18n.Locale()).TodosFollowUpPlaceholder() }
+
+// TodosFollowUpPlaceholder says "Send a quick follow-up to linked session…"
+// in the language of msgs.
+func (msgs Messages) TodosFollowUpPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosFollowUpPlaceholder", nil)
+}
+
+// TodosFollowUpSend says "Send"
+// in the language the app shows.
+func TodosFollowUpSend() string { return In(i18n.Locale()).TodosFollowUpSend() }
+
+// TodosFollowUpSend says "Send"
+// in the language of msgs.
+func (msgs Messages) TodosFollowUpSend() string {
+	return Catalog.Format(msgs.locale, "todosFollowUpSend", nil)
+}
+
+// TodosFollowUpSentToast says "Sent follow-up to linked session"
+// in the language the app shows.
+func TodosFollowUpSentToast() string { return In(i18n.Locale()).TodosFollowUpSentToast() }
+
+// TodosFollowUpSentToast says "Sent follow-up to linked session"
+// in the language of msgs.
+func (msgs Messages) TodosFollowUpSentToast() string {
+	return Catalog.Format(msgs.locale, "todosFollowUpSentToast", nil)
+}
+
+// TodosReplyCardTitle says "Communication Reply Draft"
+// in the language the app shows.
+func TodosReplyCardTitle() string { return In(i18n.Locale()).TodosReplyCardTitle() }
+
+// TodosReplyCardTitle says "Communication Reply Draft"
+// in the language of msgs.
+func (msgs Messages) TodosReplyCardTitle() string {
+	return Catalog.Format(msgs.locale, "todosReplyCardTitle", nil)
+}
+
+// TodosDraftReplyBtn says "Draft Reply"
+// in the language the app shows.
+func TodosDraftReplyBtn() string { return In(i18n.Locale()).TodosDraftReplyBtn() }
+
+// TodosDraftReplyBtn says "Draft Reply"
+// in the language of msgs.
+func (msgs Messages) TodosDraftReplyBtn() string {
+	return Catalog.Format(msgs.locale, "todosDraftReplyBtn", nil)
+}
+
+// TodosDraftingReply says "Drafting…"
+// in the language the app shows.
+func TodosDraftingReply() string { return In(i18n.Locale()).TodosDraftingReply() }
+
+// TodosDraftingReply says "Drafting…"
+// in the language of msgs.
+func (msgs Messages) TodosDraftingReply() string {
+	return Catalog.Format(msgs.locale, "todosDraftingReply", nil)
+}
+
+// TodosReplyPlaceholder says "Generate or edit a reply to send back to the requester…"
+// in the language the app shows.
+func TodosReplyPlaceholder() string { return In(i18n.Locale()).TodosReplyPlaceholder() }
+
+// TodosReplyPlaceholder says "Generate or edit a reply to send back to the requester…"
+// in the language of msgs.
+func (msgs Messages) TodosReplyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosReplyPlaceholder", nil)
+}
+
+// TodosCopyReplyBtn says "Copy Reply"
+// in the language the app shows.
+func TodosCopyReplyBtn() string { return In(i18n.Locale()).TodosCopyReplyBtn() }
+
+// TodosCopyReplyBtn says "Copy Reply"
+// in the language of msgs.
+func (msgs Messages) TodosCopyReplyBtn() string {
+	return Catalog.Format(msgs.locale, "todosCopyReplyBtn", nil)
+}
+
+// TodosCopiedReplyToast says "Reply copied to clipboard"
+// in the language the app shows.
+func TodosCopiedReplyToast() string { return In(i18n.Locale()).TodosCopiedReplyToast() }
+
+// TodosCopiedReplyToast says "Reply copied to clipboard"
+// in the language of msgs.
+func (msgs Messages) TodosCopiedReplyToast() string {
+	return Catalog.Format(msgs.locale, "todosCopiedReplyToast", nil)
+}
+
+// TodosExecModeAgent says "Single Agent"
+// in the language the app shows.
+func TodosExecModeAgent() string { return In(i18n.Locale()).TodosExecModeAgent() }
+
+// TodosExecModeAgent says "Single Agent"
+// in the language of msgs.
+func (msgs Messages) TodosExecModeAgent() string {
+	return Catalog.Format(msgs.locale, "todosExecModeAgent", nil)
+}
+
+// TodosExecModeWorkflow says "Workflow"
+// in the language the app shows.
+func TodosExecModeWorkflow() string { return In(i18n.Locale()).TodosExecModeWorkflow() }
+
+// TodosExecModeWorkflow says "Workflow"
+// in the language of msgs.
+func (msgs Messages) TodosExecModeWorkflow() string {
+	return Catalog.Format(msgs.locale, "todosExecModeWorkflow", nil)
+}
+
+// TodosExecModeSquad says "Agent Squad"
+// in the language the app shows.
+func TodosExecModeSquad() string { return In(i18n.Locale()).TodosExecModeSquad() }
+
+// TodosExecModeSquad says "Agent Squad"
+// in the language of msgs.
+func (msgs Messages) TodosExecModeSquad() string {
+	return Catalog.Format(msgs.locale, "todosExecModeSquad", nil)
+}
+
+// TodosStartWithWorkflow says "Run Workflow"
+// in the language the app shows.
+func TodosStartWithWorkflow() string { return In(i18n.Locale()).TodosStartWithWorkflow() }
+
+// TodosStartWithWorkflow says "Run Workflow"
+// in the language of msgs.
+func (msgs Messages) TodosStartWithWorkflow() string {
+	return Catalog.Format(msgs.locale, "todosStartWithWorkflow", nil)
+}
+
+// TodosOpenWorkflowRun says "Open Workflow Run"
+// in the language the app shows.
+func TodosOpenWorkflowRun() string { return In(i18n.Locale()).TodosOpenWorkflowRun() }
+
+// TodosOpenWorkflowRun says "Open Workflow Run"
+// in the language of msgs.
+func (msgs Messages) TodosOpenWorkflowRun() string {
+	return Catalog.Format(msgs.locale, "todosOpenWorkflowRun", nil)
+}
+
+// TodosUnlinkWorkflowRun says "Unlink Workflow"
+// in the language the app shows.
+func TodosUnlinkWorkflowRun() string { return In(i18n.Locale()).TodosUnlinkWorkflowRun() }
+
+// TodosUnlinkWorkflowRun says "Unlink Workflow"
+// in the language of msgs.
+func (msgs Messages) TodosUnlinkWorkflowRun() string {
+	return Catalog.Format(msgs.locale, "todosUnlinkWorkflowRun", nil)
+}
+
+// TodosWorkflowStages says "{done}/{total} stages"
+// in the language the app shows.
+func TodosWorkflowStages(done string, total string) string {
+	return In(i18n.Locale()).TodosWorkflowStages(done, total)
+}
+
+// TodosWorkflowStages says "{done}/{total} stages"
+// in the language of msgs.
+func (msgs Messages) TodosWorkflowStages(done string, total string) string {
+	return Catalog.Format(msgs.locale, "todosWorkflowStages", map[string]any{"done": done, "total": total})
+}
+
+// TodosWorkflowEmpty says "No workflow templates yet — open Workflow Canvas to create one."
+// in the language the app shows.
+func TodosWorkflowEmpty() string { return In(i18n.Locale()).TodosWorkflowEmpty() }
+
+// TodosWorkflowEmpty says "No workflow templates yet — open Workflow Canvas to create one."
+// in the language of msgs.
+func (msgs Messages) TodosWorkflowEmpty() string {
+	return Catalog.Format(msgs.locale, "todosWorkflowEmpty", nil)
+}
+
+// TodosOpenWorkflowCanvas says "Open Workflow Canvas"
+// in the language the app shows.
+func TodosOpenWorkflowCanvas() string { return In(i18n.Locale()).TodosOpenWorkflowCanvas() }
+
+// TodosOpenWorkflowCanvas says "Open Workflow Canvas"
+// in the language of msgs.
+func (msgs Messages) TodosOpenWorkflowCanvas() string {
+	return Catalog.Format(msgs.locale, "todosOpenWorkflowCanvas", nil)
+}
+
+// TodosWorkflowLaunchedToast says "Started workflow \"{workflow}\" for \"{title}\""
+// in the language the app shows.
+func TodosWorkflowLaunchedToast(workflow string, title string) string {
+	return In(i18n.Locale()).TodosWorkflowLaunchedToast(workflow, title)
+}
+
+// TodosWorkflowLaunchedToast says "Started workflow \"{workflow}\" for \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosWorkflowLaunchedToast(workflow string, title string) string {
+	return Catalog.Format(msgs.locale, "todosWorkflowLaunchedToast", map[string]any{"workflow": workflow, "title": title})
+}
+
+// TodosStartWithSquad says "Dispatch to Squad"
+// in the language the app shows.
+func TodosStartWithSquad() string { return In(i18n.Locale()).TodosStartWithSquad() }
+
+// TodosStartWithSquad says "Dispatch to Squad"
+// in the language of msgs.
+func (msgs Messages) TodosStartWithSquad() string {
+	return Catalog.Format(msgs.locale, "todosStartWithSquad", nil)
+}
+
+// TodosStartDiscussion says "Roundtable Discussion"
+// in the language the app shows.
+func TodosStartDiscussion() string { return In(i18n.Locale()).TodosStartDiscussion() }
+
+// TodosStartDiscussion says "Roundtable Discussion"
+// in the language of msgs.
+func (msgs Messages) TodosStartDiscussion() string {
+	return Catalog.Format(msgs.locale, "todosStartDiscussion", nil)
+}
+
+// TodosSquadEmpty says "No squads configured yet — open Squads to create a team, or start a Roundtable Discussion."
+// in the language the app shows.
+func TodosSquadEmpty() string { return In(i18n.Locale()).TodosSquadEmpty() }
+
+// TodosSquadEmpty says "No squads configured yet — open Squads to create a team, or start a Roundtable Discussion."
+// in the language of msgs.
+func (msgs Messages) TodosSquadEmpty() string {
+	return Catalog.Format(msgs.locale, "todosSquadEmpty", nil)
+}
+
+// TodosOpenSquadsPage says "Manage Squads"
+// in the language the app shows.
+func TodosOpenSquadsPage() string { return In(i18n.Locale()).TodosOpenSquadsPage() }
+
+// TodosOpenSquadsPage says "Manage Squads"
+// in the language of msgs.
+func (msgs Messages) TodosOpenSquadsPage() string {
+	return Catalog.Format(msgs.locale, "todosOpenSquadsPage", nil)
+}
+
+// TodosSquadLaunchedToast says "Dispatched \"{title}\" to Squad \"{squad}\""
+// in the language the app shows.
+func TodosSquadLaunchedToast(title string, squad string) string {
+	return In(i18n.Locale()).TodosSquadLaunchedToast(title, squad)
+}
+
+// TodosSquadLaunchedToast says "Dispatched \"{title}\" to Squad \"{squad}\""
+// in the language of msgs.
+func (msgs Messages) TodosSquadLaunchedToast(title string, squad string) string {
+	return Catalog.Format(msgs.locale, "todosSquadLaunchedToast", map[string]any{"title": title, "squad": squad})
+}
+
+// TodosComposerPlaceholder says "Describe a task for AI, or paste a Jira / GitHub / Slack / Doc link…"
+// in the language the app shows.
+func TodosComposerPlaceholder() string { return In(i18n.Locale()).TodosComposerPlaceholder() }
+
+// TodosComposerPlaceholder says "Describe a task for AI, or paste a Jira / GitHub / Slack / Doc link…"
+// in the language of msgs.
+func (msgs Messages) TodosComposerPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosComposerPlaceholder", nil)
+}
+
+// TodosAddOnlyBtn says "Add Only"
+// in the language the app shows.
+func TodosAddOnlyBtn() string { return In(i18n.Locale()).TodosAddOnlyBtn() }
+
+// TodosAddOnlyBtn says "Add Only"
+// in the language of msgs.
+func (msgs Messages) TodosAddOnlyBtn() string {
+	return Catalog.Format(msgs.locale, "todosAddOnlyBtn", nil)
+}
+
+// TodosAddAndRunBtn says "Add & Run AI"
+// in the language the app shows.
+func TodosAddAndRunBtn() string { return In(i18n.Locale()).TodosAddAndRunBtn() }
+
+// TodosAddAndRunBtn says "Add & Run AI"
+// in the language of msgs.
+func (msgs Messages) TodosAddAndRunBtn() string {
+	return Catalog.Format(msgs.locale, "todosAddAndRunBtn", nil)
+}
+
+// TodosComposerExpand says "Link & Details"
+// in the language the app shows.
+func TodosComposerExpand() string { return In(i18n.Locale()).TodosComposerExpand() }
+
+// TodosComposerExpand says "Link & Details"
+// in the language of msgs.
+func (msgs Messages) TodosComposerExpand() string {
+	return Catalog.Format(msgs.locale, "todosComposerExpand", nil)
+}
+
+// TodosComposerCollapse says "Compact"
+// in the language the app shows.
+func TodosComposerCollapse() string { return In(i18n.Locale()).TodosComposerCollapse() }
+
+// TodosComposerCollapse says "Compact"
+// in the language of msgs.
+func (msgs Messages) TodosComposerCollapse() string {
+	return Catalog.Format(msgs.locale, "todosComposerCollapse", nil)
+}
+
+// TodosFieldLink says "Reference Link (Jira / GitHub / Slack / Doc URL)"
+// in the language the app shows.
+func TodosFieldLink() string { return In(i18n.Locale()).TodosFieldLink() }
+
+// TodosFieldLink says "Reference Link (Jira / GitHub / Slack / Doc URL)"
+// in the language of msgs.
+func (msgs Messages) TodosFieldLink() string {
+	return Catalog.Format(msgs.locale, "todosFieldLink", nil)
+}
+
+// TodosFieldLinkPlaceholder says "https://… (Jira issue, GitHub PR/Issue, Slack thread, Notion/Feishu doc)"
+// in the language the app shows.
+func TodosFieldLinkPlaceholder() string { return In(i18n.Locale()).TodosFieldLinkPlaceholder() }
+
+// TodosFieldLinkPlaceholder says "https://… (Jira issue, GitHub PR/Issue, Slack thread, Notion/Feishu doc)"
+// in the language of msgs.
+func (msgs Messages) TodosFieldLinkPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosFieldLinkPlaceholder", nil)
+}
+
+// TodosComposerNotesPlaceholder says "Optional instructions or acceptance criteria for AI…"
+// in the language the app shows.
+func TodosComposerNotesPlaceholder() string { return In(i18n.Locale()).TodosComposerNotesPlaceholder() }
+
+// TodosComposerNotesPlaceholder says "Optional instructions or acceptance criteria for AI…"
+// in the language of msgs.
+func (msgs Messages) TodosComposerNotesPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosComposerNotesPlaceholder", nil)
+}
+
+// TodosLinkDetectedBadge says "Link detected: {label} · auto-resolves context"
+// in the language the app shows.
+func TodosLinkDetectedBadge(label string) string {
+	return In(i18n.Locale()).TodosLinkDetectedBadge(label)
+}
+
+// TodosLinkDetectedBadge says "Link detected: {label} · auto-resolves context"
+// in the language of msgs.
+func (msgs Messages) TodosLinkDetectedBadge(label string) string {
+	return Catalog.Format(msgs.locale, "todosLinkDetectedBadge", map[string]any{"label": label})
+}
+
+// TodosOpenLink says "Open Link"
+// in the language the app shows.
+func TodosOpenLink() string { return In(i18n.Locale()).TodosOpenLink() }
+
+// TodosOpenLink says "Open Link"
+// in the language of msgs.
+func (msgs Messages) TodosOpenLink() string {
+	return Catalog.Format(msgs.locale, "todosOpenLink", nil)
+}
+
+// TodosResolveLinkBtn says "Resolve Link"
+// in the language the app shows.
+func TodosResolveLinkBtn() string { return In(i18n.Locale()).TodosResolveLinkBtn() }
+
+// TodosResolveLinkBtn says "Resolve Link"
+// in the language of msgs.
+func (msgs Messages) TodosResolveLinkBtn() string {
+	return Catalog.Format(msgs.locale, "todosResolveLinkBtn", nil)
+}
+
+// TodosResolvingLink says "Resolving…"
+// in the language the app shows.
+func TodosResolvingLink() string { return In(i18n.Locale()).TodosResolvingLink() }
+
+// TodosResolvingLink says "Resolving…"
+// in the language of msgs.
+func (msgs Messages) TodosResolvingLink() string {
+	return Catalog.Format(msgs.locale, "todosResolvingLink", nil)
+}
+
+// TodosLinkResolvedToast says "Resolved link details: \"{title}\""
+// in the language the app shows.
+func TodosLinkResolvedToast(title string) string {
+	return In(i18n.Locale()).TodosLinkResolvedToast(title)
+}
+
+// TodosLinkResolvedToast says "Resolved link details: \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosLinkResolvedToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosLinkResolvedToast", map[string]any{"title": title})
+}
+
+// TodosSourceJira says "Jira"
+// in the language the app shows.
+func TodosSourceJira() string { return In(i18n.Locale()).TodosSourceJira() }
+
+// TodosSourceJira says "Jira"
+// in the language of msgs.
+func (msgs Messages) TodosSourceJira() string {
+	return Catalog.Format(msgs.locale, "todosSourceJira", nil)
+}
+
+// TodosSourceConfluence says "Confluence"
+// in the language the app shows.
+func TodosSourceConfluence() string { return In(i18n.Locale()).TodosSourceConfluence() }
+
+// TodosSourceConfluence says "Confluence"
+// in the language of msgs.
+func (msgs Messages) TodosSourceConfluence() string {
+	return Catalog.Format(msgs.locale, "todosSourceConfluence", nil)
+}
+
+// TodosSourceGitHub says "GitHub"
+// in the language the app shows.
+func TodosSourceGitHub() string { return In(i18n.Locale()).TodosSourceGitHub() }
+
+// TodosSourceGitHub says "GitHub"
+// in the language of msgs.
+func (msgs Messages) TodosSourceGitHub() string {
+	return Catalog.Format(msgs.locale, "todosSourceGitHub", nil)
+}
+
+// TodosSourceLinear says "Linear"
+// in the language the app shows.
+func TodosSourceLinear() string { return In(i18n.Locale()).TodosSourceLinear() }
+
+// TodosSourceLinear says "Linear"
+// in the language of msgs.
+func (msgs Messages) TodosSourceLinear() string {
+	return Catalog.Format(msgs.locale, "todosSourceLinear", nil)
+}
+
+// TodosSourceNotion says "Notion"
+// in the language the app shows.
+func TodosSourceNotion() string { return In(i18n.Locale()).TodosSourceNotion() }
+
+// TodosSourceNotion says "Notion"
+// in the language of msgs.
+func (msgs Messages) TodosSourceNotion() string {
+	return Catalog.Format(msgs.locale, "todosSourceNotion", nil)
+}
+
+// TodosSourceLink says "Link"
+// in the language the app shows.
+func TodosSourceLink() string { return In(i18n.Locale()).TodosSourceLink() }
+
+// TodosSourceLink says "Link"
+// in the language of msgs.
+func (msgs Messages) TodosSourceLink() string {
+	return Catalog.Format(msgs.locale, "todosSourceLink", nil)
+}
+
+// TodosRowRunAI says "Run AI"
+// in the language the app shows.
+func TodosRowRunAI() string { return In(i18n.Locale()).TodosRowRunAI() }
+
+// TodosRowRunAI says "Run AI"
+// in the language of msgs.
+func (msgs Messages) TodosRowRunAI() string {
+	return Catalog.Format(msgs.locale, "todosRowRunAI", nil)
+}
+
+// TodosApproveAndRun says "Accept & Run AI"
+// in the language the app shows.
+func TodosApproveAndRun() string { return In(i18n.Locale()).TodosApproveAndRun() }
+
+// TodosApproveAndRun says "Accept & Run AI"
+// in the language of msgs.
+func (msgs Messages) TodosApproveAndRun() string {
+	return Catalog.Format(msgs.locale, "todosApproveAndRun", nil)
+}
+
+// TodosBatchRunAI says "Run with AI"
+// in the language the app shows.
+func TodosBatchRunAI() string { return In(i18n.Locale()).TodosBatchRunAI() }
+
+// TodosBatchRunAI says "Run with AI"
+// in the language of msgs.
+func (msgs Messages) TodosBatchRunAI() string {
+	return Catalog.Format(msgs.locale, "todosBatchRunAI", nil)
+}
+
+// TodosBatchLaunchedAIToast says "Dispatched {count} todo(s) to AI"
+// in the language the app shows.
+func TodosBatchLaunchedAIToast(count string) string {
+	return In(i18n.Locale()).TodosBatchLaunchedAIToast(count)
+}
+
+// TodosBatchLaunchedAIToast says "Dispatched {count} todo(s) to AI"
+// in the language of msgs.
+func (msgs Messages) TodosBatchLaunchedAIToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosBatchLaunchedAIToast", map[string]any{"count": count})
 }

@@ -214,10 +214,13 @@ func TestLinkSessionTaskAndPromptFormatting(t *testing.T) {
 
 func TestSlackConfigChannelList(t *testing.T) {
 	cfg := SlackSyncConfig{
-		Channels: "backend, #oncall\n #Backend ; @alice , C01234567",
+		Channels: "backend, #oncall\n #Backend ; @alice , C01234567, D09876543, Design",
+	}
+	if !cfg.EffectiveDirectMessages() || !cfg.EffectiveSelfMessages() {
+		t.Fatalf("expected personal DMs and self-messages enabled by default")
 	}
 	got := cfg.ChannelList()
-	want := []string{"#backend", "#oncall", "@alice", "C01234567"}
+	want := []string{"#backend", "#oncall", "@alice", "C01234567", "D09876543", "#Design"}
 	if len(got) != len(want) {
 		t.Fatalf("ChannelList() = %v, want %v", got, want)
 	}
@@ -225,5 +228,259 @@ func TestSlackConfigChannelList(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("ChannelList()[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestBatchOperationsWorkflowLinkageAndDueReminders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todos.json")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	now := time.Date(2026, 12, 17, 15, 0, 0, 0, time.Local)
+	dueSoon := now.Add(10 * time.Minute)
+	dueLater := now.Add(3 * time.Hour)
+
+	a, err := st.Save(Item{
+		Title:    "核对结算报表",
+		Status:   StatusTodo,
+		Category: CategoryOps,
+		Priority: PriorityLow,
+		DueAt:    &dueSoon,
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelName: "#finance",
+			SenderName:  "bob",
+			MessageTS:   "1734400001.0001",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save a: %v", err)
+	}
+	b, err := st.Save(Item{
+		Title:    "重构缓存失效策略",
+		Status:   StatusTodo,
+		Category: CategoryDev,
+		Priority: PriorityMedium,
+		DueAt:    &dueLater,
+	})
+	if err != nil {
+		t.Fatalf("Save b: %v", err)
+	}
+
+	// 1. Workflow linkage advances StatusTodo -> StatusDoing and unlinks cleanly.
+	wfLinked, err := st.LinkWorkflowRun(b.ID, "wf-run-7")
+	if err != nil || wfLinked.LinkedWorkflowRunID != "wf-run-7" || wfLinked.Status != StatusDoing {
+		t.Fatalf("LinkWorkflowRun: item=%+v err=%v", wfLinked, err)
+	}
+	wfUnlinked, err := st.UnlinkWorkflowRun(b.ID)
+	if err != nil || wfUnlinked.LinkedWorkflowRunID != "" {
+		t.Fatalf("UnlinkWorkflowRun: item=%+v err=%v", wfUnlinked, err)
+	}
+
+	// 2. Due reminder claims only due-soon/overdue active items once, persists across
+	// reload, and re-arms if DueAt is rescheduled.
+	claimed := st.ClaimDueReminders(now, 15*time.Minute)
+	if len(claimed) != 1 || claimed[0].ID != a.ID {
+		t.Fatalf("first ClaimDueReminders = %+v, want only %s", claimed, a.ID)
+	}
+	if again := st.ClaimDueReminders(now.Add(time.Minute), 15*time.Minute); len(again) != 0 {
+		t.Fatalf("expected no duplicate reminder before reschedule, got %+v", again)
+	}
+	reloaded, err := Open(path)
+	if err != nil {
+		t.Fatalf("reload Open: %v", err)
+	}
+	if afterReload := reloaded.ClaimDueReminders(now.Add(2*time.Minute), 15*time.Minute); len(afterReload) != 0 {
+		t.Fatalf("expected persisted LastNotifiedDueUnix to suppress duplicate after reload, got %+v", afterReload)
+	}
+	// Rescheduling DueAt re-arms notification.
+	rescheduled := now.Add(5 * time.Minute)
+	aLatest, _ := reloaded.ByID(a.ID)
+	aLatest.DueAt = &rescheduled
+	if _, err := reloaded.Save(aLatest); err != nil {
+		t.Fatalf("Save rescheduled: %v", err)
+	}
+	if rearmed := reloaded.ClaimDueReminders(now, 15*time.Minute); len(rearmed) != 1 || rearmed[0].ID != a.ID {
+		t.Fatalf("expected rescheduled DueAt to re-arm reminder, got %+v", rearmed)
+	}
+
+	// 3. Batch priority, pin-today, status, and delete (with Slack fingerprint memory).
+	ids := []string{a.ID, b.ID}
+	if n, err := reloaded.BatchSetPriority(ids, PriorityHigh); err != nil || n != 2 {
+		t.Fatalf("BatchSetPriority = (%d, %v)", n, err)
+	}
+	if n, err := reloaded.BatchSetPinnedToday(ids, true); err != nil || n != 2 {
+		t.Fatalf("BatchSetPinnedToday = (%d, %v)", n, err)
+	}
+	if n, err := reloaded.BatchSetStatus(ids, StatusDone); err != nil || n != 2 {
+		t.Fatalf("BatchSetStatus = (%d, %v)", n, err)
+	}
+	aDone, _ := reloaded.ByID(a.ID)
+	reply := BuildReplyDraftFallback(aDone, "已修复分页并完成对账验证")
+	if !strings.Contains(reply, "@bob") || !strings.Contains(reply, "已修复分页") {
+		t.Fatalf("unexpected BuildReplyDraftFallback: %q", reply)
+	}
+
+	if n, err := reloaded.BatchDelete([]string{a.ID}); err != nil || n != 1 {
+		t.Fatalf("BatchDelete = (%d, %v)", n, err)
+	}
+	// Re-ingesting the deleted Slack item must be skipped via remembered fingerprint.
+	added, skipped, err := reloaded.IngestDrafts([]Item{{
+		Title:  "核对结算报表",
+		Source: a.Source,
+	}})
+	if err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("IngestDrafts after BatchDelete = (added=%d, skipped=%d, err=%v)", added, skipped, err)
+	}
+}
+
+func TestParseInputWithLinkAndAgentPromptLinkInclusion(t *testing.T) {
+	jiraOnly := ParseInputWithLink("https://chowbus.atlassian.net/browse/POS-60536", "")
+	if !jiraOnly.HasLink || jiraOnly.Platform != PlatformJira || jiraOnly.RefLabel != "POS-60536" || !jiraOnly.IsPlaceholderTitle {
+		t.Fatalf("unexpected jiraOnly parse: %+v", jiraOnly)
+	}
+
+	jiraWithHint := ParseInputWithLink("https://chowbus.atlassian.net/browse/POS-60536 排查小费同步失败", "")
+	if !jiraWithHint.HasLink || jiraWithHint.RemainingText != "排查小费同步失败" || jiraWithHint.IsPlaceholderTitle {
+		t.Fatalf("unexpected jiraWithHint parse: %+v", jiraWithHint)
+	}
+
+	ghPR := ParseInputWithLink("https://github.com/banmashushu/agent-desk/pull/6", "")
+	if !ghPR.HasLink || ghPR.Platform != PlatformGitHub || ghPR.RefLabel != "banmashushu/agent-desk#6" || ghPR.SuggestedCategory != CategoryReview {
+		t.Fatalf("unexpected ghPR parse: %+v", ghPR)
+	}
+
+	linear := ParseInputWithLink("", "https://linear.app/acme/issue/ENG-88/fix-auth-timeout")
+	if !linear.HasLink || linear.Platform != PlatformLinear || linear.RefLabel != "ENG-88" {
+		t.Fatalf("unexpected linear parse: %+v", linear)
+	}
+
+	it := Item{
+		Title: "POS-60536",
+		Notes: "重点检查重试幂等性",
+		Source: Source{
+			Platform:    PlatformJira,
+			ChannelName: "POS-60536",
+			Permalink:   "https://chowbus.atlassian.net/browse/POS-60536",
+		},
+	}
+	prompt := it.BuildAgentPrompt()
+	for _, want := range []string{"https://chowbus.atlassian.net/browse/POS-60536", "POS-60536", "重点检查重试幂等性", "MCP connectors"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("BuildAgentPrompt() missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestSlackExistingThreadNewMentionIngestAndWatermark(t *testing.T) {
+	st := NewMemoryStore()
+
+	// 1. Day 1: Thread root message synced and marked Done.
+	rootDraft := Item{
+		Title: "排查账单导出分页问题",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "alice",
+			MessageTS:   "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734300000000100",
+			RawSnippet:  "@me 账单导出第 2 页有重复",
+		},
+	}
+	added, skipped, err := st.IngestDrafts([]Item{rootDraft})
+	if err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("root IngestDrafts = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	rootID := st.List()[0].ID
+	if _, err := st.Approve(rootID, true); err != nil {
+		t.Fatalf("Approve root: %v", err)
+	}
+	if _, err := st.SetStatus(rootID, StatusDone); err != nil {
+		t.Fatalf("SetStatus Done: %v", err)
+	}
+
+	// Re-pulling the same root message (even with ThreadTS filled in) must be skipped.
+	sameAsRoot := rootDraft
+	sameAsRoot.Source.ThreadTS = "1734300000.000100"
+	if added, skipped, err = st.IngestDrafts([]Item{sameAsRoot}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("re-pull root = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+
+	// 2. Day 2: Teammate @mentions me AGAIN inside that existing thread with a new reply ts.
+	// Must be ingested as a brand-new Inbox draft (NOT swallowed by ThreadTS collision!).
+	reply1 := Item{
+		Title: "跟进账单导出 CSV 金额列缺失",
+		Notes: "同一 Thread 新回复：CSV 格式下金额列为空",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "bob",
+			MessageTS:   "1734410500.002300",
+			ThreadTS:    "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734410500002300?thread_ts=1734300000.000100&cid=C01DEV",
+			RawSnippet:  "@me 刚验证了下，CSV 格式导出金额列还是空的，再帮忙看下",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply1}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("new reply in existing thread = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	if c := st.Counts(time.Now()); c.Inbox != 1 || c.Done != 1 {
+		t.Fatalf("Counts after thread reply = %+v, want Inbox=1 Done=1", c)
+	}
+
+	// 3. Before user triages reply1, another newer @mention arrives in the same thread,
+	// AND simulate LLM mistakenly copying parent thread_ts into MessageTS while permalink has the newer reply ts!
+	reply2BadMsgTS := Item{
+		Title: "修复账单导出 CSV 金额列与表头时区",
+		Notes: "补充：表头时区也需要改为商户本地时区",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelName: "#dev",
+			SenderName:  "carol",
+			MessageTS:   "1734300000.000100", // Buggy LLM put root thread_ts here
+			ThreadTS:    "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734450000009900?thread_ts=1734300000.000100&cid=C01DEV",
+			RawSnippet:  "@me 顺便把 CSV 表头时区也改成商户本地时区吧",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply2BadMsgTS}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("newer reply upgrading untriaged Inbox draft = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	// Must upgrade the single untriaged Inbox card in place rather than stacking 2 Inbox cards.
+	if c := st.Counts(time.Now()); c.Inbox != 1 {
+		t.Fatalf("Inbox count after in-place thread draft upgrade = %d, want 1", c.Inbox)
+	}
+	top := st.List()[0]
+	if top.Title != "修复账单导出 CSV 金额列与表头时区" || top.Source.MessageTS != "1734450000.009900" || top.Source.ChannelID != "C01DEV" {
+		t.Fatalf("expected upgraded Inbox draft with repaired MessageTS & ChannelID, got %+v", top)
+	}
+
+	// 4. User ignores that Inbox draft -> re-pulling 1734450000.009900 (or older 1734410500.002300) is skipped,
+	// while a brand-new @mention later (1734490000.001100) STILL syncs into Inbox!
+	if err := st.Ignore(top.ID); err != nil {
+		t.Fatalf("Ignore: %v", err)
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply1, reply2BadMsgTS}); err != nil || added != 0 || skipped != 2 {
+		t.Fatalf("re-pulling at/before ignored thread watermark = (%d, %d, %v), want (0, 2, nil)", added, skipped, err)
+	}
+
+	reply3 := Item{
+		Title: "紧急回滚导出灰度开关",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "oncall",
+			MessageTS:   "1734490000.001100",
+			ThreadTS:    "1734300000.000100",
+			RawSnippet:  "@me 线上告警了，先帮忙把灰度开关切回旧版",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply3}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("brand-new @mention after ignored thread watermark = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
 	}
 }

@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,8 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
+	"agent-desk/internal/config"
 	"agent-desk/internal/tasks"
 	"agent-desk/internal/todos"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -85,7 +89,7 @@ func TestTodosPageSlackSyncTriageAndAgentBoardLinkage(t *testing.T) {
 		},
 	)
 
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// Click "Todos" / "待办事项" in the left workspace navigation bar.
 	if err := tt.Click(locales.TodosNavTitle()); err != nil {
@@ -188,7 +192,7 @@ func TestTodosModalsAndSlackAuthGuidance(t *testing.T) {
 	})
 
 	m.OpenTodos()
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// Missing Slack MCP surfaces actionable guidance banner with button to Connectors & MCP.
 	if err := tt.Click(locales.TodosSyncSlack()); err != nil {
@@ -258,7 +262,7 @@ func TestClaudeCloudSlackConnectorShowsOnColdStartInMCPModalAndTodos(t *testing.
 	// 1. Opening Todos on cold start (no running Claude session yet) probes and
 	// displays the connected "claude.ai Slack" badge right in the header.
 	m.OpenTodos()
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 	if !tt.HasText("claude.ai Slack · " + locales.ConnectorsConnected()) {
 		t.Fatalf("expected claude.ai Slack connected badge in Todos header, got %v", tt.Texts())
 	}
@@ -298,7 +302,7 @@ func TestTodosLinkedSessionFinishedDoesNotLockOrMislabelTodoStatus(t *testing.T)
 	m.todos.tab = todosTabActive
 	m.ensureTodoSelection()
 
-	tt := ui.NewTester(m.Root, 1280, 1000)
+	tt := ui.NewTester(m.Root, 1280, 2200)
 
 	// 1. Dispatch todo to Claude session -> status becomes StatusDoing.
 	if err := tt.Click(locales.TodosStartWithAgent()); err != nil {
@@ -378,5 +382,581 @@ func TestTodosLinkedSessionFinishedDoesNotLockOrMislabelTodoStatus(t *testing.T)
 	}
 	if !tt.HasText(locales.TodosStartWithAgent()) {
 		t.Fatalf("expected Dispatch to Agent button after unlinking session, got %v", tt.Texts())
+	}
+}
+
+func TestTodosChatToTodoAgentPreviewFollowUpAndReplyDraft(t *testing.T) {
+	core := newFakeCore()
+	now := time.Now()
+	core.replace([]agent.Snapshot{
+		{
+			ID:       "sess-chat-1",
+			Title:    "Checkout Export Optimization",
+			Cwd:      "/src/agent-desk",
+			Branch:   "feat/export-cursor",
+			Worktree: "/wt/export-cursor",
+			Provider: agent.Claude,
+			Status:   agent.StatusDone,
+			Steps: []agent.Step{
+				{Title: "Add cursor index", Status: agent.StepDone},
+				{Title: "Verify pagination tests", Status: agent.StepDone},
+			},
+			Items: []agent.Item{
+				{ID: "u1", Kind: agent.ItemUser, Text: "排查账单导出第 2 页重复记录"},
+				{ID: "a1", Kind: agent.ItemAgent, Text: "## 修复账单导出游标排序\n已补充唯一主键二级排序并通过分页回归测试。"},
+			},
+			UpdatedAt: now,
+		},
+	})
+
+	todoSt := todos.NewMemoryStore()
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetTodoReplyDrafter(func(_ context.Context, it todos.Item, summary string) (string, error) {
+		return "@alice 「" + it.Title + "」已就绪：" + summary, nil
+	})
+	m.Select("sess-chat-1")
+
+	tt := ui.NewTester(m.Root, 1280, 2200)
+
+	// 1. Click "Add to Todos" action icon directly on the Agent reply in chat.
+	if err := tt.Click(locales.TodosAddFromChat() + " a1"); err != nil {
+		t.Fatalf("Click Add to Todos on agent reply: %v", err)
+	}
+	list := todoSt.List()
+	if len(list) != 1 {
+		t.Fatalf("len(todos) = %d, want 1", len(list))
+	}
+	created := list[0]
+	if created.Title != "修复账单导出游标排序" || created.Source.Platform != todos.PlatformChat || created.LinkedSessionID != "sess-chat-1" {
+		t.Fatalf("unexpected chat-created todo: %+v", created)
+	}
+
+	// 2. Open todo directly via OpenTodoByID (same path as desktop due-reminder click).
+	m.OpenTodoByID(created.ID)
+	tt.Frame()
+	if !m.todos.open || m.todos.selectedID != created.ID {
+		t.Fatalf("expected OpenTodoByID to select %s", created.ID)
+	}
+	if !tt.HasText("feat/export-cursor") || !tt.HasText("Worktree") {
+		t.Fatalf("expected Git branch and Worktree chips in Todo inspector, got %v", tt.Texts())
+	}
+	if !tt.HasText(locales.TodosSessionSummaryLabel()) {
+		t.Fatalf("expected Latest Agent Output preview in Todo inspector, got %v", tt.Texts())
+	}
+
+	// 3. Send an inline quick follow-up to the linked session from inside Todos.
+	m.todos.followUpText = "顺便补一条空结果集的单测"
+	tt.Frame()
+	if err := tt.Click(locales.TodosFollowUpSend()); err != nil {
+		t.Fatalf("Click FollowUp Send: %v", err)
+	}
+	if len(core.sent) == 0 || core.sent[len(core.sent)-1].sessionID != "sess-chat-1" || !strings.Contains(core.sent[len(core.sent)-1].text, "空结果集") {
+		t.Fatalf("expected inline follow-up sent to sess-chat-1, got %+v", core.sent)
+	}
+
+	// 4. Generate AI communication reply draft incorporating the linked Agent summary.
+	if err := tt.Click(locales.TodosDraftReplyBtn()); err != nil {
+		t.Fatalf("Click Draft Reply: %v", err)
+	}
+	if !strings.Contains(m.todos.replyDraftText, "修复账单导出游标排序") || !strings.Contains(m.todos.replyDraftText, "唯一主键二级排序") {
+		t.Fatalf("unexpected drafted reply text: %q", m.todos.replyDraftText)
+	}
+	if err := tt.Click(locales.TodosCopyReplyBtn()); err != nil {
+		t.Fatalf("Click Copy Reply: %v", err)
+	}
+}
+
+func TestTodosSortingGroupingBatchAndQuickDuePresets(t *testing.T) {
+	core := newFakeCore()
+	todoSt := todos.NewMemoryStore()
+	_, _ = todoSt.Save(todos.Item{
+		Title:      "低优文档整理",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryGeneral,
+		Priority:   todos.PriorityLow,
+		ProjectDir: "/src/docs",
+	})
+	highItem, _ := todoSt.Save(todos.Item{
+		Title:      "高优支付告警修复",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryDev,
+		Priority:   todos.PriorityHigh,
+		ProjectDir: "/src/pay",
+	})
+
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+	m.selectTodoItem(highItem)
+
+	tt := ui.NewTester(m.Root, 1280, 2200)
+
+	// 1. Quick due-date preset sets and persists DueAt immediately, and Clear removes it.
+	if err := tt.Click(locales.TodosDueTomorrowPreset()); err != nil {
+		t.Fatalf("Click Tomorrow preset: %v", err)
+	}
+	withDue, _ := todoSt.ByID(highItem.ID)
+	if withDue.DueAt == nil || withDue.DueAt.IsZero() {
+		t.Fatalf("expected DueAt persisted by quick preset")
+	}
+	if err := tt.Click(locales.TodosDueClearPreset()); err != nil {
+		t.Fatalf("Click Clear due preset: %v", err)
+	}
+	clearedDue, _ := todoSt.ByID(highItem.ID)
+	if clearedDue.DueAt != nil {
+		t.Fatalf("expected DueAt cleared, got %v", clearedDue.DueAt)
+	}
+
+	// 2. Cycle Sort and Group modes and verify group section headers render.
+	if err := tt.Click(locales.TodosSortDefault()); err != nil {
+		t.Fatalf("Click Sort cycle: %v", err)
+	}
+	if m.todos.sortMode != todoSortPriority {
+		t.Fatalf("sortMode = %v, want todoSortPriority", m.todos.sortMode)
+	}
+	if err := tt.Click(locales.TodosGroupNone()); err != nil {
+		t.Fatalf("Click Group cycle: %v", err)
+	}
+	if m.todos.groupMode != todoGroupPriority {
+		t.Fatalf("groupMode = %v, want todoGroupPriority", m.todos.groupMode)
+	}
+
+	// 3. Batch mode: Select All -> Batch Complete moves all visible todos to Done.
+	if err := tt.Click(locales.TodosBatchMode()); err != nil {
+		t.Fatalf("Click Batch mode: %v", err)
+	}
+	if err := tt.Click(locales.TodosBatchSelectAll()); err != nil {
+		t.Fatalf("Click Select All: %v", err)
+	}
+	if err := tt.Click(locales.TodosBatchComplete()); err != nil {
+		t.Fatalf("Click Batch Complete: %v", err)
+	}
+	if counts := todoSt.Counts(time.Now()); counts.Done != 2 || counts.Active != 0 {
+		t.Fatalf("after Batch Complete counts = %+v, want Done=2 Active=0", counts)
+	}
+}
+
+func TestTodosWorkflowAndSquadDispatchWithLiveStageProgress(t *testing.T) {
+	core := newFakeCore()
+	now := time.Now()
+	core.replace([]agent.Snapshot{
+		{ID: "s1", Title: "Main", Cwd: "/src/agent-desk", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now},
+	})
+
+	wfDir := t.TempDir()
+	wfStore, err := config.OpenWorkflows(filepath.Join(wfDir, "workflows.json"))
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	graph, err := wfStore.Save(config.WorkflowGraph{
+		ID:   "wf-pcr",
+		Name: "Plan-Code-Review",
+		Nodes: []config.WorkflowNode{
+			{ID: "n1", Kind: config.NodeAgent, Title: "Plan", Provider: string(agent.Claude)},
+			{ID: "n2", Kind: config.NodeAgent, Title: "Implement", Provider: string(agent.Claude)},
+			{ID: "n3", Kind: config.NodeAgent, Title: "Review", Provider: string(agent.Codex)},
+		},
+		Edges: []config.WorkflowEdge{
+			{From: "n1", To: "n2"},
+			{From: "n2", To: "n3"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("wfStore.Save: %v", err)
+	}
+
+	cfgStore, err := config.Open(filepath.Join(wfDir, "settings.json"))
+	if err != nil {
+		t.Fatalf("config.Open: %v", err)
+	}
+
+	profStore := config.NewMemoryProfilesStore()
+	leadProf, err := profStore.SaveProfile(config.AgentProfile{
+		Name:         "Tech Lead",
+		Provider:     agent.Claude,
+		Permission:   agent.PermissionAuto,
+		Instructions: "Coordinate implementation and review.",
+	})
+	if err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+	squad, err := profStore.SaveSquad(config.Squad{
+		Name:             "Core Backend Squad",
+		Directive:        "Deliver clean, well-tested backend changes.",
+		LeadProfileID:    leadProf.ID,
+		MemberProfileIDs: []string{leadProf.ID},
+		Worktree:         true,
+	})
+	if err != nil {
+		t.Fatalf("SaveSquad: %v", err)
+	}
+
+	var startedWF wfengine.RunRequest
+	m := NewModel(core)
+	m.SetProfilesStore(profStore)
+	m.UseSettings(Settings{
+		Store:     cfgStore,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				startedWF = req
+				return wfengine.RunRecord{
+					ID:           "wf-run-todo-1",
+					WorkflowID:   req.Graph.ID,
+					WorkflowName: req.Graph.Name,
+					Graph:        graph,
+					Title:        req.Title,
+					Cwd:          req.Cwd,
+					Status:       wfengine.RunRunning,
+					Nodes: map[string]*wfengine.NodeState{
+						"n1": {NodeID: "n1", Status: wfengine.NodeDone, Output: "Plan approved"},
+						"n2": {NodeID: "n2", Status: wfengine.NodeRunning},
+					},
+					StartedAt: now,
+				}, nil
+			},
+		},
+	})
+
+	todoSt := todos.NewMemoryStore()
+	item, err := todoSt.Save(todos.Item{
+		Title:      "实现接口限流中间件",
+		Notes:      "支持按租户配置令牌桶速率",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryDev,
+		Priority:   todos.PriorityHigh,
+		ProjectDir: "/src/agent-desk",
+		Provider:   agent.Claude,
+	})
+	if err != nil {
+		t.Fatalf("todoSt.Save: %v", err)
+	}
+	m.SetTodosStore(todoSt)
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+	m.selectTodoItem(item)
+
+	tt := ui.NewTester(m.Root, 1280, 2200)
+
+	// 1. Switch to Multi-Stage Workflow mode and run Plan-Code-Review workflow.
+	if err := tt.Click(locales.TodosExecModeWorkflow()); err != nil {
+		t.Fatalf("Click Workflow mode: %v", err)
+	}
+	if err := tt.Click("Plan-Code-Review"); err != nil {
+		t.Fatalf("Select workflow template: %v", err)
+	}
+	if err := tt.Click(locales.TodosStartWithWorkflow()); err != nil {
+		t.Fatalf("Click Run Workflow: %v", err)
+	}
+	if startedWF.Trigger != "todos" || !strings.Contains(startedWF.Task, "令牌桶") {
+		t.Fatalf("unexpected started workflow request: %+v", startedWF)
+	}
+	wfItem, _ := todoSt.ByID(item.ID)
+	if wfItem.LinkedWorkflowRunID != "wf-run-todo-1" || wfItem.Status != todos.StatusDoing {
+		t.Fatalf("expected LinkedWorkflowRunID & StatusDoing, got %+v", wfItem)
+	}
+	wantStageChip := "Plan-Code-Review · " + locales.TodosWorkflowStages("1", "3")
+	if !tt.HasText(wantStageChip) || !tt.HasText("1. Plan") || !tt.HasText("2. Implement") {
+		t.Fatalf("expected live workflow stage progress in UI, got %v", tt.Texts())
+	}
+
+	// 2. Switch to Agent Squad mode and dispatch to Core Backend Squad.
+	if err := tt.Click(locales.TodosExecModeSquad()); err != nil {
+		t.Fatalf("Click Agent Squad mode: %v", err)
+	}
+	if err := tt.Click(squad.Name); err != nil {
+		t.Fatalf("Select squad: %v", err)
+	}
+	if err := tt.Click(locales.TodosStartWithSquad()); err != nil {
+		t.Fatalf("Click Dispatch to Squad: %v", err)
+	}
+	sqItem, _ := todoSt.ByID(item.ID)
+	if sqItem.LinkedSessionID == "" {
+		t.Fatalf("expected Squad lead session linked to todo, got %+v", sqItem)
+	}
+	if len(core.sent) == 0 || !strings.Contains(core.sent[len(core.sent)-1].text, "Core Backend Squad") {
+		t.Fatalf("expected Squad directive in launched prompt, got %+v", core.sent)
+	}
+
+	// 3. Roundtable Discussion shortcut opens Discussion pre-populated with todo topic.
+	m.todos.execMode = todoExecSquad
+	tt.Frame()
+	if err := tt.Click(locales.TodosStartDiscussion()); err != nil {
+		t.Fatalf("Click Roundtable Discussion: %v", err)
+	}
+	if !m.discussion.open || !strings.Contains(m.discussion.topic, "实现接口限流中间件") {
+		t.Fatalf("expected Discussion page open with todo topic, got open=%v topic=%q", m.discussion.open, m.discussion.topic)
+	}
+}
+
+func TestTodosLinkCreationAutoResolveAndAIFirstDispatch(t *testing.T) {
+	core := newFakeCore()
+	now := time.Now()
+	core.replace([]agent.Snapshot{
+		{ID: "s1", Title: "Main Repo", Cwd: "/src/agent-desk", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now},
+	})
+
+	todoSt := todos.NewMemoryStore()
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+
+	var openedURL string
+	m.openExternal = func(u string) error {
+		openedURL = u
+		return nil
+	}
+	m.SetTodoLinkResolver(func(_ context.Context, rawURL string, userHint string) (todos.Item, error) {
+		return todos.Item{
+			Title:    "POS-60536: 修复小费同步偶发失败",
+			Notes:    "Jira 描述：iOS 端切后台 10 分钟后上报小费偶发失败",
+			Category: todos.CategoryDev,
+			Priority: todos.PriorityHigh,
+			Checklist: []todos.SubTask{
+				{Title: "检查 token 刷新锁"},
+				{Title: "补充幂等重试单测"},
+			},
+			Source: todos.Source{
+				Platform:    todos.PlatformJira,
+				Connector:   "claude.ai Atlassian",
+				ChannelName: "POS-60536",
+				Permalink:   rawURL,
+				RawSnippet:  "POS-60536 小费同步偶发失败",
+			},
+		}, nil
+	})
+
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+
+	// Paste a Jira URL into the composer -> live link recognition badge appears.
+	m.todos.quickAddTitle = "https://chowbus.atlassian.net/browse/POS-60536"
+	tt := ui.NewTester(m.Root, 1280, 2200)
+
+	wantDetect := locales.TodosLinkDetectedBadge("Jira · POS-60536")
+	if !tt.HasText(wantDetect) {
+		t.Fatalf("expected live link detected badge %q in %v", wantDetect, tt.Texts())
+	}
+
+	// Expand Link & Details drawer, add AI instructions, and click "Add & Run AI".
+	if err := tt.Click(locales.TodosComposerExpand()); err != nil {
+		t.Fatalf("Click Link & Details: %v", err)
+	}
+	m.todos.quickAddNotes = "重点检查并发刷新锁与重试幂等性"
+	tt.Frame()
+
+	if err := tt.Click(locales.TodosAddAndRunBtn()); err != nil {
+		t.Fatalf("Click Add & Run AI: %v", err)
+	}
+
+	items := todoSt.List()
+	if len(items) != 1 {
+		t.Fatalf("len(items) = %d, want 1", len(items))
+	}
+	created := items[0]
+	if created.Title != "POS-60536: 修复小费同步偶发失败" {
+		t.Fatalf("expected auto-resolved Jira title, got %q", created.Title)
+	}
+	if created.LinkedSessionID == "" || created.Status != todos.StatusDoing {
+		t.Fatalf("expected Add & Run AI to immediately link session in StatusDoing, got %+v", created)
+	}
+	if len(created.Checklist) != 2 || !strings.Contains(created.Notes, "重点检查并发刷新锁") || !strings.Contains(created.Notes, "Jira 描述") {
+		t.Fatalf("expected merged notes and resolved checklist, got %+v", created)
+	}
+	if len(core.sent) == 0 || !strings.Contains(core.sent[len(core.sent)-1].text, "https://chowbus.atlassian.net/browse/POS-60536") {
+		t.Fatalf("expected dispatched AI prompt to include Jira URL, got %+v", core.sent)
+	}
+
+	// Click Open Link in the inspector to open the external Jira ticket URL.
+	if err := tt.Click(locales.TodosOpenLink()); err != nil {
+		t.Fatalf("Click Open Link: %v", err)
+	}
+	if openedURL != "https://chowbus.atlassian.net/browse/POS-60536" {
+		t.Fatalf("openedURL = %q, want Jira URL", openedURL)
+	}
+
+	// Create a second todo via "Add Only" and dispatch it in 1 click from the row's "Run AI" button.
+	second, err := todoSt.Save(todos.Item{
+		Title:      "补充导出超时监控指标",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryOps,
+		ProjectDir: "/src/agent-desk",
+		Provider:   agent.Claude,
+	})
+	if err != nil {
+		t.Fatalf("Save second todo: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.TodosRowRunAI() + ": " + second.Title); err != nil {
+		t.Fatalf("Click row Run AI button: %v", err)
+	}
+	secondAfter, _ := todoSt.ByID(second.ID)
+	if secondAfter.LinkedSessionID == "" || secondAfter.Status != todos.StatusDoing {
+		t.Fatalf("expected 1-click row Run AI to start session, got %+v", secondAfter)
+	}
+}
+
+func TestTodosDispatchFallsBackCleanlyOutsideGitRepo(t *testing.T) {
+	core := newFakeCore()
+	core.notRepo = true // Simulate non-Git working directory returning app.ErrNotRepo on Worktree=true.
+
+	nonGitDir := t.TempDir()
+	todoSt := todos.NewMemoryStore()
+	m := NewModel(core)
+	m.home = nonGitDir
+	m.SetTodosStore(todoSt)
+
+	// Wire workflow & squad stores whose templates request Worktree=true by default.
+	wfStore, err := config.OpenWorkflows(filepath.Join(t.TempDir(), "workflows.json"))
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	wfGraph, err := wfStore.Save(config.WorkflowGraph{
+		Name:     "Non-Git Research Flow",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "n1", Kind: config.NodeAgent, Title: "Analyze", Provider: string(agent.Claude), Worktree: true, Prompt: "{{task}}"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("wfStore.Save: %v", err)
+	}
+
+	profStore := config.NewMemoryProfilesStore()
+	leadProf, err := profStore.SaveProfile(config.AgentProfile{
+		Name:       "Research Lead",
+		Provider:   agent.Claude,
+		Permission: agent.PermissionAuto,
+	})
+	if err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+	squad, err := profStore.SaveSquad(config.Squad{
+		Name:             "General Ops Squad",
+		LeadProfileID:    leadProf.ID,
+		MemberProfileIDs: []string{leadProf.ID},
+		Worktree:         true,
+	})
+	if err != nil {
+		t.Fatalf("SaveSquad: %v", err)
+	}
+	m.SetProfilesStore(profStore)
+
+	cfgStore, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatalf("config.Open: %v", err)
+	}
+	wfCalls := 0
+	var lastWFReq wfengine.RunRequest
+	m.UseSettings(Settings{
+		Store:     cfgStore,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				wfCalls++
+				lastWFReq = req
+				if req.Worktree || req.Graph.Worktree {
+					return wfengine.RunRecord{}, fmt.Errorf("workflow: create worktree: %w", app.ErrNotRepo)
+				}
+				return wfengine.RunRecord{
+					ID:           "wf-non-git-1",
+					WorkflowID:   req.Graph.ID,
+					WorkflowName: req.Graph.Name,
+					Graph:        req.Graph,
+					Title:        req.Title,
+					Cwd:          req.Cwd,
+					Status:       wfengine.RunRunning,
+				}, nil
+			},
+		},
+	})
+
+	// 1. Newly created todos from the composer default to Worktree=false and fall back to m.home when no repo session exists.
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+	m.todos.quickAddTitle = "整理季度汇报材料"
+	tt := ui.NewTester(m.Root, 1280, 2200)
+	if err := tt.Click(locales.TodosAddOnlyBtn()); err != nil {
+		t.Fatalf("Click Add Only: %v", err)
+	}
+	createdList := todoSt.List()
+	if len(createdList) != 1 {
+		t.Fatalf("len(createdList) = %d, want 1", len(createdList))
+	}
+	if createdList[0].Worktree {
+		t.Fatalf("expected new todo Worktree default to false, got true")
+	}
+	if createdList[0].ProjectDir != nonGitDir {
+		t.Fatalf("expected ProjectDir fallback to m.home (%q), got %q", nonGitDir, createdList[0].ProjectDir)
+	}
+
+	// 2. Existing persisted todo with Worktree=true in a non-Git folder falls back to Worktree=false automatically.
+	legacy, err := todoSt.Save(todos.Item{
+		Title:      "跟进非仓库文档修订",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryGeneral,
+		ProjectDir: nonGitDir,
+		Provider:   agent.Claude,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save legacy todo: %v", err)
+	}
+	m.selectTodoItem(legacy)
+	tt.Frame()
+
+	if err := tt.Click(locales.TodosStartWithAgent()); err != nil {
+		t.Fatalf("Click Start with Agent: %v", err)
+	}
+	afterAgent, _ := todoSt.ByID(legacy.ID)
+	if afterAgent.LinkedSessionID == "" || afterAgent.Status != todos.StatusDoing {
+		t.Fatalf("expected non-Git agent dispatch to succeed via fallback, got %+v", afterAgent)
+	}
+	if afterAgent.Worktree {
+		t.Fatalf("expected persisted todo Worktree flag cleared after non-Git fallback, got true")
+	}
+	if tt.HasText(app.ErrNotRepo.Error()) {
+		t.Fatalf("did not expect gitx: not a git repository toast in UI, got %v", tt.Texts())
+	}
+
+	// 3. Workflow dispatch with Worktree=true also falls back cleanly in a non-Git directory.
+	wfTodo, err := todoSt.Save(todos.Item{
+		Title:      "执行非仓库调研工作流",
+		Status:     todos.StatusTodo,
+		ProjectDir: nonGitDir,
+		WorkflowID: wfGraph.ID,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save wfTodo: %v", err)
+	}
+	m.dispatchTodoToWorkflow(wfTodo.ID)
+	afterWF, _ := todoSt.ByID(wfTodo.ID)
+	if wfCalls != 2 || lastWFReq.Worktree || lastWFReq.Graph.Worktree || lastWFReq.Graph.Nodes[0].Worktree {
+		t.Fatalf("expected workflow retry without worktrees (calls=%d, req.WT=%v, graph.WT=%v), got %+v",
+			wfCalls, lastWFReq.Worktree, lastWFReq.Graph.Worktree, lastWFReq)
+	}
+	if afterWF.LinkedWorkflowRunID != "wf-non-git-1" || afterWF.Worktree {
+		t.Fatalf("expected linked workflow run and cleared Worktree, got %+v", afterWF)
+	}
+
+	// 4. Squad dispatch (where Squad template has Worktree=true) also falls back cleanly in a non-Git directory.
+	sqTodo, err := todoSt.Save(todos.Item{
+		Title:      "协作整理事故复盘纪要",
+		Status:     todos.StatusTodo,
+		ProjectDir: nonGitDir,
+		SquadID:    squad.ID,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save sqTodo: %v", err)
+	}
+	m.dispatchTodoToSquad(sqTodo.ID)
+	afterSq, _ := todoSt.ByID(sqTodo.ID)
+	if afterSq.LinkedSessionID == "" || afterSq.Worktree {
+		t.Fatalf("expected Squad dispatch fallback to succeed and clear Worktree, got %+v", afterSq)
 	}
 }
