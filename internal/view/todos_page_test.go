@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/internal/config"
 	"agent-desk/internal/tasks"
 	"agent-desk/internal/todos"
@@ -793,5 +795,168 @@ func TestTodosLinkCreationAutoResolveAndAIFirstDispatch(t *testing.T) {
 	secondAfter, _ := todoSt.ByID(second.ID)
 	if secondAfter.LinkedSessionID == "" || secondAfter.Status != todos.StatusDoing {
 		t.Fatalf("expected 1-click row Run AI to start session, got %+v", secondAfter)
+	}
+}
+
+func TestTodosDispatchFallsBackCleanlyOutsideGitRepo(t *testing.T) {
+	core := newFakeCore()
+	core.notRepo = true // Simulate non-Git working directory returning app.ErrNotRepo on Worktree=true.
+
+	nonGitDir := t.TempDir()
+	todoSt := todos.NewMemoryStore()
+	m := NewModel(core)
+	m.home = nonGitDir
+	m.SetTodosStore(todoSt)
+
+	// Wire workflow & squad stores whose templates request Worktree=true by default.
+	wfStore, err := config.OpenWorkflows(filepath.Join(t.TempDir(), "workflows.json"))
+	if err != nil {
+		t.Fatalf("OpenWorkflows: %v", err)
+	}
+	wfGraph, err := wfStore.Save(config.WorkflowGraph{
+		Name:     "Non-Git Research Flow",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "n1", Kind: config.NodeAgent, Title: "Analyze", Provider: string(agent.Claude), Worktree: true, Prompt: "{{task}}"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("wfStore.Save: %v", err)
+	}
+
+	profStore := config.NewMemoryProfilesStore()
+	leadProf, err := profStore.SaveProfile(config.AgentProfile{
+		Name:       "Research Lead",
+		Provider:   agent.Claude,
+		Permission: agent.PermissionAuto,
+	})
+	if err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+	squad, err := profStore.SaveSquad(config.Squad{
+		Name:             "General Ops Squad",
+		LeadProfileID:    leadProf.ID,
+		MemberProfileIDs: []string{leadProf.ID},
+		Worktree:         true,
+	})
+	if err != nil {
+		t.Fatalf("SaveSquad: %v", err)
+	}
+	m.SetProfilesStore(profStore)
+
+	cfgStore, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatalf("config.Open: %v", err)
+	}
+	wfCalls := 0
+	var lastWFReq wfengine.RunRequest
+	m.UseSettings(Settings{
+		Store:     cfgStore,
+		Locale:    func() string { return "en" },
+		Workflows: wfStore,
+		WorkflowsRun: WorkflowsHook{
+			Start: func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+				wfCalls++
+				lastWFReq = req
+				if req.Worktree || req.Graph.Worktree {
+					return wfengine.RunRecord{}, fmt.Errorf("workflow: create worktree: %w", app.ErrNotRepo)
+				}
+				return wfengine.RunRecord{
+					ID:           "wf-non-git-1",
+					WorkflowID:   req.Graph.ID,
+					WorkflowName: req.Graph.Name,
+					Graph:        req.Graph,
+					Title:        req.Title,
+					Cwd:          req.Cwd,
+					Status:       wfengine.RunRunning,
+				}, nil
+			},
+		},
+	})
+
+	// 1. Newly created todos from the composer default to Worktree=false and fall back to m.home when no repo session exists.
+	m.OpenTodos()
+	m.todos.tab = todosTabActive
+	m.todos.quickAddTitle = "整理季度汇报材料"
+	tt := ui.NewTester(m.Root, 1280, 2200)
+	if err := tt.Click(locales.TodosAddOnlyBtn()); err != nil {
+		t.Fatalf("Click Add Only: %v", err)
+	}
+	createdList := todoSt.List()
+	if len(createdList) != 1 {
+		t.Fatalf("len(createdList) = %d, want 1", len(createdList))
+	}
+	if createdList[0].Worktree {
+		t.Fatalf("expected new todo Worktree default to false, got true")
+	}
+	if createdList[0].ProjectDir != nonGitDir {
+		t.Fatalf("expected ProjectDir fallback to m.home (%q), got %q", nonGitDir, createdList[0].ProjectDir)
+	}
+
+	// 2. Existing persisted todo with Worktree=true in a non-Git folder falls back to Worktree=false automatically.
+	legacy, err := todoSt.Save(todos.Item{
+		Title:      "跟进非仓库文档修订",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryGeneral,
+		ProjectDir: nonGitDir,
+		Provider:   agent.Claude,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save legacy todo: %v", err)
+	}
+	m.selectTodoItem(legacy)
+	tt.Frame()
+
+	if err := tt.Click(locales.TodosStartWithAgent()); err != nil {
+		t.Fatalf("Click Start with Agent: %v", err)
+	}
+	afterAgent, _ := todoSt.ByID(legacy.ID)
+	if afterAgent.LinkedSessionID == "" || afterAgent.Status != todos.StatusDoing {
+		t.Fatalf("expected non-Git agent dispatch to succeed via fallback, got %+v", afterAgent)
+	}
+	if afterAgent.Worktree {
+		t.Fatalf("expected persisted todo Worktree flag cleared after non-Git fallback, got true")
+	}
+	if tt.HasText(app.ErrNotRepo.Error()) {
+		t.Fatalf("did not expect gitx: not a git repository toast in UI, got %v", tt.Texts())
+	}
+
+	// 3. Workflow dispatch with Worktree=true also falls back cleanly in a non-Git directory.
+	wfTodo, err := todoSt.Save(todos.Item{
+		Title:      "执行非仓库调研工作流",
+		Status:     todos.StatusTodo,
+		ProjectDir: nonGitDir,
+		WorkflowID: wfGraph.ID,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save wfTodo: %v", err)
+	}
+	m.dispatchTodoToWorkflow(wfTodo.ID)
+	afterWF, _ := todoSt.ByID(wfTodo.ID)
+	if wfCalls != 2 || lastWFReq.Worktree || lastWFReq.Graph.Worktree || lastWFReq.Graph.Nodes[0].Worktree {
+		t.Fatalf("expected workflow retry without worktrees (calls=%d, req.WT=%v, graph.WT=%v), got %+v",
+			wfCalls, lastWFReq.Worktree, lastWFReq.Graph.Worktree, lastWFReq)
+	}
+	if afterWF.LinkedWorkflowRunID != "wf-non-git-1" || afterWF.Worktree {
+		t.Fatalf("expected linked workflow run and cleared Worktree, got %+v", afterWF)
+	}
+
+	// 4. Squad dispatch (where Squad template has Worktree=true) also falls back cleanly in a non-Git directory.
+	sqTodo, err := todoSt.Save(todos.Item{
+		Title:      "协作整理事故复盘纪要",
+		Status:     todos.StatusTodo,
+		ProjectDir: nonGitDir,
+		SquadID:    squad.ID,
+		Worktree:   true,
+	})
+	if err != nil {
+		t.Fatalf("Save sqTodo: %v", err)
+	}
+	m.dispatchTodoToSquad(sqTodo.ID)
+	afterSq, _ := todoSt.ByID(sqTodo.ID)
+	if afterSq.LinkedSessionID == "" || afterSq.Worktree {
+		t.Fatalf("expected Squad dispatch fallback to succeed and clear Worktree, got %+v", afterSq)
 	}
 }

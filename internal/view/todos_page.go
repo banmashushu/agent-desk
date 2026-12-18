@@ -73,7 +73,6 @@ type todosPageState struct {
 	quickAddProvider       agent.Provider
 	quickAddPrio           todos.Priority
 	quickAddWorktree       bool
-	quickAddWorktreeSeeded bool
 	composerExpanded       bool
 	composerPickingDir     bool
 	pickingFolder          bool
@@ -262,6 +261,10 @@ func (m *Model) selectTodoItem(it todos.Item) {
 	}
 }
 
+func isNonGitWorktreeErr(err error) bool {
+	return errors.Is(err, app.ErrNotRepo) || errors.Is(err, app.ErrNoCommits)
+}
+
 func (m *Model) defaultTodoProjectDir() string {
 	if s, ok := m.Selected(); ok {
 		if p := projectOf(s); p != "" && p != "." {
@@ -271,7 +274,12 @@ func (m *Model) defaultTodoProjectDir() string {
 	if strings.TrimSpace(m.lastCwd) != "" {
 		return m.lastCwd
 	}
-	return ""
+	for _, s := range m.sessions {
+		if p := projectOf(s); p != "" && p != "." {
+			return p
+		}
+	}
+	return strings.TrimSpace(m.home)
 }
 
 func (m *Model) defaultTodoProvider() agent.Provider {
@@ -1308,8 +1316,8 @@ func (m *Model) dispatchTodoToAgent(todoID string) {
 	perm := m.defaultPermissionIn(prov, cwd)
 
 	m.todos.startingAgent[todoID] = true
-	run := func() (string, error) {
-		id, err := m.core.NewSession(app.NewSessionRequest{
+	run := func() (string, bool, error) {
+		req := app.NewSessionRequest{
 			Provider:    prov,
 			Cwd:         cwd,
 			Model:       model,
@@ -1317,21 +1325,34 @@ func (m *Model) dispatchTodoToAgent(todoID string) {
 			Worktree:    it.Worktree,
 			Env:         extraEnv,
 			SetupScript: setupScript,
-		})
+		}
+		fellBackNoWT := false
+		id, err := m.core.NewSession(req)
+		if err != nil && req.Worktree && isNonGitWorktreeErr(err) {
+			req.Worktree = false
+			fellBackNoWT = true
+			id, err = m.core.NewSession(req)
+		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		_ = m.core.Rename(id, it.Title)
 		if err := m.core.Send(id, prompt); err != nil {
 			slog.Warn("todo agent send failed", "todo", it.ID, "error", err)
 		}
-		return id, nil
+		return id, fellBackNoWT, nil
 	}
-	finish := func(sessionID string, err error) {
+	finish := func(sessionID string, fellBackNoWT bool, err error) {
 		delete(m.todos.startingAgent, todoID)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
+		}
+		if fellBackNoWT {
+			if cur, ok := m.todoStore().ByID(todoID); ok && cur.Worktree {
+				cur.Worktree = false
+				_, _ = m.todoStore().Save(cur)
+			}
 		}
 		updated, lerr := m.todoStore().LinkSession(todoID, sessionID)
 		if lerr == nil && m.todos.selectedID == todoID {
@@ -1341,14 +1362,14 @@ func (m *Model) dispatchTodoToAgent(todoID string) {
 		m.toast(feedback.ToastProps{Title: locales.TodosAgentLaunchedToast(it.Title), Type: feedback.ToastSuccess})
 	}
 	if m.post == nil {
-		sid, err := run()
-		finish(sid, err)
+		sid, fellBack, err := run()
+		finish(sid, fellBack, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		sid, err := run()
-		m.toMain(post, func() { finish(sid, err) })
+		sid, fellBack, err := run()
+		m.toMain(post, func() { finish(sid, fellBack, err) })
 	})
 }
 

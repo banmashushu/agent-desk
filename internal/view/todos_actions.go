@@ -139,10 +139,6 @@ func (m *Model) chooseComposerProjectFolder() {
 }
 
 func (m *Model) todosComposerBar(c *ui.Context, tk *theme.Tokens) {
-	if !m.todos.quickAddWorktreeSeeded {
-		m.todos.quickAddWorktreeSeeded = true
-		m.todos.quickAddWorktree = true
-	}
 	if m.todos.quickAddPrio == "" {
 		m.todos.quickAddPrio = todos.PriorityMedium
 	}
@@ -344,7 +340,7 @@ func (m *Model) createTodoFromComposer(runAI bool) {
 	if cat == "" {
 		if parsed.HasLink {
 			cat = parsed.SuggestedCategory
-		} else if cwd != "" {
+		} else if cwd != "" && cwd != strings.TrimSpace(m.home) {
 			cat = todos.CategoryDev
 		} else {
 			cat = todos.CategoryGeneral
@@ -655,7 +651,7 @@ func (m *Model) createTodoFromChatItem(s agent.Snapshot, it agent.Item) {
 		Priority:        todos.PriorityMedium,
 		ProjectDir:      cwd,
 		Provider:        prov,
-		Worktree:        true,
+		Worktree:        false,
 		LinkedSessionID: s.ID,
 		Source: todos.Source{
 			Platform:    todos.PlatformChat,
@@ -1738,11 +1734,35 @@ func (m *Model) dispatchTodoToWorkflow(todoID string) {
 	}
 
 	m.todos.startingWorkflow[todoID] = true
-	finish := func(rec wfengine.RunRecord, err error) {
+	runStart := func() (wfengine.RunRecord, bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rec, err := startFn(ctx, req)
+		if err != nil && (req.Worktree || req.Graph.Worktree) && isNonGitWorktreeErr(err) {
+			retryReq := req
+			retryReq.Worktree = false
+			g := req.Graph.Clone()
+			g.Worktree = false
+			for i := range g.Nodes {
+				g.Nodes[i].Worktree = false
+			}
+			retryReq.Graph = g
+			rec, err = startFn(ctx, retryReq)
+			return rec, true, err
+		}
+		return rec, false, err
+	}
+	finish := func(rec wfengine.RunRecord, fellBackNoWT bool, err error) {
 		delete(m.todos.startingWorkflow, todoID)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
+		}
+		if fellBackNoWT {
+			if cur, ok := m.todoStore().ByID(todoID); ok && cur.Worktree {
+				cur.Worktree = false
+				_, _ = m.todoStore().Save(cur)
+			}
 		}
 		updated, lerr := m.todoStore().LinkWorkflowRun(todoID, rec.ID)
 		if lerr == nil && m.todos.selectedID == todoID {
@@ -1757,18 +1777,14 @@ func (m *Model) dispatchTodoToWorkflow(todoID string) {
 	}
 
 	if m.post == nil || m.background == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		rec, err := startFn(ctx, req)
-		cancel()
-		finish(rec, err)
+		rec, fellBack, err := runStart()
+		finish(rec, fellBack, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		rec, err := startFn(ctx, req)
-		cancel()
-		m.toMain(post, func() { finish(rec, err) })
+		rec, fellBack, err := runStart()
+		m.toMain(post, func() { finish(rec, fellBack, err) })
 	})
 }
 
@@ -1827,12 +1843,12 @@ func (m *Model) dispatchTodoToSquad(todoID string) {
 
 	envList, setupScript := m.projectAndAccountEnv(cwd, lead.Provider)
 	m.todos.startingSquad[todoID] = true
-	run := func() (string, error) {
+	run := func() (string, bool, error) {
 		perm, err := strictPermissionWithin(lead.Provider, lead.Permission)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		id, err := m.core.NewSession(app.NewSessionRequest{
+		req := app.NewSessionRequest{
 			Provider:    lead.Provider,
 			Cwd:         cwd,
 			Model:       lead.Model,
@@ -1840,22 +1856,35 @@ func (m *Model) dispatchTodoToSquad(todoID string) {
 			Worktree:    team.Worktree || it.Worktree,
 			Env:         envList,
 			SetupScript: setupScript,
-		})
+		}
+		fellBackNoWT := false
+		id, err := m.core.NewSession(req)
+		if err != nil && req.Worktree && isNonGitWorktreeErr(err) {
+			req.Worktree = false
+			fellBackNoWT = true
+			id, err = m.core.NewSession(req)
+		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		_ = m.core.Rename(id, fmt.Sprintf("Squad · %s · %s", team.Name, it.Title))
 		if err := m.core.Send(id, fullPrompt); err != nil {
 			slog.Warn("todo squad send failed", "todo", it.ID, "squad", team.Name, "error", err)
-			return id, err
+			return id, fellBackNoWT, err
 		}
-		return id, nil
+		return id, fellBackNoWT, nil
 	}
-	finish := func(sessionID string, err error) {
+	finish := func(sessionID string, fellBackNoWT bool, err error) {
 		delete(m.todos.startingSquad, todoID)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
+		}
+		if fellBackNoWT {
+			if cur, ok := m.todoStore().ByID(todoID); ok && cur.Worktree {
+				cur.Worktree = false
+				_, _ = m.todoStore().Save(cur)
+			}
 		}
 		updated, lerr := m.todoStore().LinkSession(todoID, sessionID)
 		if lerr == nil && m.todos.selectedID == todoID {
@@ -1868,14 +1897,14 @@ func (m *Model) dispatchTodoToSquad(todoID string) {
 		})
 	}
 	if m.post == nil {
-		sid, err := run()
-		finish(sid, err)
+		sid, fellBack, err := run()
+		finish(sid, fellBack, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		sid, err := run()
-		m.toMain(post, func() { finish(sid, err) })
+		sid, fellBack, err := run()
+		m.toMain(post, func() { finish(sid, fellBack, err) })
 	})
 }
 

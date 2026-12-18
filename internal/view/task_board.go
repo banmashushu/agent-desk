@@ -896,7 +896,25 @@ func (m *Model) startBoardTask(t tasks.Task) {
 				Env:      envVars,
 				Trigger:  "task_board",
 			}
-			finishWF := func(rec wfengine.RunRecord, err error) {
+			runWF := func() (wfengine.RunRecord, bool, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				rec, err := startFn(ctx, req)
+				if err != nil && (req.Worktree || req.Graph.Worktree) && isNonGitWorktreeErr(err) {
+					retryReq := req
+					retryReq.Worktree = false
+					g := req.Graph.Clone()
+					g.Worktree = false
+					for i := range g.Nodes {
+						g.Nodes[i].Worktree = false
+					}
+					retryReq.Graph = g
+					rec, err = startFn(ctx, retryReq)
+					return rec, true, err
+				}
+				return rec, false, err
+			}
+			finishWF := func(rec wfengine.RunRecord, fellBackNoWT bool, err error) {
 				delete(m.taskBoard.starting, t.ID)
 				if err != nil {
 					m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
@@ -906,6 +924,9 @@ func (m *Model) startBoardTask(t tasks.Task) {
 				if !stillExists {
 					return
 				}
+				if fellBackNoWT {
+					cur.Worktree = false
+				}
 				cur.WorkflowRunID = rec.ID
 				cur.Status = tasks.StatusInProgress
 				_, _ = m.taskStore().Save(cur)
@@ -914,18 +935,14 @@ func (m *Model) startBoardTask(t tasks.Task) {
 				m.toast(feedback.ToastProps{Title: locales.TasksStartedToast(cur.Title), Type: feedback.ToastSuccess})
 			}
 			if m.post == nil || m.background == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				rec, err := startFn(ctx, req)
-				cancel()
-				finishWF(rec, err)
+				rec, fellBack, err := runWF()
+				finishWF(rec, fellBack, err)
 				return
 			}
 			post := m.post
 			m.background(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				rec, err := startFn(ctx, req)
-				cancel()
-				m.toMain(post, func() { finishWF(rec, err) })
+				rec, fellBack, err := runWF()
+				m.toMain(post, func() { finishWF(rec, fellBack, err) })
 			})
 			return
 		}
@@ -941,8 +958,8 @@ func (m *Model) startBoardTask(t tasks.Task) {
 	}
 	extraEnv, setupScript := m.projectAndAccountEnv(cwd, prov)
 	model := m.defaultModelIn(prov, cwd)
-	run := func() (string, error) {
-		id, err := m.core.NewSession(app.NewSessionRequest{
+	run := func() (string, bool, error) {
+		req := app.NewSessionRequest{
 			Provider:    prov,
 			Cwd:         cwd,
 			Model:       model,
@@ -950,17 +967,24 @@ func (m *Model) startBoardTask(t tasks.Task) {
 			Worktree:    t.Worktree,
 			Env:         extraEnv,
 			SetupScript: setupScript,
-		})
+		}
+		fellBackNoWT := false
+		id, err := m.core.NewSession(req)
+		if err != nil && req.Worktree && isNonGitWorktreeErr(err) {
+			req.Worktree = false
+			fellBackNoWT = true
+			id, err = m.core.NewSession(req)
+		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		_ = m.core.Rename(id, t.Title)
 		if err := m.core.Send(id, prompt); err != nil {
 			slog.Warn("board task send failed", "task", t.ID, "error", err)
 		}
-		return id, nil
+		return id, fellBackNoWT, nil
 	}
-	finish := func(id string, err error) {
+	finish := func(id string, fellBackNoWT bool, err error) {
 		delete(m.taskBoard.starting, t.ID)
 		if err != nil {
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
@@ -970,6 +994,9 @@ func (m *Model) startBoardTask(t tasks.Task) {
 		if !stillExists {
 			return
 		}
+		if fellBackNoWT {
+			cur.Worktree = false
+		}
 		cur.SessionID = id
 		cur.Status = tasks.StatusInProgress
 		_, _ = m.taskStore().Save(cur)
@@ -977,14 +1004,14 @@ func (m *Model) startBoardTask(t tasks.Task) {
 		m.toast(feedback.ToastProps{Title: locales.TasksStartedToast(cur.Title), Type: feedback.ToastSuccess})
 	}
 	if m.post == nil {
-		id, err := run()
-		finish(id, err)
+		id, fellBack, err := run()
+		finish(id, fellBack, err)
 		return
 	}
 	post := m.post
 	m.background(func() {
-		id, err := run()
-		post(func() { finish(id, err) })
+		id, fellBack, err := run()
+		post(func() { finish(id, fellBack, err) })
 	})
 }
 
