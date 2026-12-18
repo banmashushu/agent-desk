@@ -960,3 +960,191 @@ func TestTodosDispatchFallsBackCleanlyOutsideGitRepo(t *testing.T) {
 		t.Fatalf("expected Squad dispatch fallback to succeed and clear Worktree, got %+v", afterSq)
 	}
 }
+
+func TestTodosSlackChannelGroupingFilterAndMultiEntryMerge(t *testing.T) {
+	core := newFakeCore()
+	now := time.Now()
+	core.replace([]agent.Snapshot{
+		{ID: "s1", Title: "POS Repo", Cwd: "/src/pos-app", Provider: agent.Claude, Status: agent.StatusDone, UpdatedAt: now},
+	})
+
+	todoSt := todos.NewMemoryStore()
+	if _, err := todoSt.Save(todos.Item{
+		Title:      "手动补充压测报告",
+		Status:     todos.StatusTodo,
+		Category:   todos.CategoryOps,
+		ProjectDir: "/src/pos-app",
+	}); err != nil {
+		t.Fatalf("Save manual todo: %v", err)
+	}
+
+	added, _, err := todoSt.IngestDrafts([]todos.Item{
+		{
+			Title:    "修复小费同步超时",
+			Category: todos.CategoryDev,
+			Priority: todos.PriorityHigh,
+			Source: todos.Source{
+				Platform:    todos.PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "#pos-release",
+				SenderName:  "alice",
+				MessageTS:   "1734510100.000100",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734510100000100",
+				RawSnippet:  "@me 小费同步超时，帮忙看下",
+			},
+		},
+		{
+			Title:    "增加小费重试监控埋点",
+			Category: todos.CategoryDev,
+			Priority: todos.PriorityMedium,
+			Source: todos.Source{
+				Platform:    todos.PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "pos-release",
+				SenderName:  "bob",
+				MessageTS:   "1734510200.000200",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734510200000200",
+				RawSnippet:  "@me 顺便加个重试埋点",
+			},
+		},
+		{
+			Title:    "回放昨日失败小费订单",
+			Category: todos.CategoryOps,
+			Priority: todos.PriorityLow,
+			Source: todos.Source{
+				Platform:    todos.PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "#pos-release",
+				SenderName:  "carol",
+				MessageTS:   "1734510300.000300",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734510300000300",
+				RawSnippet:  "@me 修完后回放一下失败订单",
+			},
+		},
+		{
+			Title:    "确认网关灰度放量比例",
+			Category: todos.CategoryComm,
+			Source: todos.Source{
+				Platform:    todos.PlatformSlack,
+				ChannelID:   "D01ALICE",
+				ChannelName: "@alice",
+				SenderName:  "alice",
+				MessageTS:   "1734510400.000400",
+				RawSnippet:  "下午网关灰度先放 20% 可以吗？",
+			},
+		},
+		{
+			Title:    "核对网关回滚开关配置",
+			Category: todos.CategoryOps,
+			Source: todos.Source{
+				Platform:    todos.PlatformSlack,
+				ChannelID:   "D01ALICE",
+				ChannelName: "@alice",
+				SenderName:  "alice",
+				MessageTS:   "1734510500.000500",
+				RawSnippet:  "另外帮忙核对下回滚开关环境变量",
+			},
+		},
+	})
+	if err != nil || added != 5 {
+		t.Fatalf("IngestDrafts = (%d, %v), want 5", added, err)
+	}
+
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.OpenTodos()
+	tt := ui.NewTester(m.Root, 1280, 2200)
+
+	// 1. Opening Todos with Slack Inbox items auto-enables Channel grouping and renders Channel Filter Pills.
+	if m.todos.groupMode != todoGroupChannel {
+		t.Fatalf("expected auto todoGroupChannel on Slack Inbox open, got %v", m.todos.groupMode)
+	}
+	if !tt.HasText("#pos-release (3)") || !tt.HasText("@alice (2)") {
+		t.Fatalf("expected Slack channel filter pills #pos-release (3) and @alice (2), got %v", tt.Texts())
+	}
+
+	// 2. Click "#pos-release (3)" pill to filter exclusively to #pos-release, then click "All Sources" to show all.
+	if err := tt.Click("#pos-release (3)"); err != nil {
+		t.Fatalf("Click #pos-release (3) filter pill: %v", err)
+	}
+	if tt.HasText("确认网关灰度放量比例") {
+		t.Fatalf("expected @alice items hidden while filtering #pos-release")
+	}
+	if err := tt.Click(locales.TodosChannelAll()); err != nil {
+		t.Fatalf("Click All Sources pill: %v", err)
+	}
+	if !tt.HasText("确认网关灰度放量比例") {
+		t.Fatalf("expected @alice items visible again after clearing channel filter")
+	}
+
+	// 3. Click "Merge & Run AI" right on the #pos-release channel group header ->
+	// consolidates all 3 #pos-release drafts into 1 Doing todo and launches 1 combined Agent session!
+	if err := tt.Click(locales.TodosMergeAndRunBtn() + ": #pos-release"); err != nil {
+		t.Fatalf("Click #pos-release group Merge & Run AI: %v", err)
+	}
+	if len(core.sent) == 0 {
+		t.Fatalf("expected AI Agent session launched for merged #pos-release todo")
+	}
+	lastPrompt := core.sent[len(core.sent)-1].text
+	for _, want := range []string{"修复小费同步超时", "增加小费重试监控埋点", "回放昨日失败小费订单"} {
+		if !strings.Contains(lastPrompt, want) {
+			t.Fatalf("expected combined Agent prompt to contain %q, got:\n%s", want, lastPrompt)
+		}
+	}
+
+	// 4. Switch back to Inbox and click "Accept (2)" on the @alice group header.
+	m.todos.tab = todosTabInbox
+	m.ensureTodoSelection()
+	tt.Frame()
+	if err := tt.Click(locales.TodosApproveGroupBtn("2") + ": @alice"); err != nil {
+		t.Fatalf("Click @alice group Accept (2): %v", err)
+	}
+	if c := todoSt.Counts(now); c.Inbox != 0 {
+		t.Fatalf("expected 0 Inbox items after approving @alice group, got %+v", c)
+	}
+
+	// 5. Switch to Active tab, select one @alice todo, and merge its sibling via the
+	// right-hand Detail Inspector's "More in @alice (1)" card!
+	m.todos.tab = todosTabActive
+	var aliceFirst, aliceSecond todos.Item
+	for _, it := range todoSt.List() {
+		if _, lbl, ok := todos.SlackChannelDisplay(it.Source); ok && lbl == "@alice" {
+			if aliceFirst.ID == "" {
+				aliceFirst = it
+			} else {
+				aliceSecond = it
+			}
+		}
+	}
+	if aliceFirst.ID == "" || aliceSecond.ID == "" {
+		t.Fatalf("expected 2 active @alice items before inspector merge")
+	}
+	m.selectTodoItem(aliceFirst)
+	tt.Frame()
+
+	wantCardTitle := locales.TodosSameChannelCardTitle("@alice", "1")
+	if !tt.HasText(wantCardTitle) {
+		t.Fatalf("expected same-channel inspector card %q in %v", wantCardTitle, tt.Texts())
+	}
+	if err := tt.Click(locales.TodosMergeIntoCurrent() + ": " + aliceSecond.Title); err != nil {
+		t.Fatalf("Click inspector Merge In: %v", err)
+	}
+	// Now there should be 3 active items total: 1 merged #pos-release, 1 merged @alice, 1 manual item.
+	if c := todoSt.Counts(now); c.Active != 3 {
+		t.Fatalf("expected 3 active items after @alice merge, got %+v", c)
+	}
+
+	// 6. Batch mode multi-select merge: select all 3 active items and merge into 1 consolidated item.
+	if err := tt.Click(locales.TodosBatchMode()); err != nil {
+		t.Fatalf("Click Batch mode: %v", err)
+	}
+	if err := tt.Click(locales.TodosBatchSelectAll()); err != nil {
+		t.Fatalf("Click Select All: %v", err)
+	}
+	if err := tt.Click(locales.TodosMergeBtn("3")); err != nil {
+		t.Fatalf("Click Batch Merge (3): %v", err)
+	}
+	if c := todoSt.Counts(now); c.Active != 1 {
+		t.Fatalf("expected 1 consolidated active item after Batch Merge (3), got %+v", c)
+	}
+}

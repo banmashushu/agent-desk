@@ -2157,5 +2157,15 @@
   "todosRowRunAI": "Run AI",
   "todosApproveAndRun": "Accept & Run AI",
   "todosBatchRunAI": "Run with AI",
-  "todosBatchLaunchedAIToast": "Dispatched {count} todo(s) to AI"
+  "todosBatchLaunchedAIToast": "Dispatched {count} todo(s) to AI",
+  "todosGroupChannel": "Group: Channel",
+  "todosChannelGroupToggle": "By Channel",
+  "todosChannelAll": "All Sources",
+  "todosMergeBtn": "Merge ({count})",
+  "todosMergeAndRunBtn": "Merge & Run AI",
+  "todosApproveGroupBtn": "Accept ({count})",
+  "todosMergedToast": "Merged {count} todos into \"{title}\"",
+  "todosSameChannelCardTitle": "More in {channel} ({count})",
+  "todosMergeIntoCurrent": "Merge In",
+  "todosMergeAllChannel": "Merge All ({count})"
 }

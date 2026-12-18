@@ -21563,3 +21563,107 @@ func TodosBatchLaunchedAIToast(count string) string {
 func (msgs Messages) TodosBatchLaunchedAIToast(count string) string {
 	return Catalog.Format(msgs.locale, "todosBatchLaunchedAIToast", map[string]any{"count": count})
 }
+
+// TodosGroupChannel says "Group: Channel"
+// in the language the app shows.
+func TodosGroupChannel() string { return In(i18n.Locale()).TodosGroupChannel() }
+
+// TodosGroupChannel says "Group: Channel"
+// in the language of msgs.
+func (msgs Messages) TodosGroupChannel() string {
+	return Catalog.Format(msgs.locale, "todosGroupChannel", nil)
+}
+
+// TodosChannelGroupToggle says "By Channel"
+// in the language the app shows.
+func TodosChannelGroupToggle() string { return In(i18n.Locale()).TodosChannelGroupToggle() }
+
+// TodosChannelGroupToggle says "By Channel"
+// in the language of msgs.
+func (msgs Messages) TodosChannelGroupToggle() string {
+	return Catalog.Format(msgs.locale, "todosChannelGroupToggle", nil)
+}
+
+// TodosChannelAll says "All Sources"
+// in the language the app shows.
+func TodosChannelAll() string { return In(i18n.Locale()).TodosChannelAll() }
+
+// TodosChannelAll says "All Sources"
+// in the language of msgs.
+func (msgs Messages) TodosChannelAll() string {
+	return Catalog.Format(msgs.locale, "todosChannelAll", nil)
+}
+
+// TodosMergeBtn says "Merge ({count})"
+// in the language the app shows.
+func TodosMergeBtn(count string) string { return In(i18n.Locale()).TodosMergeBtn(count) }
+
+// TodosMergeBtn says "Merge ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosMergeBtn(count string) string {
+	return Catalog.Format(msgs.locale, "todosMergeBtn", map[string]any{"count": count})
+}
+
+// TodosMergeAndRunBtn says "Merge & Run AI"
+// in the language the app shows.
+func TodosMergeAndRunBtn() string { return In(i18n.Locale()).TodosMergeAndRunBtn() }
+
+// TodosMergeAndRunBtn says "Merge & Run AI"
+// in the language of msgs.
+func (msgs Messages) TodosMergeAndRunBtn() string {
+	return Catalog.Format(msgs.locale, "todosMergeAndRunBtn", nil)
+}
+
+// TodosApproveGroupBtn says "Accept ({count})"
+// in the language the app shows.
+func TodosApproveGroupBtn(count string) string { return In(i18n.Locale()).TodosApproveGroupBtn(count) }
+
+// TodosApproveGroupBtn says "Accept ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosApproveGroupBtn(count string) string {
+	return Catalog.Format(msgs.locale, "todosApproveGroupBtn", map[string]any{"count": count})
+}
+
+// TodosMergedToast says "Merged {count} todos into \"{title}\""
+// in the language the app shows.
+func TodosMergedToast(count string, title string) string {
+	return In(i18n.Locale()).TodosMergedToast(count, title)
+}
+
+// TodosMergedToast says "Merged {count} todos into \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosMergedToast(count string, title string) string {
+	return Catalog.Format(msgs.locale, "todosMergedToast", map[string]any{"count": count, "title": title})
+}
+
+// TodosSameChannelCardTitle says "More in {channel} ({count})"
+// in the language the app shows.
+func TodosSameChannelCardTitle(channel string, count string) string {
+	return In(i18n.Locale()).TodosSameChannelCardTitle(channel, count)
+}
+
+// TodosSameChannelCardTitle says "More in {channel} ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosSameChannelCardTitle(channel string, count string) string {
+	return Catalog.Format(msgs.locale, "todosSameChannelCardTitle", map[string]any{"channel": channel, "count": count})
+}
+
+// TodosMergeIntoCurrent says "Merge In"
+// in the language the app shows.
+func TodosMergeIntoCurrent() string { return In(i18n.Locale()).TodosMergeIntoCurrent() }
+
+// TodosMergeIntoCurrent says "Merge In"
+// in the language of msgs.
+func (msgs Messages) TodosMergeIntoCurrent() string {
+	return Catalog.Format(msgs.locale, "todosMergeIntoCurrent", nil)
+}
+
+// TodosMergeAllChannel says "Merge All ({count})"
+// in the language the app shows.
+func TodosMergeAllChannel(count string) string { return In(i18n.Locale()).TodosMergeAllChannel(count) }
+
+// TodosMergeAllChannel says "Merge All ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosMergeAllChannel(count string) string {
+	return Catalog.Format(msgs.locale, "todosMergeAllChannel", map[string]any{"count": count})
+}
