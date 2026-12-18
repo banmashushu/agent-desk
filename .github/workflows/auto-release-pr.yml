@@ -38,14 +38,20 @@ jobs:
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
+          TMP_JSON="$(mktemp)"
+          trap 'rm -f "$TMP_JSON"' EXIT
+
           # 1) Primary lookup: recently updated closed PRs targeting main.
           #    Unlike /commits/{sha}/pulls (which is eventually consistent and can
           #    return [] for several seconds right after a PR merge), the pulls list
           #    immediately carries the merged PR's exact merge_commit_sha.
-          CLOSED_PULLS_JSON="$(gh api "repos/${GH_REPO}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20")"
-          PR_NUM="$(CLOSED_PULLS_JSON="$CLOSED_PULLS_JSON" PUSH_SHA="$PUSH_SHA" python3 - <<'PY'
-          import json, os
-          pulls = json.loads(os.environ["CLOSED_PULLS_JSON"])
+          #    Stream API JSON to a temp file rather than an env var so large PR
+          #    bodies never exceed Linux's 128 KiB MAX_ARG_STRLEN execve limit.
+          gh api "repos/${GH_REPO}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20" > "$TMP_JSON"
+          PR_NUM="$(PUSH_SHA="$PUSH_SHA" python3 - "$TMP_JSON" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              pulls = json.load(f)
           push_sha = os.environ["PUSH_SHA"]
           for p in pulls:
               if p.get("merged_at") and p.get("merge_commit_sha") == push_sha:
@@ -56,10 +62,11 @@ jobs:
 
           # 2) Fallback: reverse lookup by commit SHA (handles older/reran pushes).
           if [[ -z "$PR_NUM" ]]; then
-            COMMIT_PULLS_JSON="$(gh api "repos/${GH_REPO}/commits/${PUSH_SHA}/pulls" || echo '[]')"
-            PR_NUM="$(COMMIT_PULLS_JSON="$COMMIT_PULLS_JSON" PUSH_SHA="$PUSH_SHA" python3 - <<'PY'
-          import json, os
-          pulls = json.loads(os.environ["COMMIT_PULLS_JSON"])
+            gh api "repos/${GH_REPO}/commits/${PUSH_SHA}/pulls" > "$TMP_JSON" || printf '[]' > "$TMP_JSON"
+            PR_NUM="$(PUSH_SHA="$PUSH_SHA" python3 - "$TMP_JSON" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              pulls = json.load(f)
           push_sha = os.environ["PUSH_SHA"]
           merged = [
               p for p in pulls
@@ -94,10 +101,11 @@ jobs:
             echo "should_release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          PR_DETAIL="$(gh api "repos/${GH_REPO}/pulls/${PR_NUM}")"
-          PR_DETAIL="$PR_DETAIL" PUSH_SHA="$PUSH_SHA" GITHUB_OUTPUT="$GITHUB_OUTPUT" python3 - <<'PY'
-          import json, os
-          pr = json.loads(os.environ["PR_DETAIL"])
+          gh api "repos/${GH_REPO}/pulls/${PR_NUM}" > "$TMP_JSON"
+          PUSH_SHA="$PUSH_SHA" GITHUB_OUTPUT="$GITHUB_OUTPUT" python3 - "$TMP_JSON" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              pr = json.load(f)
           push_sha = os.environ["PUSH_SHA"]
           out_path = os.environ["GITHUB_OUTPUT"]
 
@@ -175,17 +183,20 @@ jobs:
           # error, output that cannot be read) stops the job rather than be
           # taken for a missing release and republished.
           release_complete() {
-            local tag="$1" view err dir rc
+            local tag="$1" view_file err dir rc
+            view_file="$(mktemp)"
             err="$(mktemp)"
-            if ! view="$(gh release view "$tag" --json isDraft,assets 2>"$err")"; then
-              if grep -qi 'release not found' "$err"; then rm -f "$err"; return 1; fi
+            if ! gh release view "$tag" --json isDraft,assets >"$view_file" 2>"$err"; then
+              if grep -qi 'release not found' "$err"; then rm -f "$view_file" "$err"; return 1; fi
+              rm -f "$view_file"
               die "cannot read the GitHub Release of $tag: $(cat "$err")"
             fi
             rc=0
-            VIEW="$view" python3 - <<'PY' || rc=$?
-          import json, os, sys
+            python3 - "$view_file" <<'PY' || rc=$?
+          import json, sys
           try:
-              view = json.loads(os.environ["VIEW"])
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  view = json.load(f)
               names = {a["name"] for a in view["assets"]}
               draft = view["isDraft"]
           except Exception as e:
@@ -197,20 +208,21 @@ jobs:
           PY
             case "$rc" in
               0) ;;
-              1) rm -f "$err"; return 1 ;;
-              *) die "cannot read the GitHub Release of $tag" ;;
+              1) rm -f "$view_file" "$err"; return 1 ;;
+              *) rm -f "$view_file" "$err"; die "cannot read the GitHub Release of $tag" ;;
             esac
             dir="$(mktemp -d)"
             # The checksum list is there: failing to download it is no sign
             # of a missing asset.
             gh release download "$tag" --pattern SHA256SUMS.txt --dir "$dir" 2>"$err" >/dev/null \
-              || die "cannot download SHA256SUMS.txt of $tag: $(cat "$err")"
+              || { rm -rf "$dir" "$view_file"; die "cannot download SHA256SUMS.txt of $tag: $(cat "$err")"; }
             rc=0
-            VIEW="$view" python3 - "$dir/SHA256SUMS.txt" <<'PY' || rc=$?
-          import json, os, re, sys
-          names = {a["name"] for a in json.loads(os.environ["VIEW"])["assets"]}
+            python3 - "$view_file" "$dir/SHA256SUMS.txt" <<'PY' || rc=$?
+          import json, re, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              names = {a["name"] for a in json.load(f)["assets"]}
           listed = []
-          for line in open(sys.argv[1], encoding="utf-8", errors="strict"):
+          for line in open(sys.argv[2], encoding="utf-8", errors="strict"):
               if not line.strip():
                   continue
               m = re.fullmatch(r"[0-9a-f]{64} [ *](\S.*)", line.rstrip("\n"))
@@ -223,7 +235,7 @@ jobs:
           if missing:
               print("missing assets: " + ", ".join(missing), file=sys.stderr); sys.exit(1)
           PY
-            rm -rf "$dir" "$err"
+            rm -rf "$dir" "$view_file" "$err"
             case "$rc" in
               0) return 0 ;;
               1) return 1 ;;
