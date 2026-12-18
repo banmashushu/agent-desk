@@ -375,15 +375,20 @@ func NormalizePriority(raw Priority) Priority {
 // items so repeated pulls over overlapping time windows never duplicate drafts
 // or resurrect ignored/completed items. Manual items return "" unless they carry
 // an explicit external source anchor.
+//
+// Importantly, MessageTS (and reply Permalink) take precedence over ThreadTS so
+// that a brand-new @mention or follow-up reply inside an older existing Slack
+// thread receives its own fingerprint instead of colliding with the thread root.
 func ComputeFingerprint(src Source) string {
+	src = NormalizeSlackSource(src)
 	plat := strings.ToLower(strings.TrimSpace(string(src.Platform)))
 	if plat == "" || plat == string(PlatformManual) {
 		return ""
 	}
 	anchor := firstNonEmpty(
-		strings.TrimSpace(src.ThreadTS),
 		strings.TrimSpace(src.MessageTS),
 		strings.TrimSpace(src.Permalink),
+		strings.TrimSpace(src.ThreadTS),
 	)
 	ch := strings.ToLower(firstNonEmpty(
 		strings.TrimSpace(src.ChannelID),
@@ -401,8 +406,196 @@ func ComputeFingerprint(src Source) string {
 	return ""
 }
 
+// NormalizeSlackSource backfills missing ChannelID, MessageTS, and ThreadTS from
+// Slack message/reply permalinks (`.../archives/<CH>/p<16-digits>?thread_ts=...`)
+// and repairs cases where an LLM placed the parent thread_ts in MessageTS while
+// linking to a newer thread reply permalink.
+func NormalizeSlackSource(src Source) Source {
+	src.ChannelID = strings.TrimSpace(src.ChannelID)
+	src.ChannelName = strings.TrimSpace(src.ChannelName)
+	src.MessageTS = normalizeSlackTSString(src.MessageTS)
+	src.ThreadTS = normalizeSlackTSString(src.ThreadTS)
+	src.Permalink = strings.TrimSpace(src.Permalink)
+
+	lowLink := strings.ToLower(src.Permalink)
+	isSlack := strings.EqualFold(strings.TrimSpace(string(src.Platform)), string(PlatformSlack)) ||
+		strings.Contains(lowLink, ".slack.com/archives/")
+	if !isSlack || src.Permalink == "" {
+		return src
+	}
+
+	permChID, permMsgTS, permThreadTS := parseSlackPermalinkMeta(src.Permalink)
+	if src.ChannelID == "" && permChID != "" {
+		src.ChannelID = permChID
+	}
+	if src.ThreadTS == "" && permThreadTS != "" {
+		src.ThreadTS = permThreadTS
+	}
+	if src.MessageTS == "" && permMsgTS != "" {
+		src.MessageTS = permMsgTS
+	} else if permMsgTS != "" && src.ThreadTS != "" && src.MessageTS == src.ThreadTS {
+		if cmp, ok := compareSlackTS(permMsgTS, src.MessageTS); ok && cmp > 0 {
+			src.MessageTS = permMsgTS
+		}
+	}
+	return src
+}
+
+func parseSlackPermalinkMeta(rawURL string) (channelID, messageTS, threadTS string) {
+	u := strings.TrimSpace(rawURL)
+	if hash := strings.IndexByte(u, '#'); hash >= 0 {
+		u = u[:hash]
+	}
+	pathPart, queryPart, _ := strings.Cut(u, "?")
+	if idx := strings.Index(strings.ToLower(pathPart), "/archives/"); idx >= 0 {
+		rest := pathPart[idx+len("/archives/"):]
+		chSeg, msgSeg, hasSecond := strings.Cut(rest, "/")
+		chSeg = strings.TrimSpace(chSeg)
+		if looksLikeSlackConversationID(chSeg) {
+			channelID = chSeg
+		}
+		if hasSecond {
+			msgSeg, _, _ = strings.Cut(msgSeg, "/")
+			msgSeg = strings.TrimSpace(msgSeg)
+			if len(msgSeg) > 7 && (msgSeg[0] == 'p' || msgSeg[0] == 'P') {
+				messageTS = normalizeSlackTSString(msgSeg[1:])
+			}
+		}
+	}
+	if queryPart != "" {
+		for _, kv := range strings.Split(queryPart, "&") {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "thread_ts":
+				threadTS = normalizeSlackTSString(v)
+			case "cid":
+				if channelID == "" && looksLikeSlackConversationID(strings.TrimSpace(v)) {
+					channelID = strings.TrimSpace(v)
+				}
+			}
+		}
+	}
+	return channelID, messageTS, threadTS
+}
+
+func normalizeSlackTSString(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if (s[0] == 'p' || s[0] == 'P') && len(s) > 7 {
+		allDigits := true
+		for i := 1; i < len(s); i++ {
+			if s[i] < '0' || s[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			s = s[1:]
+		}
+	}
+	if !strings.Contains(s, ".") && len(s) >= 15 {
+		allDigits := true
+		for i := 0; i < len(s); i++ {
+			if s[i] < '0' || s[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return s[:len(s)-6] + "." + s[len(s)-6:]
+		}
+	}
+	return s
+}
+
+func parseSlackTSParts(ts string) (sec int64, nsec int64, ok bool) {
+	ts = normalizeSlackTSString(ts)
+	if ts == "" {
+		return 0, 0, false
+	}
+	secStr, fracStr, hasDot := strings.Cut(ts, ".")
+	if len(secStr) < 9 {
+		return 0, 0, false
+	}
+	for i := 0; i < len(secStr); i++ {
+		if secStr[i] < '0' || secStr[i] > '9' {
+			return 0, 0, false
+		}
+		sec = sec*10 + int64(secStr[i]-'0')
+	}
+	if sec <= 1_000_000_000 {
+		return 0, 0, false
+	}
+	if hasDot {
+		digits := 0
+		for i := 0; i < len(fracStr); i++ {
+			if fracStr[i] < '0' || fracStr[i] > '9' {
+				return 0, 0, false
+			}
+			if digits < 9 {
+				nsec = nsec*10 + int64(fracStr[i]-'0')
+				digits++
+			}
+		}
+		for digits < 9 {
+			nsec *= 10
+			digits++
+		}
+	}
+	return sec, nsec, true
+}
+
+func compareSlackTS(a, b string) (int, bool) {
+	sa, na, okA := parseSlackTSParts(a)
+	sb, nb, okB := parseSlackTSParts(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	switch {
+	case sa < sb:
+		return -1, true
+	case sa > sb:
+		return 1, true
+	case na < nb:
+		return -1, true
+	case na > nb:
+		return 1, true
+	default:
+		return 0, true
+	}
+}
+
+func slackThreadKeys(src Source) []string {
+	src = NormalizeSlackSource(src)
+	if !strings.EqualFold(strings.TrimSpace(string(src.Platform)), string(PlatformSlack)) {
+		return nil
+	}
+	rootTS := firstNonEmpty(src.ThreadTS, src.MessageTS)
+	if _, _, ok := parseSlackTSParts(rootTS); !ok {
+		return nil
+	}
+	var keys []string
+	if id := strings.ToLower(strings.TrimSpace(src.ChannelID)); id != "" {
+		keys = append(keys, "id:"+id+"\x00"+rootTS)
+	}
+	if nm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(src.ChannelName), "#")); nm != "" {
+		keys = append(keys, "nm:"+nm+"\x00"+rootTS)
+	}
+	if len(keys) == 0 {
+		keys = append(keys, "ts:\x00"+rootTS)
+	}
+	return keys
+}
+
 type ignoredRecord struct {
 	Fingerprint string    `json:"fingerprint"`
+	ThreadKeys  []string  `json:"threadKeys,omitempty"`
+	MessageTS   string    `json:"messageTs,omitempty"`
 	IgnoredAt   time.Time `json:"ignoredAt"`
 }
 
@@ -604,6 +797,7 @@ func (s *Store) Save(it Item) (Item, error) {
 	if it.Source.Platform == "" {
 		it.Source.Platform = PlatformManual
 	}
+	it.Source = NormalizeSlackSource(it.Source)
 	if it.Fingerprint == "" {
 		it.Fingerprint = ComputeFingerprint(it.Source)
 	}
@@ -648,8 +842,11 @@ func (s *Store) Save(it Item) (Item, error) {
 }
 
 // IngestDrafts deduplicates and inserts chat-extracted todo candidates into the
-// Inbox. Items whose fingerprint already exists in active/done todos or in the
-// ignored history are skipped.
+// Inbox. Items whose message fingerprint (or per-thread messageTs watermark) is
+// already covered by active/done todos or ignored history are skipped, whereas
+// brand-new replies (`messageTs > maxSeenThreadTs`) inside an existing Slack
+// thread either upgrade an untriaged Inbox draft in place or create a fresh
+// Inbox draft so new @mentions in older threads are never lost.
 func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) {
 	if s == nil || len(drafts) == 0 {
 		return 0, 0, nil
@@ -659,20 +856,52 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 	if s.readErr != nil {
 		return 0, 0, ErrCorruptStore
 	}
-	seenFP := make(map[string]bool, len(s.items)+len(s.ignored)+len(drafts))
-	for _, it := range s.items {
+	seenFP := make(map[string]bool, (len(s.items)+len(s.ignored)+len(drafts))*2)
+	maxThreadTS := make(map[string]string, len(s.items)+len(s.ignored))
+	recordWatermark := func(keys []string, msgTS string) {
+		if _, _, ok := parseSlackTSParts(msgTS); !ok {
+			return
+		}
+		for _, k := range keys {
+			if cur, exists := maxThreadTS[k]; !exists {
+				maxThreadTS[k] = msgTS
+			} else if cmp, ok := compareSlackTS(msgTS, cur); ok && cmp > 0 {
+				maxThreadTS[k] = msgTS
+			}
+		}
+	}
+
+	inboxByThread := make(map[string]int)
+	for i, it := range s.items {
 		if it.Fingerprint != "" {
 			seenFP[it.Fingerprint] = true
+		}
+		normSrc := NormalizeSlackSource(it.Source)
+		if cfp := ComputeFingerprint(normSrc); cfp != "" {
+			seenFP[cfp] = true
+		}
+		tKeys := slackThreadKeys(normSrc)
+		recordWatermark(tKeys, firstNonEmpty(normSrc.MessageTS, normSrc.ThreadTS))
+		if it.Status == StatusInbox {
+			for _, k := range tKeys {
+				if _, exists := inboxByThread[k]; !exists {
+					inboxByThread[k] = i
+				}
+			}
 		}
 	}
 	for _, ig := range s.ignored {
 		if ig.Fingerprint != "" {
 			seenFP[ig.Fingerprint] = true
 		}
+		recordWatermark(ig.ThreadKeys, ig.MessageTS)
 	}
 
 	now := time.Now()
 	var fresh []Item
+	freshByThread := make(map[string]int)
+	promotedExistingIDs := make(map[string]bool)
+
 	for _, d := range drafts {
 		d.Title = strings.TrimSpace(d.Title)
 		if d.Title == "" {
@@ -681,9 +910,8 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		if d.Source.Platform == "" {
 			d.Source.Platform = PlatformSlack
 		}
-		if d.Fingerprint == "" {
-			d.Fingerprint = ComputeFingerprint(d.Source)
-		}
+		d.Source = NormalizeSlackSource(d.Source)
+		d.Fingerprint = ComputeFingerprint(d.Source)
 		if d.Fingerprint == "" {
 			// Ensure every ingested draft has a deterministic dedup fingerprint
 			// even if the model omitted message_ts and raw_snippet.
@@ -694,25 +922,122 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 			skipped++
 			continue
 		}
+
+		tKeys := slackThreadKeys(d.Source)
+		dMsgTS := firstNonEmpty(d.Source.MessageTS, d.Source.ThreadTS)
+		if len(tKeys) > 0 && dMsgTS != "" {
+			var knownMax string
+			for _, k := range tKeys {
+				if ts := maxThreadTS[k]; ts != "" {
+					if knownMax == "" {
+						knownMax = ts
+					} else if cmp, ok := compareSlackTS(ts, knownMax); ok && cmp > 0 {
+						knownMax = ts
+					}
+				}
+			}
+			if knownMax != "" {
+				if cmp, ok := compareSlackTS(dMsgTS, knownMax); ok && cmp <= 0 {
+					skipped++
+					continue
+				}
+			}
+		}
+
 		seenFP[d.Fingerprint] = true
+		recordWatermark(tKeys, dMsgTS)
+		d = sanitizeItem(d)
+
+		// If an untriaged StatusInbox draft already exists for this exact Slack
+		// thread (either in s.items or earlier in fresh), upgrade it in place
+		// with the latest reply context rather than stacking duplicate drafts.
+		freshIdx := -1
+		for _, k := range tKeys {
+			if idx, ok := freshByThread[k]; ok {
+				freshIdx = idx
+				break
+			}
+		}
+		if freshIdx >= 0 {
+			mergeNewerThreadDraft(&fresh[freshIdx], d, now)
+			continue
+		}
+
+		existingInboxIdx := -1
+		for _, k := range tKeys {
+			if idx, ok := inboxByThread[k]; ok {
+				existingInboxIdx = idx
+				break
+			}
+		}
+		if existingInboxIdx >= 0 {
+			alreadyCounted := promotedExistingIDs[s.items[existingInboxIdx].ID]
+			mergeNewerThreadDraft(&s.items[existingInboxIdx], d, now)
+			promotedExistingIDs[s.items[existingInboxIdx].ID] = true
+			if !alreadyCounted {
+				added++
+			}
+			continue
+		}
+
 		d.ID = nextTodoID(now)
 		d.Status = StatusInbox
-		d = sanitizeItem(d)
 		if d.CreatedAt.IsZero() {
 			d.CreatedAt = now
 		}
 		d.UpdatedAt = now
+		newIdx := len(fresh)
 		fresh = append(fresh, cloneItem(d))
+		for _, k := range tKeys {
+			freshByThread[k] = newIdx
+		}
 		added++
 	}
-	if added == 0 {
+	if added == 0 && len(promotedExistingIDs) == 0 {
 		return 0, skipped, nil
 	}
-	s.items = append(fresh, s.items...)
+	if len(promotedExistingIDs) > 0 {
+		var promoted, rest []Item
+		for _, it := range s.items {
+			if promotedExistingIDs[it.ID] {
+				promoted = append(promoted, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		s.items = append(append(fresh, promoted...), rest...)
+	} else {
+		s.items = append(fresh, s.items...)
+	}
 	if err := s.saveLocked(); err != nil {
 		return 0, skipped, err
 	}
 	return added, skipped, nil
+}
+
+func mergeNewerThreadDraft(dst *Item, newer Item, now time.Time) {
+	if newer.Title != "" {
+		dst.Title = newer.Title
+	}
+	if newer.Notes != "" {
+		dst.Notes = newer.Notes
+	}
+	if len(newer.Checklist) > 0 {
+		dst.Checklist = slices.Clone(newer.Checklist)
+	}
+	if newer.Category != "" {
+		dst.Category = newer.Category
+	}
+	if newer.Priority != "" {
+		dst.Priority = newer.Priority
+	}
+	if newer.DueAt != nil {
+		t := *newer.DueAt
+		dst.DueAt = &t
+	}
+	dst.Source = newer.Source
+	dst.Fingerprint = newer.Fingerprint
+	dst.UpdatedAt = now
 }
 
 // Approve promotes an Inbox draft into an active Todo (optionally pinned to Today).
@@ -784,10 +1109,10 @@ func (s *Store) removeAndRemember(id string, rememberFP bool) error {
 	if idx < 0 {
 		return nil
 	}
-	fp := s.items[idx].Fingerprint
+	rem := s.items[idx]
 	s.items = slices.Delete(s.items, idx, idx+1)
-	if rememberFP && fp != "" {
-		s.rememberIgnoredLocked(fp, time.Now())
+	if rememberFP {
+		s.rememberIgnoredItemLocked(rem, time.Now())
 	}
 	return s.saveLocked()
 }
@@ -806,9 +1131,7 @@ func (s *Store) ClearCompleted() (int, error) {
 	for _, it := range s.items {
 		if it.Status == StatusDone {
 			removed++
-			if it.Fingerprint != "" {
-				s.rememberIgnoredLocked(it.Fingerprint, now)
-			}
+			s.rememberIgnoredItemLocked(it, now)
 			continue
 		}
 		kept = append(kept, it)
@@ -1139,9 +1462,7 @@ func (s *Store) BatchDelete(ids []string) (int, error) {
 	for _, it := range s.items {
 		if idSet[it.ID] {
 			removed++
-			if it.Fingerprint != "" {
-				s.rememberIgnoredLocked(it.Fingerprint, now)
-			}
+			s.rememberIgnoredItemLocked(it, now)
 			continue
 		}
 		kept = append(kept, it)
@@ -1374,7 +1695,23 @@ func (s *Store) indexLocked(id string) int {
 	return -1
 }
 
-func (s *Store) rememberIgnoredLocked(fp string, now time.Time) {
+func (s *Store) rememberIgnoredItemLocked(it Item, now time.Time) {
+	norm := NormalizeSlackSource(it.Source)
+	fp := strings.TrimSpace(it.Fingerprint)
+	if cfp := ComputeFingerprint(norm); cfp != "" {
+		if fp == "" {
+			fp = cfp
+		} else if fp != cfp {
+			s.upsertIgnoredRecordLocked(cfp, slackThreadKeys(norm), firstNonEmpty(norm.MessageTS, norm.ThreadTS), now)
+		}
+	}
+	if fp == "" {
+		return
+	}
+	s.upsertIgnoredRecordLocked(fp, slackThreadKeys(norm), firstNonEmpty(norm.MessageTS, norm.ThreadTS), now)
+}
+
+func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, msgTS string, now time.Time) {
 	fp = strings.TrimSpace(fp)
 	if fp == "" {
 		return
@@ -1382,11 +1719,19 @@ func (s *Store) rememberIgnoredLocked(fp string, now time.Time) {
 	for i := range s.ignored {
 		if s.ignored[i].Fingerprint == fp {
 			s.ignored[i].IgnoredAt = now
+			if len(threadKeys) > 0 {
+				s.ignored[i].ThreadKeys = slices.Clone(threadKeys)
+			}
+			if msgTS != "" {
+				s.ignored[i].MessageTS = msgTS
+			}
 			return
 		}
 	}
 	s.ignored = append(s.ignored, ignoredRecord{
 		Fingerprint: fp,
+		ThreadKeys:  slices.Clone(threadKeys),
+		MessageTS:   msgTS,
 		IgnoredAt:   now,
 	})
 	if len(s.ignored) > maxIgnoredRecords {

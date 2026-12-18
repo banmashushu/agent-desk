@@ -1429,7 +1429,30 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 	cfg := st.SlackConfig()
 	var existingTitles []string
 	for _, it := range st.List() {
-		if !it.IsDone() && it.Title != "" {
+		if it.Title == "" {
+			continue
+		}
+		if it.Source.Platform == todos.PlatformSlack {
+			norm := todos.NormalizeSlackSource(it.Source)
+			ts := norm.MessageTS
+			if ts == "" {
+				ts = norm.ThreadTS
+			}
+			ch := norm.ChannelName
+			if ch == "" {
+				ch = norm.ChannelID
+			}
+			switch {
+			case ch != "" && ts != "":
+				existingTitles = append(existingTitles, it.Title+" ("+ch+", syncedUpToTs="+ts+")")
+			case ts != "":
+				existingTitles = append(existingTitles, it.Title+" (syncedUpToTs="+ts+")")
+			default:
+				existingTitles = append(existingTitles, it.Title)
+			}
+			continue
+		}
+		if !it.IsDone() {
 			existingTitles = append(existingTitles, it.Title)
 		}
 	}

@@ -373,3 +373,114 @@ func TestParseInputWithLinkAndAgentPromptLinkInclusion(t *testing.T) {
 		}
 	}
 }
+
+func TestSlackExistingThreadNewMentionIngestAndWatermark(t *testing.T) {
+	st := NewMemoryStore()
+
+	// 1. Day 1: Thread root message synced and marked Done.
+	rootDraft := Item{
+		Title: "排查账单导出分页问题",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "alice",
+			MessageTS:   "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734300000000100",
+			RawSnippet:  "@me 账单导出第 2 页有重复",
+		},
+	}
+	added, skipped, err := st.IngestDrafts([]Item{rootDraft})
+	if err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("root IngestDrafts = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	rootID := st.List()[0].ID
+	if _, err := st.Approve(rootID, true); err != nil {
+		t.Fatalf("Approve root: %v", err)
+	}
+	if _, err := st.SetStatus(rootID, StatusDone); err != nil {
+		t.Fatalf("SetStatus Done: %v", err)
+	}
+
+	// Re-pulling the same root message (even with ThreadTS filled in) must be skipped.
+	sameAsRoot := rootDraft
+	sameAsRoot.Source.ThreadTS = "1734300000.000100"
+	if added, skipped, err = st.IngestDrafts([]Item{sameAsRoot}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("re-pull root = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+
+	// 2. Day 2: Teammate @mentions me AGAIN inside that existing thread with a new reply ts.
+	// Must be ingested as a brand-new Inbox draft (NOT swallowed by ThreadTS collision!).
+	reply1 := Item{
+		Title: "跟进账单导出 CSV 金额列缺失",
+		Notes: "同一 Thread 新回复：CSV 格式下金额列为空",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "bob",
+			MessageTS:   "1734410500.002300",
+			ThreadTS:    "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734410500002300?thread_ts=1734300000.000100&cid=C01DEV",
+			RawSnippet:  "@me 刚验证了下，CSV 格式导出金额列还是空的，再帮忙看下",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply1}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("new reply in existing thread = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	if c := st.Counts(time.Now()); c.Inbox != 1 || c.Done != 1 {
+		t.Fatalf("Counts after thread reply = %+v, want Inbox=1 Done=1", c)
+	}
+
+	// 3. Before user triages reply1, another newer @mention arrives in the same thread,
+	// AND simulate LLM mistakenly copying parent thread_ts into MessageTS while permalink has the newer reply ts!
+	reply2BadMsgTS := Item{
+		Title: "修复账单导出 CSV 金额列与表头时区",
+		Notes: "补充：表头时区也需要改为商户本地时区",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelName: "#dev",
+			SenderName:  "carol",
+			MessageTS:   "1734300000.000100", // Buggy LLM put root thread_ts here
+			ThreadTS:    "1734300000.000100",
+			Permalink:   "https://acme.slack.com/archives/C01DEV/p1734450000009900?thread_ts=1734300000.000100&cid=C01DEV",
+			RawSnippet:  "@me 顺便把 CSV 表头时区也改成商户本地时区吧",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply2BadMsgTS}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("newer reply upgrading untriaged Inbox draft = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+	// Must upgrade the single untriaged Inbox card in place rather than stacking 2 Inbox cards.
+	if c := st.Counts(time.Now()); c.Inbox != 1 {
+		t.Fatalf("Inbox count after in-place thread draft upgrade = %d, want 1", c.Inbox)
+	}
+	top := st.List()[0]
+	if top.Title != "修复账单导出 CSV 金额列与表头时区" || top.Source.MessageTS != "1734450000.009900" || top.Source.ChannelID != "C01DEV" {
+		t.Fatalf("expected upgraded Inbox draft with repaired MessageTS & ChannelID, got %+v", top)
+	}
+
+	// 4. User ignores that Inbox draft -> re-pulling 1734450000.009900 (or older 1734410500.002300) is skipped,
+	// while a brand-new @mention later (1734490000.001100) STILL syncs into Inbox!
+	if err := st.Ignore(top.ID); err != nil {
+		t.Fatalf("Ignore: %v", err)
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply1, reply2BadMsgTS}); err != nil || added != 0 || skipped != 2 {
+		t.Fatalf("re-pulling at/before ignored thread watermark = (%d, %d, %v), want (0, 2, nil)", added, skipped, err)
+	}
+
+	reply3 := Item{
+		Title: "紧急回滚导出灰度开关",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01DEV",
+			ChannelName: "#dev",
+			SenderName:  "oncall",
+			MessageTS:   "1734490000.001100",
+			ThreadTS:    "1734300000.000100",
+			RawSnippet:  "@me 线上告警了，先帮忙把灰度开关切回旧版",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reply3}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("brand-new @mention after ignored thread watermark = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+}

@@ -417,7 +417,6 @@ func (s *todoSyncer) runClaudeReadOnlyGate(
 		"--verbose",
 		"--permission-prompt-tool", "stdio",
 		"--permission-mode", "plan",
-		"--effort", "low",
 	}
 	chosenModel := strings.TrimSpace(model)
 	if chosenModel == "" {
@@ -865,46 +864,61 @@ func parseTurnResult(raw json.RawMessage) (string, error) {
 }
 
 func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string, now time.Time) string {
-	since := cfg.LastSyncedAt
-	if since.IsZero() {
-		since = now.Add(-time.Duration(cfg.EffectiveLookbackHours()) * time.Hour)
-	} else {
-		// Overlap by 10 minutes to catch late thread replies; Go-side fingerprint
-		// deduplication prevents duplicate Inbox drafts.
-		since = since.Add(-10 * time.Minute)
+	// Always scan at least the rolling lookback window (default 24h) even when
+	// LastSyncedAt is recent: Slack search indexing can lag by several minutes,
+	// and Go-side messageTs/threadTs watermark deduplication guarantees zero
+	// duplicate drafts while catching new @mentions inside older threads.
+	lookback := time.Duration(cfg.EffectiveLookbackHours()) * time.Hour
+	since := now.Add(-lookback)
+	checkpointNote := ""
+	if !cfg.LastSyncedAt.IsZero() {
+		cursor := cfg.LastSyncedAt.Add(-15 * time.Minute)
+		if cursor.Before(since) {
+			since = cursor
+		}
+		maxSince := now.Add(-168 * time.Hour)
+		if since.Before(maxSince) {
+			since = maxSince
+		}
+		checkpointNote = fmt.Sprintf(" (last sync checkpoint: %s — prioritize messages & new thread replies after this checkpoint, plus any unsynced @mentions within the window)",
+			cfg.LastSyncedAt.In(now.Location()).Format("2006-01-02 15:04 -07:00"))
 	}
 
 	var scopes []string
-	if cfg.EffectiveDirectMessages() {
-		scopes = append(scopes,
-			"- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so you MUST explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"` and date filter `after:...`, and/or list recent `im,mpim` DM channels and read them with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a DM is actionable!")
-	}
 	if cfg.IncludeMentions {
 		scopes = append(scopes,
-			"- Channel mentions of me (`@me` / `<@MY_USER_ID>`) and active threads awaiting my reply or action (identify my own Slack user ID first via `slack_read_user_profile` if needed)")
+			"- Direct `@mentions` of me (`<@MY_USER_ID>`) across ALL public channels, private channels, group DMs, AND **new replies inside older/existing threads**:\n"+
+				"  * STEP 1 (Mandatory): Call `slack_read_user_profile` (with empty args `{}`) FIRST to get my real Slack `user_id` (e.g. `U04...`) and username/display name. Note: in Slack search, `to:me` ONLY searches 1-on-1 DMs and misses all channel/thread `@mentions`, and literal `\"@me\"` does NOT match `<@MY_USER_ID>`!\n"+
+				"  * STEP 2 (Mandatory): Call `slack_search_public_and_private` with `query: \"<@MY_USER_ID> after:YYYY-MM-DD\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"` (NEVER leave `sort` on default relevance score, which buries short recent thread replies like `@me 这个再看下`!).\n"+
+				"  * STEP 3 (Thread expansion): Whenever ANY search hit is inside a thread (has `thread_ts` or `?thread_ts=` in `permalink`, even if the parent thread started days/weeks ago!), call `slack_read_thread` on `(channel_id, thread_ts)` to read the parent context + latest replies.")
+	}
+	if cfg.EffectiveDirectMessages() {
+		scopes = append(scopes,
+			"- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`, and/or read recent `im,mpim` channels with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a DM is actionable!")
 	}
 	if cfg.EffectiveSelfMessages() {
 		scopes = append(scopes,
-			"- Actionable messages sent BY ME (`from:me`): (a) Self-DM / personal memo messages I sent to myself (notes, links, tickets, reminders, TODOs), AND (b) commitments I made in any DM or channel (e.g. '我来看下', '我晚点修', '我跟进一下', 'I will check/fix this', 'TODO') that represent work I need to do")
+			"- Actionable messages sent BY ME (`from:me`, searched with `sort: \"timestamp\"`, `sort_dir: \"desc\"`): (a) Self-DM / personal memo messages I sent to myself (notes, links, tickets, reminders, TODOs), (b) commitments I made in any DM or channel (e.g. '我来看下', '我晚点修', '我跟进一下', 'I will check/fix this', 'TODO'), AND (c) threads I recently participated in where a teammate subsequently posted a newer reply asking me a follow-up question or action (inspect via `slack_read_thread`)")
 	}
 	if cfg.IncludeSaved {
 		scopes = append(scopes, "- Messages I starred / saved for later (if the Slack MCP exposes saved/starred search or list)")
 	}
 	channels := cfg.ChannelList()
 	if len(channels) > 0 {
-		scopes = append(scopes, "- Recent discussions and action items in watched channels or specific `@person` DM contacts: "+strings.Join(channels, ", "))
+		scopes = append(scopes,
+			"- Watched channels or specific `@person` DM contacts ("+strings.Join(channels, ", ")+"): when calling `slack_read_channel`, remember Slack channel history lists parent messages by parent `ts` — also check parent messages whose `latest_reply` falls within the sync window and call `slack_read_thread` on them so new `@mentions` or replies in older threads are never missed")
 	}
 	if len(scopes) == 0 {
-		scopes = append(scopes, "- Personal 1-on-1 DMs, direct mentions, self-memos, and recent work discussions relevant to me")
+		scopes = append(scopes, "- Personal 1-on-1 DMs, direct mentions, thread replies mentioning me, self-memos, and recent work discussions relevant to me")
 	}
 
 	existingHint := "(none)"
 	if len(existingTitles) > 0 {
-		limit := min(len(existingTitles), 20)
+		limit := min(len(existingTitles), 25)
 		existingHint = strings.Join(existingTitles[:limit], " | ")
 	}
 
-	selfRule := "3. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
+	selfRule := "4. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
 	if cfg.EffectiveSelfMessages() {
 		selfRule += " Do NOT discard actionable self-notes/links I sent in my Self-DM or tasks I explicitly committed to handle myself."
 	}
@@ -912,20 +926,22 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 	return fmt.Sprintf(
 		"You are syncing actionable personal work todo items from Slack using the connected read-only Slack MCP tools.\n"+
 			"Current local time: %s\n"+
-			"Incremental sync window: messages/threads updated since %s (search date filter hint: after:%s).\n\n"+
-			"Target Slack scopes to check (keep tool calls focused, max 3-8 read-only calls):\n%s\n\n"+
-			"Existing active todo titles (do NOT duplicate these): %s\n\n"+
+			"Sync scan window: messages and thread replies updated since %s%s (Slack search date filter hint: after:%s).\n\n"+
+			"Target Slack scopes & retrieval steps (keep tool calls focused, up to 4-10 read-only calls):\n%s\n\n"+
+			"Already-synced todos & thread watermarks: %s\n\n"+
 			"Strict rules:\n"+
-			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools. NEVER send messages, react, or access local files.\n"+
-			"2. Aggregate replies belonging to the same thread or consecutive DM exchange on the same topic into ONE cohesive todo item.\n"+
+			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools (`ToolSearch` first if needed). NEVER send messages, react, or access local files.\n"+
+			"2. CRITICAL — NEW `@MENTIONS` OR FOLLOW-UPS IN EXISTING THREADS: An older thread (even one started days ago, or one already listed in `Already-synced todos`) often receives a NEW reply that `@mentions` me or asks me for a follow-up / re-check / additional change. NEVER skip a new actionable reply whose timestamp `ts` is NEWER than the item's `syncedUpToTs`! Only skip a thread when its latest actionable message for me has `ts <= syncedUpToTs`.\n"+
+			"3. CRITICAL — TIMESTAMPS FOR THREAD REPLIES: When the actionable request comes from a reply inside a thread, you MUST set `\"messageTs\"` to that **latest actionable reply's `ts`** (NEVER put the old parent root `thread_ts` into `\"messageTs\"`!), set `\"threadTs\"` to the parent root `thread_ts`, and set `\"permalink\"` to that specific reply's permalink (`.../archives/.../p...?thread_ts=...`). Combine consecutive replies from the same burst into one todo anchored at the newest actionable reply's `messageTs`.\n"+
 			"%s\n"+
-			"4. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
-			"5. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
-			"6. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
-			"7. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
-			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context, acceptance details, or key asks","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name","messageTs":"1734314400.001200","threadTs":"optional thread_ts","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote"}]}`,
+			"5. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"6. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
+			"7. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
+			"8. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
+			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context (include parent thread topic + what the latest @mention/reply asks)","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name of latest requester","messageTs":"1734410500.002300 (MUST be the latest actionable reply ts, not old root ts)","threadTs":"1734314400.001000 (parent thread_ts when in a thread)","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote of the latest actionable @mention/message"}]}`,
 		now.Format("2006-01-02 15:04:05 -07:00 (Monday)"),
 		since.In(now.Location()).Format("2006-01-02 15:04 -07:00"),
+		checkpointNote,
 		since.In(now.Location()).Add(-24*time.Hour).Format("2006-01-02"),
 		strings.Join(scopes, "\n"),
 		existingHint,
@@ -1030,22 +1046,20 @@ func parseExtractedTodosJSON(
 			}
 		}
 		due := parseFlexibleDueTime(cand.DueAt, loc)
-		msgAt := parseSlackTS(cand.MessageTS)
 		chID := strings.TrimSpace(cand.ChannelID)
 		sender := strings.TrimPrefix(strings.TrimSpace(cand.SenderName), "@")
-		chName := normalizeExtractedSlackChannelName(cand.ChannelName, chID, sender, platform)
-		src := todos.Source{
-			Platform:    platform,
-			Connector:   outConnector,
-			ChannelID:   chID,
-			ChannelName: chName,
-			SenderName:  sender,
-			MessageTS:   strings.TrimSpace(cand.MessageTS),
-			ThreadTS:    strings.TrimSpace(cand.ThreadTS),
-			Permalink:   sanitizeSlackLink(cand.Permalink),
-			RawSnippet:  strings.TrimSpace(cand.RawSnippet),
-			MessageAt:   msgAt,
-		}
+		src := todos.NormalizeSlackSource(todos.Source{
+			Platform:   platform,
+			Connector:  outConnector,
+			ChannelID:  chID,
+			SenderName: sender,
+			MessageTS:  strings.TrimSpace(cand.MessageTS),
+			ThreadTS:   strings.TrimSpace(cand.ThreadTS),
+			Permalink:  sanitizeSlackLink(cand.Permalink),
+			RawSnippet: strings.TrimSpace(cand.RawSnippet),
+		})
+		src.ChannelName = normalizeExtractedSlackChannelName(cand.ChannelName, src.ChannelID, sender, platform)
+		src.MessageAt = parseSlackTS(firstNonEmptySync(src.MessageTS, src.ThreadTS))
 		out = append(out, todos.Item{
 			Title:       title,
 			Notes:       strings.TrimSpace(cand.Notes),

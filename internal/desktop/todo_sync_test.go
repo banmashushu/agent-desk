@@ -546,24 +546,35 @@ func TestResolveFromLinkReadOnlyGateAndEnrichment(t *testing.T) {
 func TestSlackSyncPromptIncludesPersonalDMsAndSelfMessagesAndFormatsDMChannel(t *testing.T) {
 	now := time.Date(2026, 12, 17, 18, 0, 0, 0, time.Local)
 	cfg := todos.DefaultSlackSyncConfig()
-	prompt := buildSlackMCPSyncPrompt(cfg, nil, now)
+	// Even when LastSyncedAt was 5 minutes ago, the rolling lookback window keeps
+	// scanning recent hours so search index lag or replies in older threads are caught.
+	cfg.LastSyncedAt = now.Add(-5 * time.Minute)
+	prompt := buildSlackMCPSyncPrompt(cfg, []string{"排查账单导出 (#dev, syncedUpToTs=1734300000.000100)"}, now)
 	for _, want := range []string{
 		`channel_types: "im,mpim"`,
 		"from:me",
 		"Self-DM",
+		"slack_read_user_profile",
+		"<@MY_USER_ID>",
+		`sort: "timestamp"`,
+		"slack_read_thread",
+		"syncedUpToTs=1734300000.000100",
+		"2026-12-16 18:00", // 24h rolling lookback preserved despite LastSyncedAt 5m ago
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("buildSlackMCPSyncPrompt missing %q:\n%s", want, prompt)
 		}
 	}
 
-	// Verify 1-on-1 DM extraction formats channelName as @person rather than #channel.
+	// Verify 1-on-1 DM extraction formats channelName as @person AND thread reply
+	// permalink repairs a root-ts messageTs into the actual reply timestamp.
 	rawDM := `{"items":[
 		{"actionable":true,"title":"核对线上退款流水","channelId":"D07DMUSER1","channelName":"DM","senderName":"wangwu","messageTs":"1734420000.0001"},
-		{"actionable":true,"title":"今晚升级网关证书","channelId":"D07SELFME","channelName":"@me (Self-DM)","senderName":"me","messageTs":"1734420100.0002"}
+		{"actionable":true,"title":"今晚升级网关证书","channelId":"D07SELFME","channelName":"@me (Self-DM)","senderName":"me","messageTs":"1734420100.0002"},
+		{"actionable":true,"title":"旧 Thread 二次 @我跟进","channelName":"backend","senderName":"alice","messageTs":"1734300000.000100","permalink":"https://acme.slack.com/archives/C09BACKEND/p1734450000008800?thread_ts=1734300000.000100&cid=C09BACKEND"}
 	]}`
 	items, _, _, err := parseExtractedTodosJSON(rawDM, todos.PlatformSlack, "claude.ai Slack", now)
-	if err != nil || len(items) != 2 {
+	if err != nil || len(items) != 3 {
 		t.Fatalf("parseExtractedTodosJSON DM = (%+v, %v)", items, err)
 	}
 	if items[0].Source.ChannelName != "@wangwu" {
@@ -571,5 +582,8 @@ func TestSlackSyncPromptIncludesPersonalDMsAndSelfMessagesAndFormatsDMChannel(t 
 	}
 	if items[1].Source.ChannelName != "@me (Self-DM)" {
 		t.Fatalf("Self-DM channelName = %q, want @me (Self-DM)", items[1].Source.ChannelName)
+	}
+	if items[2].Source.ChannelID != "C09BACKEND" || items[2].Source.ThreadTS != "1734300000.000100" || items[2].Source.MessageTS != "1734450000.008800" {
+		t.Fatalf("expected thread reply permalink normalization on item[2], got %+v", items[2].Source)
 	}
 }
