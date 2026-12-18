@@ -484,3 +484,117 @@ func TestSlackExistingThreadNewMentionIngestAndWatermark(t *testing.T) {
 		t.Fatalf("brand-new @mention after ignored thread watermark = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
 	}
 }
+
+func TestSlackChannelDisplayAndMergeItemsPreservesContextAndPreventsResync(t *testing.T) {
+	st := NewMemoryStore()
+
+	dueTomorrow := time.Date(2026, 12, 19, 12, 0, 0, 0, time.Local)
+	dueLater := time.Date(2026, 12, 20, 18, 0, 0, 0, time.Local)
+
+	added, _, err := st.IngestDrafts([]Item{
+		{
+			Title:    "修复小费同步偶发超时",
+			Notes:    "切后台唤醒后重试未刷新 token",
+			Category: CategoryGeneral,
+			Priority: PriorityMedium,
+			DueAt:    &dueLater,
+			Checklist: []SubTask{
+				{Title: "检查 token 并发刷新锁"},
+			},
+			Source: Source{
+				Platform:    PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "pos-release",
+				SenderName:  "alice",
+				MessageTS:   "1734500100.000100",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734500100000100",
+				RawSnippet:  "@me 小费同步偶发超时，帮忙看下",
+			},
+		},
+		{
+			Title:    "补充小费重试次数埋点",
+			Notes:    "需要上报 retry_count 到监控",
+			Category: CategoryDev,
+			Priority: PriorityHigh,
+			DueAt:    &dueTomorrow,
+			Source: Source{
+				Platform:    PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "#pos-release",
+				SenderName:  "bob",
+				MessageTS:   "1734500200.000200",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734500200000200",
+				RawSnippet:  "@me 顺便加个 retry_count 指标方便排查",
+			},
+		},
+		{
+			Title:    "回放昨日失败小费流水",
+			Category: CategoryOps,
+			Priority: PriorityLow,
+			Source: Source{
+				Platform:    PlatformSlack,
+				ChannelID:   "C01POS",
+				ChannelName: "#pos-release",
+				SenderName:  "carol",
+				MessageTS:   "1734500300.000300",
+				Permalink:   "https://acme.slack.com/archives/C01POS/p1734500300000300",
+				RawSnippet:  "@me 修完后麻烦回放一下昨天的失败流水",
+			},
+		},
+	})
+	if err != nil || added != 3 {
+		t.Fatalf("IngestDrafts = (%d, %v), want 3", added, err)
+	}
+
+	items := st.List()
+	k0, lbl0, ok0 := SlackChannelDisplay(items[0].Source)
+	k1, lbl1, ok1 := SlackChannelDisplay(items[1].Source)
+	if !ok0 || !ok1 || k0 != k1 || lbl0 != "#pos-release" || lbl1 != "#pos-release" {
+		t.Fatalf("expected normalized Slack channel bucket #pos-release, got (%q,%q,%v) vs (%q,%q,%v)", k0, lbl0, ok0, k1, lbl1, ok1)
+	}
+
+	// Merge all 3 #pos-release drafts into one consolidated Todo item.
+	merged, err := st.MergeItems([]string{items[0].ID, items[1].ID, items[2].ID})
+	if err != nil {
+		t.Fatalf("MergeItems: %v", err)
+	}
+	if len(st.List()) != 1 {
+		t.Fatalf("expected 1 consolidated item in store after MergeItems, got %d", len(st.List()))
+	}
+	if !strings.HasPrefix(merged.Title, "[#pos-release]") || !strings.Contains(merged.Title, "(+2)") {
+		t.Fatalf("expected [#pos-release] (+2) merged title, got %q", merged.Title)
+	}
+	if merged.Priority != PriorityHigh || merged.Category != CategoryDev {
+		t.Fatalf("expected upgraded High priority and Dev category, got prio=%s cat=%s", merged.Priority, merged.Category)
+	}
+	if merged.DueAt == nil || !merged.DueAt.Equal(dueTomorrow) {
+		t.Fatalf("expected earliest DueAt preserved (%v), got %v", dueTomorrow, merged.DueAt)
+	}
+	if len(merged.Checklist) != 4 {
+		t.Fatalf("expected 4 deduplicated checklist subtasks (3 item titles + 1 existing subtask), got %+v", merged.Checklist)
+	}
+	prompt := merged.BuildAgentPrompt()
+	for _, want := range []string{
+		"修复小费同步偶发超时",
+		"补充小费重试次数埋点",
+		"回放昨日失败小费流水",
+		"检查 token 并发刷新锁",
+		"p1734500100000100",
+		"p1734500200000200",
+		"p1734500300000300",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("merged BuildAgentPrompt() missing %q:\n%s", want, prompt)
+		}
+	}
+
+	// Re-syncing the original 3 Slack messages must NOT resurrect the merged-away items!
+	reAdded, reSkipped, err := st.IngestDrafts([]Item{
+		{Title: items[0].Title, Source: items[0].Source},
+		{Title: items[1].Title, Source: items[1].Source},
+		{Title: items[2].Title, Source: items[2].Source},
+	})
+	if err != nil || reAdded != 0 || reSkipped != 3 {
+		t.Fatalf("re-ingesting merged Slack messages = (added=%d, skipped=%d, err=%v), want (0, 3, nil)", reAdded, reSkipped, err)
+	}
+}

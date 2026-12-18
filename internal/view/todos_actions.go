@@ -53,6 +53,7 @@ const (
 	todoGroupPriority
 	todoGroupProject
 	todoGroupCategory
+	todoGroupChannel
 )
 
 const (
@@ -608,6 +609,11 @@ func (m *Model) OpenTodoByID(todoID string) {
 	if m.todos.catFilter != "" && m.todos.catFilter != it.Category {
 		m.todos.catFilter = ""
 	}
+	if m.todos.channelFilter != "" {
+		if k, _, _ := todoSourceBucket(it.Source); k != m.todos.channelFilter {
+			m.todos.channelFilter = ""
+		}
+	}
 	m.todos.searchQuery = ""
 	m.selectTodoItem(it)
 }
@@ -719,9 +725,299 @@ func todosGroupLabel(mode todoGroupMode) string {
 		return locales.TodosGroupProject()
 	case todoGroupCategory:
 		return locales.TodosGroupCategory()
+	case todoGroupChannel:
+		return locales.TodosGroupChannel()
 	default:
 		return locales.TodosGroupNone()
 	}
+}
+
+type todoChannelBucketInfo struct {
+	key     string
+	label   string
+	isSlack bool
+	count   int
+}
+
+func todoSourceBucket(src todos.Source) (key string, label string, isSlack bool) {
+	if k, lbl, ok := todos.SlackChannelDisplay(src); ok {
+		return k, lbl, true
+	}
+	plat := src.Platform
+	if plat == "" {
+		plat = todos.PlatformManual
+	}
+	return "plat:" + string(plat), todoPlatformDisplayName(plat), false
+}
+
+func collectTodoChannelBuckets(items []todos.Item) []todoChannelBucketInfo {
+	if len(items) == 0 {
+		return nil
+	}
+	byKey := make(map[string]*todoChannelBucketInfo)
+	var list []*todoChannelBucketInfo
+	for _, it := range items {
+		k, lbl, isSlack := todoSourceBucket(it.Source)
+		b, ok := byKey[k]
+		if !ok {
+			b = &todoChannelBucketInfo{key: k, label: lbl, isSlack: isSlack}
+			byKey[k] = b
+			list = append(list, b)
+		}
+		b.count++
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].isSlack != list[j].isSlack {
+			return list[i].isSlack
+		}
+		if list[i].count != list[j].count {
+			return list[i].count > list[j].count
+		}
+		return strings.ToLower(list[i].label) < strings.ToLower(list[j].label)
+	})
+	out := make([]todoChannelBucketInfo, len(list))
+	for i, b := range list {
+		out[i] = *b
+	}
+	return out
+}
+
+func shouldShowTodoChannelFilterBar(buckets []todoChannelBucketInfo) bool {
+	if len(buckets) >= 2 {
+		return true
+	}
+	return len(buckets) == 1 && buckets[0].isSlack
+}
+
+func (m *Model) todosChannelFilterRow(c *ui.Context, tk *theme.Tokens, buckets []todoChannelBucketInfo) {
+	ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+		allActive := m.todos.channelFilter == ""
+		allPill := ui.ButtonBase(c.Key(todosKey("ch-flt:__all__"))).Label(locales.TodosChannelAll()).
+			Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(11).Cursor(ui.CursorPointer).Shrink(0)
+		if allActive {
+			allPill.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+		} else if allPill.Hovered() {
+			allPill.Background(tk.FillTertiary)
+		} else {
+			allPill.Background(tk.FillQuaternary)
+		}
+		allPill.Children(func() {
+			col := tk.TextSecondary
+			if allActive {
+				col = tk.PrimaryText
+			}
+			ui.Text(c, locales.TodosChannelAll()).FontSize(11).TextColor(col).SingleLine()
+		})
+		if allPill.Clicked() {
+			m.todos.channelFilter = ""
+			m.ensureTodoSelection()
+		}
+
+		for _, b := range buckets {
+			bucket := b
+			active := m.todos.channelFilter == bucket.key
+			chipText := bucket.label + " (" + strconv.Itoa(bucket.count) + ")"
+			pill := ui.ButtonBase(c.Key(todosKey("ch-flt:"+bucket.key))).Label(chipText).
+				Row().Height(22).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(11).Cursor(ui.CursorPointer).Shrink(0)
+			if active {
+				pill.Background(tk.PrimaryBg).Border(1, tk.PrimaryBorder)
+			} else if pill.Hovered() {
+				pill.Background(tk.FillTertiary)
+			} else {
+				pill.Background(tk.FillQuaternary)
+			}
+			pill.Children(func() {
+				col := tk.TextSecondary
+				if active {
+					col = tk.PrimaryText
+				}
+				icon := lucide.Layers()
+				if strings.HasPrefix(bucket.label, "#") {
+					icon = lucide.Hash()
+				} else if strings.HasPrefix(bucket.label, "@") {
+					icon = lucide.AtSign()
+				} else if bucket.isSlack {
+					icon = lucide.MessageSquare()
+				}
+				ui.Icon(c, icon).FontSize(10).TextColor(col).Shrink(0)
+				ui.Text(c, chipText).FontSize(11).TextColor(col).SingleLine()
+			})
+			if pill.Clicked() {
+				if active {
+					m.todos.channelFilter = ""
+				} else {
+					m.todos.channelFilter = bucket.key
+				}
+				m.ensureTodoSelection()
+			}
+		}
+	})
+}
+
+func (m *Model) mergeTodoIDs(ids []string, runAI bool) {
+	if len(ids) < 2 {
+		return
+	}
+	if m.todos.editID != "" && slices.Contains(ids, m.todos.editID) && strings.TrimSpace(m.todos.editDraft.Title) != "" {
+		m.persistTodoDraftField(m.todos.editID)
+	}
+	merged, err := m.todoStore().MergeItems(ids)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	if runAI && merged.IsInbox() {
+		if approved, aerr := m.todoStore().Approve(merged.ID, true); aerr == nil {
+			merged = approved
+		}
+	}
+	if m.todos.batchSelected != nil {
+		clear(m.todos.batchSelected)
+	}
+	if runAI && m.todos.tab == todosTabInbox && !merged.IsInbox() {
+		m.todos.tab = todosTabToday
+	}
+	m.selectTodoItem(merged)
+	m.ensureTodoSelection()
+	m.toast(feedback.ToastProps{
+		Title: locales.TodosMergedToast(strconv.Itoa(len(ids)), truncateSingleLine(merged.Title, 36)),
+		Type:  feedback.ToastSuccess,
+	})
+	if runAI {
+		m.dispatchTodoDefaultAI(merged.ID)
+	}
+}
+
+func (m *Model) todoSectionHeaderRow(c *ui.Context, tk *theme.Tokens, sec todoGroupSection) {
+	countStr := strconv.Itoa(len(sec.items))
+	secIDs := make([]string, len(sec.items))
+	hasInbox := false
+	allDone := true
+	for i, it := range sec.items {
+		secIDs[i] = it.ID
+		if it.IsInbox() {
+			hasInbox = true
+		}
+		if !it.IsDone() {
+			allDone = false
+		}
+	}
+
+	ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Padding(4, 6).Radius(tk.BorderRadiusSM).
+		Background(tk.FillQuaternary).Children(func() {
+		icon := lucide.FolderKanban()
+		if strings.HasPrefix(sec.title, "#") {
+			icon = lucide.Hash()
+		} else if strings.HasPrefix(sec.title, "@") {
+			icon = lucide.AtSign()
+		}
+		ui.Icon(c, icon).FontSize(12).TextColor(tk.Primary).Shrink(0)
+		ui.Text(c, sec.title).FontSize(12).FontWeight(600).TextColor(tk.Text)
+		ui.Text(c, "("+countStr+")").FontSize(11).TextColor(tk.TextTertiary)
+
+		ui.Spacer(c)
+
+		if len(sec.items) >= 2 {
+			if hasInbox {
+				if action.Button(c.Key(todosKey("grp-acc:"+sec.key)), locales.TodosApproveGroupBtn(countStr), action.ButtonProps{
+					Size: theme.Small,
+				}).Label(locales.TodosApproveGroupBtn(countStr) + ": " + sec.title).Shrink(0).Clicked() {
+					if n, err := m.todoStore().BatchApprove(secIDs, false); err == nil && n > 0 {
+						m.todos.editID = ""
+						m.ensureTodoSelection()
+						m.toast(feedback.ToastProps{Title: locales.TodosApprovedAllToast(strconv.Itoa(n)), Type: feedback.ToastSuccess})
+					}
+				}
+			}
+			if action.Button(c.Key(todosKey("grp-merge:"+sec.key)), locales.TodosMergeBtn(countStr), action.ButtonProps{
+				Size: theme.Small,
+			}).Label(locales.TodosMergeBtn(countStr) + ": " + sec.title).Shrink(0).Clicked() {
+				m.mergeTodoIDs(secIDs, false)
+			}
+			if !allDone {
+				if action.Button(c.Key(todosKey("grp-mergerun:"+sec.key)), locales.TodosMergeAndRunBtn(), action.ButtonProps{
+					Size:    theme.Small,
+					Variant: action.Primary,
+				}).Label(locales.TodosMergeAndRunBtn() + ": " + sec.title).Shrink(0).Clicked() {
+					m.mergeTodoIDs(secIDs, true)
+				}
+			}
+		}
+	})
+}
+
+func (m *Model) todoSameChannelSiblingsCard(c *ui.Context, tk *theme.Tokens, live todos.Item) {
+	if live.IsDone() {
+		return
+	}
+	chKey, chLabel, isSlack := todos.SlackChannelDisplay(live.Source)
+	if !isSlack {
+		return
+	}
+	var siblings []todos.Item
+	for _, it := range m.todoStore().List() {
+		if it.ID == live.ID || it.IsDone() {
+			continue
+		}
+		if k, _, ok := todos.SlackChannelDisplay(it.Source); ok && k == chKey {
+			siblings = append(siblings, it)
+		}
+	}
+	if len(siblings) == 0 {
+		return
+	}
+
+	allMergeIDs := make([]string, 0, len(siblings)+1)
+	allMergeIDs = append(allMergeIDs, live.ID)
+	for _, sib := range siblings {
+		allMergeIDs = append(allMergeIDs, sib.ID)
+	}
+
+	ui.Column(c).Padding(10, 12).Gap(6).Radius(tk.BorderRadius).
+		Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			icon := lucide.Hash()
+			if strings.HasPrefix(chLabel, "@") {
+				icon = lucide.AtSign()
+			}
+			ui.Icon(c, icon).FontSize(12).TextColor(tk.Primary).Shrink(0)
+			ui.Text(c, locales.TodosSameChannelCardTitle(chLabel, strconv.Itoa(len(siblings)))).
+				Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
+
+			if action.Button(c.Key(todosKey("sib-merge-all:"+live.ID)), locales.TodosMergeAllChannel(strconv.Itoa(len(allMergeIDs))), action.ButtonProps{
+				Size: theme.Small,
+			}).Shrink(0).Clicked() {
+				m.mergeTodoIDs(allMergeIDs, false)
+			}
+		})
+
+		limit := min(len(siblings), 6)
+		for _, sib := range siblings[:limit] {
+			sibItem := sib
+			ui.Row(c.Key(todosKey("sib-row:"+sibItem.ID))).Gap(6).AlignItems(ui.Center).
+				Padding(4, 6).Radius(tk.BorderRadiusSM).Background(tk.FillQuaternary).Children(func() {
+				if sibItem.IsInbox() {
+					display.Tag(c, locales.TodosStatusInbox(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+				} else if sibItem.Status == todos.StatusDoing {
+					display.Tag(c, locales.TodosStatusDoing(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+				}
+				tBtn := ui.ButtonBase(c.Key(todosKey("sib-jump:"+sibItem.ID))).Label("Sibling: " + sibItem.Title).
+					Row().Grow(1).MinWidth(0).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				tBtn.Children(func() {
+					ui.Text(c, sibItem.Title).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tk.Text).SingleLine()
+				})
+				if tBtn.Clicked() {
+					m.OpenTodoByID(sibItem.ID)
+				}
+
+				if action.Button(c.Key(todosKey("sib-merge:"+sibItem.ID)), locales.TodosMergeIntoCurrent(), action.ButtonProps{
+					Size: theme.Small,
+				}).Label(locales.TodosMergeIntoCurrent() + ": " + sibItem.Title).Shrink(0).Clicked() {
+					m.mergeTodoIDs([]string{live.ID, sibItem.ID}, false)
+				}
+			})
+		}
+	})
 }
 
 func todoPriorityRank(p todos.Priority) int {
@@ -833,6 +1129,17 @@ func (m *Model) groupVisibleTodos(items []todos.Item) []todoGroupSection {
 				add("proj:"+dir, m.projectDisplayName(dir), it)
 			}
 		}
+	case todoGroupChannel:
+		// Order groups so Slack channels/DMs with the most items come first,
+		// followed by other external platforms and manual items.
+		buckets := collectTodoChannelBuckets(items)
+		for _, b := range buckets {
+			for _, it := range items {
+				if k, _, _ := todoSourceBucket(it.Source); k == b.key {
+					add("ch:"+b.key, b.label, it)
+				}
+			}
+		}
 	}
 
 	out := make([]todoGroupSection, 0, len(order))
@@ -914,6 +1221,20 @@ func (m *Model) todosBatchToolbar(c *ui.Context, tk *theme.Tokens, visible []tod
 		}
 
 		ui.Spacer(c)
+
+		if selCount >= 2 {
+			if action.Button(c.Key(todosKey("batch-merge")), locales.TodosMergeBtn(strconv.Itoa(selCount)), action.ButtonProps{
+				Size: theme.Small,
+			}).Clicked() {
+				m.mergeTodoIDs(selectedIDs, false)
+			}
+			if action.Button(c.Key(todosKey("batch-merge-run")), locales.TodosMergeAndRunBtn(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Clicked() {
+				m.mergeTodoIDs(selectedIDs, true)
+			}
+		}
 
 		if action.Button(c.Key(todosKey("batch-run-ai")), locales.TodosBatchRunAI(), action.ButtonProps{
 			Size:    theme.Small,

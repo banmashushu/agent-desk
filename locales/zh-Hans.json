@@ -2116,5 +2116,15 @@
   "todosRowRunAI": "交给 AI",
   "todosApproveAndRun": "采纳并交给 AI",
   "todosBatchRunAI": "批量交给 AI",
-  "todosBatchLaunchedAIToast": "已将 {count} 条待办派发给 AI 处理"
+  "todosBatchLaunchedAIToast": "已将 {count} 条待办派发给 AI 处理",
+  "todosGroupChannel": "分组：按频道",
+  "todosChannelGroupToggle": "按频道整合",
+  "todosChannelAll": "全部来源",
+  "todosMergeBtn": "合并待办 ({count})",
+  "todosMergeAndRunBtn": "合并并交给 AI",
+  "todosApproveGroupBtn": "采纳本组 ({count})",
+  "todosMergedToast": "已将 {count} 条待办合并为「{title}」",
+  "todosSameChannelCardTitle": "同频道其他待办 · {channel} ({count})",
+  "todosMergeIntoCurrent": "合并进来",
+  "todosMergeAllChannel": "全部合并 ({count})"
 }

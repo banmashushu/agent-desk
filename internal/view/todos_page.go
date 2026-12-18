@@ -55,6 +55,7 @@ type todosPageState struct {
 	seededInitial    bool
 	tab              int
 	catFilter        todos.Category // "" means all
+	channelFilter    string         // "" means all channels/sources
 	sortMode         todoSortMode
 	groupMode        todoGroupMode
 	batchMode        bool
@@ -164,6 +165,14 @@ func (m *Model) OpenTodos() {
 		switch {
 		case c.Inbox > 0:
 			m.todos.tab = todosTabInbox
+			for _, it := range m.todoStore().List() {
+				if it.IsInbox() {
+					if _, _, isSlack := todos.SlackChannelDisplay(it.Source); isSlack {
+						m.todos.groupMode = todoGroupChannel
+						break
+					}
+				}
+			}
 		case c.Today > 0:
 			m.todos.tab = todosTabToday
 		default:
@@ -289,7 +298,7 @@ func (m *Model) defaultTodoProvider() agent.Provider {
 	return agent.Claude
 }
 
-func (m *Model) visibleTodos(all []todos.Item) []todos.Item {
+func (m *Model) visibleTodosBeforeChannel(all []todos.Item) []todos.Item {
 	now := m.nowTime()
 	q := strings.ToLower(strings.TrimSpace(m.todos.searchQuery))
 	var out []todos.Item
@@ -327,6 +336,21 @@ func (m *Model) visibleTodos(all []todos.Item) []todos.Item {
 	return out
 }
 
+func (m *Model) visibleTodos(all []todos.Item) []todos.Item {
+	base := m.visibleTodosBeforeChannel(all)
+	if m.todos.channelFilter == "" {
+		return base
+	}
+	var out []todos.Item
+	for _, it := range base {
+		k, _, _ := todoSourceBucket(it.Source)
+		if k == m.todos.channelFilter {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 func (m *Model) ensureTodoSelection() {
 	all := m.todoStore().List()
 	vis := m.visibleTodos(all)
@@ -358,6 +382,20 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 	now := m.nowTime()
 	counts := st.Counts(now)
 	slackCfg := st.SlackConfig()
+	preChannel := m.visibleTodosBeforeChannel(all)
+	channelBuckets := collectTodoChannelBuckets(preChannel)
+	if m.todos.channelFilter != "" {
+		stillPresent := false
+		for _, b := range channelBuckets {
+			if b.key == m.todos.channelFilter {
+				stillPresent = true
+				break
+			}
+		}
+		if !stillPresent {
+			m.todos.channelFilter = ""
+		}
+	}
 	visible := m.visibleTodos(all)
 
 	// Keep selected item synchronized if the underlying store changed.
@@ -399,8 +437,8 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 				m.todosAuthProblemBanner(c, tk)
 			}
 
-			// 2. Tabs + Category Filters + Search + Sort/Group/Batch.
-			m.todosFilterToolbar(c, tk, counts)
+			// 2. Tabs + Category/Channel Filters + Search + Sort/Group/Batch.
+			m.todosFilterToolbar(c, tk, counts, channelBuckets)
 			ui.Box(c).Height(1).Background(tk.BorderSecondary)
 
 			if m.todos.batchMode {
@@ -433,16 +471,21 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 						if len(groups) > 0 {
 							for _, sec := range groups {
 								ui.Column(c.Key(todosKey("grp:"+sec.key))).Gap(6).Children(func() {
-									ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 4).Children(func() {
-										ui.Text(c, sec.title).FontSize(11.5).FontWeight(600).TextColor(tk.TextSecondary)
-										ui.Text(c, "("+strconv.Itoa(len(sec.items))+")").FontSize(11).TextColor(tk.TextTertiary)
-									})
+									m.todoSectionHeaderRow(c, tk, sec)
 									for _, item := range sec.items {
 										renderItem(item)
 									}
 								})
 							}
 						} else {
+							if m.todos.channelFilter != "" && len(visible) >= 2 {
+								_, chTitle, _ := todoSourceBucket(visible[0].Source)
+								m.todoSectionHeaderRow(c, tk, todoGroupSection{
+									key:   "flt:" + m.todos.channelFilter,
+									title: chTitle,
+									items: visible,
+								})
+							}
 							for _, item := range visible {
 								renderItem(item)
 							}
@@ -569,7 +612,7 @@ func (m *Model) todosAuthProblemBanner(c *ui.Context, tk *theme.Tokens) {
 	ui.Box(c).Height(1).Background(tk.BorderSecondary)
 }
 
-func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos.Counts) {
+func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos.Counts, channelBuckets []todoChannelBucketInfo) {
 	ui.Column(c).Shrink(0).Padding(8, 16).Gap(8).Children(func() {
 		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 			tabs := []struct {
@@ -669,6 +712,21 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 
 			ui.Spacer(c)
 
+			chGroupVar := action.Default
+			if m.todos.groupMode == todoGroupChannel {
+				chGroupVar = action.Primary
+			}
+			if action.Button(c.Key(todosKey("group-channel-tog")), locales.TodosChannelGroupToggle(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: chGroupVar,
+			}).Shrink(0).Clicked() {
+				if m.todos.groupMode == todoGroupChannel {
+					m.todos.groupMode = todoGroupNone
+				} else {
+					m.todos.groupMode = todoGroupChannel
+				}
+			}
+
 			if action.Button(c.Key(todosKey("sort-cycle")), todosSortLabel(m.todos.sortMode), action.ButtonProps{
 				Size: theme.Small,
 			}).Shrink(0).Clicked() {
@@ -677,7 +735,7 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 			if action.Button(c.Key(todosKey("group-cycle")), todosGroupLabel(m.todos.groupMode), action.ButtonProps{
 				Size: theme.Small,
 			}).Shrink(0).Clicked() {
-				m.todos.groupMode = (m.todos.groupMode + 1) % 4
+				m.todos.groupMode = (m.todos.groupMode + 1) % 5
 			}
 			batchLbl := locales.TodosBatchMode()
 			batchVar := action.Default
@@ -695,6 +753,11 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 				}
 			}
 		})
+
+		// Dynamic Slack Channel / External Source category chips row.
+		if shouldShowTodoChannelFilterBar(channelBuckets) {
+			m.todosChannelFilterRow(c, tk, channelBuckets)
+		}
 	})
 }
 
@@ -972,6 +1035,9 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 
 		// 2. Reference Link & Original Chat Context card (editable URL + 1-click AI Resolve & Open).
 		m.todoSourceAndLinkCard(c, tk, live)
+
+		// 2b. Same-channel sibling Slack todos card (1-click Merge In / Merge All).
+		m.todoSameChannelSiblingsCard(c, tk, live)
 
 		// 3. Editable fields: Title, Notes, Status, Category, Priority, Due Date.
 		ui.Column(c).Gap(4).Children(func() {
@@ -1510,6 +1576,9 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 		if added > 0 {
 			if m.todos.open {
 				m.todos.tab = todosTabInbox
+			}
+			if m.todos.groupMode == todoGroupNone {
+				m.todos.groupMode = todoGroupChannel
 			}
 			m.ensureTodoSelection()
 			m.toast(feedback.ToastProps{

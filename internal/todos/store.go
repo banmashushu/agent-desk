@@ -570,6 +570,47 @@ func compareSlackTS(a, b string) (int, bool) {
 	}
 }
 
+// SlackChannelDisplay returns a normalized bucket key and human-friendly channel
+// or DM label (e.g. "#backend" or "@alice") when src originated from Slack.
+func SlackChannelDisplay(src Source) (key string, label string, ok bool) {
+	src = NormalizeSlackSource(src)
+	if !strings.EqualFold(strings.TrimSpace(string(src.Platform)), string(PlatformSlack)) {
+		return "", "", false
+	}
+	ch := strings.TrimSpace(src.ChannelName)
+	sender := strings.TrimPrefix(strings.TrimSpace(src.SenderName), "@")
+	isDM := strings.HasPrefix(src.ChannelID, "D") ||
+		strings.EqualFold(ch, "dm") ||
+		strings.EqualFold(ch, "direct message") ||
+		ch == "私信"
+	if isDM {
+		if ch == "" || strings.EqualFold(ch, "dm") || strings.EqualFold(ch, "direct message") || ch == "私信" {
+			if sender != "" {
+				ch = "@" + sender
+			} else if src.ChannelID != "" {
+				ch = src.ChannelID
+			} else {
+				ch = "DM"
+			}
+		} else if strings.HasPrefix(ch, "#") {
+			ch = "@" + strings.TrimPrefix(ch, "#")
+		} else if !strings.HasPrefix(ch, "@") && !looksLikeSlackConversationID(ch) {
+			ch = "@" + ch
+		}
+	} else {
+		if ch == "" {
+			if src.ChannelID != "" {
+				ch = src.ChannelID
+			} else {
+				ch = "Slack"
+			}
+		} else if !strings.HasPrefix(ch, "#") && !strings.HasPrefix(ch, "@") && !looksLikeSlackConversationID(ch) {
+			ch = "#" + ch
+		}
+	}
+	return "slack:" + strings.ToLower(ch), ch, true
+}
+
 func slackThreadKeys(src Source) []string {
 	src = NormalizeSlackSource(src)
 	if !strings.EqualFold(strings.TrimSpace(string(src.Platform)), string(PlatformSlack)) {
@@ -1085,6 +1126,345 @@ func (s *Store) ApproveAll() (int, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+// BatchApprove promotes matching Inbox draft IDs into StatusTodo (optionally
+// pinned to Today) in a single atomic write.
+func (s *Store) BatchApprove(ids []string, pinToday bool) (int, error) {
+	if s == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	idSet := toIDSet(ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	now := time.Now()
+	count := 0
+	for i := range s.items {
+		if !idSet[s.items[i].ID] {
+			continue
+		}
+		changed := false
+		if s.items[i].Status == StatusInbox {
+			s.items[i].Status = StatusTodo
+			changed = true
+		}
+		if pinToday && !s.items[i].PinnedToday {
+			s.items[i].PinnedToday = true
+			changed = true
+		}
+		if changed {
+			s.items[i].UpdatedAt = now
+			count++
+		}
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// MergeItems consolidates two or more todo items (kept in caller-supplied ID
+// order, with the first valid item acting as primary) into a single cohesive
+// todo item. Original item titles and subtasks become deduplicated checklist
+// steps, per-message context and permalinks are combined into Notes so AI
+// Agents receive complete provenance, and merged-away Slack message fingerprints
+// and thread watermarks are recorded in ignored history so future Slack syncs
+// never resurrect merged items.
+func (s *Store) MergeItems(ids []string) (Item, error) {
+	if s == nil {
+		return Item{}, errors.New("todos: store is nil")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+
+	seenID := make(map[string]bool, len(ids))
+	var targets []Item
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seenID[id] {
+			continue
+		}
+		idx := s.indexLocked(id)
+		if idx < 0 {
+			continue
+		}
+		seenID[id] = true
+		targets = append(targets, cloneItem(s.items[idx]))
+	}
+	if len(targets) < 2 {
+		return Item{}, errors.New("todos: at least two items are required to merge")
+	}
+
+	now := time.Now()
+	merged := cloneItem(targets[0])
+	merged.Source = NormalizeSlackSource(merged.Source)
+
+	// Determine whether all merged items come from the same Slack channel/DM.
+	commonChKey, commonChLabel, allSameSlackCh := SlackChannelDisplay(merged.Source)
+	for _, it := range targets[1:] {
+		k, _, ok := SlackChannelDisplay(it.Source)
+		if !ok || k != commonChKey {
+			allSameSlackCh = false
+			break
+		}
+	}
+
+	// 1. Synthesize concise merged title.
+	if len(targets) == 2 {
+		pair := merged.Title + " / " + targets[1].Title
+		if len([]rune(pair)) <= 46 {
+			merged.Title = pair
+		} else if allSameSlackCh && commonChLabel != "" {
+			base := stripLeadingChannelTag(merged.Title, commonChLabel)
+			merged.Title = fmt.Sprintf("[%s] %s (+1)", commonChLabel, base)
+		} else {
+			merged.Title = fmt.Sprintf("%s (+1)", merged.Title)
+		}
+	} else if allSameSlackCh && commonChLabel != "" {
+		base := stripLeadingChannelTag(merged.Title, commonChLabel)
+		merged.Title = fmt.Sprintf("[%s] %s (+%d)", commonChLabel, base, len(targets)-1)
+	} else {
+		merged.Title = fmt.Sprintf("%s (+%d)", merged.Title, len(targets)-1)
+	}
+
+	// 2. Build deduplicated checklist combining each item's title + existing subtasks.
+	var combinedSteps []SubTask
+	stepIdxByKey := map[string]int{}
+	addStep := func(title string, done bool) {
+		t := strings.TrimSpace(title)
+		if t == "" {
+			return
+		}
+		k := strings.ToLower(t)
+		if idx, exists := stepIdxByKey[k]; exists {
+			if done {
+				combinedSteps[idx].Done = true
+			}
+			return
+		}
+		stepIdxByKey[k] = len(combinedSteps)
+		combinedSteps = append(combinedSteps, SubTask{
+			ID:    fmt.Sprintf("sub-%d-%d", now.UnixNano(), todoIDSeq.Add(1)),
+			Title: t,
+			Done:  done,
+		})
+	}
+	for _, it := range targets {
+		baseTitle := it.Title
+		if allSameSlackCh && commonChLabel != "" {
+			baseTitle = stripLeadingChannelTag(baseTitle, commonChLabel)
+		}
+		if len(it.Checklist) == 0 {
+			addStep(baseTitle, it.Status == StatusDone)
+		} else {
+			addStep(baseTitle, it.Status == StatusDone)
+			for _, st := range it.Checklist {
+				addStep(st.Title, st.Done || it.Status == StatusDone)
+			}
+		}
+	}
+	merged.Checklist = combinedSteps
+
+	// 3. Combine Notes, quotes, senders, and permalinks without duplicating blocks.
+	var noteBlocks []string
+	seenLine := map[string]bool{}
+	appendUniqueBlock := func(block string) {
+		b := strings.TrimSpace(block)
+		if b == "" {
+			return
+		}
+		if seenLine[b] {
+			return
+		}
+		for _, existing := range noteBlocks {
+			if strings.Contains(existing, b) {
+				return
+			}
+		}
+		seenLine[b] = true
+		noteBlocks = append(noteBlocks, b)
+	}
+	for _, it := range targets {
+		normSrc := NormalizeSlackSource(it.Source)
+		var lines []string
+		var meta []string
+		if sender := strings.TrimPrefix(strings.TrimSpace(normSrc.SenderName), "@"); sender != "" {
+			meta = append(meta, "@"+sender)
+		}
+		if ch := strings.TrimSpace(normSrc.ChannelName); ch != "" {
+			meta = append(meta, ch)
+		}
+		header := "• " + strings.TrimSpace(it.Title)
+		if len(meta) > 0 {
+			header += " (" + strings.Join(meta, " · ") + ")"
+		}
+		lines = append(lines, header)
+		if n := strings.TrimSpace(it.Notes); n != "" {
+			lines = append(lines, "  "+strings.ReplaceAll(n, "\n", "\n  "))
+		}
+		if snip := strings.TrimSpace(normSrc.RawSnippet); snip != "" && !strings.Contains(it.Notes, snip) {
+			lines = append(lines, "  > "+strings.ReplaceAll(snip, "\n", " "))
+		}
+		if link := strings.TrimSpace(normSrc.Permalink); link != "" && !strings.Contains(it.Notes, link) {
+			lines = append(lines, "  Link: "+link)
+		}
+		appendUniqueBlock(strings.Join(lines, "\n"))
+	}
+	merged.Notes = strings.Join(noteBlocks, "\n\n")
+
+	// 4. Merge status, priority, due date, execution bindings, and Slack provenance.
+	merged.Status = mergeTodoStatusRank(targets)
+	merged.Priority = mergeTodoPriorityRank(targets)
+	for _, it := range targets[1:] {
+		normSrc := NormalizeSlackSource(it.Source)
+		if it.PinnedToday {
+			merged.PinnedToday = true
+		}
+		if it.DueAt != nil && !it.DueAt.IsZero() {
+			if merged.DueAt == nil || merged.DueAt.IsZero() || it.DueAt.Before(*merged.DueAt) {
+				t := *it.DueAt
+				merged.DueAt = &t
+				merged.LastNotifiedDueUnix = 0
+			}
+		}
+		if merged.Category == "" || merged.Category == CategoryGeneral {
+			if it.Category != "" && it.Category != CategoryGeneral {
+				merged.Category = it.Category
+			}
+		}
+		if merged.ProjectDir == "" && it.ProjectDir != "" {
+			merged.ProjectDir = it.ProjectDir
+		}
+		if merged.Provider == "" && it.Provider != "" {
+			merged.Provider = it.Provider
+		}
+		if merged.WorkflowID == "" && it.WorkflowID != "" {
+			merged.WorkflowID = it.WorkflowID
+		}
+		if merged.SquadID == "" && it.SquadID != "" {
+			merged.SquadID = it.SquadID
+		}
+		if merged.LinkedSessionID == "" && it.LinkedSessionID != "" {
+			merged.LinkedSessionID = it.LinkedSessionID
+		}
+		if merged.LinkedWorkflowRunID == "" && it.LinkedWorkflowRunID != "" {
+			merged.LinkedWorkflowRunID = it.LinkedWorkflowRunID
+		}
+		if merged.LinkedTaskID == "" && it.LinkedTaskID != "" {
+			merged.LinkedTaskID = it.LinkedTaskID
+		}
+		if (merged.Source.Platform == "" || merged.Source.Platform == PlatformManual) && normSrc.Platform != "" && normSrc.Platform != PlatformManual {
+			merged.Source = normSrc
+		} else {
+			if merged.Source.Permalink == "" && normSrc.Permalink != "" {
+				merged.Source.Permalink = normSrc.Permalink
+			}
+			if merged.Source.ChannelID == "" && normSrc.ChannelID != "" {
+				merged.Source.ChannelID = normSrc.ChannelID
+			}
+			if merged.Source.ChannelName == "" && normSrc.ChannelName != "" {
+				merged.Source.ChannelName = normSrc.ChannelName
+			}
+			if merged.Source.Connector == "" && normSrc.Connector != "" {
+				merged.Source.Connector = normSrc.Connector
+			}
+			if merged.Source.RawSnippet == "" && normSrc.RawSnippet != "" {
+				merged.Source.RawSnippet = normSrc.RawSnippet
+			}
+			if normSrc.MessageAt.After(merged.Source.MessageAt) {
+				merged.Source.MessageAt = normSrc.MessageAt
+			}
+		}
+	}
+
+	merged = sanitizeItem(merged)
+	if merged.Fingerprint == "" {
+		merged.Fingerprint = ComputeFingerprint(merged.Source)
+	}
+	merged.UpdatedAt = now
+
+	// 5. Remember all secondary items' fingerprints & thread watermarks so future
+	// Slack syncs never re-import items that were folded into merged, then remove
+	// secondaries and float merged to the top of s.items.
+	secondarySet := make(map[string]bool, len(targets)-1)
+	for _, sec := range targets[1:] {
+		secondarySet[sec.ID] = true
+		s.rememberIgnoredItemLocked(sec, now)
+	}
+	kept := make([]Item, 0, len(s.items)-len(secondarySet))
+	kept = append(kept, cloneItem(merged))
+	for _, it := range s.items {
+		if it.ID == merged.ID || secondarySet[it.ID] {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	s.items = kept
+
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(merged), nil
+}
+
+func stripLeadingChannelTag(title, chLabel string) string {
+	t := strings.TrimSpace(title)
+	prefix := "[" + chLabel + "]"
+	if len(t) > len(prefix) && strings.EqualFold(t[:len(prefix)], prefix) {
+		return strings.TrimSpace(t[len(prefix):])
+	}
+	return t
+}
+
+func mergeTodoStatusRank(items []Item) Status {
+	best := StatusDone
+	rankOf := func(st Status) int {
+		switch st {
+		case StatusDoing:
+			return 4
+		case StatusTodo:
+			return 3
+		case StatusInbox:
+			return 2
+		default:
+			return 1
+		}
+	}
+	for _, it := range items {
+		if rankOf(it.Status) > rankOf(best) {
+			best = it.Status
+		}
+	}
+	return best
+}
+
+func mergeTodoPriorityRank(items []Item) Priority {
+	best := PriorityLow
+	rankOf := func(p Priority) int {
+		switch p {
+		case PriorityHigh:
+			return 3
+		case PriorityMedium:
+			return 2
+		default:
+			return 1
+		}
+	}
+	for _, it := range items {
+		if rankOf(it.Priority) > rankOf(best) {
+			best = it.Priority
+		}
+	}
+	return best
 }
 
 // Ignore dismisses an item and remembers its fingerprint so future chat pulls
