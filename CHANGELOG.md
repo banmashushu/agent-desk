@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.37 (2026-12-18)
+
+- feat(todos): add Slack channel category grouping/filtering and lossless todo merging (#10 by @zhuiyiccc)
+- feat(todos): add Slack channel category grouping/filtering and lossless todo merging (5d715ab)
+
 ## v0.7.36 (2026-12-18)
 
 - ci(release): write gh api/release JSON to temp files to avoid Linux 128 KiB env limit (#9 by @zhuiyiccc)
