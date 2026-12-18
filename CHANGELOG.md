@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.36 (2026-12-18)
+
+- ci(release): write gh api/release JSON to temp files to avoid Linux 128 KiB env limit (#9 by @zhuiyiccc)
+- ci(release): write gh api/release JSON to temp files to avoid Linux 128 KiB env limit (a5883a4)
+- fix(todos): sync new @mentions and follow-up replies inside existing Slack threads (cbf406a)
+- fix(todos): fallback gracefully when dispatching worktree sessions in non-git folders (92d0276)
+- test(view,ci): increase Todos UI test viewport height to avoid Linux toast overlap and run todos tests on Windows CI (f910097)
+- feat(todos,desktop,view): sync personal Slack DMs without @mentions and self-sent todo memos (4550e9d)
+- feat(todos,view,desktop): add link-based todo creation, AI-first UX, workflow/squad dispatch, and due reminders (c4f07ad)
+
 ## v0.7.35 (2026-12-17)
 
 - ci(release): allow repository collaborators to trigger auto-release on PR merge (#7 by @zhuiyiccc)
