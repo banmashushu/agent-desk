@@ -587,3 +587,63 @@ func TestSlackSyncPromptIncludesPersonalDMsAndSelfMessagesAndFormatsDMChannel(t 
 		t.Fatalf("expected thread reply permalink normalization on item[2], got %+v", items[2].Source)
 	}
 }
+
+func TestSlackSyncExcludesConnectedAppsAndBotsByDefaultAndRespectsToggle(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 50, 0, 0, time.Local)
+
+	// 1. Default config: IncludeAppMessages is false -> prompt excludes Slack Apps & bots,
+	//    and Go-side parser drops both isAppOrBot=true items and known Slack App/Bot senders.
+	defaultCfg := todos.DefaultSlackSyncConfig()
+	if defaultCfg.IncludeAppMessages {
+		t.Fatalf("expected DefaultSlackSyncConfig().IncludeAppMessages == false")
+	}
+	promptExcluded := buildSlackMCPSyncPrompt(defaultCfg, nil, now)
+	if !strings.Contains(promptExcluded, "EXCLUDE CONNECTED SLACK APPS & BOTS") {
+		t.Fatalf("expected default prompt to exclude Slack Apps & Bots:\n%s", promptExcluded)
+	}
+
+	rawMixed := `{"items":[
+		{"actionable":true,"isAppOrBot":false,"title":"人类同事请求排查结算延迟","channelId":"C01PAY","channelName":"#jira-triage","senderName":"alice","messageTs":"1734749001.000100"},
+		{"actionable":true,"isAppOrBot":true,"title":"[Bot] PR #42 CI 构建通知","channelId":"D09GH","channelName":"@custom-ci","senderName":"Release Assistant","messageTs":"1734749002.000200"},
+		{"actionable":true,"isAppOrBot":false,"title":"Jira 工单自动推送通知","channelId":"D09JIRA","channelName":"@Jira Cloud","senderName":"Jira Cloud","messageTs":"1734749003.000300"},
+		{"actionable":true,"isAppOrBot":false,"title":"GitHub 仓库自动提醒","channelId":"C01PAY","channelName":"#pay-alerts","senderName":"github [bot]","messageTs":"1734749004.000400"},
+		{"actionable":true,"isAppOrBot":false,"title":"个人发给自己的备忘链接","channelId":"D07SELFME","channelName":"@me (Self-DM)","senderName":"me","messageTs":"1734749005.000500"}
+	]}`
+
+	filtered, _, _, err := parseExtractedSlackTodosJSON(rawMixed, "claude.ai Slack", now, defaultCfg)
+	if err != nil {
+		t.Fatalf("parseExtractedSlackTodosJSON(defaultCfg): %v", err)
+	}
+	if len(filtered) != 2 {
+		t.Fatalf("expected only 2 human/self items when IncludeAppMessages=false, got %d: %+v", len(filtered), filtered)
+	}
+	if filtered[0].Source.SenderName != "alice" || filtered[1].Source.SenderName != "me" {
+		t.Fatalf("unexpected surviving items: %+v", filtered)
+	}
+
+	// 2. Explicitly watched App DM (@Jira Cloud in Channels) is still honored even when global IncludeAppMessages=false.
+	watchedAppCfg := defaultCfg
+	watchedAppCfg.Channels = "@Jira Cloud"
+	withWatchedApp, _, _, err := parseExtractedSlackTodosJSON(rawMixed, "claude.ai Slack", now, watchedAppCfg)
+	if err != nil {
+		t.Fatalf("parseExtractedSlackTodosJSON(watchedAppCfg): %v", err)
+	}
+	if len(withWatchedApp) != 3 {
+		t.Fatalf("expected 3 items when @Jira Cloud is explicitly watched, got %d: %+v", len(withWatchedApp), withWatchedApp)
+	}
+
+	// 3. Enabling IncludeAppMessages=true keeps all actionable App & Bot items and updates prompt.
+	enabledCfg := defaultCfg
+	enabledCfg.IncludeAppMessages = true
+	promptEnabled := buildSlackMCPSyncPrompt(enabledCfg, nil, now)
+	if !strings.Contains(promptEnabled, "Connected Slack Apps & Bots are ENABLED") {
+		t.Fatalf("expected enabled prompt to permit Slack Apps & Bots:\n%s", promptEnabled)
+	}
+	allItems, _, _, err := parseExtractedSlackTodosJSON(rawMixed, "claude.ai Slack", now, enabledCfg)
+	if err != nil {
+		t.Fatalf("parseExtractedSlackTodosJSON(enabledCfg): %v", err)
+	}
+	if len(allItems) != 5 {
+		t.Fatalf("expected all 5 items when IncludeAppMessages=true, got %d", len(allItems))
+	}
+}

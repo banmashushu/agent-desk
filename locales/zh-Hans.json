@@ -2022,6 +2022,7 @@
   "todosSlackPullMentions": "拉取频道提及我的消息（@我）与待我回复的讨论串",
   "todosSlackPullSelf": "拉取我自己发出的备忘消息（发给自己的私信）及我主动承诺跟进的事项",
   "todosSlackPullSaved": "拉取我标记的稍后处理 / 星标消息",
+  "todosSlackPullApps": "拉取 Slack 关联 App / 机器人消息（如 Jira、GitHub、日历、告警 Bot 等；不勾选则默认忽略）",
   "todosSlackChannelsLabel": "重点关注频道与私信联系人（逗号或换行分隔，如 #backend, @张三）",
   "todosSlackChannelsPlaceholder": "#backend, #release, @zhangsan",
   "todosSlackDiscoverBtn": "读取频道与私信",

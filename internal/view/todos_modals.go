@@ -203,6 +203,7 @@ func (m *Model) todosSlackSettingsModal(c *ui.Context, tk *theme.Tokens) {
 								d.DisableSelfMessages = !pullSelf
 							})
 						choice.Checkbox(c.Key(todosKey("sc-saved")), &d.IncludeSaved, locales.TodosSlackPullSaved(), choice.CheckboxProps{})
+						choice.Checkbox(c.Key(todosKey("sc-apps")), &d.IncludeAppMessages, locales.TodosSlackPullApps(), choice.CheckboxProps{})
 					})
 
 					// Watched channels input + 1-click channel discovery via Claude Slack MCP.
