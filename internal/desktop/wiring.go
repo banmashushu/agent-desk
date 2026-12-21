@@ -191,9 +191,10 @@ type engine struct {
 	remote    *remote.Bridge
 	settings  *config.Store
 	// tools are the programs found at start, which the settings page shows.
-	tools     config.Tools
-	worktrees *gitx.Worktrees
-	chrome    *chromeuse.Manager
+	tools      config.Tools
+	worktrees  *gitx.Worktrees
+	changesSrc *changes.Source
+	chrome     *chromeuse.Manager
 	computer  *computeruse.Manager
 	onCompUse atomic.Pointer[func(computeruse.StatusUpdate)]
 	// headless is true for CLI (`run`, `ci-fix`) and `--daemon` processes where
@@ -310,7 +311,8 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 	treeMaxCost := func() float64 { return settings.Get().Routing.TreeMaxCostUSD }
 	if e.worktrees != nil {
 		e.agents.attachWithRouting(e.sessions, logger, e.worktrees, childModel, orchRoute, treeMaxCost)
-		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(changes.New(e.worktrees.Git, time.Now))
+		e.changesSrc = changes.New(e.worktrees.Git, time.Now)
+		e.desk = e.desk.WithWorktrees(e.worktrees).WithChanges(e.changesSrc)
 	} else {
 		e.agents.attachWithRouting(e.sessions, logger, nil, childModel, orchRoute, treeMaxCost)
 	}
@@ -694,6 +696,11 @@ func (e *engine) shutdown() {
 	run(func() {
 		if e.workflows != nil {
 			e.workflows.Close()
+		}
+	})
+	run(func() {
+		if e.changesSrc != nil {
+			e.changesSrc.Close()
 		}
 	})
 	run(func() { e.sessions.Close() })

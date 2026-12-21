@@ -98,3 +98,36 @@ func TestARefreshDuringAReadIsReadAfterIt(t *testing.T) {
 	}
 	waitCount(t, l, 2)
 }
+
+func TestCloseCancelsInFlightReadAndStopsPendingTimers(t *testing.T) {
+	gate := make(chan struct{})
+	l := &fakeLister{gate: gate}
+	s := New(l, time.Now)
+	snap := agent.Snapshot{ID: "s1", Cwd: "/repo"}
+
+	s.Get(snap)
+	s.Refresh(snap) // Queues owed refresh behind in-flight read.
+	waitCount(t, l, 1)
+
+	// Close must cancel the blocked read's context, drain active goroutines to 0,
+	// and suppress any owed follow-up read.
+	done := make(chan struct{})
+	go func() {
+		s.Close()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		close(gate)
+		t.Fatal("Source.Close() did not cancel and drain in-flight read")
+	}
+
+	s.Get(snap)
+	s.Refresh(snap)
+	time.Sleep(20 * time.Millisecond)
+	if got := l.count(); got != 1 {
+		t.Fatalf("expected no further reads after Close(), got %d", got)
+	}
+}

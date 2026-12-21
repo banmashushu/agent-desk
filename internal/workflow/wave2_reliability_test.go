@@ -586,6 +586,10 @@ func TestOrphanedNodeWorktreeCleanedOnStopRaceAndForceRemove(t *testing.T) {
 	if _, err := os.Stat(createdWT); !os.IsNotExist(err) {
 		t.Fatalf("orphaned node worktree %q still exists after Stop race (err=%v)", createdWT, err)
 	}
+	eng.Close()
+	if active := eng.ActiveBackgroundOps(); active != 0 {
+		t.Fatalf("expected 0 active background ops after Close(), got %d", active)
+	}
 }
 
 type blockingNewSessionRunner struct {

@@ -215,6 +215,17 @@ func (e *Engine) waitBG() {
 	e.bgMu.Unlock()
 }
 
+// ActiveBackgroundOps returns the count of in-flight engine background tasks
+// and session notification callbacks (0 once Close returns).
+func (e *Engine) ActiveBackgroundOps() int {
+	if e == nil {
+		return 0
+	}
+	e.bgMu.Lock()
+	defer e.bgMu.Unlock()
+	return e.bgActive
+}
+
 func (e *Engine) spawnBG(fn func()) {
 	if e == nil {
 		go fn()
@@ -1991,6 +2002,15 @@ func (r *activeRun) removeUnusedWorktree(wt *gitx.Worktree) {
 	if wt == nil || r.eng == nil || r.eng.worktrees == nil {
 		return
 	}
+	r.wtMu.Lock()
+	defer r.wtMu.Unlock()
+	r.removeUnusedWorktreeLocked(wt)
+}
+
+func (r *activeRun) removeUnusedWorktreeLocked(wt *gitx.Worktree) {
+	if wt == nil || r.eng == nil || r.eng.worktrees == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
 	defer cancel()
 	if forceRem, ok := r.eng.worktrees.(worktreeForceRemover); ok {
@@ -2976,7 +2996,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 					wt, carryErr = carrier.CarryDirty(ctx, wt, r.workCwd)
 					if carryErr != nil {
 						err = carryErr
-						r.removeUnusedWorktree(&wt)
+						r.removeUnusedWorktreeLocked(&wt)
 					}
 				}
 			}

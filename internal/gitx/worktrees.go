@@ -43,6 +43,12 @@ type Worktree struct {
 // repository, and ErrNoCommits when the repository has no commit to cut
 // from.
 func (w Worktrees) Create(ctx context.Context, dir, title string) (Worktree, error) {
+	unlock := lockRepo(dir)
+	defer unlock()
+	return w.createUnlocked(ctx, dir, title)
+}
+
+func (w Worktrees) createUnlocked(ctx context.Context, dir, title string) (Worktree, error) {
 	root, err := w.Git.Root(ctx, dir)
 	if err != nil {
 		return Worktree{}, err
@@ -86,10 +92,12 @@ func (w Worktrees) CreateAt(ctx context.Context, dir, title, commit string) (Wor
 	if !revRE.MatchString(commit) || commit == "HEAD" {
 		return Worktree{}, fmt.Errorf("gitx: bad commit %q", commit)
 	}
+	unlock := lockRepo(dir)
+	defer unlock()
 	if _, err := w.Git.run(ctx, dir, "rev-parse", "--verify", "-q", commit+"^{commit}"); err != nil {
 		return Worktree{}, fmt.Errorf("gitx: no commit %q: %w", commit, err)
 	}
-	wt, err := w.Create(ctx, dir, title)
+	wt, err := w.createUnlocked(ctx, dir, title)
 	if err != nil {
 		return Worktree{}, err
 	}
@@ -101,7 +109,7 @@ func (w Worktrees) CreateAt(ctx context.Context, dir, title, commit string) (Wor
 		_, err = s.run(ctx, wt.Path, "reset", "--hard", "-q", commit)
 	}
 	if err != nil {
-		return Worktree{}, errors.Join(err, w.Git.resetClean(ctx, wt.Path, wt.Base), w.Remove(ctx, wt))
+		return Worktree{}, errors.Join(err, w.Git.resetClean(ctx, wt.Path, wt.Base), w.removeUnlocked(ctx, wt))
 	}
 	wt.Base, wt.CarriedDirty, wt.SourceDirty = commit, true, false
 	return wt, nil
@@ -120,6 +128,8 @@ func (w Worktrees) CarryDirty(ctx context.Context, wt Worktree, fromDir string) 
 	if wt.Path == "" || wt.Base == "" || fromDir == "" {
 		return wt, nil
 	}
+	unlock := lockRepos(wt.Repo, wt.Path, fromDir)
+	defer unlock()
 	commit, err := w.Git.snapshotCommit(ctx, fromDir, wt.Base)
 	if err != nil || commit == "" {
 		return wt, err
@@ -237,6 +247,15 @@ func (w Worktrees) Remove(ctx context.Context, wt Worktree) error {
 	if wt.Repo == "" || wt.Path == "" {
 		return fmt.Errorf("gitx: no worktree to remove")
 	}
+	unlock := lockRepos(wt.Repo, wt.Path)
+	defer unlock()
+	return w.removeUnlocked(ctx, wt)
+}
+
+func (w Worktrees) removeUnlocked(ctx context.Context, wt Worktree) error {
+	if wt.Repo == "" || wt.Path == "" {
+		return fmt.Errorf("gitx: no worktree to remove")
+	}
 	if err := w.Git.RemoveWorktree(ctx, wt.Repo, wt.Path); err != nil {
 		return err
 	}
@@ -255,6 +274,8 @@ func (w Worktrees) ForceRemove(ctx context.Context, wt Worktree) error {
 	if !samePath(filepath.Dir(wt.Path), w.Root) {
 		return fmt.Errorf("gitx: %q is not a worktree agent-desk made", wt.Path)
 	}
+	unlock := lockRepos(wt.Repo, wt.Path)
+	defer unlock()
 	if err := w.Git.ForceRemoveWorktree(ctx, wt.Repo, wt.Path); err != nil {
 		return err
 	}

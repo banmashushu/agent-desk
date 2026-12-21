@@ -16,6 +16,8 @@ func (w Worktrees) Restore(ctx context.Context, wt Worktree) error {
 	if wt.Repo == "" || !filepath.IsAbs(wt.Path) || !samePath(filepath.Dir(wt.Path), w.Root) {
 		return fmt.Errorf("gitx: %q is not a worktree agent-desk made", wt.Path)
 	}
+	unlock := lockRepo(wt.Repo)
+	defer unlock()
 	if _, err := os.Lstat(wt.Path); err == nil {
 		return fmt.Errorf("gitx: %s is already there", wt.Path)
 	}

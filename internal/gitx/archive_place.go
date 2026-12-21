@@ -28,6 +28,8 @@ func (w Worktrees) MarkArchived(ctx context.Context, wt Worktree, key string) er
 	if !archiveKeyRE.MatchString(key) || wt.Repo == "" || !filepath.IsAbs(wt.Path) {
 		return fmt.Errorf("gitx: cannot keep the place of %q as %q", wt.Path, key)
 	}
+	unlock := lockRepos(wt.Repo, wt.Path)
+	defer unlock()
 	head, err := w.Git.Head(ctx, wt.Path)
 	if err != nil {
 		return err
@@ -44,7 +46,7 @@ func (w Worktrees) MarkArchived(ctx context.Context, wt Worktree, key string) er
 	case !quietNo(err):
 		return err
 	}
-	if err := w.ForgetArchived(ctx, wt.Repo, key); err != nil {
+	if err := w.forgetArchivedUnlocked(ctx, wt.Repo, key); err != nil {
 		return err
 	}
 	_, err = w.Git.run(ctx, wt.Repo, "update-ref", ref, head)
@@ -68,6 +70,15 @@ func (w Worktrees) ArchivedPlace(ctx context.Context, repo, key string) (Place, 
 
 // ForgetArchived drops what is kept under key; branches are not touched.
 func (w Worktrees) ForgetArchived(ctx context.Context, repo, key string) error {
+	if !archiveKeyRE.MatchString(key) || repo == "" {
+		return fmt.Errorf("gitx: no place is kept as %q", key)
+	}
+	unlock := lockRepo(repo)
+	defer unlock()
+	return w.forgetArchivedUnlocked(ctx, repo, key)
+}
+
+func (w Worktrees) forgetArchivedUnlocked(ctx context.Context, repo, key string) error {
 	refs, err := w.archivedRefsOf(ctx, repo, key)
 	if err != nil {
 		return err

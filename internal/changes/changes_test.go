@@ -17,13 +17,17 @@ type fakeLister struct {
 	gate  chan struct{}
 }
 
-func (f *fakeLister) Changes(_ context.Context, dir, base string) (gitx.Changes, error) {
+func (f *fakeLister) Changes(ctx context.Context, dir, base string) (gitx.Changes, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, dir+"@"+base)
 	gate, err := f.gate, f.err
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return gitx.Changes{}, ctx.Err()
+		}
 	}
 	if err != nil {
 		return gitx.Changes{}, err
