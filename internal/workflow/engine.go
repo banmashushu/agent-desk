@@ -125,6 +125,10 @@ type Engine struct {
 
 	publishMu        sync.Mutex
 	lastPublishedRev map[string]uint64
+
+	bgMu     sync.Mutex
+	bgCond   *sync.Cond
+	bgActive int
 }
 
 // NewEngine creates a headless workflow Engine.
@@ -182,6 +186,45 @@ func (e *Engine) Close() {
 	for _, r := range active {
 		e.Stop(r.id)
 	}
+	e.waitBG()
+}
+
+func (e *Engine) enterBG() {
+	e.bgMu.Lock()
+	e.bgActive++
+	e.bgMu.Unlock()
+}
+
+func (e *Engine) leaveBG() {
+	e.bgMu.Lock()
+	e.bgActive--
+	if e.bgActive == 0 && e.bgCond != nil {
+		e.bgCond.Broadcast()
+	}
+	e.bgMu.Unlock()
+}
+
+func (e *Engine) waitBG() {
+	e.bgMu.Lock()
+	if e.bgCond == nil {
+		e.bgCond = sync.NewCond(&e.bgMu)
+	}
+	for e.bgActive > 0 {
+		e.bgCond.Wait()
+	}
+	e.bgMu.Unlock()
+}
+
+func (e *Engine) spawnBG(fn func()) {
+	if e == nil {
+		go fn()
+		return
+	}
+	e.enterBG()
+	go func() {
+		defer e.leaveBG()
+		fn()
+	}()
 }
 
 // Subscribe registers fn to be invoked on every workflow run state transition.
@@ -1489,7 +1532,8 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 			oldAR.finalizeAbortedStop(true)
 		}
 		if createdWT != nil {
-			go e.cleanupWorktrees(prevRunID, []gitx.Worktree{*createdWT})
+			wt := *createdWT
+			e.spawnBG(func() { e.cleanupWorktrees(prevRunID, []gitx.Worktree{wt}) })
 		}
 		return RunRecord{}, err
 	}
@@ -1677,7 +1721,8 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 			oldAR.finalizeAbortedStop(false)
 		}
 		if createdWT != nil {
-			go e.cleanupWorktrees(runID, []gitx.Worktree{*createdWT})
+			wt := *createdWT
+			e.spawnBG(func() { e.cleanupWorktrees(runID, []gitx.Worktree{wt}) })
 		}
 		return RunRecord{}, fmt.Errorf("workflow: run %q was deleted", prevRunID)
 	}
@@ -1686,7 +1731,7 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 
 	ar.step()
 	if len(replacedNodeWTs) > 0 {
-		go e.cleanupWorktrees(runID, replacedNodeWTs)
+		e.spawnBG(func() { e.cleanupWorktrees(runID, replacedNodeWTs) })
 	}
 	return ar.snapshot(), nil
 }
@@ -1787,6 +1832,8 @@ func (e *Engine) notifySubscribersLocked(rec RunRecord) {
 }
 
 func (e *Engine) onSessionsChanged() {
+	e.enterBG()
+	defer e.leaveBG()
 	e.mu.Lock()
 	active := make([]*activeRun, 0, len(e.runs))
 	for _, r := range e.runs {
@@ -1936,7 +1983,7 @@ func (r *activeRun) drainCleanupWTs() {
 	r.pendingCleanupWTs = nil
 	r.mu.Unlock()
 	if len(wts) > 0 {
-		go r.eng.cleanupWorktrees(r.id, wts)
+		r.eng.spawnBG(func() { r.eng.cleanupWorktrees(r.id, wts) })
 	}
 }
 
@@ -2132,7 +2179,7 @@ func (r *activeRun) publishAndMaybeClose(rev uint64, snap RunRecord) {
 			// runs keep their worker sessions live for full log inspection until
 			// retried, deleted, or cleared.
 			if snap.Status == RunDone || snap.Status == RunStopped {
-				go r.eng.archiveRunSessions(snap)
+				r.eng.spawnBG(func() { r.eng.archiveRunSessions(snap) })
 			}
 		})
 	}
@@ -2255,7 +2302,8 @@ func (r *activeRun) syncAgents(byID map[string]agent.Snapshot) {
 	r.drainCleanupWTs()
 	r.executeOps(ops)
 	for _, m := range merges {
-		go r.finishNodeWithMerge(m)
+		mergeOp := m
+		r.eng.spawnBG(func() { r.finishNodeWithMerge(mergeOp) })
 	}
 }
 
@@ -2742,11 +2790,12 @@ func (r *activeRun) canBeReachedByActiveWorkLocked(nodeID string) bool {
 
 func (r *activeRun) executeOps(ops []dispatchOp) {
 	for _, op := range ops {
-		switch op.node.Kind {
+		curOp := op
+		switch curOp.node.Kind {
 		case config.NodeShell:
-			go r.runShellOp(op)
+			r.eng.spawnBG(func() { r.runShellOp(curOp) })
 		case config.NodeAgent:
-			go r.runAgentOp(op)
+			r.eng.spawnBG(func() { r.runAgentOp(curOp) })
 		}
 	}
 }
