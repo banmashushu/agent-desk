@@ -1157,3 +1157,88 @@ func TestTodosSlackChannelGroupingFilterAndMultiEntryMerge(t *testing.T) {
 		t.Fatalf("expected 1 consolidated active item after Batch Merge (3), got %+v", c)
 	}
 }
+
+func TestSlackTodoSyncPassesTicketKeysAndDeduplicatesSameJiraDrafts(t *testing.T) {
+	core := newFakeCore()
+	todoSt := todos.NewMemoryStore()
+
+	// Seed an existing active todo whose Jira key is only in Notes/Permalink (not Title).
+	if _, err := todoSt.Save(todos.Item{
+		Title:    "排查结账小费同步异常",
+		Notes:    "关联工单 https://chowbus.atlassian.net/browse/POS-60536",
+		Status:   todos.StatusTodo,
+		Category: todos.CategoryDev,
+	}); err != nil {
+		t.Fatalf("Save seeded todo: %v", err)
+	}
+
+	var capturedHints []string
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetTodoSlackSyncer(func(_ context.Context, _ todos.SlackSyncConfig, existingTitles []string, _ func(string)) (todos.SyncResult, error) {
+		capturedHints = append([]string(nil), existingTitles...)
+		return todos.SyncResult{
+			Connector: "claude.ai Slack",
+			SyncedAt:  time.Now(),
+			Items: []todos.Item{
+				// Echo of already-tracked POS-60536 -> must be skipped.
+				{
+					Title: "跟进 POS-60536 小费同步问题",
+					Source: todos.Source{
+						Platform:    todos.PlatformSlack,
+						ChannelID:   "C01QA",
+						ChannelName: "#qa-bugs",
+						SenderName:  "alice",
+						MessageTS:   "1734900100.000100",
+						RawSnippet:  "@me POS-60536 帮忙看下",
+					},
+				},
+				// Brand-new bug POS-60999 synced from TWO different Slack sources -> must merge into 1 Inbox item.
+				{
+					Title: "排查订单打印乱码问题",
+					Source: todos.Source{
+						Platform:    todos.PlatformSlack,
+						ChannelID:   "C01QA",
+						ChannelName: "#qa-bugs",
+						SenderName:  "alice",
+						MessageTS:   "1734900200.000100",
+						Permalink:   "https://acme.slack.com/archives/C01QA/p1734900200000100",
+						RawSnippet:  "提了个 bug https://chowbus.atlassian.net/browse/POS-60999 订单打印乱码",
+					},
+				},
+				{
+					Title:    "POS-60999: 修复订单打印乱码",
+					Priority: todos.PriorityHigh,
+					Source: todos.Source{
+						Platform:    todos.PlatformSlack,
+						ChannelID:   "D01ALICE",
+						ChannelName: "@alice",
+						SenderName:  "alice",
+						MessageTS:   "1734900250.000200",
+						Permalink:   "https://acme.slack.com/archives/D01ALICE/p1734900250000200",
+						RawSnippet:  "刚刚提的 POS-60999 麻烦优先排查",
+					},
+				},
+			},
+		}, nil
+	}, nil)
+
+	m.TriggerSlackTodoSync(false)
+
+	if len(capturedHints) == 0 || !strings.Contains(capturedHints[0], "POS-60536") {
+		t.Fatalf("expected existingTitles hint to surface POS-60536 from Notes, got %v", capturedHints)
+	}
+	c := todoSt.Counts(time.Now())
+	if c.Inbox != 1 || c.Active != 1 {
+		t.Fatalf("Counts after deduplicated sync = %+v, want Inbox=1 Active=1", c)
+	}
+	var inboxItem todos.Item
+	for _, it := range todoSt.List() {
+		if it.IsInbox() {
+			inboxItem = it
+		}
+	}
+	if !strings.Contains(inboxItem.Title, "POS-60999") || inboxItem.Priority != todos.PriorityHigh {
+		t.Fatalf("unexpected consolidated Inbox item: %+v", inboxItem)
+	}
+}

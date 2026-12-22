@@ -598,3 +598,371 @@ func TestSlackChannelDisplayAndMergeItemsPreservesContextAndPreventsResync(t *te
 		t.Fatalf("re-ingesting merged Slack messages = (added=%d, skipped=%d, err=%v), want (0, 3, nil)", reAdded, reSkipped, err)
 	}
 }
+
+func TestExtractIssueKeysAndFalsePositiveFiltering(t *testing.T) {
+	cases := []struct {
+		name string
+		item Item
+		want []string
+	}{
+		{
+			name: "Jira URL and Chinese adjacent text",
+			item: Item{
+				Title: "排查POS-60536小费同步失败",
+				Notes: "参考 https://chowbus.atlassian.net/browse/POS-60536",
+			},
+			want: []string{"issue:POS-60536"},
+		},
+		{
+			name: "Lowercase Jira key and selectedIssue query param",
+			item: Item{
+				Title: "帮忙看下 pos-60536 这个问题",
+				Notes: "https://acme.atlassian.net/jira/software/projects/PAY/boards/7?selectedIssue=PAY-908",
+			},
+			want: []string{"issue:PAY-908", "issue:POS-60536"},
+		},
+		{
+			name: "Explicit prefixed short Jira key and GitHub PR",
+			item: Item{
+				Title: "Review banmashushu/agent-desk#42",
+				Notes: "jira eng-12 和 https://github.com/banmashushu/agent-desk/pull/42",
+			},
+			want: []string{"gh:banmashushu/agent-desk#42", "issue:ENG-12"},
+		},
+		{
+			name: "Linear issue URL",
+			item: Item{
+				Source: Source{Permalink: "https://linear.app/acme/issue/ENG-88/fix-auth-timeout"},
+			},
+			want: []string{"issue:ENG-88"},
+		},
+		{
+			name: "Tech tokens, dates, and env names are ignored",
+			item: Item{
+				Title: "2026-12-22 部署 staging-01 排查 HTTP-502 和 UTF-8 / SHA-256 / TLS-1 / JDK-21",
+				Notes: "检查 CVE-2026, Q1-2026, V2-1, todo-1734500100000, sess-42, S3-1",
+			},
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ExtractIssueKeys(tc.item)
+			if len(got) != len(tc.want) {
+				t.Fatalf("ExtractIssueKeys() = %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("ExtractIssueKeys()[%d] = %q, want %q", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestIngestDedupSameJiraTicketAcrossChannelsDMsAndStatuses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "todos.json")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	dueEarly := time.Date(2026, 12, 22, 16, 0, 0, 0, time.Local)
+	dueLate := time.Date(2026, 12, 23, 18, 0, 0, 0, time.Local)
+
+	// 1. Single Slack sync batch returns TWO different messages (channel #qa-bugs + DM @alice)
+	// referencing the SAME Jira ticket POS-60536 -> must consolidate into 1 Inbox todo.
+	msgChannel := Item{
+		Title:    "排查小费同步偶发失败",
+		Notes:    "QA 提单：结账后小费同步失败",
+		Category: CategoryGeneral,
+		Priority: PriorityMedium,
+		DueAt:    &dueLate,
+		Checklist: []SubTask{
+			{Title: "复现小费同步失败日志"},
+		},
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1734700100.000100",
+			Permalink:   "https://acme.slack.com/archives/C01QA/p1734700100000100",
+			RawSnippet:  "@me 提了个 bug https://chowbus.atlassian.net/browse/POS-60536 结账小费同步失败",
+		},
+	}
+	msgDM := Item{
+		Title:    "POS-60536: 修复结账小费同步失败",
+		Notes:    "客户催得紧，今天下午优先看下",
+		Category: CategoryDev,
+		Priority: PriorityHigh,
+		DueAt:    &dueEarly,
+		Checklist: []SubTask{
+			{Title: "复现小费同步失败日志"},
+			{Title: "检查重试幂等锁"},
+		},
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "D01ALICE",
+			ChannelName: "@alice",
+			SenderName:  "alice",
+			MessageTS:   "1734700200.000200",
+			Permalink:   "https://acme.slack.com/archives/D01ALICE/p1734700200000200",
+			RawSnippet:  "刚刚提的 pos-60536 麻烦今天优先看下",
+		},
+	}
+
+	added, skipped, err := st.IngestDrafts([]Item{msgChannel, msgDM})
+	if err != nil || added != 1 || skipped != 1 {
+		t.Fatalf("same-batch Jira dedup = (%d, %d, %v), want (1, 1, nil)", added, skipped, err)
+	}
+	items := st.List()
+	if len(items) != 1 {
+		t.Fatalf("expected 1 consolidated Inbox item, got %d: %+v", len(items), items)
+	}
+	consolidated := items[0]
+	if !strings.Contains(consolidated.Title, "POS-60536") {
+		t.Fatalf("expected promoted title with POS-60536, got %q", consolidated.Title)
+	}
+	if consolidated.Priority != PriorityHigh || consolidated.Category != CategoryDev {
+		t.Fatalf("expected upgraded High/Dev, got %s/%s", consolidated.Priority, consolidated.Category)
+	}
+	if consolidated.DueAt == nil || !consolidated.DueAt.Equal(dueEarly) {
+		t.Fatalf("expected earliest DueAt (%v), got %v", dueEarly, consolidated.DueAt)
+	}
+	if len(consolidated.Checklist) != 2 {
+		t.Fatalf("expected 2 deduplicated checklist items, got %+v", consolidated.Checklist)
+	}
+	for _, want := range []string{"客户催得紧", "p1734700200000200"} {
+		if !strings.Contains(consolidated.Notes, want) {
+			t.Fatalf("expected merged notes to contain %q:\n%s", want, consolidated.Notes)
+		}
+	}
+
+	// 2. Subsequent sync pulls a 3rd message in #pos-release mentioning POS-60536 while still in Inbox ->
+	// enriches existing Inbox item in place without adding a 2nd card.
+	msgThirdChannel := Item{
+		Title: "跟进 POS-60536 进展",
+		Notes: "PM 询问修复 ETA",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C02POS",
+			ChannelName: "#pos-release",
+			SenderName:  "bob",
+			MessageTS:   "1734700300.000300",
+			Permalink:   "https://acme.slack.com/archives/C02POS/p1734700300000300",
+			RawSnippet:  "@me POS-60536 今天能合入发版吗？",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{msgThirdChannel}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("second-sync Inbox Jira dedup = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+	if len(st.List()) != 1 {
+		t.Fatalf("expected still 1 Inbox item, got %d", len(st.List()))
+	}
+	if !strings.Contains(st.List()[0].Notes, "p1734700300000300") {
+		t.Fatalf("expected 3rd channel permalink appended to Inbox notes:\n%s", st.List()[0].Notes)
+	}
+
+	// 3. Approve to active Todo -> another Slack message mentioning POS-60536 must NOT create a 2nd todo.
+	if _, err := st.Approve(consolidated.ID, false); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	msgAfterApprove := Item{
+		Title: "处理 POS-60536 小费问题",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C03DEV",
+			ChannelName: "#dev",
+			SenderName:  "me",
+			MessageTS:   "1734700400.000400",
+			RawSnippet:  "好的 POS-60536 我正在看",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{msgAfterApprove}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("active-Todo Jira dedup = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+	if len(st.List()) != 1 {
+		t.Fatalf("expected 1 active item, got %d", len(st.List()))
+	}
+
+	// 4. Mark Done -> an older concurrent Slack echo (before UpdatedAt) is skipped,
+	// whereas a genuinely newer message sent AFTER completion reopens it in Inbox.
+	doneItem, err := st.SetStatus(consolidated.ID, StatusDone)
+	if err != nil {
+		t.Fatalf("SetStatus Done: %v", err)
+	}
+	olderEcho := Item{
+		Title: "POS-60536: 转发小费同步 bug",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C04OPS",
+			ChannelName: "#ops",
+			SenderName:  "carol",
+			MessageTS:   "1734700500.000500",
+			MessageAt:   doneItem.UpdatedAt.Add(-10 * time.Minute),
+			RawSnippet:  "同步一下 POS-60536",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{olderEcho}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("older echo after Done = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+	reopenMsg := Item{
+		Title: "POS-60536 线上复现需重新排查",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1999999999.000100",
+			MessageAt:   doneItem.UpdatedAt.Add(2 * time.Hour),
+			RawSnippet:  "@me POS-60536 刚刚线上又复现了",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{reopenMsg}); err != nil || added != 1 || skipped != 0 {
+		t.Fatalf("post-Done reopen = (%d, %d, %v), want (1, 0, nil)", added, skipped, err)
+	}
+
+	// 5. Ignoring the reopened draft remembers POS-60536 so concurrent older echoes stay suppressed across reload.
+	reopenedID := st.List()[0].ID
+	if err := st.Ignore(reopenedID); err != nil {
+		t.Fatalf("Ignore reopened: %v", err)
+	}
+	reloaded, err := Open(path)
+	if err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	anotherEcho := Item{
+		Title: "再看下 POS-60536",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "D02BOB",
+			ChannelName: "@bob",
+			SenderName:  "bob",
+			MessageTS:   "1734700600.000600",
+			MessageAt:   time.Now().Add(-5 * time.Minute),
+			RawSnippet:  "POS-60536 有结果了吗",
+		},
+	}
+	if added, skipped, err = reloaded.IngestDrafts([]Item{anotherEcho}); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("echo after Ignore+reload = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+
+	// 6. Different Jira ticket (POS-60537) with nearly identical title MUST NOT be merged!
+	siblingTicketA := Item{
+		Title: "POS-60538: 修复结账页优惠券金额计算异常",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1734701100.000100",
+			RawSnippet:  "提了个 iOS bug POS-60538 结账页优惠券金额计算异常",
+		},
+	}
+	siblingTicketB := Item{
+		Title: "POS-60539: 修复结账页优惠券金额计算异常",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1734701200.000200",
+			RawSnippet:  "提了个 Android bug POS-60539 结账页优惠券金额计算异常",
+		},
+	}
+	if added, skipped, err = reloaded.IngestDrafts([]Item{siblingTicketA, siblingTicketB}); err != nil || added != 2 || skipped != 0 {
+		t.Fatalf("distinct Jira keys with similar titles = (%d, %d, %v), want (2, 0, nil)", added, skipped, err)
+	}
+}
+
+func TestIngestDedupManualJiraTodoAndSimilarMessagesWithoutJiraKey(t *testing.T) {
+	st := NewMemoryStore()
+
+	// 1. User manually pasted a Jira link into Todos earlier.
+	if _, err := st.Save(Item{
+		Title:    "POS-70001: 修复扫码点餐库存扣减异常",
+		Status:   StatusTodo,
+		Category: CategoryDev,
+		Source: Source{
+			Platform:    PlatformJira,
+			ChannelName: "POS-70001",
+			Permalink:   "https://chowbus.atlassian.net/browse/POS-70001",
+		},
+	}); err != nil {
+		t.Fatalf("Save manual Jira todo: %v", err)
+	}
+	// Slack sync later picks up a message mentioning POS-70001 -> skipped.
+	added, skipped, err := st.IngestDrafts([]Item{{
+		Title: "排查扫码点餐库存扣减问题",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1734800100.000100",
+			RawSnippet:  "@me 帮忙看下 POS-70001 库存扣减不对",
+		},
+	}})
+	if err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("Slack draft matching manual Jira todo = (%d, %d, %v), want (0, 1, nil)", added, skipped, err)
+	}
+
+	// 2. Similar cross-posted bug messages WITHOUT any Jira number (Chinese) -> deduplicated into 1!
+	cnBugA := Item{
+		Title: "排查结账页切换小费比例后总价计算异常",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1734800200.000100",
+			Permalink:   "https://acme.slack.com/archives/C01QA/p1734800200000100",
+			RawSnippet:  "@me 结账页切换小费比例后总价计算异常，帮忙看下",
+		},
+	}
+	cnBugB := Item{
+		Title: "修复结账页切换小费比例总价计算异常",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "D01ALICE",
+			ChannelName: "@alice",
+			SenderName:  "alice",
+			MessageTS:   "1734800250.000200",
+			Permalink:   "https://acme.slack.com/archives/D01ALICE/p1734800250000200",
+			RawSnippet:  "结账页切换小费比例后总价计算异常，麻烦优先看下",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{cnBugA, cnBugB}); err != nil || added != 1 || skipped != 1 {
+		t.Fatalf("similar CN bug messages without Jira = (%d, %d, %v), want (1, 1, nil)", added, skipped, err)
+	}
+
+	// 3. Similar cross-posted bug messages WITHOUT any Jira number (English) -> deduplicated into 1!
+	enBugA := Item{
+		Title: "Fix payment webhook 502 timeout on checkout",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01BE",
+			ChannelName: "#backend",
+			SenderName:  "bob",
+			MessageTS:   "1734800300.000100",
+			RawSnippet:  "Payment webhook 502 timeout on checkout during peak traffic",
+		},
+	}
+	enBugB := Item{
+		Title: "Investigate payment webhook 502 timeout",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "D01BOB",
+			ChannelName: "@bob",
+			SenderName:  "bob",
+			MessageTS:   "1734800350.000200",
+			RawSnippet:  "Can you look into the payment webhook 502 timeout on checkout?",
+		},
+	}
+	if added, skipped, err = st.IngestDrafts([]Item{enBugA, enBugB}); err != nil || added != 1 || skipped != 1 {
+		t.Fatalf("similar EN bug messages without Jira = (%d, %d, %v), want (1, 1, nil)", added, skipped, err)
+	}
+}
