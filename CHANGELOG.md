@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.38 (2026-12-22)
+
+- feat(todos): exclude connected Slack App/bot messages by default with toggle in Slack settings (#11 by @zhuiyiccc)
+- fix(gitx,changes,workflow): serialize per-repo git worktree mutations and drain background change readers (cf84263)
+- fix(workflow): wait for in-flight background worktree & node ops in Engine.Close (9beee0c)
+- feat(todos): exclude connected Slack App/bot messages by default with toggle in Slack settings (9ac753e)
+
 ## v0.7.37 (2026-12-18)
 
 - feat(todos): add Slack channel category grouping/filtering and lossless todo merging (#10 by @zhuiyiccc)
