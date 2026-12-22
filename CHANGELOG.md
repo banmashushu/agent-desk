@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.39 (2026-12-22)
+
+- fix(todos): deduplicate Slack drafts by Jira/issue key and message similarity (#12 by @zhuiyiccc)
+- fix(todos): deduplicate Slack drafts by Jira/issue key and message similarity (6fce5e0)
+
 ## v0.7.38 (2026-12-22)
 
 - feat(todos): exclude connected Slack App/bot messages by default with toggle in Slack settings (#11 by @zhuiyiccc)
