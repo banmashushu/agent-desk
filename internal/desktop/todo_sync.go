@@ -99,7 +99,7 @@ func (s *todoSyncer) SyncSlack(
 	if err != nil {
 		return todos.SyncResult{}, err
 	}
-	items, parsedConnector, channels, err := parseExtractedTodosJSON(raw, todos.PlatformSlack, connector, now)
+	items, parsedConnector, channels, err := parseExtractedSlackTodosJSON(raw, connector, now, cfg)
 	if err != nil {
 		return todos.SyncResult{}, err
 	}
@@ -120,9 +120,10 @@ func (s *todoSyncer) DiscoverSlackChannels(ctx context.Context, model string) ([
 	runCtx, cancel := context.WithTimeout(ctx, slackDiscoverTimeout)
 	defer cancel()
 
-	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 35 active public/private Slack channels (`#channel`) AND recent direct-message contacts (`@username`) I communicate with.\n" +
+	prompt := "Use the connected Slack MCP read/list/search channel tools to list up to 35 active public/private Slack channels (`#channel`) AND recent human direct-message contacts (`@username`) I communicate with.\n" +
 		"Strict rules:\n" +
 		"- ONLY call read-only channel/DM listing or searching tools; NEVER post messages or modify anything.\n" +
+		"- Exclude Slack Apps / Bots (such as Slackbot, Jira, GitHub, Google Calendar, CI/alert bots) — only list real human `@username` DM contacts and `#channel` channels.\n" +
 		"- Prefix channels with `#` and 1-on-1 DM contacts with `@`.\n" +
 		"- Respond with ONLY a single valid JSON object (no markdown fences, no commentary):\n" +
 		`  {"channels":["#general","#backend","@alice"]}`
@@ -893,8 +894,11 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 				"  * STEP 3 (Thread expansion): Whenever ANY search hit is inside a thread (has `thread_ts` or `?thread_ts=` in `permalink`, even if the parent thread started days/weeks ago!), call `slack_read_thread` on `(channel_id, thread_ts)` to read the parent context + latest replies.")
 	}
 	if cfg.EffectiveDirectMessages() {
-		scopes = append(scopes,
-			"- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`, and/or read recent `im,mpim` channels with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a DM is actionable!")
+		dmScope := "- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`, and/or read recent `im,mpim` channels with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a human DM is actionable!"
+		if !cfg.IncludeAppMessages {
+			dmScope += " IMPORTANT: Skip all Slack App / Bot DM channels (under Slack's Apps section, `USLACKBOT`, `is_bot: true`, `is_app_user: true`, or third-party app DMs like Jira, GitHub, Google Calendar, Sentry, Datadog, PagerDuty, CI/approval bots) — ONLY read DMs with real human colleagues (plus my own Self-DM)!"
+		}
+		scopes = append(scopes, dmScope)
 	}
 	if cfg.EffectiveSelfMessages() {
 		scopes = append(scopes,
@@ -902,6 +906,10 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 	}
 	if cfg.IncludeSaved {
 		scopes = append(scopes, "- Messages I starred / saved for later (if the Slack MCP exposes saved/starred search or list)")
+	}
+	if cfg.IncludeAppMessages {
+		scopes = append(scopes,
+			"- Connected Slack Apps & Bot notifications: include actionable tasks, assigned tickets, PR review requests, approvals, or incident alerts sent to me by connected Slack Apps / Bots (filter out pure informational/resolved noise)")
 	}
 	channels := cfg.ChannelList()
 	if len(channels) > 0 {
@@ -923,6 +931,11 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		selfRule += " Do NOT discard actionable self-notes/links I sent in my Self-DM or tasks I explicitly committed to handle myself."
 	}
 
+	appRule := "5. Connected Slack Apps & Bots are ENABLED: you may include genuinely actionable items from Slack Apps/Bots (set `\"isAppOrBot\": true` on items sent by an App/Bot), while filtering out routine non-actionable bot status noise."
+	if !cfg.IncludeAppMessages {
+		appRule = "5. CRITICAL — EXCLUDE CONNECTED SLACK APPS & BOTS: Do NOT proactively pull or extract messages from Slack Apps, Integrations, Webhooks, or Bots (any message or DM with `bot_id`, `app_id`, `subtype: \"bot_message\"`, `is_bot: true`, `is_app_user: true`, `USLACKBOT`, or third-party Apps like Jira, GitHub, GitLab, Google Calendar, Zoom, Confluence, Notion, Linear, Sentry, Datadog, PagerDuty, Jenkins, CI/alert/standup/approval bots) — EVEN IF an automated bot message `@mentions` `<@MY_USER_ID>`! Only extract messages written by REAL HUMAN colleagues (or by myself). (If a human colleague shares a Jira/GitHub link and asks me to act on it, DO extract the human colleague's message with `\"isAppOrBot\": false`.)"
+	}
+
 	return fmt.Sprintf(
 		"You are syncing actionable personal work todo items from Slack using the connected read-only Slack MCP tools.\n"+
 			"Current local time: %s\n"+
@@ -934,11 +947,12 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 			"2. CRITICAL — NEW `@MENTIONS` OR FOLLOW-UPS IN EXISTING THREADS: An older thread (even one started days ago, or one already listed in `Already-synced todos`) often receives a NEW reply that `@mentions` me or asks me for a follow-up / re-check / additional change. NEVER skip a new actionable reply whose timestamp `ts` is NEWER than the item's `syncedUpToTs`! Only skip a thread when its latest actionable message for me has `ts <= syncedUpToTs`.\n"+
 			"3. CRITICAL — TIMESTAMPS FOR THREAD REPLIES: When the actionable request comes from a reply inside a thread, you MUST set `\"messageTs\"` to that **latest actionable reply's `ts`** (NEVER put the old parent root `thread_ts` into `\"messageTs\"`!), set `\"threadTs\"` to the parent root `thread_ts`, and set `\"permalink\"` to that specific reply's permalink (`.../archives/.../p...?thread_ts=...`). Combine consecutive replies from the same burst into one todo anchored at the newest actionable reply's `messageTs`.\n"+
 			"%s\n"+
-			"5. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
-			"6. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
-			"7. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
-			"8. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
-			`{"items":[{"actionable":true,"title":"<= 40 chars imperative action title","notes":"concise context (include parent thread topic + what the latest @mention/reply asks)","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name of latest requester","messageTs":"1734410500.002300 (MUST be the latest actionable reply ts, not old root ts)","threadTs":"1734314400.001000 (parent thread_ts when in a thread)","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote of the latest actionable @mention/message"}]}`,
+			"%s\n"+
+			"6. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"7. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
+			"8. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
+			"9. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
+			`{"items":[{"actionable":true,"isAppOrBot":false,"title":"<= 40 chars imperative action title","notes":"concise context (include parent thread topic + what the latest @mention/reply asks)","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name of latest requester","messageTs":"1734410500.002300 (MUST be the latest actionable reply ts, not old root ts)","threadTs":"1734314400.001000 (parent thread_ts when in a thread)","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote of the latest actionable @mention/message"}]}`,
 		now.Format("2006-01-02 15:04:05 -07:00 (Monday)"),
 		since.In(now.Location()).Format("2006-01-02 15:04 -07:00"),
 		checkpointNote,
@@ -946,6 +960,7 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		strings.Join(scopes, "\n"),
 		existingHint,
 		selfRule,
+		appRule,
 	)
 }
 
@@ -975,6 +990,7 @@ type rawExtractedPayload struct {
 
 type rawExtractedTodo struct {
 	Actionable  *bool    `json:"actionable"`
+	IsAppOrBot  *bool    `json:"isAppOrBot"`
 	Title       string   `json:"title"`
 	Notes       string   `json:"notes"`
 	Subtasks    []string `json:"subtasks"`
@@ -991,11 +1007,30 @@ type rawExtractedTodo struct {
 	RawSnippet  string   `json:"rawSnippet"`
 }
 
+func parseExtractedSlackTodosJSON(
+	raw string,
+	connector string,
+	now time.Time,
+	cfg todos.SlackSyncConfig,
+) (items []todos.Item, outConnector string, channels []string, err error) {
+	return parseExtractedTodosJSONInternal(raw, todos.PlatformSlack, connector, now, &cfg)
+}
+
 func parseExtractedTodosJSON(
 	raw string,
 	platform todos.Platform,
 	connector string,
 	now time.Time,
+) (items []todos.Item, outConnector string, channels []string, err error) {
+	return parseExtractedTodosJSONInternal(raw, platform, connector, now, nil)
+}
+
+func parseExtractedTodosJSONInternal(
+	raw string,
+	platform todos.Platform,
+	connector string,
+	now time.Time,
+	slackCfg *todos.SlackSyncConfig,
 ) (items []todos.Item, outConnector string, channels []string, err error) {
 	payload := extractTodoJSONPayload(raw)
 	if payload == "" {
@@ -1024,6 +1059,15 @@ func parseExtractedTodosJSON(
 	loc := time.Local
 	if !now.IsZero() && now.Location() != nil {
 		loc = now.Location()
+	}
+
+	var explicitWatched map[string]bool
+	excludeApps := slackCfg != nil && !slackCfg.IncludeAppMessages
+	if excludeApps {
+		explicitWatched = map[string]bool{}
+		for _, ch := range slackCfg.ChannelList() {
+			explicitWatched[strings.ToLower(strings.TrimSpace(ch))] = true
+		}
 	}
 
 	out := make([]todos.Item, 0, len(env.Items))
@@ -1060,6 +1104,13 @@ func parseExtractedTodosJSON(
 		})
 		src.ChannelName = normalizeExtractedSlackChannelName(cand.ChannelName, src.ChannelID, sender, platform)
 		src.MessageAt = parseSlackTS(firstNonEmptySync(src.MessageTS, src.ThreadTS))
+
+		if excludeApps && !isExplicitlyWatchedSlackSource(src, explicitWatched) {
+			if (cand.IsAppOrBot != nil && *cand.IsAppOrBot) || isLikelySlackAppOrBotSource(src) {
+				continue
+			}
+		}
+
 		out = append(out, todos.Item{
 			Title:       title,
 			Notes:       strings.TrimSpace(cand.Notes),
@@ -1073,6 +1124,108 @@ func parseExtractedTodosJSON(
 		})
 	}
 	return out, outConnector, env.Channels, nil
+}
+
+var knownSlackAppIdentityNames = map[string]bool{
+	"slackbot":           true,
+	"uslackbot":          true,
+	"jira":               true,
+	"jira cloud":         true,
+	"jira server":        true,
+	"confluence":         true,
+	"confluence cloud":   true,
+	"github":             true,
+	"github actions":     true,
+	"gitlab":             true,
+	"bitbucket":          true,
+	"linear":             true,
+	"notion":             true,
+	"asana":              true,
+	"trello":             true,
+	"monday.com":         true,
+	"clickup":            true,
+	"google calendar":    true,
+	"outlook calendar":   true,
+	"zoom":               true,
+	"google drive":       true,
+	"google docs":        true,
+	"figma":              true,
+	"sentry":             true,
+	"datadog":            true,
+	"pagerduty":          true,
+	"opsgenie":           true,
+	"new relic":          true,
+	"grafana":            true,
+	"prometheus":         true,
+	"alertmanager":       true,
+	"jenkins":            true,
+	"circleci":           true,
+	"buildkite":          true,
+	"argo cd":            true,
+	"argocd":             true,
+	"vercel":             true,
+	"netlify":            true,
+	"polly":              true,
+	"geekbot":            true,
+	"standuply":          true,
+	"donut":              true,
+	"zapier":             true,
+}
+
+func isExplicitlyWatchedSlackSource(src todos.Source, watched map[string]bool) bool {
+	if len(watched) == 0 {
+		return false
+	}
+	if id := strings.ToLower(strings.TrimSpace(src.ChannelID)); id != "" && watched[id] {
+		return true
+	}
+	if ch := strings.ToLower(strings.TrimSpace(src.ChannelName)); ch != "" {
+		if watched[ch] || watched["#"+strings.TrimPrefix(ch, "#")] || watched["@"+strings.TrimPrefix(ch, "@")] {
+			return true
+		}
+	}
+	if sender := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(src.SenderName), "@")); sender != "" {
+		if watched["@"+sender] {
+			return true
+		}
+	}
+	return false
+}
+
+func isLikelySlackAppOrBotSource(src todos.Source) bool {
+	if looksLikeSlackAppName(src.SenderName) {
+		return true
+	}
+	ch := strings.TrimSpace(src.ChannelName)
+	if strings.HasPrefix(ch, "@") || strings.HasPrefix(src.ChannelID, "D") {
+		if looksLikeSlackAppName(strings.TrimPrefix(ch, "@")) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeSlackAppName(raw string) bool {
+	low := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
+	if low == "" || low == "me" || strings.HasPrefix(low, "me (") {
+		return false
+	}
+	for _, marker := range []string{"[app]", "(app)", "[bot]", "(bot)", "webhook"} {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	for _, suffix := range []string{" bot", "-bot", "_bot", " app"} {
+		if strings.HasSuffix(low, suffix) {
+			return true
+		}
+	}
+	// Strip trailing bracket/paren annotations (e.g. "Jira Cloud (Official)") before catalog match.
+	base := low
+	if idx := strings.IndexAny(base, "(["); idx > 0 {
+		base = strings.TrimSpace(base[:idx])
+	}
+	return knownSlackAppIdentityNames[low] || knownSlackAppIdentityNames[base]
 }
 
 func normalizeExtractedSlackChannelName(rawName, channelID, sender string, platform todos.Platform) string {

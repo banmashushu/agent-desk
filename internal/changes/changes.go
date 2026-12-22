@@ -50,8 +50,17 @@ type Source struct {
 	after   func(time.Duration, func())
 	changes notify.Notifier
 
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	mu      sync.Mutex
+	cond    *sync.Cond
 	entries map[string]*entry
+	active  int
+	closed  bool
+
+	timersMu sync.Mutex
+	timers   map[*time.Timer]struct{}
 }
 
 type entry struct {
@@ -71,8 +80,64 @@ func New(l Lister, now func() time.Time) *Source {
 	if now == nil {
 		now = time.Now
 	}
-	after := func(d time.Duration, f func()) { time.AfterFunc(d, f) }
-	return &Source{list: l, now: now, after: after, entries: map[string]*entry{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Source{
+		list:    l,
+		now:     now,
+		ctx:     ctx,
+		cancel:  cancel,
+		entries: map[string]*entry{},
+		timers:  map[*time.Timer]struct{}{},
+	}
+	s.after = func(d time.Duration, f func()) {
+		s.timersMu.Lock()
+		var t *time.Timer
+		t = time.AfterFunc(d, func() {
+			s.timersMu.Lock()
+			delete(s.timers, t)
+			s.timersMu.Unlock()
+			f()
+		})
+		s.timers[t] = struct{}{}
+		s.timersMu.Unlock()
+	}
+	return s
+}
+
+// Close stops all pending debounce timers, cancels any in-flight git reads,
+// and waits for all background reader goroutines to exit.
+func (s *Source) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	for _, e := range s.entries {
+		e.owed = nil
+		e.waiting = false
+	}
+	if s.cond == nil {
+		s.cond = sync.NewCond(&s.mu)
+	}
+	cancel := s.cancel
+	s.mu.Unlock()
+
+	s.timersMu.Lock()
+	for t := range s.timers {
+		t.Stop()
+		delete(s.timers, t)
+	}
+	s.timersMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	s.mu.Lock()
+	for s.active > 0 {
+		s.cond.Wait()
+	}
+	s.mu.Unlock()
 }
 
 // Get returns what is known of a session's changes, and starts reading
@@ -81,7 +146,7 @@ func (s *Source) Get(snap agent.Snapshot) Result {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(snap.ID)
-	if e.at.IsZero() || (e.stamp.Before(snap.UpdatedAt) && s.now().Sub(e.at) >= minGap) {
+	if !s.closed && (e.at.IsZero() || (e.stamp.Before(snap.UpdatedAt) && s.now().Sub(e.at) >= minGap)) {
 		s.startLocked(e, snap)
 	}
 	return e.res
@@ -93,6 +158,9 @@ func (s *Source) Get(snap agent.Snapshot) Result {
 func (s *Source) Refresh(snap agent.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	e := s.entryLocked(snap.ID)
 	wait := minGap - s.now().Sub(e.at)
 	if e.at.IsZero() || (!e.fetching && wait <= 0) {
@@ -107,7 +175,7 @@ func (s *Source) Refresh(snap agent.Snapshot) {
 
 // payLaterLocked makes the owed read after wait, unless one is due already.
 func (s *Source) payLaterLocked(e *entry, wait time.Duration) {
-	if e.waiting || e.owed == nil {
+	if s.closed || e.waiting || e.owed == nil {
 		return
 	}
 	e.waiting = true
@@ -115,6 +183,10 @@ func (s *Source) payLaterLocked(e *entry, wait time.Duration) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		e.waiting = false
+		if s.closed {
+			e.owed = nil
+			return
+		}
 		if owed := e.owed; owed != nil && !e.fetching {
 			e.owed = nil
 			s.startLocked(e, *owed)
@@ -135,7 +207,7 @@ func (s *Source) entryLocked(id string) *entry {
 }
 
 func (s *Source) startLocked(e *entry, snap agent.Snapshot) {
-	if e.fetching {
+	if s.closed || e.fetching {
 		return
 	}
 	e.fetching = true
@@ -143,11 +215,24 @@ func (s *Source) startLocked(e *entry, snap agent.Snapshot) {
 	if e.at.IsZero() {
 		e.at = s.now() // a first read counts from its start
 	}
-	go s.read(e, snap)
+	s.active++
+	parentCtx := s.ctx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	go s.read(parentCtx, e, snap)
 }
 
-func (s *Source) read(e *entry, snap agent.Snapshot) {
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+func (s *Source) read(parentCtx context.Context, e *entry, snap agent.Snapshot) {
+	defer func() {
+		s.mu.Lock()
+		s.active--
+		if s.active == 0 && s.cond != nil {
+			s.cond.Broadcast()
+		}
+		s.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(parentCtx, readTimeout)
 	defer cancel()
 	ch, err := s.list.Changes(ctx, snap.Cwd, snap.Base)
 	res := Result{State: Ready, Changes: ch}
@@ -159,7 +244,12 @@ func (s *Source) read(e *entry, snap agent.Snapshot) {
 	}
 	s.mu.Lock()
 	e.res, e.fetching, e.at = res, false, s.now()
-	s.payLaterLocked(e, minGap)
+	closed := s.closed
+	if !closed {
+		s.payLaterLocked(e, minGap)
+	}
 	s.mu.Unlock()
-	s.changes.Notify()
+	if !closed {
+		s.changes.Notify()
+	}
 }

@@ -135,7 +135,9 @@ func openDesk(t *testing.T, env []string) *deskHarness {
 	t.Cleanup(h.manager.Close)
 	wt := &gitx.Worktrees{Git: h.git, Root: filepath.Join(t.TempDir(), "children")}
 	orch := orchestrator.New(orchestrator.Options{Sessions: h.manager, Worktrees: wt, After: func(time.Duration, func()) {}})
-	h.desk = app.NewDesk(h.manager, nil).WithWorktrees(wt).WithDelegator(orch).WithChanges(changes.New(h.git, time.Now))
+	chSrc := changes.New(h.git, time.Now)
+	t.Cleanup(chSrc.Close)
+	h.desk = app.NewDesk(h.manager, nil).WithWorktrees(wt).WithDelegator(orch).WithChanges(chSrc)
 	if h.parent, err = h.desk.NewSession(app.NewSessionRequest{Provider: agent.Claude, Cwd: h.repo, Env: env}); err != nil {
 		t.Fatal(err)
 	}

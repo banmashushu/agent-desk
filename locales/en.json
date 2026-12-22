@@ -2063,6 +2063,7 @@
   "todosSlackPullMentions": "Channel mentions (@me) & threads awaiting my reply",
   "todosSlackPullSelf": "My own memo messages (Self-DM) & tasks I committed to handle",
   "todosSlackPullSaved": "Saved for later / starred items",
+  "todosSlackPullApps": "Connected Slack App & bot messages (Jira, GitHub, Calendar, CI/alert bots; ignored when unchecked)",
   "todosSlackChannelsLabel": "Watched channels & key DM contacts (comma or newline separated)",
   "todosSlackChannelsPlaceholder": "#backend, #release, @alice",
   "todosSlackDiscoverBtn": "Load Channels & DMs",

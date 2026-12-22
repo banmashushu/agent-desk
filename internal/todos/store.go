@@ -234,6 +234,7 @@ type Counts struct {
 type SlackSyncConfig struct {
 	IncludeMentions       bool      `json:"includeMentions"`
 	IncludeSaved          bool      `json:"includeSaved"`
+	IncludeAppMessages    bool      `json:"includeAppMessages,omitempty"`
 	DisableDirectMessages bool      `json:"disableDirectMessages,omitempty"`
 	DisableSelfMessages   bool      `json:"disableSelfMessages,omitempty"`
 	Channels              string    `json:"channels,omitempty"`
@@ -737,7 +738,7 @@ func (s *Store) Reload() error {
 	}
 	s.items = df.Items
 	s.ignored = df.Ignored
-	if !df.SlackSync.IncludeMentions && !df.SlackSync.IncludeSaved &&
+	if !df.SlackSync.IncludeMentions && !df.SlackSync.IncludeSaved && !df.SlackSync.IncludeAppMessages &&
 		df.SlackSync.Channels == "" && df.SlackSync.LookbackHours == 0 &&
 		df.SlackSync.AutoSyncMinutes == 0 && df.SlackSync.LastSyncedAt.IsZero() &&
 		df.Version == 0 {

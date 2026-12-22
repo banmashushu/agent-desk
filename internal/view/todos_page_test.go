@@ -217,15 +217,24 @@ func TestTodosModalsAndSlackAuthGuidance(t *testing.T) {
 		t.Fatalf("expected paste-extracted draft in Inbox, got %v", tt.Texts())
 	}
 
-	// Open Slack settings modal and render extra frames.
+	// Open Slack settings modal: verify App/Bot messages are excluded by default and can be toggled & saved.
+	if m.todoStore().SlackConfig().IncludeAppMessages {
+		t.Fatalf("expected IncludeAppMessages disabled by default")
+	}
 	if err := tt.Click(locales.TodosSyncSettings()); err != nil {
 		t.Fatalf("Click Slack Settings: %v", err)
 	}
-	if !tt.HasText(locales.TodosSlackModalTitle()) {
-		t.Fatalf("expected Slack settings modal title in %v", tt.Texts())
+	if !tt.HasText(locales.TodosSlackModalTitle()) || !tt.HasText(locales.TodosSlackPullApps()) {
+		t.Fatalf("expected Slack settings modal title and App toggle in %v", tt.Texts())
+	}
+	if err := tt.Click(locales.TodosSlackPullApps()); err != nil {
+		t.Fatalf("Click IncludeAppMessages checkbox: %v", err)
 	}
 	if err := tt.Click(locales.TodosSlackSaveSettings()); err != nil {
 		t.Fatalf("Click Save Settings: %v", err)
+	}
+	if !m.todoStore().SlackConfig().IncludeAppMessages {
+		t.Fatalf("expected IncludeAppMessages=true persisted after saving Slack settings")
 	}
 }
 

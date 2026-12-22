@@ -20590,6 +20590,16 @@ func (msgs Messages) TodosSlackPullSaved() string {
 	return Catalog.Format(msgs.locale, "todosSlackPullSaved", nil)
 }
 
+// TodosSlackPullApps says "Connected Slack App & bot messages (Jira, GitHub, Calendar, CI/alert bots; ignored when unchecked)"
+// in the language the app shows.
+func TodosSlackPullApps() string { return In(i18n.Locale()).TodosSlackPullApps() }
+
+// TodosSlackPullApps says "Connected Slack App & bot messages (Jira, GitHub, Calendar, CI/alert bots; ignored when unchecked)"
+// in the language of msgs.
+func (msgs Messages) TodosSlackPullApps() string {
+	return Catalog.Format(msgs.locale, "todosSlackPullApps", nil)
+}
+
 // TodosSlackChannelsLabel says "Watched channels & key DM contacts (comma or newline separated)"
 // in the language the app shows.
 func TodosSlackChannelsLabel() string { return In(i18n.Locale()).TodosSlackChannelsLabel() }

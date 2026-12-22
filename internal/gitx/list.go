@@ -91,6 +91,8 @@ func (w Worktrees) Discard(ctx context.Context, wt Worktree, keepBranch bool) (k
 	if wt.Repo == "" || !samePath(filepath.Dir(wt.Path), w.Root) {
 		return false, fmt.Errorf("gitx: %q is not a worktree agent-desk made", wt.Path)
 	}
+	unlock := lockRepos(wt.Repo, wt.Path)
+	defer unlock()
 	if err := w.Git.RemoveWorktree(ctx, wt.Repo, wt.Path); err != nil {
 		return false, err
 	}

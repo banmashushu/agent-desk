@@ -529,6 +529,9 @@ func TestOrphanedNodeWorktreeCleanedOnStopRaceAndForceRemove(t *testing.T) {
 
 	newSessStarted := make(chan string, 1)
 	releaseNewSess := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseNewSess) }) }
+	defer release()
 	agents := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
 		return "ok", agent.StatusDone
 	})
@@ -571,7 +574,7 @@ func TestOrphanedNodeWorktreeCleanedOnStopRaceAndForceRemove(t *testing.T) {
 
 	// Stop the run while NewSession is in flight (between Create and r.mu.Lock in runAgentOp).
 	eng.Stop(started.ID)
-	close(releaseNewSess)
+	release()
 
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
@@ -582,6 +585,10 @@ func TestOrphanedNodeWorktreeCleanedOnStopRaceAndForceRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(createdWT); !os.IsNotExist(err) {
 		t.Fatalf("orphaned node worktree %q still exists after Stop race (err=%v)", createdWT, err)
+	}
+	eng.Close()
+	if active := eng.ActiveBackgroundOps(); active != 0 {
+		t.Fatalf("expected 0 active background ops after Close(), got %d", active)
 	}
 }
 

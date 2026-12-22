@@ -69,6 +69,8 @@ func (w Worktrees) merge(ctx context.Context, from Worktree, intoDir string, pre
 	if !samePath(dirOf(from.Path), w.Root) || !revRE.MatchString(from.Base) {
 		return 0, fmt.Errorf("gitx: %q is not a worktree agent-desk made", from.Path)
 	}
+	unlock := lockRepos(from.Repo, from.Path, intoDir)
+	defer unlock()
 	// Read the exact mergeable patch and compute its SHA-256 content identity
 	// in a single pass so no concurrent modification can slip between preview
 	// validation and git apply.
