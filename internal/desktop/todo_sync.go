@@ -922,18 +922,18 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 
 	existingHint := "(none)"
 	if len(existingTitles) > 0 {
-		limit := min(len(existingTitles), 25)
+		limit := min(len(existingTitles), 40)
 		existingHint = strings.Join(existingTitles[:limit], " | ")
 	}
 
-	selfRule := "4. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
+	selfRule := "5. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
 	if cfg.EffectiveSelfMessages() {
 		selfRule += " Do NOT discard actionable self-notes/links I sent in my Self-DM or tasks I explicitly committed to handle myself."
 	}
 
-	appRule := "5. Connected Slack Apps & Bots are ENABLED: you may include genuinely actionable items from Slack Apps/Bots (set `\"isAppOrBot\": true` on items sent by an App/Bot), while filtering out routine non-actionable bot status noise."
+	appRule := "6. Connected Slack Apps & Bots are ENABLED: you may include genuinely actionable items from Slack Apps/Bots (set `\"isAppOrBot\": true` on items sent by an App/Bot), while filtering out routine non-actionable bot status noise."
 	if !cfg.IncludeAppMessages {
-		appRule = "5. CRITICAL — EXCLUDE CONNECTED SLACK APPS & BOTS: Do NOT proactively pull or extract messages from Slack Apps, Integrations, Webhooks, or Bots (any message or DM with `bot_id`, `app_id`, `subtype: \"bot_message\"`, `is_bot: true`, `is_app_user: true`, `USLACKBOT`, or third-party Apps like Jira, GitHub, GitLab, Google Calendar, Zoom, Confluence, Notion, Linear, Sentry, Datadog, PagerDuty, Jenkins, CI/alert/standup/approval bots) — EVEN IF an automated bot message `@mentions` `<@MY_USER_ID>`! Only extract messages written by REAL HUMAN colleagues (or by myself). (If a human colleague shares a Jira/GitHub link and asks me to act on it, DO extract the human colleague's message with `\"isAppOrBot\": false`.)"
+		appRule = "6. CRITICAL — EXCLUDE CONNECTED SLACK APPS & BOTS: Do NOT proactively pull or extract messages from Slack Apps, Integrations, Webhooks, or Bots (any message or DM with `bot_id`, `app_id`, `subtype: \"bot_message\"`, `is_bot: true`, `is_app_user: true`, `USLACKBOT`, or third-party Apps like Jira, GitHub, GitLab, Google Calendar, Zoom, Confluence, Notion, Linear, Sentry, Datadog, PagerDuty, Jenkins, CI/alert/standup/approval bots) — EVEN IF an automated bot message `@mentions` `<@MY_USER_ID>`! Only extract messages written by REAL HUMAN colleagues (or by myself). (If a human colleague shares a Jira/GitHub link and asks me to act on it, DO extract the human colleague's message with `\"isAppOrBot\": false`.)"
 	}
 
 	return fmt.Sprintf(
@@ -946,12 +946,13 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools (`ToolSearch` first if needed). NEVER send messages, react, or access local files.\n"+
 			"2. CRITICAL — NEW `@MENTIONS` OR FOLLOW-UPS IN EXISTING THREADS: An older thread (even one started days ago, or one already listed in `Already-synced todos`) often receives a NEW reply that `@mentions` me or asks me for a follow-up / re-check / additional change. NEVER skip a new actionable reply whose timestamp `ts` is NEWER than the item's `syncedUpToTs`! Only skip a thread when its latest actionable message for me has `ts <= syncedUpToTs`.\n"+
 			"3. CRITICAL — TIMESTAMPS FOR THREAD REPLIES: When the actionable request comes from a reply inside a thread, you MUST set `\"messageTs\"` to that **latest actionable reply's `ts`** (NEVER put the old parent root `thread_ts` into `\"messageTs\"`!), set `\"threadTs\"` to the parent root `thread_ts`, and set `\"permalink\"` to that specific reply's permalink (`.../archives/.../p...?thread_ts=...`). Combine consecutive replies from the same burst into one todo anchored at the newest actionable reply's `messageTs`.\n"+
+			"4. CRITICAL — DEDUPLICATE ACROSS CHANNELS, DMs, AND THREADS (SAME TICKET / SAME BUG): Multiple messages across different channels, DMs, threads, or my own `from:me` replies often discuss the **same Jira / Linear / GitHub ticket** (e.g. `POS-60536`, `ENG-123`, `owner/repo#42`) or the **same bug/request** (e.g. QA filed a bug in a channel AND sent me a DM or I replied '我来看下'). You MUST consolidate all messages referring to the same ticket key or identical bug into **ONE single todo item** (anchored at the newest actionable message's `messageTs` with combined context in `notes`). Always preserve the exact ticket key (e.g. `POS-60536`) in `title` or `notes`. If a ticket key or task is already listed in `Already-synced todos` (open/active), do NOT emit a duplicate todo for it unless it is a genuinely distinct new task or post-completion reopen.\n"+
 			"%s\n"+
 			"%s\n"+
-			"6. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
-			"7. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
-			"8. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
-			"9. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
+			"7. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"8. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
+			"9. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
+			"10. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
 			`{"items":[{"actionable":true,"isAppOrBot":false,"title":"<= 40 chars imperative action title","notes":"concise context (include parent thread topic + what the latest @mention/reply asks)","subtasks":["optional step 1","optional step 2"],"category":"dev|review|comm|meeting|ops|general","priority":"high|medium|low","dueAt":"optional RFC3339 or YYYY-MM-DD HH:MM local time inferred from chat","channelId":"C... or D...","channelName":"#channel or @person","senderName":"display name of latest requester","messageTs":"1734410500.002300 (MUST be the latest actionable reply ts, not old root ts)","threadTs":"1734314400.001000 (parent thread_ts when in a thread)","permalink":"https://...slack.com/archives/...","rawSnippet":"<= 240 chars original quote of the latest actionable @mention/message"}]}`,
 		now.Format("2006-01-02 15:04:05 -07:00 (Monday)"),
 		since.In(now.Location()).Format("2006-01-02 15:04 -07:00"),

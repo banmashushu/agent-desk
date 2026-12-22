@@ -1493,35 +1493,21 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 	}
 	st := m.todoStore()
 	cfg := st.SlackConfig()
-	var existingTitles []string
+	var openHints, doneSlackHints []string
 	for _, it := range st.List() {
-		if it.Title == "" {
-			continue
-		}
-		if it.Source.Platform == todos.PlatformSlack {
-			norm := todos.NormalizeSlackSource(it.Source)
-			ts := norm.MessageTS
-			if ts == "" {
-				ts = norm.ThreadTS
-			}
-			ch := norm.ChannelName
-			if ch == "" {
-				ch = norm.ChannelID
-			}
-			switch {
-			case ch != "" && ts != "":
-				existingTitles = append(existingTitles, it.Title+" ("+ch+", syncedUpToTs="+ts+")")
-			case ts != "":
-				existingTitles = append(existingTitles, it.Title+" (syncedUpToTs="+ts+")")
-			default:
-				existingTitles = append(existingTitles, it.Title)
-			}
+		hint := todos.FormatExistingSyncHint(it)
+		if hint == "" {
 			continue
 		}
 		if !it.IsDone() {
-			existingTitles = append(existingTitles, it.Title)
+			openHints = append(openHints, hint)
+			continue
+		}
+		if it.Source.Platform == todos.PlatformSlack {
+			doneSlackHints = append(doneSlackHints, hint)
 		}
 	}
+	existingTitles := append(openHints, doneSlackHints...)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.todos.syncing = true

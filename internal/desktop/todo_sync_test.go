@@ -559,6 +559,7 @@ func TestSlackSyncPromptIncludesPersonalDMsAndSelfMessagesAndFormatsDMChannel(t 
 		`sort: "timestamp"`,
 		"slack_read_thread",
 		"syncedUpToTs=1734300000.000100",
+		"DEDUPLICATE ACROSS CHANNELS, DMs, AND THREADS",
 		"2026-12-16 18:00", // 24h rolling lookback preserved despite LastSyncedAt 5m ago
 	} {
 		if !strings.Contains(prompt, want) {

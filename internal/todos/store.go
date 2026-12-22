@@ -637,6 +637,7 @@ func slackThreadKeys(src Source) []string {
 type ignoredRecord struct {
 	Fingerprint string    `json:"fingerprint"`
 	ThreadKeys  []string  `json:"threadKeys,omitempty"`
+	IssueKeys   []string  `json:"issueKeys,omitempty"`
 	MessageTS   string    `json:"messageTs,omitempty"`
 	IgnoredAt   time.Time `json:"ignoredAt"`
 }
@@ -884,11 +885,14 @@ func (s *Store) Save(it Item) (Item, error) {
 }
 
 // IngestDrafts deduplicates and inserts chat-extracted todo candidates into the
-// Inbox. Items whose message fingerprint (or per-thread messageTs watermark) is
-// already covered by active/done todos or ignored history are skipped, whereas
-// brand-new replies (`messageTs > maxSeenThreadTs`) inside an existing Slack
-// thread either upgrade an untriaged Inbox draft in place or create a fresh
-// Inbox draft so new @mentions in older threads are never lost.
+// Inbox. Items whose message fingerprint, per-thread messageTs watermark,
+// canonical external ticket key (e.g. Jira/Linear/GitHub), or near-duplicate
+// title/snippet is already covered by active/done todos or ignored history are
+// skipped or folded into the existing Inbox draft rather than creating
+// duplicate todo items, whereas brand-new replies (`messageTs > maxSeenThreadTs`)
+// inside an existing Slack thread either upgrade an untriaged Inbox draft in
+// place or create a fresh Inbox draft so new @mentions in older threads are
+// never lost.
 func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) {
 	if s == nil || len(drafts) == 0 {
 		return 0, 0, nil
@@ -914,6 +918,8 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 	}
 
 	inboxByThread := make(map[string]int)
+	existingKeys := make([][]string, len(s.items))
+	existingKeySets := make([]map[string]bool, len(s.items))
 	for i, it := range s.items {
 		if it.Fingerprint != "" {
 			seenFP[it.Fingerprint] = true
@@ -931,18 +937,144 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 				}
 			}
 		}
+		iKeys := ExtractIssueKeys(it)
+		existingKeys[i] = iKeys
+		if len(iKeys) > 0 {
+			set := make(map[string]bool, len(iKeys))
+			for _, k := range iKeys {
+				set[k] = true
+			}
+			existingKeySets[i] = set
+		}
 	}
+	ignoredIssueAt := make(map[string]time.Time)
 	for _, ig := range s.ignored {
 		if ig.Fingerprint != "" {
 			seenFP[ig.Fingerprint] = true
 		}
 		recordWatermark(ig.ThreadKeys, ig.MessageTS)
+		for _, k := range ig.IssueKeys {
+			if prev, exists := ignoredIssueAt[k]; !exists || ig.IgnoredAt.After(prev) {
+				ignoredIssueAt[k] = ig.IgnoredAt
+			}
+		}
 	}
 
 	now := time.Now()
 	var fresh []Item
+	var freshKeys [][]string
+	var freshKeySets []map[string]bool
 	freshByThread := make(map[string]int)
 	promotedExistingIDs := make(map[string]bool)
+	dirty := false
+
+	refreshItemKeys := func(it Item) ([]string, map[string]bool) {
+		ks := ExtractIssueKeys(it)
+		if len(ks) == 0 {
+			return nil, nil
+		}
+		set := make(map[string]bool, len(ks))
+		for _, k := range ks {
+			set[k] = true
+		}
+		return ks, set
+	}
+
+	findDuplicateFresh := func(d Item, dKeys []string) int {
+		// 1. Prefer exact external ticket/issue key match (e.g. same Jira key).
+		if len(dKeys) > 0 {
+			for i := range fresh {
+				if allIssueKeysCovered(dKeys, freshKeySets[i]) {
+					return i
+				}
+			}
+		}
+		// 2. Fallback to near-duplicate title/snippet similarity.
+		for i := range fresh {
+			if areSimilarTodoItems(d, fresh[i], dKeys, freshKeys[i]) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	findDuplicateExisting := func(d Item, dKeys []string, dMsgTime time.Time) int {
+		isCoveredDone := func(it Item) bool {
+			if it.Status != StatusDone {
+				return true
+			}
+			// Do not resurrect a Done bug from older/concurrent echoes in other
+			// channels, while still allowing genuinely newer messages sent after
+			// completion to reopen it.
+			return dMsgTime.IsZero() || !dMsgTime.After(it.UpdatedAt)
+		}
+
+		// 1. Match open items (Inbox -> Todo/Doing) by issue key first.
+		if len(dKeys) > 0 {
+			for _, wantInbox := range []bool{true, false} {
+				for i, it := range s.items {
+					if it.Status == StatusDone {
+						continue
+					}
+					if (it.Status == StatusInbox) != wantInbox {
+						continue
+					}
+					if allIssueKeysCovered(dKeys, existingKeySets[i]) {
+						return i
+					}
+				}
+			}
+			for i, it := range s.items {
+				if it.Status != StatusDone || !isCoveredDone(it) {
+					continue
+				}
+				if allIssueKeysCovered(dKeys, existingKeySets[i]) {
+					return i
+				}
+			}
+		}
+
+		// 2. Match open items (Inbox -> Todo/Doing) by text similarity, then
+		// concurrent Done items.
+		for _, wantInbox := range []bool{true, false} {
+			for i, it := range s.items {
+				if it.Status == StatusDone {
+					continue
+				}
+				if (it.Status == StatusInbox) != wantInbox {
+					continue
+				}
+				if areSimilarTodoItems(d, it, dKeys, existingKeys[i]) {
+					return i
+				}
+			}
+		}
+		for i, it := range s.items {
+			if it.Status != StatusDone || !isCoveredDone(it) {
+				continue
+			}
+			if areSimilarTodoItems(d, it, dKeys, existingKeys[i]) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	isCoveredByIgnoredIssueKeys := func(dKeys []string, dMsgTime time.Time) bool {
+		if len(dKeys) == 0 || len(ignoredIssueAt) == 0 {
+			return false
+		}
+		for _, k := range dKeys {
+			igAt, ok := ignoredIssueAt[k]
+			if !ok {
+				return false
+			}
+			if !dMsgTime.IsZero() && dMsgTime.After(igAt) {
+				return false
+			}
+		}
+		return true
+	}
 
 	for _, d := range drafts {
 		d.Title = strings.TrimSpace(d.Title)
@@ -989,6 +1121,8 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		seenFP[d.Fingerprint] = true
 		recordWatermark(tKeys, dMsgTS)
 		d = sanitizeItem(d)
+		dKeys := ExtractIssueKeys(d)
+		dMsgTime := slackMessageTime(d.Source)
 
 		// If an untriaged StatusInbox draft already exists for this exact Slack
 		// thread (either in s.items or earlier in fresh), upgrade it in place
@@ -1002,6 +1136,7 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		}
 		if freshIdx >= 0 {
 			mergeNewerThreadDraft(&fresh[freshIdx], d, now)
+			freshKeys[freshIdx], freshKeySets[freshIdx] = refreshItemKeys(fresh[freshIdx])
 			continue
 		}
 
@@ -1015,10 +1150,43 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		if existingInboxIdx >= 0 {
 			alreadyCounted := promotedExistingIDs[s.items[existingInboxIdx].ID]
 			mergeNewerThreadDraft(&s.items[existingInboxIdx], d, now)
+			existingKeys[existingInboxIdx], existingKeySets[existingInboxIdx] = refreshItemKeys(s.items[existingInboxIdx])
 			promotedExistingIDs[s.items[existingInboxIdx].ID] = true
 			if !alreadyCounted {
 				added++
 			}
+			continue
+		}
+
+		// Cross-channel / cross-thread deduplication by external ticket key
+		// (e.g. Jira POS-60536) or near-duplicate message content:
+		// 1) Fold into an earlier draft in the same sync batch.
+		if dupFreshIdx := findDuplicateFresh(d, dKeys); dupFreshIdx >= 0 {
+			mergeDuplicateDraft(&fresh[dupFreshIdx], d, now)
+			freshKeys[dupFreshIdx], freshKeySets[dupFreshIdx] = refreshItemKeys(fresh[dupFreshIdx])
+			s.rememberFoldedDraftLocked(d, now)
+			dirty = true
+			skipped++
+			continue
+		}
+
+		// 2) Match an existing stored todo (Inbox -> enrich in place; Todo/Doing/Done -> skip).
+		if dupExistingIdx := findDuplicateExisting(d, dKeys, dMsgTime); dupExistingIdx >= 0 {
+			if s.items[dupExistingIdx].Status == StatusInbox {
+				mergeDuplicateDraft(&s.items[dupExistingIdx], d, now)
+				existingKeys[dupExistingIdx], existingKeySets[dupExistingIdx] = refreshItemKeys(s.items[dupExistingIdx])
+			}
+			s.rememberFoldedDraftLocked(d, now)
+			dirty = true
+			skipped++
+			continue
+		}
+
+		// 3) Skip echoes of recently ignored/deleted tickets from the same window.
+		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) {
+			s.rememberFoldedDraftLocked(d, now)
+			dirty = true
+			skipped++
 			continue
 		}
 
@@ -1030,12 +1198,15 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		d.UpdatedAt = now
 		newIdx := len(fresh)
 		fresh = append(fresh, cloneItem(d))
+		ks, kset := refreshItemKeys(d)
+		freshKeys = append(freshKeys, ks)
+		freshKeySets = append(freshKeySets, kset)
 		for _, k := range tKeys {
 			freshByThread[k] = newIdx
 		}
 		added++
 	}
-	if added == 0 && len(promotedExistingIDs) == 0 {
+	if added == 0 && len(promotedExistingIDs) == 0 && !dirty {
 		return 0, skipped, nil
 	}
 	if len(promotedExistingIDs) > 0 {
@@ -1048,13 +1219,106 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 			}
 		}
 		s.items = append(append(fresh, promoted...), rest...)
-	} else {
+	} else if len(fresh) > 0 {
 		s.items = append(fresh, s.items...)
 	}
 	if err := s.saveLocked(); err != nil {
 		return 0, skipped, err
 	}
 	return added, skipped, nil
+}
+
+func mergeDuplicateDraft(dst *Item, dup Item, now time.Time) {
+	// If dup's title surfaces an explicit issue key that dst's title lacked,
+	// promote dup's title so the ticket key is visible on the card.
+	if len(ExtractIssueKeys(Item{Title: dst.Title})) == 0 && len(ExtractIssueKeys(Item{Title: dup.Title})) > 0 {
+		dst.Title = dup.Title
+	}
+	// Upgrade priority & category and keep earliest due date.
+	dst.Priority = mergeTodoPriorityRank([]Item{*dst, dup})
+	if (dst.Category == "" || dst.Category == CategoryGeneral) && dup.Category != "" && dup.Category != CategoryGeneral {
+		dst.Category = dup.Category
+	}
+	if dup.DueAt != nil && !dup.DueAt.IsZero() {
+		if dst.DueAt == nil || dst.DueAt.IsZero() || dup.DueAt.Before(*dst.DueAt) {
+			t := *dup.DueAt
+			dst.DueAt = &t
+		}
+	}
+	// Merge unique checklist steps.
+	if len(dup.Checklist) > 0 {
+		existingSteps := make(map[string]bool, len(dst.Checklist))
+		for _, st := range dst.Checklist {
+			existingSteps[strings.ToLower(strings.TrimSpace(st.Title))] = true
+		}
+		for _, st := range dup.Checklist {
+			t := strings.TrimSpace(st.Title)
+			if t == "" || existingSteps[strings.ToLower(t)] {
+				continue
+			}
+			existingSteps[strings.ToLower(t)] = true
+			id := strings.TrimSpace(st.ID)
+			if id == "" {
+				id = fmt.Sprintf("sub-%d-%d", now.UnixNano(), todoIDSeq.Add(1))
+			}
+			dst.Checklist = append(dst.Checklist, SubTask{ID: id, Title: t, Done: st.Done})
+		}
+	}
+	// Backfill missing source metadata on dst.
+	normDup := NormalizeSlackSource(dup.Source)
+	if dst.Source.Permalink == "" && normDup.Permalink != "" {
+		dst.Source.Permalink = normDup.Permalink
+	}
+	if dst.Source.ChannelID == "" && normDup.ChannelID != "" {
+		dst.Source.ChannelID = normDup.ChannelID
+	}
+	if dst.Source.ChannelName == "" && normDup.ChannelName != "" {
+		dst.Source.ChannelName = normDup.ChannelName
+	}
+	if dst.Source.RawSnippet == "" && normDup.RawSnippet != "" {
+		dst.Source.RawSnippet = normDup.RawSnippet
+	}
+	if dst.Source.Connector == "" && normDup.Connector != "" {
+		dst.Source.Connector = normDup.Connector
+	}
+
+	// Append novel context (notes, snippet, permalink) without duplicating text.
+	var lines []string
+	dupNotes := strings.TrimSpace(dup.Notes)
+	if dupNotes != "" && !strings.Contains(dst.Notes, dupNotes) && !strings.Contains(dst.Source.RawSnippet, dupNotes) {
+		lines = append(lines, dupNotes)
+	}
+	dupSnip := strings.TrimSpace(normDup.RawSnippet)
+	if dupSnip != "" && !strings.Contains(dst.Notes, dupSnip) && !strings.Contains(dst.Source.RawSnippet, dupSnip) && !strings.Contains(dupNotes, dupSnip) {
+		lines = append(lines, "> "+strings.ReplaceAll(dupSnip, "\n", " "))
+	}
+	dupLink := strings.TrimSpace(normDup.Permalink)
+	if dupLink != "" && dupLink != strings.TrimSpace(dst.Source.Permalink) && !strings.Contains(dst.Notes, dupLink) {
+		lines = append(lines, "Link: "+dupLink)
+	}
+	if len(lines) > 0 {
+		var meta []string
+		ch := strings.TrimSpace(normDup.ChannelName)
+		sender := strings.TrimPrefix(strings.TrimSpace(normDup.SenderName), "@")
+		if ch != "" {
+			meta = append(meta, ch)
+		}
+		if sender != "" && !strings.EqualFold(ch, "@"+sender) {
+			meta = append(meta, "@"+sender)
+		}
+		var block string
+		if len(meta) > 0 {
+			block = "[" + strings.Join(meta, " · ") + "]\n" + strings.Join(lines, "\n")
+		} else {
+			block = strings.Join(lines, "\n")
+		}
+		if strings.TrimSpace(dst.Notes) == "" {
+			dst.Notes = block
+		} else {
+			dst.Notes = strings.TrimSpace(dst.Notes) + "\n\n" + block
+		}
+	}
+	dst.UpdatedAt = now
 }
 
 func mergeNewerThreadDraft(dst *Item, newer Item, now time.Time) {
@@ -1399,7 +1663,7 @@ func (s *Store) MergeItems(ids []string) (Item, error) {
 	secondarySet := make(map[string]bool, len(targets)-1)
 	for _, sec := range targets[1:] {
 		secondarySet[sec.ID] = true
-		s.rememberIgnoredItemLocked(sec, now)
+		s.rememberFoldedDraftLocked(sec, now)
 	}
 	kept := make([]Item, 0, len(s.items)-len(secondarySet))
 	kept = append(kept, cloneItem(merged))
@@ -2078,21 +2342,49 @@ func (s *Store) indexLocked(id string) int {
 
 func (s *Store) rememberIgnoredItemLocked(it Item, now time.Time) {
 	norm := NormalizeSlackSource(it.Source)
+	issueKeys := ExtractIssueKeys(it)
+	tKeys := slackThreadKeys(norm)
+	msgTS := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
 	fp := strings.TrimSpace(it.Fingerprint)
 	if cfp := ComputeFingerprint(norm); cfp != "" {
 		if fp == "" {
 			fp = cfp
 		} else if fp != cfp {
-			s.upsertIgnoredRecordLocked(cfp, slackThreadKeys(norm), firstNonEmpty(norm.MessageTS, norm.ThreadTS), now)
+			s.upsertIgnoredRecordLocked(cfp, tKeys, issueKeys, msgTS, now)
+		}
+	}
+	if fp == "" && len(issueKeys) > 0 {
+		sum := sha1.Sum([]byte("issue\x00" + strings.Join(issueKeys, "\x00")))
+		fp = hex.EncodeToString(sum[:12])
+	}
+	if fp == "" {
+		return
+	}
+	s.upsertIgnoredRecordLocked(fp, tKeys, issueKeys, msgTS, now)
+}
+
+// rememberFoldedDraftLocked records only the message fingerprint and thread
+// watermark of a duplicate draft that was folded into (or skipped for) an
+// existing todo, without marking the shared Jira/issue key itself as ignored.
+func (s *Store) rememberFoldedDraftLocked(it Item, now time.Time) {
+	norm := NormalizeSlackSource(it.Source)
+	tKeys := slackThreadKeys(norm)
+	msgTS := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
+	fp := strings.TrimSpace(it.Fingerprint)
+	if cfp := ComputeFingerprint(norm); cfp != "" {
+		if fp == "" {
+			fp = cfp
+		} else if fp != cfp {
+			s.upsertIgnoredRecordLocked(cfp, tKeys, nil, msgTS, now)
 		}
 	}
 	if fp == "" {
 		return
 	}
-	s.upsertIgnoredRecordLocked(fp, slackThreadKeys(norm), firstNonEmpty(norm.MessageTS, norm.ThreadTS), now)
+	s.upsertIgnoredRecordLocked(fp, tKeys, nil, msgTS, now)
 }
 
-func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, msgTS string, now time.Time) {
+func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, issueKeys []string, msgTS string, now time.Time) {
 	fp = strings.TrimSpace(fp)
 	if fp == "" {
 		return
@@ -2103,6 +2395,9 @@ func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, msgTS 
 			if len(threadKeys) > 0 {
 				s.ignored[i].ThreadKeys = slices.Clone(threadKeys)
 			}
+			if len(issueKeys) > 0 {
+				s.ignored[i].IssueKeys = slices.Clone(issueKeys)
+			}
 			if msgTS != "" {
 				s.ignored[i].MessageTS = msgTS
 			}
@@ -2112,6 +2407,7 @@ func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, msgTS 
 	s.ignored = append(s.ignored, ignoredRecord{
 		Fingerprint: fp,
 		ThreadKeys:  slices.Clone(threadKeys),
+		IssueKeys:   slices.Clone(issueKeys),
 		MessageTS:   msgTS,
 		IgnoredAt:   now,
 	})
