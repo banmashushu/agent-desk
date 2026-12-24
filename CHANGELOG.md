@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.41 (2026-12-24)
+
+### Highlights
+- **Multi-Agent Memory, Subprocess & FD Eviction (`internal/session`, `internal/changes`, `internal/gitx`, `internal/chromeuse`, `internal/daemon`)**:
+  - Fixed `HydrateImported` bypassing `EagerStartupTranscripts` lazy loading so inactive imported sessions no longer pin full transcripts in RAM at startup.
+  - Tightened active agent subprocess limits (`defaultMaxActiveSubprocesses: 12 -> 5`, `defaultIdleTimeout: 20m -> 5m`) and closed session log file descriptors in `actor.dropSession()` to prevent idle CLI process and FD accumulation.
+  - Bounded `changes.Source.entries` with LRU eviction (cap 24 + `Forget`), capped `gitx` untracked/unstaged patches at `maxPatch` with `strings.Clone`, closed `net.Conn` in `chromeuse` CDP/bridge read loops with ref-counted target locks, and shrank daemon `defaultEventRingSize` (`512 -> 64`) while clearing on close.
+- **Driver Payload Clipping & Process-Group Cleanup (`internal/antigravity`, `internal/claude`, `internal/codex`, `internal/cliagent`, `internal/proc`)**:
+  - Added 64 KiB UTF-8-safe clipping for Antigravity live/history tool outputs & diffs and Claude imported tool results/thinking, cleared per-turn `tools`/`subagentCalls` maps, replaced backing-array-pinning reslices with `slices.Clone`, zeroed popped Claude queue slots, and added a 10m staleness guard + `parentCache` cleanup in the Antigravity subagent poller.
+  - Updated `proc.Process.Stop` to always terminate surviving process groups and close stdout even after the direct child exits, wired `codex`/`antigravity` watch paths and `cliagent` normal exit to stop process groups, capped `codex.Driver.skillsByCwd` (32), and pruned dead tracked helpers.
+- **UI Cache, Bitmap & Modal Lifecycle Cleanup (`internal/view`)**:
+  - Capped and pruned `fileIndex` (16), `fileTree.dirCache` (64) & `expanded`, `checks.discovered` (16), `scriptCache` (16), `codePreviewDrafts` (16), and `wfCanvas.runs` (100) plus per-run state maps.
+  - Released `chromePreview` `*ui.Bitmap` on PiP close and pruned stale sessions on `Refresh()`, cancelled orphaned/window-close checks, pruned leaked per-session/rowKey maps on `Refresh()` and archive deletion, and cleared `artifactPreview.content`, `pastePreview.text`, and `diffPatchLast*` on modal close.
+
+### Commits
+- perf(session,drivers,view): fix multi-agent memory, FD, goroutine, and cache leaks (45b86cb)
+
+
 ## v0.7.40 (2026-12-24)
 
 ### Highlights
@@ -11,7 +29,6 @@
 
 ### Commits
 - fix(orchestrator,view): remove child-task and CLI upgrade timeouts, add upgrade cancel, and fix Homebrew Codex upgrade PATH (b8c94f4)
-
 
 ## v0.7.39 (2026-12-22)
 
