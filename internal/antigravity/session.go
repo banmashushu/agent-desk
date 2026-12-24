@@ -22,6 +22,7 @@ import (
 const (
 	maxInlineImageBytes = 15 << 20
 	closeRPCTimeout     = 2 * time.Second
+	maxToolText         = 64 << 10
 )
 
 var (
@@ -61,19 +62,21 @@ type acpSession struct {
 	subagentSeq int
 	// subagentCalls are subagent tool calls in progress, by toolCallId, so
 	// sparse later updates of one merge with what came before.
-	subagentCalls map[string]subagentCall
-	background    []agent.BackgroundTask
-	pendingEvents []versionedBgEvent
-	bgSeq         uint64
-	bgEmitMu      sync.Mutex
-	bgEmittedSeq  uint64
-	pollStop      chan struct{}
-	pollKick      chan struct{}
-	pollRunning   bool
-	pollInterval  time.Duration
-	brainDir      string
-	parentCache   parentTranscriptCache
-	subagentCache map[string]subagentTranscriptCache
+	subagentCalls    map[string]subagentCall
+	background       []agent.BackgroundTask
+	pendingEvents    []versionedBgEvent
+	bgSeq            uint64
+	bgEmitMu         sync.Mutex
+	bgEmittedSeq     uint64
+	pollStop         chan struct{}
+	pollKick         chan struct{}
+	pollRunning      bool
+	pollInterval     time.Duration
+	pollStaleTimeout time.Duration
+	now              func() time.Time
+	brainDir         string
+	parentCache      parentTranscriptCache
+	subagentCache    map[string]subagentTranscriptCache
 
 	approvals       map[string]chan agent.Decision
 	pendingQuestion *acpPendingQuestion
@@ -152,6 +155,7 @@ func (s *acpSession) SendFiles(ctx context.Context, text string, files []string)
 	s.liveText.Reset()
 	s.pendingQuestion = nil
 	clear(s.tools)
+	clear(s.subagentCalls)
 	s.forgetEndedTasksLocked()
 	bgEvs := s.drainVersionedBgEventsLocked()
 	s.mu.Unlock()
@@ -173,6 +177,8 @@ func (s *acpSession) runTurn(ctx context.Context, turnID string, blocks []map[st
 		s.pendingQuestion = nil
 		if s.turnID == turnID {
 			s.turnActive = false
+			clear(s.tools)
+			clear(s.subagentCalls)
 			if s.turnCancel != nil {
 				s.turnCancel()
 				s.turnCancel = nil
@@ -277,6 +283,10 @@ func (s *acpSession) Interrupt(ctx context.Context) error {
 	if len(s.approvals) > 0 {
 		pending = s.approvals
 		s.approvals = map[string]chan agent.Decision{}
+	}
+	if !s.turnActive {
+		clear(s.tools)
+		clear(s.subagentCalls)
 	}
 	s.mu.Unlock()
 	for id, ch := range pending {
@@ -405,6 +415,9 @@ func (s *acpSession) Close() error {
 	}
 	s.closed = true
 	s.stopTaskPollerLocked()
+	clear(s.tools)
+	clear(s.subagentCalls)
+	clear(s.subagentCache)
 	cancel := s.turnCancel
 	s.turnCancel = nil
 	pending := s.approvals
@@ -443,6 +456,9 @@ func (s *acpSession) disconnected(cause error) {
 	}
 	s.closed = true
 	s.stopTaskPollerLocked()
+	clear(s.tools)
+	clear(s.subagentCalls)
+	clear(s.subagentCache)
 	cancel := s.turnCancel
 	s.turnCancel = nil
 	pending := s.approvals
@@ -1458,11 +1474,18 @@ func formatToolTitle(name, title string, rawInput json.RawMessage) string {
 	return strings.TrimSpace(name)
 }
 
+func clipToolText(s string) string {
+	if len(s) <= maxToolText {
+		return s
+	}
+	return truncateUTF8(s, maxToolText) + "\n…"
+}
+
 func extractToolOutputs(rawOutput, content json.RawMessage) string {
 	if out := extractToolOutput(rawOutput); out != "" {
-		return out
+		return clipToolText(out)
 	}
-	return extractToolOutput(content)
+	return clipToolText(extractToolOutput(content))
 }
 
 type acpContentBlock struct {
@@ -1560,23 +1583,23 @@ func formatACPDiff(path, oldText, newText string) string {
 		}
 	}
 	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@", oldLineNo, oldCount, newLineNo, newCount)
-	for i := oldStartIdx; i < prefix; i++ {
+	for i := oldStartIdx; i < prefix && b.Len() <= maxToolText; i++ {
 		b.WriteString("\n ")
 		b.WriteString(oldLines[i])
 	}
-	for i := prefix; i < len(oldLines)-suffix; i++ {
+	for i := prefix; i < len(oldLines)-suffix && b.Len() <= maxToolText; i++ {
 		b.WriteString("\n-")
 		b.WriteString(oldLines[i])
 	}
-	for i := prefix; i < len(newLines)-suffix; i++ {
+	for i := prefix; i < len(newLines)-suffix && b.Len() <= maxToolText; i++ {
 		b.WriteString("\n+")
 		b.WriteString(newLines[i])
 	}
-	for i := len(oldLines) - suffix; i < oldEndIdx; i++ {
+	for i := len(oldLines) - suffix; i < oldEndIdx && b.Len() <= maxToolText; i++ {
 		b.WriteString("\n ")
 		b.WriteString(oldLines[i])
 	}
-	return b.String()
+	return clipToolText(b.String())
 }
 
 func extractToolOutput(raw json.RawMessage) string {

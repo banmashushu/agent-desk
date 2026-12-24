@@ -133,6 +133,18 @@ var (
 	diffRenderBuilds    atomic.Int64
 )
 
+func clearDiffPatchLast() {
+	diffRenderMu.Lock()
+	if diffPatchLastValid || diffPatchLastRaw != "" || diffPatchLastStaged != "" || diffPatchLastUnst != "" {
+		diffPatchLastRaw = ""
+		diffPatchLastStaged = ""
+		diffPatchLastUnst = ""
+		diffPatchLastHash = [32]byte{}
+		diffPatchLastValid = false
+	}
+	diffRenderMu.Unlock()
+}
+
 // invalidateDiffRenderCache clears the diff modal syntax/intraline cache.
 func invalidateDiffRenderCache() {
 	diffRenderMu.Lock()
@@ -425,8 +437,12 @@ func (m *Model) openDiffModal(files []gitx.FileChange) {
 // changes: changed files on the left, full patch with line-level review
 // comments, open-in-IDE, copy, revert, and @-reference actions on the right.
 func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
+	if !m.diffOpen {
+		clearDiffPatchLast()
+	}
 	s, ok := m.Selected()
 	if !ok {
+		clearDiffPatchLast()
 		closedDialog(c, &m.diffOpen)
 		return
 	}
@@ -522,6 +538,9 @@ func (m *Model) diffModal(c *ui.Context, tk *theme.Tokens) {
 			).Fill().SplitReset(diffSidebarWidth)
 		})
 	})
+	if !m.diffOpen {
+		clearDiffPatchLast()
+	}
 }
 
 func (m *Model) diffCachedUnifiedLine(c *ui.Context, tk *theme.Tokens, sessionID, file string, idx int, cl cachedUnifiedLine) {

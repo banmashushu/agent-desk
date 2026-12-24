@@ -17,6 +17,8 @@ const (
 	// minGap is the least time between two reads of one session.
 	minGap      = 2 * time.Second
 	readTimeout = 30 * time.Second
+	// maxCachedEntries caps how many sessions keep cached diff patches in RAM.
+	maxCachedEntries = 24
 )
 
 // State is how far a session's changes are known.
@@ -56,6 +58,7 @@ type Source struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	entries map[string]*entry
+	useSeq  uint64
 	active  int
 	closed  bool
 
@@ -71,8 +74,9 @@ type entry struct {
 	fetching  bool
 	// owed is a refresh asked for too soon after a read, or during one,
 	// to make once the gap is over; waiting is set while its timer runs.
-	owed    *agent.Snapshot
-	waiting bool
+	owed     *agent.Snapshot
+	waiting  bool
+	lastUsed uint64
 }
 
 // New returns a Source reading with l.
@@ -189,21 +193,64 @@ func (s *Source) payLaterLocked(e *entry, wait time.Duration) {
 		}
 		if owed := e.owed; owed != nil && !e.fetching {
 			e.owed = nil
-			s.startLocked(e, *owed)
+			if s.entries[owed.ID] == e {
+				s.startLocked(e, *owed)
+			}
 		}
 	})
+}
+
+// Forget drops cached changes for sessionID (for example when a session is
+// archived or deleted) so its diff patches can be reclaimed immediately.
+func (s *Source) Forget(sessionID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.entries[sessionID]; ok {
+		e.owed = nil
+		delete(s.entries, sessionID)
+	}
+	s.mu.Unlock()
 }
 
 // Subscribe calls fn after a read finishes; fn must not block.
 func (s *Source) Subscribe(fn func()) (cancel func()) { return s.changes.Subscribe(fn) }
 
 func (s *Source) entryLocked(id string) *entry {
+	s.useSeq++
 	e, ok := s.entries[id]
 	if !ok {
+		s.evictLocked(maxCachedEntries - 1)
 		e = &entry{res: Result{State: Loading}}
 		s.entries[id] = e
 	}
+	e.lastUsed = s.useSeq
 	return e
+}
+
+// evictLocked drops the least-recently-used idle entries until at most limit
+// entries remain (or no evictable idle entries are left).
+func (s *Source) evictLocked(limit int) {
+	for len(s.entries) > limit {
+		var victimID string
+		var victimSeq uint64
+		found := false
+		for id, e := range s.entries {
+			if e.fetching || e.waiting || e.owed != nil {
+				continue
+			}
+			if !found || e.lastUsed < victimSeq {
+				victimID = id
+				victimSeq = e.lastUsed
+				found = true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(s.entries, victimID)
+	}
 }
 
 func (s *Source) startLocked(e *entry, snap agent.Snapshot) {
@@ -245,8 +292,12 @@ func (s *Source) read(parentCtx context.Context, e *entry, snap agent.Snapshot) 
 	s.mu.Lock()
 	e.res, e.fetching, e.at = res, false, s.now()
 	closed := s.closed
-	if !closed {
+	stillTracked := s.entries[snap.ID] == e
+	if !closed && stillTracked {
 		s.payLaterLocked(e, minGap)
+	}
+	if !closed && len(s.entries) > maxCachedEntries {
+		s.evictLocked(maxCachedEntries)
 	}
 	s.mu.Unlock()
 	if !closed {

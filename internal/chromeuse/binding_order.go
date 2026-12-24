@@ -21,17 +21,66 @@ import (
 
 const bridgeDetachTimeout = 2 * time.Second
 
+type bridgeTargetLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // lockBridgeTarget serializes attach/detach of one tab. It also holds
 // attachGate shared so detach_all (exclusive) can exclude them all.
+// Entries are reference-counted so stale tab keys are deleted as soon as the
+// last in-flight operation for that tab finishes without breaking mutual
+// exclusion for concurrent waiters.
 func (m *Manager) lockBridgeTarget(tabID string) func() {
 	m.attachGate.RLock()
-	v, _ := m.bridgeTargetLocks.LoadOrStore(tabID, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
+	m.bridgeTargetLocksMu.Lock()
+	if m.bridgeTargetLocks == nil {
+		m.bridgeTargetLocks = map[string]*bridgeTargetLock{}
+	}
+	tl := m.bridgeTargetLocks[tabID]
+	if tl == nil {
+		tl = &bridgeTargetLock{}
+		m.bridgeTargetLocks[tabID] = tl
+	}
+	tl.refs++
+	m.bridgeTargetLocksMu.Unlock()
+	tl.mu.Lock()
 	return func() {
-		mu.Unlock()
+		tl.mu.Unlock()
+		m.bridgeTargetLocksMu.Lock()
+		tl.refs--
+		if tl.refs == 0 && m.bridgeTargetLocks[tabID] == tl {
+			delete(m.bridgeTargetLocks, tabID)
+		}
+		m.bridgeTargetLocksMu.Unlock()
 		m.attachGate.RUnlock()
 	}
+}
+
+// deleteBridgeTargetLocks drops idle per-tab mutex entries for tabs that are
+// no longer bound (in-flight entries clean themselves up when their refs hit 0).
+func (m *Manager) deleteBridgeTargetLocks(tabIDs ...string) {
+	if len(tabIDs) == 0 {
+		return
+	}
+	m.bridgeTargetLocksMu.Lock()
+	for _, tabID := range tabIDs {
+		if tl := m.bridgeTargetLocks[tabID]; tl != nil && tl.refs == 0 {
+			delete(m.bridgeTargetLocks, tabID)
+		}
+	}
+	m.bridgeTargetLocksMu.Unlock()
+}
+
+// clearBridgeTargetLocks drops all idle per-tab mutex entries on Manager.Close.
+func (m *Manager) clearBridgeTargetLocks() {
+	m.bridgeTargetLocksMu.Lock()
+	for tabID, tl := range m.bridgeTargetLocks {
+		if tl.refs == 0 {
+			delete(m.bridgeTargetLocks, tabID)
+		}
+	}
+	m.bridgeTargetLocksMu.Unlock()
 }
 
 // bridgeTabHeld reports whether any session holds tabID now or bound it

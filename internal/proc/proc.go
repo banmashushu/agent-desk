@@ -112,14 +112,18 @@ func (p *Process) Err() error {
 }
 
 // Stop closes stdin, asks the process group to terminate, and kills it if it
-// is still running after grace. It bounds the post-SIGKILL wait so a detached
-// grandchild holding a descriptor can never stall app shutdown indefinitely.
+// is still running after grace. Even when the direct child has already exited,
+// it kills the process group and closes stdout so surviving grandchildren
+// cannot leak as orphan processes or keep stdout readers blocked. It bounds
+// the post-SIGKILL wait so a detached grandchild holding a descriptor can
+// never stall app shutdown indefinitely.
 func (p *Process) Stop(grace time.Duration) {
 	p.stopOnce.Do(func() {
 		_ = p.stdio.Close()
 		defer p.stdio.closeOut()
 		select {
 		case <-p.done:
+			killProcessGroup(p.cmd.Process)
 			return
 		default:
 		}
@@ -127,13 +131,8 @@ func (p *Process) Stop(grace time.Duration) {
 		select {
 		case <-p.done:
 		case <-time.After(grace):
-			select {
-			case <-p.done:
-				return
-			default:
-			}
-			killProcessGroup(p.cmd.Process)
 		}
+		killProcessGroup(p.cmd.Process)
 	})
 	select {
 	case <-p.done:

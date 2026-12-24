@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/proc"
@@ -215,15 +216,19 @@ func (s *cliSession) streamTurn(p *proc.Process, turnID, itemID, userText string
 	<-p.Done()
 	exitErr := p.Err()
 	stderrTail := strings.TrimSpace(p.StderrTail())
+	p.Stop(stopGrace)
 
 	s.mu.Lock()
 	wasInterrupted := s.interrupted
 	s.running = nil
 	reply := strings.TrimSpace(buf.String())
 	if !wasInterrupted && exitErr == nil && reply != "" {
-		s.history = append(s.history, turnRecord{user: userText, reply: reply})
+		s.history = append(s.history, turnRecord{
+			user:  clipHistoryText(userText, maxHistoryChars),
+			reply: clipHistoryText(reply, maxHistoryChars),
+		})
 		if len(s.history) > maxHistoryTurns {
-			s.history = s.history[len(s.history)-maxHistoryTurns:]
+			s.history = slices.Clone(s.history[len(s.history)-maxHistoryTurns:])
 		}
 	}
 	s.mu.Unlock()
@@ -335,6 +340,17 @@ func buildCommandArgs(template []string, prompt string) []string {
 		out = append(out, prompt)
 	}
 	return out
+}
+
+func clipHistoryText(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func randomID() string {

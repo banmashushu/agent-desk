@@ -60,6 +60,29 @@ func helper(mode string) {
 		fmt.Printf("ready %d\n", cmd.Process.Pid)
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "orphan_grandchild":
+		// A same-process-group grandchild that ignores SIGTERM and holds stdout
+		// open after the direct child exits immediately.
+		cmd := exec.Command("/bin/sh", "-c", `trap "" TERM; sleep 30`)
+		cmd.Stdout = os.Stdout
+		if err := cmd.Start(); err != nil {
+			os.Exit(4)
+		}
+		fmt.Printf("ready %d\n", cmd.Process.Pid)
+		os.Exit(0)
+	case "grace_grandchild":
+		// Direct child exits promptly on SIGTERM, while a same-group grandchild
+		// ignores SIGTERM and stays alive unless Stop kills the process group.
+		cmd := exec.Command("/bin/sh", "-c", `trap "" TERM; sleep 30`)
+		cmd.Stdout = os.Stdout
+		if err := cmd.Start(); err != nil {
+			os.Exit(4)
+		}
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGTERM)
+		fmt.Printf("ready %d\n", cmd.Process.Pid)
+		<-ch
+		os.Exit(0)
 	}
 	os.Exit(2)
 }
@@ -205,4 +228,77 @@ func TestStartWithoutEnvCleansTheInheritedOne(t *testing.T) {
 	if !strings.Contains(string(out), "PROC_TEST_MODE=env") {
 		t.Fatal("the rest of the environment was not passed")
 	}
+}
+
+func waitPIDDead(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("grandchild pid %d is still alive after Stop", pid)
+}
+
+func TestStopAfterChildExitKillsGrandchildAndUnblocksStdout(t *testing.T) {
+	p, err := Start(helperSpec("orphan_grandchild"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(p.Stdio())
+	line, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "ready ") {
+		t.Fatalf("line = %q, err = %v", line, err)
+	}
+	gpid, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "ready ")))
+	if err != nil {
+		t.Fatalf("bad pid %q: %v", line, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(gpid, syscall.SIGKILL) })
+
+	// Direct child exits immediately while grandchild stays alive holding stdout.
+	waitDone(t, p)
+	if err := syscall.Kill(gpid, 0); err != nil {
+		t.Fatalf("expected grandchild %d to still be alive after child exit, got %v", gpid, err)
+	}
+
+	readDone := make(chan error, 1)
+	go func() {
+		_, rerr := br.ReadByte()
+		readDone <- rerr
+	}()
+
+	p.Stop(200 * time.Millisecond)
+
+	select {
+	case <-readDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stdout reader remained blocked after Stop")
+	}
+	waitPIDDead(t, gpid)
+}
+
+func TestStopDuringGraceKillsSurvivingGrandchild(t *testing.T) {
+	p, err := Start(helperSpec("grace_grandchild"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(p.Stdio())
+	line, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "ready ") {
+		t.Fatalf("line = %q, err = %v", line, err)
+	}
+	gpid, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "ready ")))
+	if err != nil {
+		t.Fatalf("bad pid %q: %v", line, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(gpid, syscall.SIGKILL) })
+
+	// Direct child exits quickly on SIGTERM during grace; grandchild ignores SIGTERM
+	// and must still be killed by Stop.
+	p.Stop(500 * time.Millisecond)
+	waitDone(t, p)
+	waitPIDDead(t, gpid)
 }

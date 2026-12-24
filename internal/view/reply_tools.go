@@ -303,6 +303,7 @@ func (m *Model) replyAnnotationEditor(c *ui.Context, tk *theme.Tokens, s agent.S
 			delete(m.replyAnnotateOpen, key)
 		}
 		if action.ActionIcon(c.Key(replyToolKey("ann-cancel:"+key)), lucide.X(), small(locales.ScheduleCancel())).Clicked() {
+			delete(m.replyAnnotateDraft, key)
 			delete(m.replyAnnotateExcerpt, key)
 			delete(m.replyAnnotateOpen, key)
 		}

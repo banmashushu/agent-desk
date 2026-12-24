@@ -124,7 +124,10 @@ type actor struct {
 	meta, saved   store.SessionMeta
 	items         []agent.Item
 	itemsUnloaded bool
-	ids           map[string]bool
+	// unloaded mirrors itemsUnloaded atomically for lock-free readers (such as
+	// HydrateImported) to distinguish lazily unloaded sessions from truly empty ones.
+	unloaded atomic.Bool
+	ids      map[string]bool
 	// unlogged are items shown (in ids) that the transcript could not be
 	// written with: appending one again tries to write it again.
 	unlogged map[string]bool
@@ -940,13 +943,18 @@ func (a *actor) shutdown() {
 		a.meta.Archived, a.meta.Reporting = true, false
 	}
 	a.publish()
-	if a.log != nil {
-		if err := a.log.Close(); err != nil {
-			a.m.opts.Logger.Warn("session: closing the transcript failed", "session", a.id, "error", err)
-		}
-		a.log = nil
-	}
+	a.closeLog()
 	a.dropSession()
+}
+
+func (a *actor) closeLog() {
+	if a.log == nil {
+		return
+	}
+	if err := a.log.Close(); err != nil {
+		a.m.opts.Logger.Warn("session: closing the transcript failed", "session", a.id, "error", err)
+	}
+	a.log = nil
 }
 
 // discardLeftovers takes no more messages once the actor is done, and
@@ -967,9 +975,11 @@ func (a *actor) discardLeftovers() {
 	}
 }
 
-// dropSession closes the agent's session; its late events are ignored.
+// dropSession closes the agent's session and releases its transcript file
+// descriptor; late events from the old session are ignored.
 func (a *actor) dropSession() {
 	a.stopIdleTimer()
+	a.closeLog()
 	if a.sess == nil {
 		return
 	}
@@ -1106,7 +1116,13 @@ func (a *actor) publish() {
 	}
 	a.syncProcState()
 	snap := a.snapshot()
-	a.published.Store(&snap)
+	if a.itemsUnloaded {
+		a.unloaded.Store(true)
+		a.published.Store(&snap)
+	} else {
+		a.published.Store(&snap)
+		a.unloaded.Store(false)
+	}
 	for _, reply := range a.historyReplies {
 		if persistErr != nil {
 			reply.err = errors.Join(reply.err, persistErr)

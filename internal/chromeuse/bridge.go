@@ -156,6 +156,7 @@ func (c *bridgeConn) readLoop() {
 			delete(c.pending, id)
 		}
 		c.mu.Unlock()
+		_ = c.conn.Close()
 		close(c.done)
 	}()
 
@@ -436,6 +437,16 @@ func (b *bridgeServer) register(bc *bridgeConn) bool {
 	return true
 }
 
+// unregister clears b.conn if bc is still the active connection, so an
+// exited bridgeConn and its reader buffer can be reclaimed immediately.
+func (b *bridgeServer) unregister(bc *bridgeConn) {
+	b.mu.Lock()
+	if b.conn == bc {
+		b.conn = nil
+	}
+	b.mu.Unlock()
+}
+
 // revokeStale closes the active connection if its generation is no longer
 // authorized (after unpairing or pairing a different instance). A newer
 // connection registered under the current generation is left alone.
@@ -541,6 +552,7 @@ func (b *bridgeServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		b.revokeStale()
 		return
 	}
+	defer b.unregister(bc)
 	if b.logger != nil {
 		b.logger.Info("chromeuse: Chrome extension connected", "origin", origin, "newlyPaired", paired)
 	}

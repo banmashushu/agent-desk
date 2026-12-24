@@ -160,6 +160,7 @@ func (m *Model) openPastePreview(sessionID string, b pastedBlock) {
 
 func (m *Model) pastePreviewModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.pastePreview.open {
+		m.pastePreview.text = ""
 		closedDialog(c, &m.pastePreview.open)
 		return
 	}
@@ -183,6 +184,9 @@ func (m *Model) pastePreviewModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+	if !m.pastePreview.open {
+		m.pastePreview.text = ""
+	}
 }
 
 func fitImageSize(w, h, maxW, maxH float32) (float32, float32) {

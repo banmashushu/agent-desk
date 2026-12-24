@@ -667,7 +667,7 @@ func loadClaudeSessionHistoryWithCwd(path, cwd string) agent.SessionHistory {
 								case "tool_result":
 									if idx, ok := toolIdx[b.ToolUseID]; ok && idx < len(items) {
 										if out := extractClaudeToolResult(b.Content); out != "" {
-											items[idx].Text = out
+											items[idx].Text = clip(out)
 										}
 										if b.IsError {
 											items[idx].Failed = true
@@ -705,7 +705,7 @@ func loadClaudeSessionHistoryWithCwd(path, cwd string) agent.SessionHistory {
 							case "thinking":
 								if t := strings.TrimSpace(b.Thinking); t != "" {
 									seq++
-									items = append(items, agent.Item{ID: fmt.Sprintf("cl-t-%d", seq), Kind: agent.ItemThinking, Text: t})
+									items = append(items, agent.Item{ID: fmt.Sprintf("cl-t-%d", seq), Kind: agent.ItemThinking, Text: clip(t)})
 								}
 							case "tool_use":
 								seq++
@@ -735,7 +735,7 @@ func loadClaudeSessionHistoryWithCwd(path, cwd string) agent.SessionHistory {
 	}
 	total := len(items)
 	if len(items) > maxClaudeImportedItems {
-		items = items[len(items)-maxClaudeImportedItems:]
+		items = slices.Clone(items[len(items)-maxClaudeImportedItems:])
 	}
 	return agent.SessionHistory{Items: items, Steps: steps, Usage: tracker.finish(model), Model: model, Total: total}
 }

@@ -109,6 +109,7 @@ func (s *Server) watch() {
 	select {
 	case <-s.process.Done():
 		_ = s.client.Close()
+		s.process.Stop(stopGrace)
 	case <-s.client.Done():
 		s.process.Stop(stopGrace)
 	}

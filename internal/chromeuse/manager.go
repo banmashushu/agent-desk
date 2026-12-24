@@ -115,8 +115,9 @@ type Manager struct {
 	// attachGate orders bridge attaches (shared) against a blanket
 	// detach_all (exclusive); bridgeTargetLocks order attach and detach of
 	// one tab, so a release decided earlier never undoes a newer binding.
-	attachGate        sync.RWMutex
-	bridgeTargetLocks sync.Map // tabID -> *sync.Mutex
+	attachGate          sync.RWMutex
+	bridgeTargetLocksMu sync.Mutex
+	bridgeTargetLocks   map[string]*bridgeTargetLock
 }
 
 // NewManager creates a Chrome Use manager and starts the loopback Chrome
@@ -466,9 +467,15 @@ func (m *Manager) release(sessionID string, gen uint64, checkGen bool) bool {
 	conn := m.conn
 	m.mu.Unlock()
 
-	if len(bridgeTabs) > 0 && b != nil {
-		if bc := b.activeConn(); bc != nil {
-			go m.detachBridgeTabs(bc, bridgeTabs)
+	if len(bridgeTabs) > 0 {
+		if b != nil {
+			if bc := b.activeConn(); bc != nil {
+				go m.detachBridgeTabs(bc, bridgeTabs)
+			} else {
+				m.deleteBridgeTargetLocks(bridgeTabs...)
+			}
+		} else {
+			m.deleteBridgeTargetLocks(bridgeTabs...)
 		}
 	}
 	if len(cdpSessions) > 0 && conn != nil {
@@ -716,6 +723,7 @@ func (m *Manager) Close() {
 	m.activity = nil
 	m.recomputeActiveLocked()
 	m.mu.Unlock()
+	m.clearBridgeTargetLocks()
 
 	if b != nil {
 		b.Close()
@@ -817,6 +825,7 @@ func (m *Manager) handleBridgeDetach(tabID, reason string) {
 	}
 	statusCB := m.onStatus
 	m.mu.Unlock()
+	m.deleteBridgeTargetLocks(tabID)
 
 	if !userCanceled {
 		return
@@ -899,6 +908,12 @@ func (m *Manager) ensureConn(ctx context.Context) (*cdpConn, config.BrowserUseSe
 		return nil, cfg, err
 	}
 	m.mu.Lock()
+	if m.conn != nil && m.conn.Alive() {
+		existing := m.conn
+		m.mu.Unlock()
+		_ = conn.Close()
+		return existing, cfg, nil
+	}
 	m.conn = conn
 	m.mu.Unlock()
 	return conn, cfg, nil

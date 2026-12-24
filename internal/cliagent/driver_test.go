@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-desk/internal/agent"
 )
@@ -298,5 +299,69 @@ func TestCLIDriverStreamsLinesOverOneMiBWithoutTruncation(t *testing.T) {
 		case <-timeout:
 			t.Fatal("timed out waiting for >1MiB stream turn")
 		}
+	}
+}
+
+func TestCLIDriverCapsHistoryText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses /bin/sh")
+	}
+	dir := t.TempDir()
+	bigUTF8 := strings.Repeat("字", 2500) // 7500 bytes > maxHistoryChars (4000)
+	payloadPath := filepath.Join(dir, "reply.txt")
+	if err := os.WriteFile(payloadPath, []byte(bigUTF8+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "fake-cap")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat "+payloadPath+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	events := make(chan agent.Event, 64)
+	drv := &Driver{Name: "CapCLI", Path: script}
+	sess, err := drv.Start(context.Background(), agent.StartOptions{
+		Cwd:        dir,
+		Permission: agent.PermissionAuto,
+		OnEvent:    func(ev agent.Event) { events <- ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	if err := sess.Send(context.Background(), strings.Repeat("问", 2500)); err != nil {
+		t.Fatal(err)
+	}
+
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if te, ok := ev.(agent.TurnEnded); ok {
+				if te.Status != agent.StatusDone {
+					t.Fatalf("status = %v (%s), want StatusDone", te.Status, te.Message)
+				}
+				goto check
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for TurnEnded")
+		}
+	}
+
+check:
+	cs := sess.(*cliSession)
+	cs.mu.Lock()
+	if len(cs.history) != 1 {
+		cs.mu.Unlock()
+		t.Fatalf("history len = %d, want 1", len(cs.history))
+	}
+	rec := cs.history[0]
+	cs.mu.Unlock()
+
+	if len(rec.user) > maxHistoryChars || !utf8.ValidString(rec.user) {
+		t.Fatalf("history user not capped/valid: len=%d valid=%v", len(rec.user), utf8.ValidString(rec.user))
+	}
+	if len(rec.reply) > maxHistoryChars || !utf8.ValidString(rec.reply) {
+		t.Fatalf("history reply not capped/valid: len=%d valid=%v", len(rec.reply), utf8.ValidString(rec.reply))
 	}
 }

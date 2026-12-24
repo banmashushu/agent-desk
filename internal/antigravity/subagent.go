@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -162,7 +163,7 @@ func loadAntigravitySubagentTranscript(path string) agent.BackgroundTaskDetail {
 		}
 	})
 	if len(items) > maxSubagentItems {
-		items = items[len(items)-maxSubagentItems:]
+		items = slices.Clone(items[len(items)-maxSubagentItems:])
 	}
 	detail.Items = items
 	detail.Usage = usage

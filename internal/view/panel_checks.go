@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +22,9 @@ import (
 )
 
 const (
-	checksCacheTTL   = 30 * time.Second
-	maxCheckLogLines = 80
+	checksCacheTTL          = 30 * time.Second
+	maxCheckLogLines        = 80
+	maxChecksDiscoveredCwds = 16
 )
 
 type checksCardKey string
@@ -150,6 +152,31 @@ func envScriptsSignature(scripts []config.ProjectScript) string {
 	return b.String()
 }
 
+func (m *Model) pruneChecks(live, activeCwds map[string]bool) {
+	for id, st := range m.checks.sessions {
+		if !live[id] {
+			if st != nil {
+				st.cancelAll()
+			}
+			delete(m.checks.sessions, id)
+		}
+	}
+	for cwd := range m.checks.discovered {
+		trimmed := strings.TrimSpace(cwd)
+		if trimmed == "" || !activeCwds[filepath.Clean(trimmed)] {
+			delete(m.checks.discovered, cwd)
+		}
+	}
+}
+
+func (m *Model) cancelAllChecks() {
+	for _, st := range m.checks.sessions {
+		if st != nil {
+			st.cancelAll()
+		}
+	}
+}
+
 func (m *Model) discoverChecks(s agent.Snapshot) []checks.CheckItem {
 	cwd := strings.TrimSpace(s.Cwd)
 	if cwd == "" {
@@ -168,6 +195,24 @@ func (m *Model) discoverChecks(s agent.Snapshot) []checks.CheckItem {
 		return entry.items
 	}
 	items := checks.Discover(cwd, envScripts)
+	if _, exists := m.checks.discovered[cwd]; !exists {
+		for len(m.checks.discovered) >= maxChecksDiscoveredCwds {
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, ent := range m.checks.discovered {
+				if first || ent.at.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = ent.at
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(m.checks.discovered, oldestKey)
+		}
+	}
 	m.checks.discovered[cwd] = checksCacheEntry{
 		at:     now,
 		envSig: sig,
@@ -205,8 +250,8 @@ func (m *Model) runSingleCheck(s agent.Snapshot, item checks.CheckItem) {
 	post := m.post
 
 	apply := func(res checks.CheckResult) {
-		cur := m.checksStateFor(sessionID, cwd)
-		if cur.seq[item.ID] != gen {
+		cur := m.checks.sessions[sessionID]
+		if cur == nil || cur.cwd != cwd || cur.seq[item.ID] != gen {
 			return
 		}
 		if cfn, ok := cur.cancels[item.ID]; ok && cfn != nil {
@@ -293,24 +338,24 @@ func (m *Model) runAllChecks(s agent.Snapshot, items []checks.CheckItem) {
 			}
 			item := it
 			m.toMain(post, func() {
-				cur := m.checksStateFor(sessionID, cwd)
-				if cur.batchSeq != batch {
+				cur := m.checks.sessions[sessionID]
+				if cur == nil || cur.cwd != cwd || cur.batchSeq != batch {
 					return
 				}
 				cur.results[item.ID] = checks.CheckResult{Item: item, Status: checks.StatusRunning}
 			})
 			res := checks.Run(ctx, cwd, item, extraEnv, runner)
 			m.toMain(post, func() {
-				cur := m.checksStateFor(sessionID, cwd)
-				if cur.batchSeq != batch {
+				cur := m.checks.sessions[sessionID]
+				if cur == nil || cur.cwd != cwd || cur.batchSeq != batch {
 					return
 				}
 				cur.results[item.ID] = res
 			})
 		}
 		m.toMain(post, func() {
-			cur := m.checksStateFor(sessionID, cwd)
-			if cur.batchSeq != batch {
+			cur := m.checks.sessions[sessionID]
+			if cur == nil || cur.cwd != cwd || cur.batchSeq != batch {
 				return
 			}
 			cur.runningAll = false

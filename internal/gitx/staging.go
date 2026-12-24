@@ -50,6 +50,10 @@ func (g Git) split(ctx context.Context, root string, out Changes, untracked []Fi
 	out.Split = true
 	out.Staged, out.StagedPatch = staged, stagedPatch
 	out.Unstaged, out.UnstagedPatch = append(unstaged, untracked...), unstagedPatch+untrackedPatch
+	if len(out.UnstagedPatch) > maxPatch {
+		out.UnstagedPatch = strings.Clone(out.UnstagedPatch[:maxPatch])
+		cut2 = true
+	}
 	out.Truncated = out.Truncated || cut1 || cut2
 	return out, nil
 }

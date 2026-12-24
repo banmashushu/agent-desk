@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	fileIndexTTL    = 30 * time.Second
-	maxIndexedFiles = 4000
+	fileIndexTTL     = 30 * time.Second
+	maxIndexedFiles  = 4000
+	maxFileIndexCwds = 16
 )
 
 var skipWorkspaceDirs = map[string]bool{
@@ -36,7 +37,26 @@ var skipWorkspaceDirs = map[string]bool{
 type fileCache struct {
 	files     []string
 	fetchedAt time.Time
+	at        time.Time
 	loading   bool
+}
+
+func (c *fileCache) stamp() time.Time {
+	if c == nil {
+		return time.Time{}
+	}
+	if !c.at.IsZero() {
+		return c.at
+	}
+	return c.fetchedAt
+}
+
+func (m *Model) pruneFileIndex(activeCwds map[string]bool) {
+	for cwd := range m.fileIndex {
+		if !activeCwds[cwd] {
+			delete(m.fileIndex, cwd)
+		}
+	}
 }
 
 // workspaceFiles returns relative file paths under dir, loading them off the
@@ -49,18 +69,45 @@ func (m *Model) workspaceFiles(dir string) []string {
 	if m.fileIndex == nil {
 		m.fileIndex = map[string]*fileCache{}
 	}
+	now := time.Now()
+	if m.now != nil {
+		now = m.now()
+	}
 	c := m.fileIndex[clean]
 	if c == nil {
-		c = &fileCache{}
+		for len(m.fileIndex) >= maxFileIndexCwds {
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, ent := range m.fileIndex {
+				t := ent.stamp()
+				if first || t.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = t
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(m.fileIndex, oldestKey)
+		}
+		c = &fileCache{at: now}
 		m.fileIndex[clean] = c
+	} else {
+		c.at = now
 	}
-	now := m.now()
 	if !c.loading && (c.fetchedAt.IsZero() || now.Sub(c.fetchedAt) >= fileIndexTTL) {
 		c.loading = true
 		listFn, post := m.listFiles, m.post
 		done := func(files []string) {
 			c.files = files
-			c.fetchedAt = m.now()
+			if m.now != nil {
+				c.fetchedAt = m.now()
+			} else {
+				c.fetchedAt = time.Now()
+			}
+			c.at = c.fetchedAt
 			c.loading = false
 		}
 		if post == nil {

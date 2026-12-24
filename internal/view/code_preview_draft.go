@@ -9,12 +9,15 @@ import (
 	"agent-desk/locales"
 )
 
+const maxCodePreviewDrafts = 16
+
 // codePreviewDraft is text edited in the preview and not saved. The
 // preview closes on Escape, the close button, a click outside, or another
 // file opening; keeping the edits here means none of those throws them away.
 type codePreviewDraft struct {
 	text string // the edited text, as saving would write it
 	base string // the file's text when the edits started
+	seq  uint64
 }
 
 // bufferText returns the text as saving writes it, each line with its own
@@ -42,7 +45,33 @@ func (m *Model) keepCodePreviewDraft() bool {
 	if m.codePreviewDrafts == nil {
 		m.codePreviewDrafts = map[string]codePreviewDraft{}
 	}
-	m.codePreviewDrafts[st.fullPath] = codePreviewDraft{text: bufferText(st.buf), base: st.base}
+	if _, exists := m.codePreviewDrafts[st.fullPath]; !exists {
+		for len(m.codePreviewDrafts) >= maxCodePreviewDrafts {
+			var oldestPath string
+			var oldestSeq uint64
+			first := true
+			for p, d := range m.codePreviewDrafts {
+				if p == st.fullPath {
+					continue
+				}
+				if first || d.seq < oldestSeq {
+					oldestPath = p
+					oldestSeq = d.seq
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(m.codePreviewDrafts, oldestPath)
+		}
+	}
+	m.codePreviewDraftSeq++
+	m.codePreviewDrafts[st.fullPath] = codePreviewDraft{
+		text: bufferText(st.buf),
+		base: st.base,
+		seq:  m.codePreviewDraftSeq,
+	}
 	return true
 }
 

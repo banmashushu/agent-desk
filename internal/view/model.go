@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,7 +81,8 @@ type Model struct {
 	// toasts are shown on the next frame, then cleared.
 	toasts []feedback.ToastProps
 	// codePreviewDrafts keeps unsaved code preview edits by real file path.
-	codePreviewDrafts map[string]codePreviewDraft
+	codePreviewDrafts   map[string]codePreviewDraft
+	codePreviewDraftSeq uint64
 
 	sidebarWidth float32
 	sidebarOpen  bool
@@ -513,11 +515,12 @@ func (m *Model) Follow(post func(func())) (cancel func()) {
 }
 
 // OnWindowClosed stops window-scoped background timers, searches, OAuth flows,
-// and tears down the embedded web preview when the main window closes.
+// running checks, and tears down the embedded web preview when the main window closes.
 func (m *Model) OnWindowClosed() {
 	m.stopGitAutoFetch()
 	m.stopCodeSearch()
 	m.cancelTodoSync()
+	m.cancelAllChecks()
 	if m.mcpMgr.oauthActive || m.mcpMgr.oauthCancel != nil {
 		m.cancelMCPOAuth()
 	}
@@ -593,14 +596,25 @@ func (m *Model) Refresh() {
 	m.archivedCache = archivedIndexCache{}
 	m.sessions = m.core.Sessions()
 	live := make(map[string]bool, len(m.sessions)+2)
+	activeCwds := make(map[string]bool, len(m.sessions)+2)
+	addActiveCwd := func(dir string) {
+		if trimmed := strings.TrimSpace(dir); trimmed != "" {
+			activeCwds[filepath.Clean(trimmed)] = true
+		}
+	}
 	for _, s := range m.sessions {
 		live[s.ID] = true
+		addActiveCwd(s.Cwd)
+		addActiveCwd(s.Repo)
 	}
 	if m.newSession.open {
 		live[draftSessionID] = true
+		addActiveCwd(m.newSession.cwd)
 	}
 	if m.previewArchived != nil {
 		live[m.previewArchived.ID] = true
+		addActiveCwd(m.previewArchived.Cwd)
+		addActiveCwd(m.previewArchived.Repo)
 	}
 	for id := range m.transcripts {
 		if !live[id] {
@@ -683,6 +697,98 @@ func (m *Model) Refresh() {
 	pruneBySessionPrefix(m.openToolGroups, live)
 	pruneBySessionPrefix(m.openThinking, live)
 	pruneBySessionPrefix(m.openUserMsgs, live)
+	pruneBySessionPrefix(m.replyAnnotateDraft, live)
+	pruneBySessionPrefix(m.replyAnnotateExcerpt, live)
+	pruneBySessionPrefix(m.replyAnnotateOpen, live)
+	pruneBySessionPrefix(m.forwardMsgOpen, live)
+	for k := range m.forwardMsgQuery {
+		if sid, _, ok := strings.Cut(k, "/"); ok {
+			if !live[sid] {
+				delete(m.forwardMsgQuery, k)
+			}
+		} else if !live[k] {
+			delete(m.forwardMsgQuery, k)
+		}
+	}
+	pruneBySessionPrefix(m.thinkingDur, live)
+	pruneBySessionPrefix(m.thinkingStart, live)
+	for k := range m.dismissedAsyncQ {
+		rest, ok := strings.CutPrefix(k, "async:")
+		if !ok {
+			delete(m.dismissedAsyncQ, k)
+			continue
+		}
+		sid, _, hasSep := strings.Cut(rest, "/")
+		if !hasSep || !live[sid] {
+			delete(m.dismissedAsyncQ, k)
+		}
+	}
+	for k := range m.questions {
+		if rest, ok := strings.CutPrefix(k, "async:"); ok {
+			sid, _, hasSep := strings.Cut(rest, "/")
+			if !hasSep || !live[sid] {
+				delete(m.questions, k)
+			}
+		}
+	}
+	for k := range m.openFiles {
+		sid, _, ok := strings.Cut(k, "\x00")
+		if !ok || !live[sid] {
+			delete(m.openFiles, k)
+		}
+	}
+	pruneLiveMap(m.composerBound, live)
+	pruneLiveMap(m.composerLast, live)
+	pruneLiveMap(m.pendingDraft, live)
+	pruneLiveMap(m.historySaved, live)
+	pruneLiveMap(m.searched, live)
+	pruneLiveMap(m.contextMenuOpen, live)
+	pruneLiveMap(m.plusOpen, live)
+	pruneLiveMap(m.sessionMenuOpen, live)
+	pruneLiveMap(m.crossReviewOpen, live)
+	pruneLiveMap(m.moveDraftOpen, live)
+	pruneLiveMap(m.moveDraftQuery, live)
+	pruneLiveMap(m.delegateOpen, live)
+	pruneLiveMap(m.delegating, live)
+	pruneLiveMap(m.snippetOpen, live)
+	pruneLiveMap(m.modelMenuOpen, live)
+	pruneLiveMap(m.scheduleMenuOpen, live)
+	pruneLiveMap(m.quotaPromptDismissed, live)
+	pruneLiveMap(m.quotaAutoFailoverDone, live)
+	pruneLiveMap(m.turnStarted, live)
+	pruneLiveMap(m.editResend, live)
+	pruneLiveMap(m.historyEdits, live)
+	pruneLiveMap(m.transcriptHold, live)
+	pruneLiveMap(m.transcriptFound, live)
+	for k := range m.foldedChildren {
+		if !live[strings.TrimPrefix(k, "bg:")] {
+			delete(m.foldedChildren, k)
+		}
+	}
+	pruneLiveMap(m.foldedSteps, live)
+	pruneLiveMap(m.composerTargets, live)
+	pruneLiveMap(m.childTreeOverride, live)
+	pruneLiveMap(m.followUp, live)
+	pruneLiveMap(m.attentionDismissed, live)
+	pruneLiveMap(m.retitling, live)
+	for k := range m.batchRetitling {
+		trimmed := strings.TrimSpace(k)
+		if !live[k] && (trimmed == "" || !activeCwds[filepath.Clean(trimmed)]) {
+			delete(m.batchRetitling, k)
+		}
+	}
+	pruneLiveMap(m.changesFolded, live)
+	pruneLiveMap(m.diffFolded, live)
+	for cwd, helperID := range m.helper.sessions {
+		if !live[helperID] {
+			delete(m.helper.sessions, cwd)
+		}
+	}
+	m.pruneFileIndex(activeCwds)
+	m.pruneFileTree(activeCwds)
+	m.pruneChromePreview(live)
+	m.pruneChecks(live, activeCwds)
+	m.pruneScriptCache(activeCwds)
 	m.replyCache.prune(live)
 	m.toolURLCache.prune(live)
 	m.toolGroupURLs.prune(live)
@@ -702,6 +808,14 @@ func (m *Model) Refresh() {
 	for id := range m.pastedBlocks {
 		if _, kept := m.drafts[id]; !live[id] && !kept {
 			m.dropPastes(id)
+		}
+	}
+	for id := range m.undonePastes {
+		if !live[id] {
+			d := m.drafts[id]
+			if (d == nil || strings.TrimSpace(*d) == "") && len(m.pastedBlocks[id]) == 0 {
+				delete(m.undonePastes, id)
+			}
 		}
 	}
 	if !live[m.selected] {
@@ -794,6 +908,14 @@ func (m *Model) transcript(id string) *ui.ListState {
 	st := &ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}
 	m.transcripts[id] = st
 	return st
+}
+
+func pruneLiveMap[V any](m map[string]V, live map[string]bool) {
+	for id := range m {
+		if !live[id] {
+			delete(m, id)
+		}
+	}
 }
 
 // sendFailureMessage says why a message was not sent, in the user's

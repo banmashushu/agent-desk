@@ -172,3 +172,41 @@ func TestDaemonAuthRPCEventReplayAndReconnect(t *testing.T) {
 		t.Fatal("server did not shut down after shutdown RPC")
 	}
 }
+
+func TestEventRingBoundedAndClearedOnClose(t *testing.T) {
+	if defaultEventRingSize != 64 {
+		t.Fatalf("defaultEventRingSize = %d, want 64", defaultEventRingSize)
+	}
+	s := &Server{
+		ringCap:    defaultEventRingSize,
+		subs:       map[uint64]chan Event{},
+		shutdownCh: make(chan struct{}),
+	}
+	const total = 150
+	for i := 1; i <= total; i++ {
+		s.Publish("sessions", map[string]int{"i": i})
+	}
+	s.mu.Lock()
+	gotLen := len(s.ring)
+	firstSeq := s.ring[0].Seq
+	lastSeq := s.ring[gotLen-1].Seq
+	s.mu.Unlock()
+
+	if gotLen != defaultEventRingSize {
+		t.Fatalf("len(ring) = %d, want %d", gotLen, defaultEventRingSize)
+	}
+	wantFirst := uint64(total - defaultEventRingSize + 1)
+	if firstSeq != wantFirst || lastSeq != total {
+		t.Fatalf("ring seq range = [%d..%d], want [%d..%d]", firstSeq, lastSeq, wantFirst, total)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	s.mu.Lock()
+	afterClose := len(s.ring)
+	s.mu.Unlock()
+	if afterClose != 0 {
+		t.Fatalf("expected ring cleared on Close, got %d entries", afterClose)
+	}
+}

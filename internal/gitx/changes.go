@@ -106,7 +106,7 @@ func (g Git) Changes(ctx context.Context, dir, base string) (Changes, error) {
 		return Changes{}, err
 	}
 	if len(out.Patch) > maxPatch {
-		out.Patch, out.Truncated = out.Patch[:maxPatch], true
+		out.Patch, out.Truncated = strings.Clone(out.Patch[:maxPatch]), true
 	}
 	return out, nil
 }
@@ -183,7 +183,7 @@ func (g Git) untracked(ctx context.Context, root string) ([]FileChange, string, 
 			continue
 		}
 		names = append(names, path)
-		if readCount >= maxUntracked {
+		if readCount >= maxUntracked || patch.Len() >= maxPatch {
 			truncated = true
 			files = append(files, FileChange{Path: path, Status: "added", Untracked: true, PatchTruncated: true})
 			continue
@@ -194,8 +194,14 @@ func (g Git) untracked(ctx context.Context, root string) ([]FileChange, string, 
 			truncated = true
 			fc.PatchTruncated = true
 		}
+		if remaining := maxPatch - patch.Len(); len(text) > remaining {
+			patch.WriteString(TrimPartialRune(text[:remaining]))
+			truncated = true
+			fc.PatchTruncated = true
+		} else {
+			patch.WriteString(text)
+		}
 		files = append(files, fc)
-		patch.WriteString(text)
 	}
 	return files, patch.String(), truncated, names, nil
 }

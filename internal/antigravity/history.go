@@ -151,7 +151,7 @@ func (h *historyCollector) recordTool(raw json.RawMessage) {
 		}
 	}
 	h.flushLocked()
-	out := extractToolOutputs(p.RawOutput, p.Content)
+	out := clipToolText(extractToolOutputs(p.RawOutput, p.Content))
 	if idx, ok := h.toolIdx[p.ToolCallID]; ok && idx < len(h.items) {
 		if st.title != "" {
 			h.items[idx].Title = st.title

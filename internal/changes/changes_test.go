@@ -2,6 +2,7 @@ package changes
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -130,5 +131,48 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("condition never held")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestSourceBoundsCachedEntriesAndForget(t *testing.T) {
+	l := &fakeLister{}
+	clk := &clock{t: time.Unix(1000, 0)}
+	s := New(l, clk.now)
+	defer s.Close()
+
+	total := maxCachedEntries + 8
+	for i := 0; i < total; i++ {
+		snap := agent.Snapshot{
+			ID:        fmt.Sprintf("s-%02d", i),
+			Cwd:       "/wt",
+			UpdatedAt: clk.now(),
+		}
+		waitState(t, s, snap, Ready)
+		clk.add(time.Second)
+	}
+
+	s.mu.Lock()
+	gotLen := len(s.entries)
+	_, hasOldest := s.entries["s-00"]
+	_, hasNewest := s.entries[fmt.Sprintf("s-%02d", total-1)]
+	s.mu.Unlock()
+
+	if gotLen > maxCachedEntries {
+		t.Fatalf("cached entries = %d, want <= %d", gotLen, maxCachedEntries)
+	}
+	if hasOldest {
+		t.Fatal("expected oldest idle entry s-00 to be evicted")
+	}
+	if !hasNewest {
+		t.Fatal("expected newest entry to remain cached")
+	}
+
+	newestID := fmt.Sprintf("s-%02d", total-1)
+	s.Forget(newestID)
+	s.mu.Lock()
+	_, stillPresent := s.entries[newestID]
+	s.mu.Unlock()
+	if stillPresent {
+		t.Fatalf("Forget(%q) did not remove cached entry", newestID)
 	}
 }

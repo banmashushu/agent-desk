@@ -11,9 +11,20 @@ import (
 	"agent-desk/internal/config"
 )
 
+const maxScriptCacheDirs = 16
+
 type scriptCacheEntry struct {
 	at      time.Time
 	scripts []config.ProjectScript
+}
+
+func (m *Model) pruneScriptCache(activeCwds map[string]bool) {
+	for dir := range m.scriptCache {
+		trimmed := strings.TrimSpace(dir)
+		if trimmed == "" || !activeCwds[filepath.Clean(trimmed)] {
+			delete(m.scriptCache, dir)
+		}
+	}
 }
 
 // projectScripts merges user-configured scripts from the project's Environment
@@ -50,11 +61,33 @@ func (m *Model) detectedScripts(dir string) []config.ProjectScript {
 	if m.scriptCache == nil {
 		m.scriptCache = map[string]scriptCacheEntry{}
 	}
-	if entry, ok := m.scriptCache[dir]; ok && m.now().Sub(entry.at) < 30*time.Second {
+	now := time.Now()
+	if m.now != nil {
+		now = m.now()
+	}
+	if entry, ok := m.scriptCache[dir]; ok && now.Sub(entry.at) < 30*time.Second {
 		return entry.scripts
 	}
 	scripts := detectProjectScripts(dir)
-	m.scriptCache[dir] = scriptCacheEntry{at: m.now(), scripts: scripts}
+	if _, exists := m.scriptCache[dir]; !exists {
+		for len(m.scriptCache) >= maxScriptCacheDirs {
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, ent := range m.scriptCache {
+				if first || ent.at.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = ent.at
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(m.scriptCache, oldestKey)
+		}
+	}
+	m.scriptCache[dir] = scriptCacheEntry{at: now, scripts: scripts}
 	return scripts
 }
 

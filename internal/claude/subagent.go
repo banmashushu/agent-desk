@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"agent-desk/internal/agent"
@@ -316,7 +317,7 @@ func loadClaudeSubagentTranscript(path, cwd string) agent.BackgroundTaskDetail {
 		detail.Model = fallbackModel
 	}
 	if len(items) > maxSubagentItems {
-		items = items[len(items)-maxSubagentItems:]
+		items = slices.Clone(items[len(items)-maxSubagentItems:])
 	}
 	detail.Items = items
 	detail.Usage = tracker.finish(detail.Model)

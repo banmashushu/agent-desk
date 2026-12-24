@@ -373,7 +373,12 @@ func (s *session) onResult(raw json.RawMessage) {
 	more := len(s.queue) > 0 && !s.closed
 	var written chan struct{}
 	if more {
-		next, s.queue = s.queue[0], s.queue[1:]
+		next = s.queue[0]
+		s.queue[0] = nil
+		s.queue = s.queue[1:]
+		if len(s.queue) == 0 {
+			s.queue = nil
+		}
 		s.startTurnLocked()
 		s.forgetEndedTasksLocked() // the user's turn, as it was queued
 		written = make(chan struct{})

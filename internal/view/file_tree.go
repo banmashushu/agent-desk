@@ -24,15 +24,16 @@ import (
 )
 
 const (
-	panelTabChanges   = 0
-	panelTabFiles     = 1
-	panelTabPreview   = 2
-	panelTabBranch    = 3
-	panelTabTasks     = 4
-	panelTabHelper    = 5
-	panelTabPorts     = 6
-	maxTreeDepth      = 12
-	maxTreeVisibleRow = 1200
+	panelTabChanges     = 0
+	panelTabFiles       = 1
+	panelTabPreview     = 2
+	panelTabBranch      = 3
+	panelTabTasks       = 4
+	panelTabHelper      = 5
+	panelTabPorts       = 6
+	maxTreeDepth        = 12
+	maxTreeVisibleRow   = 1200
+	maxFileTreeDirCache = 64
 )
 
 type fileTreeKey string
@@ -44,11 +45,36 @@ type fileTreeEntry struct {
 }
 
 type fileTreeState struct {
-	tab        int
-	query      string
-	showHidden bool
-	expanded   map[string]bool
-	dirCache   map[string][]fileTreeEntry
+	tab         int
+	query       string
+	showHidden  bool
+	expanded    map[string]bool
+	dirCache    map[string][]fileTreeEntry
+	dirCacheAt  map[string]uint64
+	dirCacheSeq uint64
+}
+
+func (m *Model) pruneFileTree(activeCwds map[string]bool) {
+	for k := range m.fileTree.dirCache {
+		cwd, _, ok := strings.Cut(k, "\x00")
+		trimmed := strings.TrimSpace(cwd)
+		if !ok || trimmed == "" || !activeCwds[filepath.Clean(trimmed)] {
+			delete(m.fileTree.dirCache, k)
+			delete(m.fileTree.dirCacheAt, k)
+		}
+	}
+	for k := range m.fileTree.dirCacheAt {
+		if _, ok := m.fileTree.dirCache[k]; !ok {
+			delete(m.fileTree.dirCacheAt, k)
+		}
+	}
+	for k := range m.fileTree.expanded {
+		cwd, _, ok := strings.Cut(k, "\x00")
+		trimmed := strings.TrimSpace(cwd)
+		if !ok || trimmed == "" || !activeCwds[filepath.Clean(trimmed)] {
+			delete(m.fileTree.expanded, k)
+		}
+	}
 }
 
 // InvalidateFileTree drops cached directory listings and fuzzy file index for
@@ -62,6 +88,7 @@ func (m *Model) InvalidateFileTree(cwd string) {
 	for k := range m.fileTree.dirCache {
 		if strings.HasPrefix(k, prefix) {
 			delete(m.fileTree.dirCache, k)
+			delete(m.fileTree.dirCacheAt, k)
 		}
 	}
 	if m.fileIndex != nil {
@@ -377,16 +404,41 @@ func (m *Model) cachedTreeDir(cwd, relDir string) []fileTreeEntry {
 	if m.fileTree.dirCache == nil {
 		m.fileTree.dirCache = map[string][]fileTreeEntry{}
 	}
+	if m.fileTree.dirCacheAt == nil {
+		m.fileTree.dirCacheAt = map[string]uint64{}
+	}
 	hid := "0"
 	if m.fileTree.showHidden {
 		hid = "1"
 	}
 	key := cwd + "\x00" + relDir + "\x00" + hid
 	if cached, ok := m.fileTree.dirCache[key]; ok {
+		m.fileTree.dirCacheSeq++
+		m.fileTree.dirCacheAt[key] = m.fileTree.dirCacheSeq
 		return cached
 	}
 	entries := readTreeDir(cwd, relDir, m.fileTree.showHidden)
+	for len(m.fileTree.dirCache) >= maxFileTreeDirCache {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k := range m.fileTree.dirCache {
+			seq := m.fileTree.dirCacheAt[k]
+			if first || seq < oldestSeq {
+				oldestKey = k
+				oldestSeq = seq
+				first = false
+			}
+		}
+		if first {
+			break
+		}
+		delete(m.fileTree.dirCache, oldestKey)
+		delete(m.fileTree.dirCacheAt, oldestKey)
+	}
+	m.fileTree.dirCacheSeq++
 	m.fileTree.dirCache[key] = entries
+	m.fileTree.dirCacheAt[key] = m.fileTree.dirCacheSeq
 	return entries
 }
 

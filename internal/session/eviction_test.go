@@ -14,11 +14,11 @@ import (
 )
 
 type uniqueIDDriver struct {
-	mu       sync.Mutex
-	nextID   int
-	starts   []string
-	resumes  []string
-	started  chan *fakeSession
+	mu      sync.Mutex
+	nextID  int
+	starts  []string
+	resumes []string
+	started chan *fakeSession
 }
 
 func newUniqueIDDriver() *uniqueIDDriver {
@@ -382,5 +382,87 @@ func TestConcurrencySlotConcurrentStartsRaceFree(t *testing.T) {
 	}
 	if closedCount != 2 {
 		t.Fatalf("closedCount = %d, want 2 idle subprocesses evicted", closedCount)
+	}
+}
+
+func TestIdleEvictionClosesLogAndUsesTighterDefaults(t *testing.T) {
+	if defaultMaxActiveSubprocesses != 5 {
+		t.Fatalf("defaultMaxActiveSubprocesses = %d, want 5", defaultMaxActiveSubprocesses)
+	}
+	if defaultIdleTimeout != 5*time.Minute {
+		t.Fatalf("defaultIdleTimeout = %v, want 5m", defaultIdleTimeout)
+	}
+
+	st, err := store.OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := newUniqueIDDriver()
+	m := NewManager(Options{
+		Store:                 st,
+		Drivers:               map[agent.Provider]agent.Driver{agent.Claude: drv},
+		Logger:                slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdleTimeout:           25 * time.Millisecond,
+		MaxActiveSubprocesses: -1,
+	})
+	defer m.Close()
+
+	id, err := m.NewSession(agent.Claude, "/repo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(id, "turn 1"); err != nil {
+		t.Fatal(err)
+	}
+	s1 := <-drv.started
+	<-s1.sent
+	s1.emit(
+		agent.TurnStarted{TurnID: "t1"},
+		agent.ItemCompleted{Item: agent.Item{ID: "a1", Kind: agent.ItemAgent, Text: "reply 1"}},
+		agent.TurnEnded{Status: agent.StatusDone},
+	)
+	waitSnap(t, m, id, status(agent.StatusDone))
+
+	// Wait for idle timeout eviction to close both subprocess and transcript log FD.
+	act, err := m.actor(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		_, _, closed := s1.state()
+		return closed && !act.hasLiveProc()
+	})
+
+	// Transcript items stay visible for an already-selected session.
+	snapAfterEvict := waitSnap(t, m, id, func(s agent.Snapshot) bool {
+		return len(s.Items) >= 2
+	})
+	if len(snapAfterEvict.Items) < 2 {
+		t.Fatalf("expected items to remain visible after idle eviction, got %d", len(snapAfterEvict.Items))
+	}
+
+	// Sending a follow-up resumes the session and lazily reopens the log FD to persist turn 2.
+	if err := m.Send(id, "turn 2"); err != nil {
+		t.Fatal(err)
+	}
+	s2 := <-drv.started
+	if got := <-s2.sent; got != "turn 2" {
+		t.Fatalf("resumed turn got %q, want turn 2", got)
+	}
+	s2.emit(
+		agent.TurnStarted{TurnID: "t2"},
+		agent.ItemCompleted{Item: agent.Item{ID: "a2", Kind: agent.ItemAgent, Text: "reply 2"}},
+		agent.TurnEnded{Status: agent.StatusDone},
+	)
+	waitSnap(t, m, id, func(s agent.Snapshot) bool {
+		return s.Status == agent.StatusDone && len(s.Items) >= 4
+	})
+
+	diskItems, _, err := st.Items(id)
+	if err != nil {
+		t.Fatalf("Store.Items: %v", err)
+	}
+	if len(diskItems) < 4 {
+		t.Fatalf("expected >=4 persisted items after reopening log, got %d", len(diskItems))
 	}
 }

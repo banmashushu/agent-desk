@@ -380,6 +380,7 @@ func shortenHomePath(p string) string {
 
 func (m *Model) artifactPreviewModal(c *ui.Context, tk *theme.Tokens) {
 	if !m.artifactPreview.open {
+		m.artifactPreview.content = ""
 		closedDialog(c, &m.artifactPreview.open)
 		return
 	}
@@ -447,4 +448,7 @@ func (m *Model) artifactPreviewModal(c *ui.Context, tk *theme.Tokens) {
 			})
 		})
 	})
+	if !m.artifactPreview.open {
+		m.artifactPreview.content = ""
+	}
 }

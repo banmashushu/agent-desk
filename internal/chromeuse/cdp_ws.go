@@ -212,6 +212,7 @@ func (c *cdpConn) readLoop() {
 			delete(c.pending, id)
 		}
 		c.mu.Unlock()
+		_ = c.conn.Close()
 		close(c.done)
 	}()
 

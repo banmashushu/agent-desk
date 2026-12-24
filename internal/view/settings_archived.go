@@ -199,6 +199,15 @@ func (m *Model) archivedRow(c *ui.Context, tk *theme.Tokens, s agent.Snapshot, a
 	})
 }
 
+func (m *Model) purgeSessionDraftState(id string) {
+	delete(m.drafts, id)
+	delete(m.attached, id)
+	m.dropPastes(id)
+	delete(m.composerBound, id)
+	delete(m.composerLast, id)
+	delete(m.pendingDraft, id)
+}
+
 func (m *Model) clearWorkflowArchives(ids []string) {
 	if len(ids) == 0 {
 		return
@@ -207,6 +216,7 @@ func (m *Model) clearWorkflowArchives(ids []string) {
 	for _, id := range ids {
 		if err := m.core.DeleteArchived(id); err == nil {
 			deleted++
+			m.purgeSessionDraftState(id)
 			if m.previewArchived != nil && m.previewArchived.ID == id {
 				m.closeArchivedPreview()
 			}
@@ -228,6 +238,7 @@ func (m *Model) deleteArchived(s agent.Snapshot) {
 		m.toast(feedback.ToastProps{Title: locales.SettingsDeleteFailed(), Type: feedback.ToastError})
 		return
 	}
+	m.purgeSessionDraftState(s.ID)
 	if m.previewArchived != nil && m.previewArchived.ID == s.ID {
 		m.closeArchivedPreview()
 	}

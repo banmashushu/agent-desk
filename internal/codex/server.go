@@ -134,6 +134,7 @@ func (s *Server) watch() {
 	case <-s.process.Done():
 		s.stageExitCleanup()
 		_ = s.client.Close()
+		s.process.Stop(stopGrace)
 	case <-s.client.Done():
 		s.stageExitCleanup()
 		s.process.Stop(stopGrace)
@@ -192,18 +193,41 @@ func (s *Server) handleThreadsIdle() {
 	}()
 }
 
+func (s *Server) processExited() bool {
+	if s.process == nil {
+		return false
+	}
+	select {
+	case <-s.process.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) recordHelpers() {
-	if s.findHelpers == nil || s.serverPID <= 0 {
+	if s.findHelpers == nil || s.serverPID <= 0 || s.processExited() {
 		return
 	}
 	found := s.findHelpers(s.serverPID)
-	if len(found) == 0 {
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trackedHelpers == nil {
+		s.trackedHelpers = map[int]helperProc{}
+	}
+	if len(found) == 0 {
+		clear(s.trackedHelpers)
+		return
+	}
+	live := make(map[int]struct{}, len(found))
 	for _, h := range found {
 		s.trackedHelpers[h.pid] = h
+		live[h.pid] = struct{}{}
+	}
+	for pid := range s.trackedHelpers {
+		if _, ok := live[pid]; !ok {
+			delete(s.trackedHelpers, pid)
+		}
 	}
 }
 

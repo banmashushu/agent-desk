@@ -232,3 +232,35 @@ func TestServerNotifyDedupeAndExitCleanup(t *testing.T) {
 		t.Fatalf("killed helpers = %v, want [19501]", killed)
 	}
 }
+
+func TestRecordHelpersPrunesDeadPIDs(t *testing.T) {
+	var snapshot []helperProc
+	s := &Server{
+		serverPID:      85394,
+		findHelpers:    func(int) []helperProc { return snapshot },
+		trackedHelpers: map[int]helperProc{},
+	}
+
+	snapshot = []helperProc{{pid: 101}, {pid: 102}}
+	s.recordHelpers()
+	if len(s.trackedHelpers) != 2 {
+		t.Fatalf("trackedHelpers = %v, want 2 entries", s.trackedHelpers)
+	}
+
+	// PID 101 exits, PID 103 spawns -> PID 101 must be pruned.
+	snapshot = []helperProc{{pid: 102}, {pid: 103}}
+	s.recordHelpers()
+	if _, ok := s.trackedHelpers[101]; ok {
+		t.Fatalf("dead PID 101 was not pruned: %v", s.trackedHelpers)
+	}
+	if len(s.trackedHelpers) != 2 || s.trackedHelpers[102].pid != 102 || s.trackedHelpers[103].pid != 103 {
+		t.Fatalf("trackedHelpers = %v, want {102, 103}", s.trackedHelpers)
+	}
+
+	// All helpers exit while server is running -> trackedHelpers becomes empty.
+	snapshot = nil
+	s.recordHelpers()
+	if len(s.trackedHelpers) != 0 {
+		t.Fatalf("expected trackedHelpers empty when no live helpers remain, got %v", s.trackedHelpers)
+	}
+}

@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	subagentPollInterval = 1500 * time.Millisecond
-	maxTranscriptLineLen = 4 << 20
+	subagentPollInterval     = 1500 * time.Millisecond
+	subagentStalePollTimeout = 10 * time.Minute
+	maxTranscriptLineLen     = 4 << 20
 )
 
 // subagentCall is what earlier updates of a subagent tool call said: ACP
@@ -30,10 +31,40 @@ type subagentCall struct {
 }
 
 type subagentTask struct {
-	seq        int
-	turnID     string
-	toolCallID string
-	info       agent.BackgroundTask
+	seq          int
+	turnID       string
+	toolCallID   string
+	info         agent.BackgroundTask
+	lastActivity time.Time
+	pollStale    bool
+}
+
+func (s *acpSession) nowTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *acpSession) stalePollTimeout() time.Duration {
+	if s.pollStaleTimeout > 0 {
+		return s.pollStaleTimeout
+	}
+	return subagentStalePollTimeout
+}
+
+func isSubagentStale(t subagentTask, now time.Time, timeout time.Duration) bool {
+	if timeout <= 0 {
+		return false
+	}
+	last := t.lastActivity
+	if last.IsZero() {
+		last = t.info.Started
+	}
+	if last.IsZero() {
+		return false
+	}
+	return now.Sub(last) > timeout
 }
 
 type versionedBgEvent struct {
@@ -498,6 +529,7 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 			break
 		}
 	}
+	now := s.nowTime()
 	var entry subagentTask
 	if key != "" {
 		entry = s.subagents[key]
@@ -506,6 +538,8 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 			key = convID
 			entry.info.ID = convID
 		}
+		entry.lastActivity = now
+		entry.pollStale = false
 	} else {
 		s.subagentSeq++
 		key = toolCallID
@@ -519,8 +553,9 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 			info: agent.BackgroundTask{
 				ID:      key,
 				Status:  "running",
-				Started: time.Now(),
+				Started: now,
 			},
+			lastActivity: now,
 		}
 	}
 
@@ -544,7 +579,7 @@ func (s *acpSession) trackSubagentToolCallLocked(toolCallID, name, title, status
 	}
 	if status == "failed" {
 		entry.info.Status = "failed"
-		entry.info.Stopped = time.Now()
+		entry.info.Stopped = now
 	}
 
 	if s.subagents == nil {
@@ -766,7 +801,7 @@ func (s *acpSession) hasObservableRunningSubagentLocked() bool {
 	}
 	parentPath := s.parentTranscriptPath()
 	for _, t := range s.subagents {
-		if t.info.Running() && (t.info.OutputFile != "" || parentPath != "") {
+		if t.info.Running() && !t.pollStale && (t.info.OutputFile != "" || parentPath != "") {
 			return true
 		}
 	}
@@ -819,6 +854,7 @@ func (s *acpSession) ensureTaskPoller() {
 			s.pollRunning = false
 			s.pollStop = nil
 			s.pollKick = nil
+			s.parentCache = parentTranscriptCache{}
 			return true
 		}
 
@@ -851,6 +887,7 @@ func (s *acpSession) stopTaskPollerLocked() {
 	}
 	s.pollKick = nil
 	s.pollRunning = false
+	s.parentCache = parentTranscriptCache{}
 }
 
 // syncSubagentTranscripts inspects transcript.jsonl files of running subagents
@@ -875,7 +912,7 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	cachedParent := s.parentCache
 	needParentLookup := false
 	for _, t := range s.subagents {
-		if t.info.Running() && t.info.OutputFile == "" {
+		if t.info.Running() && !t.pollStale && t.info.OutputFile == "" {
 			needParentLookup = true
 			break
 		}
@@ -911,12 +948,13 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 		s.parentCache = *updatedParent
 	}
 	if len(parentLaunches) > 0 {
+		now := s.nowTime()
 		claimed := make(map[string]bool, len(s.subagents))
 		var unresolved []subagentTask
 		for id, t := range s.subagents {
 			if t.info.OutputFile != "" {
 				claimed[id] = true
-			} else if t.info.Running() {
+			} else if t.info.Running() && !t.pollStale {
 				unresolved = append(unresolved, t)
 			}
 		}
@@ -938,15 +976,19 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 					cur.info.ID = newKey
 				}
 				cur.info.OutputFile = launch.logPath
+				cur.lastActivity = now
+				cur.pollStale = false
 				s.subagents[newKey] = cur
 			}
 		}
 	}
 
+	now := s.nowTime()
+	staleTimeout := s.stalePollTimeout()
 	var targets []target
 	hasUnresolved := false
 	for id, t := range s.subagents {
-		if !t.info.Running() {
+		if !t.info.Running() || t.pollStale {
 			continue
 		}
 		if t.info.OutputFile != "" {
@@ -958,6 +1000,11 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 				cached:   cached,
 			})
 		} else if parentPath != "" {
+			if !s.turnActive && isSubagentStale(t, now, staleTimeout) {
+				t.pollStale = true
+				s.subagents[id] = t
+				continue
+			}
 			hasUnresolved = true
 		}
 	}
@@ -969,6 +1016,8 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	type probe struct {
 		id           string
 		path         string
+		missing      bool
+		unchanged    bool
 		status       subagentTranscriptState
 		updateCache  bool
 		updatedStamp transcriptStat
@@ -977,14 +1026,20 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 	for _, tg := range targets {
 		fi, err := os.Stat(tg.path)
 		if err != nil {
+			results = append(results, probe{
+				id:      tg.id,
+				path:    tg.path,
+				missing: true,
+			})
 			continue
 		}
 		stamp := transcriptStat{size: fi.Size(), modTime: fi.ModTime()}
 		if tg.hasCache && tg.cached.stat.equal(stamp) {
 			results = append(results, probe{
-				id:     tg.id,
-				path:   tg.path,
-				status: tg.cached.state,
+				id:        tg.id,
+				path:      tg.path,
+				unchanged: true,
+				status:    tg.cached.state,
 			})
 			continue
 		}
@@ -996,6 +1051,12 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 				updateCache:  true,
 				updatedStamp: parsedStamp,
 			})
+		} else {
+			results = append(results, probe{
+				id:      tg.id,
+				path:    tg.path,
+				missing: true,
+			})
 		}
 	}
 
@@ -1004,7 +1065,8 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 		s.mu.Unlock()
 		return false
 	}
-	now := time.Now()
+	now = s.nowTime()
+	staleTimeout = s.stalePollTimeout()
 	for _, r := range results {
 		if r.updateCache {
 			if s.subagentCache == nil {
@@ -1017,6 +1079,23 @@ func (s *acpSession) syncSubagentTranscripts() bool {
 		}
 		t, ok := s.subagents[r.id]
 		if !ok || !t.info.Running() {
+			continue
+		}
+		if r.missing {
+			if !s.turnActive && isSubagentStale(t, now, staleTimeout) {
+				t.pollStale = true
+				delete(s.subagentCache, r.path)
+				s.subagents[r.id] = t
+			}
+			continue
+		}
+		if r.updateCache {
+			t.lastActivity = now
+			t.pollStale = false
+		} else if r.unchanged && !s.turnActive && isSubagentStale(t, now, staleTimeout) {
+			t.pollStale = true
+			delete(s.subagentCache, r.path)
+			s.subagents[r.id] = t
 			continue
 		}
 		if r.status.toolUses > t.info.ToolUses {

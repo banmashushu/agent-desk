@@ -25,8 +25,8 @@ import (
 // closeWait bounds how long Close waits for sessions to wind down.
 const (
 	closeWait                      = 2 * time.Second
-	defaultIdleTimeout             = 20 * time.Minute
-	defaultMaxActiveSubprocesses   = 12
+	defaultIdleTimeout             = 5 * time.Minute
+	defaultMaxActiveSubprocesses   = 5
 	defaultEagerStartupTranscripts = 12
 	evictSlotTimeout               = 2 * time.Second
 )
@@ -459,6 +459,7 @@ func (m *Manager) addLazy(meta, saved store.SessionMeta) *actor {
 	}
 	a := newActor(m, meta, saved, nil)
 	a.itemsUnloaded = true
+	a.unloaded.Store(true)
 	m.plans[meta.ID] = meta.PlanMode
 	if parent, ok := m.actors[meta.ParentID]; ok && m.inPlanLocked(parent) {
 		a.inheritedPlan = true

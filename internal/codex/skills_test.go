@@ -87,3 +87,44 @@ func TestSkillsListRPCAndCompact(t *testing.T) {
 		t.Fatalf("skills = %+v", got)
 	}
 }
+
+func TestDriverSkillsCacheBoundedAndEvictsOldest(t *testing.T) {
+	d := NewDriver(nil)
+	total := maxCachedSkillCwds + 10
+	for i := 0; i < total; i++ {
+		cwd := filepath.Join("/tmp/worktree", string(rune('a'+(i/26))), string(rune('a'+(i%26))))
+		d.rememberSkills(cwd, []agent.Skill{{Name: "sk"}})
+	}
+	d.mu.Lock()
+	mapLen := len(d.skillsByCwd)
+	orderLen := len(d.skillsCwdOrder)
+	oldestKey := filepath.Join("/tmp/worktree", "a", "a")
+	_, hasOldest := d.skillsByCwd[oldestKey]
+	newestKey := filepath.Join("/tmp/worktree", string(rune('a'+((total-1)/26))), string(rune('a'+((total-1)%26))))
+	_, hasNewest := d.skillsByCwd[newestKey]
+	d.mu.Unlock()
+
+	if mapLen != maxCachedSkillCwds || orderLen != maxCachedSkillCwds {
+		t.Fatalf("cache size = (%d, %d), want (%d, %d)", mapLen, orderLen, maxCachedSkillCwds, maxCachedSkillCwds)
+	}
+	if hasOldest {
+		t.Fatalf("expected oldest entry %q to be evicted", oldestKey)
+	}
+	if !hasNewest {
+		t.Fatalf("expected newest entry %q to remain", newestKey)
+	}
+
+	// Refreshing an existing entry updates its recency without growing the map.
+	firstKept := d.skillsCwdOrder[0]
+	d.rememberSkills(firstKept, []agent.Skill{{Name: "sk-updated"}})
+	d.rememberSkills("/tmp/worktree/brand-new", []agent.Skill{{Name: "sk-new"}})
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.skillsByCwd) != maxCachedSkillCwds {
+		t.Fatalf("cache size after refresh = %d, want %d", len(d.skillsByCwd), maxCachedSkillCwds)
+	}
+	if _, ok := d.skillsByCwd[firstKept]; !ok {
+		t.Fatalf("refreshed key %q should not have been evicted", firstKept)
+	}
+}

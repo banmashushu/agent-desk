@@ -55,6 +55,14 @@ func (p *chromePreviewState) entry(sessionID string) *chromePreviewEntry {
 	return e
 }
 
+func (m *Model) pruneChromePreview(live map[string]bool) {
+	for id := range m.chromePreview.bySession {
+		if id != "" && !live[id] {
+			delete(m.chromePreview.bySession, id)
+		}
+	}
+}
+
 // UpdateChromePreview refreshes the floating live browser PiP card on the main thread.
 func (m *Model) UpdateChromePreview(frame ChromeLiveFrame) {
 	if frame.Active {
@@ -279,6 +287,9 @@ func (m *Model) chromeLivePreviewOverlay(c *ui.Context, tk *theme.Tokens) {
 			}
 			if action.ActionIcon(c, lucide.X(), small(locales.ChromePreviewClose())).Clicked() {
 				e.visible = false
+				e.img = nil
+				e.imgW = 0
+				e.imgH = 0
 			}
 		})
 		// Live captured browser frame (shows page + glowing in-page virtual cursor).

@@ -87,13 +87,34 @@ func scanCodexDiskSkills(cwd string) []agent.Skill {
 	return agent.ScanSkillDirs(dirs...)
 }
 
+const maxCachedSkillCwds = 32
+
 func (d *Driver) rememberSkills(cwd string, skills []agent.Skill) {
+	key := filepath.Clean(cwd)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.skillsByCwd == nil {
 		d.skillsByCwd = map[string][]agent.Skill{}
 	}
-	d.skillsByCwd[filepath.Clean(cwd)] = slices.Clone(skills)
+	if _, exists := d.skillsByCwd[key]; exists {
+		if idx := slices.Index(d.skillsCwdOrder, key); idx >= 0 {
+			d.skillsCwdOrder = slices.Delete(d.skillsCwdOrder, idx, idx+1)
+		}
+	} else {
+		for len(d.skillsByCwd) >= maxCachedSkillCwds && len(d.skillsCwdOrder) > 0 {
+			oldest := d.skillsCwdOrder[0]
+			copy(d.skillsCwdOrder, d.skillsCwdOrder[1:])
+			d.skillsCwdOrder[len(d.skillsCwdOrder)-1] = ""
+			d.skillsCwdOrder = d.skillsCwdOrder[:len(d.skillsCwdOrder)-1]
+			delete(d.skillsByCwd, oldest)
+		}
+		if len(d.skillsByCwd) >= maxCachedSkillCwds {
+			clear(d.skillsByCwd)
+			d.skillsCwdOrder = nil
+		}
+	}
+	d.skillsByCwd[key] = slices.Clone(skills)
+	d.skillsCwdOrder = append(d.skillsCwdOrder, key)
 }
 
 // cachedSkills returns the skills known for cwd, falling back to a quick

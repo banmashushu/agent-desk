@@ -269,6 +269,9 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 		if err != nil {
 			continue
 		}
+		if a.hasUnloadedLocalTranscript(sm) {
+			continue
+		}
 		snap := *a.published.Load()
 		if len(snap.Items) > 0 && snap.Usage.ContextWindow > 0 && (len(snap.Steps) > 0 || !snapshotNeedsStepsBackfill(snap)) {
 			continue
@@ -286,6 +289,21 @@ func (m *Manager) HydrateImported(ctx context.Context, provider agent.Provider) 
 		}
 		_ = m.queue(sm.ID, cmdHydrate{hist: hist})
 	}
+}
+
+// hasUnloadedLocalTranscript reports whether a lazily unloaded actor already
+// has a persisted local transcript (or non-empty metadata proving it already
+// ran or imported locally). Returning true lets HydrateImported skip it without
+// loading its JSONL into memory or invoking LoadExternalHistory.
+func (a *actor) hasUnloadedLocalTranscript(sm store.SessionMeta) bool {
+	if !a.unloaded.Load() {
+		return false
+	}
+	if sm.HistorySkipped > 0 || sm.Usage.Tokens() > 0 || sm.Usage.ContextWindow > 0 || sm.StepsJSON != "" || sm.Status != agent.StatusIdle {
+		return true
+	}
+	items, skipped, err := a.m.opts.Store.Items(sm.ID)
+	return err == nil && (len(items) > 0 || skipped > 0)
 }
 
 func snapshotNeedsStepsBackfill(snap agent.Snapshot) bool {

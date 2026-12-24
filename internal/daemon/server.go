@@ -109,6 +109,8 @@ func (s *Server) Close() error {
 			close(ch)
 			delete(s.subs, id)
 		}
+		clear(s.ring)
+		s.ring = nil
 		s.mu.Unlock()
 		if s.unsubHost != nil {
 			s.unsubHost()
@@ -142,11 +144,16 @@ func (s *Server) Publish(kind string, payload any) {
 		Timestamp: time.Now(),
 		Payload:   raw,
 	}
-	if len(s.ring) >= s.ringCap {
-		copy(s.ring, s.ring[1:])
-		s.ring[len(s.ring)-1] = ev
-	} else {
-		s.ring = append(s.ring, ev)
+	if s.ringCap > 0 {
+		if len(s.ring) >= s.ringCap {
+			copy(s.ring, s.ring[1:])
+			s.ring[len(s.ring)-1] = ev
+		} else {
+			if s.ring == nil {
+				s.ring = make([]Event, 0, s.ringCap)
+			}
+			s.ring = append(s.ring, ev)
+		}
 	}
 	for _, ch := range s.subs {
 		select {
@@ -276,6 +283,7 @@ func (s *Server) streamEvents(reqID uint64, lastSeq uint64, writeResp func(Respo
 			}
 		}
 	}
+	replay = nil
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()

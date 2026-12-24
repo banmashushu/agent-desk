@@ -21,7 +21,7 @@ const (
 	TokenFileName  = "daemon.token"
 	MetaFileName   = "daemon.json"
 
-	defaultEventRingSize = 512
+	defaultEventRingSize = 64
 )
 
 // Meta is persisted to daemon.json while the daemon is alive.

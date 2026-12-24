@@ -1209,7 +1209,7 @@ func (m *Model) deleteWorkflowRun(runID string) {
 		m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
 			return r.ID == runID
 		})
-		delete(m.wfCanvas.inspectedNode, runID)
+		m.pruneWorkflowRunState(runID)
 		m.wfCanvas.confirmClearHistory = false
 		if m.wfCanvas.rerunRunID == runID {
 			m.wfCanvas.rerunOpen = false
@@ -1267,7 +1267,7 @@ func (m *Model) clearFinishedWorkflowRuns() {
 		}
 		m.wfCanvas.runs = slices.DeleteFunc(m.wfCanvas.runs, func(r wfengine.RunRecord) bool {
 			if r.Status.Terminal() {
-				delete(m.wfCanvas.inspectedNode, r.ID)
+				m.pruneWorkflowRunState(r.ID)
 				if m.wfCanvas.rerunRunID == r.ID {
 					m.wfCanvas.rerunOpen = false
 					m.wfCanvas.rerunRunID = ""

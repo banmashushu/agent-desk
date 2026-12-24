@@ -43,7 +43,10 @@ type wfNodeRuntime struct {
 	cancel    context.CancelFunc
 }
 
-const maxWorkflowUndo = 50
+const (
+	maxWorkflowUndo       = 50
+	maxWorkflowCanvasRuns = 100
+)
 
 type wfSnapshot struct {
 	graph        config.WorkflowGraph
@@ -304,6 +307,32 @@ func (m *Model) syncWorkflowRuns() {
 	}
 }
 
+func (m *Model) pruneWorkflowRunState(runID string) {
+	if runID == "" {
+		return
+	}
+	delete(m.wfCanvas.inspectedNode, runID)
+	delete(m.wfCanvas.runPanX, runID)
+	delete(m.wfCanvas.runPanY, runID)
+	delete(m.wfCanvas.runPanManual, runID)
+	prefix := runID + "\x00"
+	for k := range m.wfCanvas.gateNotes {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.wfCanvas.gateNotes, k)
+		}
+	}
+	for k := range m.wfCanvas.expandedOutputs {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.wfCanvas.expandedOutputs, k)
+		}
+	}
+	for k := range m.wfCanvas.expandedStepLogs {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.wfCanvas.expandedStepLogs, k)
+		}
+	}
+}
+
 func (m *Model) upsertWorkflowRun(rec wfengine.RunRecord) {
 	if rec.ID == "" {
 		return
@@ -314,6 +343,20 @@ func (m *Model) upsertWorkflowRun(rec wfengine.RunRecord) {
 		m.wfCanvas.runs[idx] = snap
 	} else {
 		m.wfCanvas.runs = append([]wfengine.RunRecord{snap}, m.wfCanvas.runs...)
+		if len(m.wfCanvas.runs) > maxWorkflowCanvasRuns {
+			for _, dropped := range m.wfCanvas.runs[maxWorkflowCanvasRuns:] {
+				m.pruneWorkflowRunState(dropped.ID)
+				if m.wfCanvas.rerunRunID == dropped.ID {
+					m.wfCanvas.rerunOpen = false
+					m.wfCanvas.rerunRunID = ""
+				}
+				if m.wfCanvas.selectedRunID == dropped.ID {
+					m.wfCanvas.selectedRunID = ""
+				}
+			}
+			clear(m.wfCanvas.runs[maxWorkflowCanvasRuns:])
+			m.wfCanvas.runs = m.wfCanvas.runs[:maxWorkflowCanvasRuns]
+		}
 	}
 	m.invalidateWorkflowTemplateCache()
 }

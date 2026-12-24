@@ -42,9 +42,10 @@ type Driver struct {
 	mu sync.Mutex
 	// efforts are the models' default efforts, by model, and listedDefault
 	// the model Codex marks as its default, as last listed.
-	efforts       map[string]string
-	listedDefault string
-	skillsByCwd   map[string][]agent.Skill
+	efforts        map[string]string
+	listedDefault  string
+	skillsByCwd    map[string][]agent.Skill
+	skillsCwdOrder []string
 }
 
 var (
