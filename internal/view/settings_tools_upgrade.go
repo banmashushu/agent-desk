@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,7 +25,6 @@ import (
 const (
 	cliProbeTimeout       = 5 * time.Second
 	cliLatestProbeTimeout = 4 * time.Second
-	cliUpgradeTimeout     = 3 * time.Minute
 )
 
 var semverTokenRE = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?\b`)
@@ -221,12 +221,35 @@ func (m *Model) upgradeAllCLIs() {
 	}
 }
 
+func (m *Model) cancelCLIUpgrade(key string) {
+	if key == "" {
+		return
+	}
+	if cancel := m.settings.toolUpgradeCancel[key]; cancel != nil {
+		cancel()
+	}
+	delete(m.settings.toolUpgradeCancel, key)
+	delete(m.settings.toolUpgrading, key)
+	if m.settings.toolUpgradeSeq != nil {
+		m.settings.toolUpgradeSeq[key]++
+	}
+	if m.settings.toolStatus != nil {
+		delete(m.settings.toolStatus, key)
+	}
+}
+
 func (m *Model) startCLIUpgrade(key, name, bin string) {
-	if bin == "" {
+	if bin == "" || m.settings.toolUpgrading[key] {
 		return
 	}
 	if m.settings.toolUpgrading == nil {
 		m.settings.toolUpgrading = map[string]bool{}
+	}
+	if m.settings.toolUpgradeCancel == nil {
+		m.settings.toolUpgradeCancel = map[string]context.CancelFunc{}
+	}
+	if m.settings.toolUpgradeSeq == nil {
+		m.settings.toolUpgradeSeq = map[string]uint64{}
 	}
 	if m.settings.toolStatus == nil {
 		m.settings.toolStatus = map[string]toolUpgradeStatus{}
@@ -234,6 +257,8 @@ func (m *Model) startCLIUpgrade(key, name, bin string) {
 	if m.settings.toolVersions == nil {
 		m.settings.toolVersions = map[string]string{}
 	}
+	m.settings.toolUpgradeSeq[key]++
+	seq := m.settings.toolUpgradeSeq[key]
 	m.settings.toolUpgrading[key] = true
 	m.settings.toolStatus[key] = toolUpgradeStatus{}
 	before := m.settings.toolVersions[key]
@@ -248,7 +273,16 @@ func (m *Model) startCLIUpgrade(key, name, bin string) {
 	}
 
 	finish := func(afterVer string, err error) {
+		if m.settings.toolUpgradeSeq[key] != seq {
+			// Cancelled or superseded by a newer upgrade attempt.
+			return
+		}
+		delete(m.settings.toolUpgradeCancel, key)
 		delete(m.settings.toolUpgrading, key)
+		if errors.Is(err, context.Canceled) {
+			delete(m.settings.toolStatus, key)
+			return
+		}
 		if err != nil {
 			msg := locales.ToolUpgradeFailed(name, err.Error())
 			m.settings.toolStatus[key] = toolUpgradeStatus{err: msg}
@@ -276,18 +310,22 @@ func (m *Model) startCLIUpgrade(key, name, bin string) {
 	}
 
 	if m.post == nil {
-		_, err := upgrader(context.Background(), key, bin)
+		ctx, cancel := context.WithCancel(context.Background())
+		m.settings.toolUpgradeCancel[key] = cancel
+		_, err := upgrader(ctx, key, bin)
 		after := ""
 		if err == nil {
 			after = probe(context.Background(), bin)
 		}
+		cancel()
 		finish(after, err)
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	m.settings.toolUpgradeCancel[key] = cancel
 	post := m.post
 	m.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cliUpgradeTimeout)
 		defer cancel()
 		_, err := upgrader(ctx, key, bin)
 		after := ""
@@ -401,27 +439,66 @@ func hasNewerCLIVersion(installed, latest string) bool {
 	return lPre > iPre
 }
 
-// defaultUpgradeCLI upgrades Claude Code, Codex CLI, or Antigravity CLI using
-// its native `update` subcommand, with Homebrew Cask fallback for Homebrew-
-// managed Codex installations on macOS/Linux.
-func defaultUpgradeCLI(ctx context.Context, key, bin string) (string, error) {
-	// If Codex is installed via Homebrew Cask, `brew upgrade --cask codex` is
-	// the cleanest upgrade path; otherwise use `<bin> update`.
-	if key == "codex" && runtime.GOOS != "windows" && isHomebrewCask(bin, "codex") {
-		if brew, err := exec.LookPath("brew"); err == nil {
-			out, err := runUpgradeCmd(ctx, brew, "upgrade", "--cask", "codex")
-			if err == nil {
-				return out, nil
+// upgradeEnvAndPath enriches PATH with standard developer tool locations
+// (Homebrew, /usr/local/bin, ~/.local/bin, and the target binary's directory)
+// so upgrades invoked from a macOS .app bundle can find `brew`, `npm`, etc.
+func upgradeEnvAndPath(baseEnv []string, bin string) ([]string, string) {
+	curPath := ""
+	for _, kv := range baseEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			curPath = v
+			break
+		}
+	}
+	enriched := proc.FallbackPath(curPath)
+	if dir := filepath.Dir(strings.TrimSpace(bin)); dir != "" && dir != "." {
+		present := false
+		for _, d := range filepath.SplitList(enriched) {
+			if d == dir {
+				present = true
+				break
+			}
+		}
+		if !present {
+			if enriched != "" {
+				enriched = dir + string(os.PathListSeparator) + enriched
+			} else {
+				enriched = dir
 			}
 		}
 	}
-	out, err := runUpgradeCmd(ctx, bin, "update")
-	if err == nil {
-		return out, nil
+	return proc.WithPath(baseEnv, enriched), enriched
+}
+
+// defaultUpgradeCLI upgrades Claude Code, Codex CLI, or Antigravity CLI using
+// its native `update` subcommand, or `brew upgrade --cask codex` directly for
+// Homebrew Cask-managed Codex installations on macOS/Linux.
+func defaultUpgradeCLI(ctx context.Context, key, bin string) (string, error) {
+	return upgradeCLIWithRunner(ctx, key, bin, os.Environ(), runUpgradeCmdEnv)
+}
+
+func upgradeCLIWithRunner(
+	ctx context.Context,
+	key, bin string,
+	baseEnv []string,
+	run func(ctx context.Context, env []string, bin string, args ...string) (string, error),
+) (string, error) {
+	env, path := upgradeEnvAndPath(baseEnv, bin)
+	// If Codex is installed via Homebrew Cask, invoke `brew upgrade --cask codex`
+	// directly using the enriched PATH (macOS .app bundles omit /opt/homebrew/bin
+	// from default PATH) and return brew's real outcome instead of masking errors.
+	if key == "codex" && runtime.GOOS != "windows" && isHomebrewCask(bin, "codex") {
+		if brew, err := proc.LookPath("brew", path); err == nil {
+			return run(ctx, env, brew, "upgrade", "--cask", "codex")
+		}
+	}
+	out, err := run(ctx, env, bin, "update")
+	if err == nil || errors.Is(err, context.Canceled) {
+		return out, err
 	}
 	if key == "codex" && runtime.GOOS != "windows" && strings.Contains(strings.ToLower(out), "brew") {
-		if brew, berr := exec.LookPath("brew"); berr == nil {
-			return runUpgradeCmd(ctx, brew, "upgrade", "--cask", "codex")
+		if brew, berr := proc.LookPath("brew", path); berr == nil {
+			return run(ctx, env, brew, "upgrade", "--cask", "codex")
 		}
 	}
 	return out, err
@@ -436,9 +513,9 @@ func isHomebrewCask(bin, cask string) bool {
 	return strings.Contains(lower, "/caskroom/"+strings.ToLower(cask)+"/")
 }
 
-func runUpgradeCmd(ctx context.Context, bin string, args ...string) (string, error) {
+func runUpgradeCmdEnv(ctx context.Context, env []string, bin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = env
 	proc.ConfigureContextGroup(cmd)
 	cmd.WaitDelay = 500 * time.Millisecond
 	var buf bytes.Buffer
@@ -446,6 +523,9 @@ func runUpgradeCmd(ctx context.Context, bin string, args ...string) (string, err
 	cmd.Stderr = &buf
 	err := cmd.Run()
 	proc.KillGroup(cmd)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return strings.TrimSpace(buf.String()), context.Canceled
+	}
 	text := strings.TrimSpace(buf.String())
 	if err != nil {
 		summary := lastNonEmptyLine(text)

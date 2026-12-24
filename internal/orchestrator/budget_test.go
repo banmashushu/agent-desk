@@ -11,8 +11,40 @@ import (
 	"agent-desk/internal/agent"
 )
 
-func TestATreeAtWorkRunsOutOfTime(t *testing.T) {
+func newTimedOrch(t *testing.T) (*Orchestrator, *fakeSessions, *timers) {
+	t.Helper()
+	f, tm := newFake(), &timers{}
+	o := New(Options{
+		Sessions:    f,
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		After:       tm.after,
+		MaxTreeTime: MaxTreeTime,
+	})
+	f.onStop = o.Interrupted
+	return o, f, tm
+}
+
+func TestDefaultOrchestratorHasNoTreeTimeLimit(t *testing.T) {
 	o, f, tm := newOrch(t)
+	id, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "long running task"})
+	if err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	f.setStatus(id, agent.StatusWorking)
+	if got := tm.take(long); len(got) != 0 {
+		t.Fatalf("expected no tree timeout timer by default, got %d", len(got))
+	}
+	tm.timeUp()
+	if got := f.stopped(); len(got) != 0 {
+		t.Fatalf("default orchestrator must not time-stop children, stopped = %v", got)
+	}
+	if got := f.recorded(); len(got) != 0 {
+		t.Fatalf("default orchestrator must not record NoteOutOfTime, recorded = %+v", got)
+	}
+}
+
+func TestATreeAtWorkRunsOutOfTime(t *testing.T) {
+	o, f, tm := newTimedOrch(t)
 	id, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	f.setStatus(id, agent.StatusWorking)
 	tm.timeUp()
@@ -36,7 +68,7 @@ func TestATreeAtWorkRunsOutOfTime(t *testing.T) {
 }
 
 func TestAQuietTreeOnlyStopsItsClock(t *testing.T) {
-	o, f, tm := newOrch(t)
+	o, f, tm := newTimedOrch(t)
 	id, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	f.finish(o, id, "done", agent.StatusDone)
 	tm.fire()
@@ -53,7 +85,7 @@ func TestAQuietTreeOnlyStopsItsClock(t *testing.T) {
 }
 
 func TestTheUserWindsTheClockBack(t *testing.T) {
-	o, f, tm := newOrch(t)
+	o, f, tm := newTimedOrch(t)
 	id, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	f.setStatus(id, agent.StatusWorking)
 	old := tm.take(long)
@@ -82,7 +114,7 @@ func TestTheUserWindsTheClockBack(t *testing.T) {
 func TestAdoptedChildrenRunOnTheClock(t *testing.T) {
 	f, tm := newFake(), &timers{}
 	f.snaps["kid"] = agent.Snapshot{ID: "kid", ParentID: "root", Reporting: true, Status: agent.StatusWorking}
-	o := New(Options{Sessions: f, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), After: tm.after})
+	o := New(Options{Sessions: f, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), After: tm.after, MaxTreeTime: MaxTreeTime})
 	f.onStop = o.Interrupted
 	tm.timeUp()
 	if got := f.stopped(); !slices.Equal(got, []string{"kid"}) {

@@ -44,7 +44,7 @@ func TestAStoppedTreeIsNotWokenFromBelow(t *testing.T) {
 }
 
 func TestAfterTheTimeIsUpResultsDoNotWakeTheRoot(t *testing.T) {
-	o, f, tm := newOrch(t)
+	o, f, tm := newTimedOrch(t)
 	id, _ := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "x"})
 	tm.timeUp()
 	f.finish(o, id, "stopped midway", agent.StatusInterrupted)

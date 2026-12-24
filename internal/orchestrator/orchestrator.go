@@ -97,6 +97,10 @@ type Options struct {
 	Route func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
 	// TreeMaxCostUSD optionally returns the max estimated USD spend per tree (0 = unlimited).
 	TreeMaxCostUSD func() float64
+	// MaxTreeTime optionally bounds how long a tree's agents work without user
+	// input. Zero or negative disables the time limit (the default); users and
+	// parent agents can stop or cancel any child session at any time.
+	MaxTreeTime time.Duration
 	// ProfileResolver optionally resolves a reusable Agent Profile by ID or name.
 	ProfileResolver func(nameOrID string) (ProfileSpec, bool)
 }
@@ -110,6 +114,7 @@ type Orchestrator struct {
 	model          func(agent.Provider) string
 	route          func(preferred agent.Provider, allowFallback bool) (router.Decision, error)
 	treeMaxCost    func() float64
+	maxTreeTime    time.Duration
 	resolveProfile func(nameOrID string) (ProfileSpec, bool)
 
 	// createMu makes checking the limits and creating a child one step, so
@@ -184,7 +189,7 @@ type deliveredAck struct {
 func New(opts Options) *Orchestrator {
 	o := &Orchestrator{
 		s: opts.Sessions, log: opts.Logger, after: opts.After, wt: opts.Worktrees, model: opts.ChildModel,
-		route: opts.Route, treeMaxCost: opts.TreeMaxCostUSD, resolveProfile: opts.ProfileResolver,
+		route: opts.Route, treeMaxCost: opts.TreeMaxCostUSD, maxTreeTime: opts.MaxTreeTime, resolveProfile: opts.ProfileResolver,
 		awaiting: map[string]bool{}, parentOf: map[string]string{}, muted: map[string]bool{},
 		settling: map[string]bool{}, unseen: map[string][]report{},
 		delivered: map[string]int{}, pending: map[string][]report{},

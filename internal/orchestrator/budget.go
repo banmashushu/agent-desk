@@ -10,9 +10,9 @@ import (
 	"agent-desk/internal/router"
 )
 
-// MaxTreeTime bounds how long the agents of one session tree work on their
-// own: the clock starts when an agent hands work on, and the user writing
-// to any session of the tree winds it back.
+// MaxTreeTime is an optional duration callers may pass to Options.MaxTreeTime
+// to cap autonomous work in one session tree. By default (Options.MaxTreeTime <= 0)
+// session trees have no time limit and run until finished or cancelled.
 const MaxTreeTime = 2 * time.Hour
 
 // ErrOutOfTime is returned when a tree's agents used up their time.
@@ -44,15 +44,19 @@ type budget struct {
 	running, expired bool
 }
 
-// startClockLocked starts a tree's clock, unless it runs already.
+// startClockLocked starts a tree's clock when an explicit MaxTreeTime is
+// configured, unless it runs already.
 func (o *Orchestrator) startClockLocked(rootID string) {
+	if o.maxTreeTime <= 0 {
+		return
+	}
 	b := o.budgets[rootID]
 	if b.running || b.expired {
 		return
 	}
 	gen := b.gen + 1
 	o.budgets[rootID] = budget{gen: gen, running: true}
-	o.after(MaxTreeTime, func() { o.timeUp(rootID, gen) })
+	o.after(o.maxTreeTime, func() { o.timeUp(rootID, gen) })
 }
 
 // renewLocked gives a tree its whole budget again, time and deliveries: the
@@ -91,7 +95,11 @@ func (o *Orchestrator) timeUp(rootID string, gen int) {
 	stop := o.claimBusyLocked(tree, subtree)
 	o.mu.Unlock()
 	o.log.Warn("orchestrator: a session tree's agents ran out of time; stopping them", "root", rootID, "stopping", len(stop))
-	hours := strconv.Itoa(int(MaxTreeTime / time.Hour))
+	limit := o.maxTreeTime
+	if limit <= 0 {
+		limit = MaxTreeTime
+	}
+	hours := strconv.Itoa(max(1, int(limit/time.Hour)))
 	note := agent.Item{Kind: agent.ItemNote, Code: agent.NoteOutOfTime, Text: hours}
 	if err := o.s.Record(rootID, []agent.Item{note}); err != nil {
 		o.log.Warn("orchestrator: noting the time running out failed", "root", rootID, "error", err)

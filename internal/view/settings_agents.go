@@ -257,13 +257,13 @@ func (m *Model) unifiedAgentList() (installed []unifiedAgentItem, notInstalled [
 	// 1. Built-in engines: installed/active ones join the primary cards; missing
 	// ones collapse neatly into the "Not installed" drawer.
 	builtIns := []struct {
-		id     agent.Provider
-		name   string
-		proto  agent.Protocol
-		key    string
-		path   *string
-		inUse  string
-		hint   string
+		id    agent.Provider
+		name  string
+		proto agent.Protocol
+		key   string
+		path  *string
+		inUse string
+		hint  string
 	}{
 		{agent.Claude, "Claude", agent.ProtocolClaude, "claude", &m.settings.tools.Claude, h.InUse.Claude, "npm i -g @anthropic-ai/claude-code"},
 		{agent.Codex, "Codex", agent.ProtocolCodex, "codex", &m.settings.tools.Codex, h.InUse.Codex, "npm i -g @openai/codex"},
@@ -566,6 +566,13 @@ func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.S
 						Variant: action.Primary,
 					}).Label(locales.ToolUpgrade() + " " + a.Name).Disabled(upgrading).Clicked() {
 						m.startCLIUpgrade(item.toolKey, a.Name, a.Binary)
+					}
+					if upgrading {
+						if action.Button(c.Key(itemKey("upgrade-cancel:"+item.toolKey)), locales.SettingsAgentsCancel(), action.ButtonProps{
+							Size: theme.Small,
+						}).Label(locales.SettingsAgentsCancel() + " " + a.Name).Clicked() {
+							m.cancelCLIUpgrade(item.toolKey)
+						}
 					}
 				}
 			}

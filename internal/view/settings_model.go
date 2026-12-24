@@ -139,13 +139,15 @@ type settingsState struct {
 	launched config.Tools
 	language string
 	// tools are the paths being edited, toolErr why one was refused.
-	tools         config.Tools
-	toolErr       map[string]string
-	toolVersions  map[string]string
-	toolLatest    map[string]string
-	toolChecking  bool
-	toolUpgrading map[string]bool
-	toolStatus    map[string]toolUpgradeStatus
+	tools             config.Tools
+	toolErr           map[string]string
+	toolVersions      map[string]string
+	toolLatest        map[string]string
+	toolChecking      bool
+	toolUpgrading     map[string]bool
+	toolUpgradeCancel map[string]context.CancelFunc
+	toolUpgradeSeq    map[string]uint64
+	toolStatus        map[string]toolUpgradeStatus
 	// failure is a save that failed, shown as a toast on the next frame.
 	failure string
 

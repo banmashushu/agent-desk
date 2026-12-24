@@ -10,10 +10,12 @@ import (
 
 func TestOrchestratorCloseStopsRealTimersAndIsIdempotent(t *testing.T) {
 	f := newFake()
-	// Use real time.AfterFunc (After: nil) to exercise production timer tracking.
+	// Use real time.AfterFunc (After: nil) with explicit MaxTreeTime to exercise
+	// production timer tracking for both budget and settle timers.
 	o := New(Options{
-		Sessions: f,
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sessions:    f,
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MaxTreeTime: MaxTreeTime,
 	})
 
 	childID, err := createID(o, "root", CreateRequest{Agent: "codex", Prompt: "do work"})
