@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.40 (2026-12-24)
+
+### Highlights
+- **Remove Default Child-Task Timeout (`internal/orchestrator/orchestrator.go`, `budget.go`)**:
+  - Disabled the hardcoded 2-hour `MaxTreeTime` auto-stop on delegated child-agent trees by default (`Options.MaxTreeTime <= 0` means unlimited), letting long-running child tasks complete naturally while preserving manual Stop / `cancel_agent` cancellation at any time.
+- **Cancellable, Unlimited-Duration CLI Upgrades & Homebrew Codex PATH Fix (`internal/view/settings_tools_upgrade.go`, `settings_agents.go`, `settings_model.go`)**:
+  - Removed the hardcoded 3-minute `cliUpgradeTimeout` that killed large (~340 MB) native Claude Code downloads mid-flight, and added an inline **Cancel** (`取消`) button next to `Upgrading…` to stop any in-progress upgrade cleanly without error toasts.
+  - Enriched upgrade subprocess `PATH` with `proc.FallbackPath` (including `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, and the CLI's own directory) and resolved `brew` via `proc.LookPath`, fixing `Codex 升级失败: Error: No such file or directory (os error 2)` when launching from the macOS `.app` bundle and preserving Homebrew's real error instead of masking it behind `codex update`.
+
+### Commits
+- fix(orchestrator,view): remove child-task and CLI upgrade timeouts, add upgrade cancel, and fix Homebrew Codex upgrade PATH (b8c94f4)
+
+
 ## v0.7.39 (2026-12-22)
 
 - fix(todos): deduplicate Slack drafts by Jira/issue key and message similarity (#12 by @zhuiyiccc)
@@ -53,7 +66,6 @@
 
 ### Commits
 - fix(codex,view): suppress routine Guardian approval errors and render local Markdown images (716f1f8)
-
 
 ## v0.7.32 (2026-12-14)
 
