@@ -466,6 +466,8 @@ func (m *Model) todoSmartPlanSection(c *ui.Context, tk *theme.Tokens, live todos
 				if plan.Worktree {
 					display.Tag(c, locales.TodosSmartPlanWorktreeBadge(), display.TagProps{Size: theme.Small, Color: display.TagSuccess})
 				}
+				permBadge, permColor := smartPlanPermissionTag(plan.Permission)
+				display.Tag(c, permBadge, display.TagProps{Size: theme.Small, Color: permColor})
 			})
 			if rat := localizedPlanRationale(*plan, m.catalog()); rat != "" {
 				ui.Text(c, rat).FontSize(11.5).TextColor(tk.TextSecondary)
@@ -553,11 +555,39 @@ func (m *Model) todoSmartPlanSection(c *ui.Context, tk *theme.Tokens, live todos
 			})
 		}
 
-		// Worktree toggle.
+		// Worktree toggle & execution permission selector.
 		choice.Checkbox(c.Key(smartPlanKey("wt:"+live.ID)), &plan.Worktree, locales.TasksIsolateWorktree(), choice.CheckboxProps{}).
 			OnClick(func() {
 				m.persistTodoSmartPlan(live.ID, plan)
 			})
+		effPerm := plan.Permission
+		ui.Row(c.Key(smartPlanKey("perm-row:"+live.ID))).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.ShieldCheck()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+			ui.Text(c, locales.TodosSmartPlanPermissionLabel()).FontSize(11.5).FontWeight(500).TextColor(tk.TextSecondary)
+			permOpts := []struct {
+				val   agent.Permission
+				key   string
+				label string
+			}{
+				{"", "settings", locales.TodosSmartPlanPermSettings()},
+				{agent.PermissionAuto, "auto", locales.TodosSmartPlanPermAuto()},
+				{agent.PermissionEdit, "edit", locales.TodosSmartPlanPermEdit()},
+				{agent.PermissionAsk, "ask", locales.TodosSmartPlanPermAsk()},
+			}
+			for _, opt := range permOpts {
+				v := action.Default
+				if effPerm == opt.val {
+					v = action.Primary
+				}
+				if action.Button(c.Key(smartPlanKey("perm:"+live.ID+":"+opt.key)), opt.label, action.ButtonProps{
+					Size:    theme.Small,
+					Variant: v,
+				}).Clicked() {
+					plan.Permission = opt.val
+					m.persistTodoSmartPlan(live.ID, plan)
+				}
+			}
+		})
 
 		// Action buttons: Approve & Run Plan (primary) + Regenerate + Save as Playbook + Quick Direct Agent bypass.
 		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
@@ -627,6 +657,21 @@ func (m *Model) saveTodoPlanAsPlaybook(live todos.Item, plan dossier.ExecutionPl
 		Title: locales.TodosSmartPlanSavedPlaybookToast(pb.Name),
 		Type:  feedback.ToastSuccess,
 	})
+}
+
+func smartPlanPermissionTag(p agent.Permission) (string, display.TagColor) {
+	switch p {
+	case agent.PermissionAuto:
+		return locales.TodosSmartPlanPermAuto(), display.TagProcessing
+	case agent.PermissionEdit:
+		return locales.TodosSmartPlanPermEdit(), display.TagWarning
+	case agent.PermissionAsk:
+		return locales.TodosSmartPlanPermAsk(), ""
+	case agent.PermissionPlan:
+		return locales.PermissionPlan(), ""
+	default:
+		return locales.TodosSmartPlanPermSettings(), display.TagProcessing
+	}
 }
 
 func blockCategoryTagColor(cat blocks.BlockCategory) display.TagColor {

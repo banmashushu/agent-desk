@@ -21890,6 +21890,56 @@ func (msgs Messages) TodosSmartPlanWorktreeBadge() string {
 	return Catalog.Format(msgs.locale, "todosSmartPlanWorktreeBadge", nil)
 }
 
+// TodosSmartPlanPermissionLabel says "Execution permission:"
+// in the language the app shows.
+func TodosSmartPlanPermissionLabel() string { return In(i18n.Locale()).TodosSmartPlanPermissionLabel() }
+
+// TodosSmartPlanPermissionLabel says "Execution permission:"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPermissionLabel() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPermissionLabel", nil)
+}
+
+// TodosSmartPlanPermSettings says "Follow Settings"
+// in the language the app shows.
+func TodosSmartPlanPermSettings() string { return In(i18n.Locale()).TodosSmartPlanPermSettings() }
+
+// TodosSmartPlanPermSettings says "Follow Settings"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPermSettings() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPermSettings", nil)
+}
+
+// TodosSmartPlanPermAuto says "Auto"
+// in the language the app shows.
+func TodosSmartPlanPermAuto() string { return In(i18n.Locale()).TodosSmartPlanPermAuto() }
+
+// TodosSmartPlanPermAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPermAuto() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPermAuto", nil)
+}
+
+// TodosSmartPlanPermEdit says "Edit only"
+// in the language the app shows.
+func TodosSmartPlanPermEdit() string { return In(i18n.Locale()).TodosSmartPlanPermEdit() }
+
+// TodosSmartPlanPermEdit says "Edit only"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPermEdit() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPermEdit", nil)
+}
+
+// TodosSmartPlanPermAsk says "Ask each step"
+// in the language the app shows.
+func TodosSmartPlanPermAsk() string { return In(i18n.Locale()).TodosSmartPlanPermAsk() }
+
+// TodosSmartPlanPermAsk says "Ask each step"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPermAsk() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPermAsk", nil)
+}
+
 // TodosSmartPlanLaunchedToast says "Started Smart Plan ({steps} steps) for \"{title}\""
 // in the language the app shows.
 func TodosSmartPlanLaunchedToast(steps string, title string) string {

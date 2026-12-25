@@ -214,3 +214,60 @@ func TestDisallowShellRejectsShellNodesOnStartAndRerun(t *testing.T) {
 		t.Fatalf("expected RerunFromNode to reject shell node when DisallowShell=true, got %v", err)
 	}
 }
+
+func TestWorkflowNodeOrthogonalPlanModeOnlyOnSupportingProviders(t *testing.T) {
+	runner := newRecordingAgentRunner()
+	eng := NewEngine(EngineOptions{
+		Agents: runner,
+		DefaultPermission: func(p agent.Provider) agent.Permission {
+			return agent.PermissionAuto
+		},
+		ProfileLookup: func(id string) (config.AgentProfile, bool) {
+			if id == "profile:analyst" {
+				return config.AgentProfile{ID: "profile:analyst", Permission: agent.PermissionPlan}, true
+			}
+			return config.AgentProfile{}, false
+		},
+	})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:   "g-planmode",
+		Name: "Orthogonal PlanMode Test",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Input"},
+			{ID: "n-codex", Kind: config.NodeAgent, Title: "Codex ReadOnly", Provider: "codex", BlockID: "analyze.root-cause", Profile: "profile:analyst", PlanMode: true, Prompt: "inspect"},
+			{ID: "n-claude", Kind: config.NodeAgent, Title: "Claude ReadOnly", Provider: "claude", BlockID: "analyze.root-cause", Profile: "profile:analyst", PlanMode: true, Prompt: "inspect"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "n-codex"},
+			{ID: "e2", From: "n-codex", To: "n-claude"},
+		},
+	}
+
+	rec, err := eng.Start(context.Background(), RunRequest{
+		Graph: graph,
+		Task:  "inspect repo",
+		Cwd:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	final, err := eng.Wait(context.Background(), rec.ID)
+	if err != nil || final.Status != RunDone {
+		t.Fatalf("Wait = (%+v, %v)", final, err)
+	}
+
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	byNode := map[string]app.NewSessionRequest{}
+	for _, c := range runner.created {
+		byNode[c.WorkflowNodeID] = c
+	}
+	if req := byNode["n-codex"]; req.Permission != agent.PermissionAuto || !req.PlanMode {
+		t.Fatalf("codex block node = (perm=%q, planMode=%v), want (auto from Settings, true)", req.Permission, req.PlanMode)
+	}
+	if req := byNode["n-claude"]; req.Permission != agent.PermissionAuto || req.PlanMode {
+		t.Fatalf("claude block node = (perm=%q, planMode=%v), want (auto from Settings, false)", req.Permission, req.PlanMode)
+	}
+}

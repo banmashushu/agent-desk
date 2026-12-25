@@ -1421,6 +1421,7 @@ func nodeExecConfigChanged(a, b config.WorkflowNode) bool {
 	return a.Kind != b.Kind ||
 		a.Provider != b.Provider ||
 		a.Permission != b.Permission ||
+		a.PlanMode != b.PlanMode ||
 		a.Worktree != b.Worktree
 }
 
@@ -3171,7 +3172,10 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 	}
 	effort := strings.TrimSpace(op.node.Effort)
 	nodeForPerm := op.node
-	if nodeForPerm.Permission == "" && hasProfile && profile.Permission != "" {
+	// Compiled CapabilityBlocks with empty Permission explicitly inherit each
+	// provider's Settings permission (r.eng.permFn); only non-block nodes fall
+	// back to an attached AgentProfile's default permission.
+	if nodeForPerm.Permission == "" && nodeForPerm.BlockID == "" && hasProfile && profile.Permission != "" {
 		nodeForPerm.Permission = string(profile.Permission)
 	}
 
@@ -3180,6 +3184,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		Cwd:            cwd,
 		Model:          model,
 		Effort:         effort,
+		PlanMode:       op.node.PlanMode && agent.CapabilitiesFor(p).OrthogonalPlanMode,
 		Worktree:       delegateWT,
 		Permission:     clampPermission(nodeForPerm.AgentPermission(p, r.eng.permFn), r.permCeiling),
 		Env:            r.env,

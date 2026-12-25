@@ -147,6 +147,11 @@ func TestTodosSmartPlanGenerateEditAndLaunchRun(t *testing.T) {
 	if len(startedReq.Graph.Nodes) != 5 { // 1 input + 4 steps
 		t.Fatalf("expected 5 nodes in compiled graph, got %d", len(startedReq.Graph.Nodes))
 	}
+	for _, n := range startedReq.Graph.Nodes {
+		if n.Kind == config.NodeAgent && n.Permission != "" {
+			t.Fatalf("expected default Smart Plan agent node %s to inherit Settings permission (empty), got %q", n.ID, n.Permission)
+		}
+	}
 	linkedTodo, _ := todoSt.ByID(saved.ID)
 	if linkedTodo.LinkedWorkflowRunID != "run-smart-1" || linkedTodo.Status != todos.StatusDoing {
 		t.Fatalf("expected todo linked to run-smart-1 in doing status, got %+v", linkedTodo)

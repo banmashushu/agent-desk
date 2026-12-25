@@ -50,6 +50,7 @@ type WorkflowNode struct {
 	Effort     string  `json:"effort,omitempty"`     // optional per-node reasoning effort override
 	Profile    string  `json:"profile,omitempty"`    // optional AgentProfile ID or name
 	Permission string  `json:"permission,omitempty"` // "plan", "ask", "edit", "auto"
+	PlanMode   bool    `json:"planMode,omitempty"`   // orthogonal read-only planning mode (on providers supporting OrthogonalPlanMode)
 	Prompt     string  `json:"prompt,omitempty"`     // supports {{task}}, {{upstream}}, {{iteration}}, {{exit_code}}
 	Command     string   `json:"command,omitempty"`     // for "shell" nodes
 	BlockID     string   `json:"blockId,omitempty"`     // CapabilityBlock ID when compiled from a Smart Plan

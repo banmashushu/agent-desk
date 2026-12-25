@@ -268,6 +268,7 @@ type ExecutionPlan struct {
 	Status        PlanStatus       `json:"status"`
 	Rationale     string           `json:"rationale,omitempty"`
 	PlannerSource string           `json:"plannerSource,omitempty"` // "ai:<provider>" or "heuristic"
+	Permission    agent.Permission `json:"permission,omitempty"`    // "" (follow Settings default), "auto", "edit", "ask", "plan"
 	Worktree      bool             `json:"worktree,omitempty"`
 	LinkedRunID   string           `json:"linkedRunId,omitempty"`
 	Steps         []PlanStep       `json:"steps"`

@@ -174,3 +174,89 @@ func TestPlannerProposePlanWithFencedAIJSON(t *testing.T) {
 		t.Fatalf("expected mounted skill injected into compiled node prompt")
 	}
 }
+
+func TestCompileToWorkflowGraphPermissionsAndOrthogonalPlanMode(t *testing.T) {
+	reg := NewRegistry()
+	d := dossier.TaskDossier{
+		ID:    "dos_perm",
+		Facts: dossier.WorkingFacts{Goal: "Fix timeout and report back"},
+	}
+	baseSteps := []dossier.PlanStep{
+		{ID: "s1", BlockID: BlockAnalyzeRoot, Title: "Analyze", Enabled: true},
+		{ID: "s2", BlockID: BlockImplCode, Title: "Implement", DependsOn: []string{"s1"}, Enabled: true},
+		{ID: "s3", BlockID: BlockDeliverSyncExt, Title: "Sync Jira", DependsOn: []string{"s2"}, Enabled: true},
+	}
+
+	// Default (unset Permission) leaves node.Permission empty so workflow.Engine
+	// inherits each provider's Settings permission, with orthogonal PlanMode on read-only blocks.
+	settingsGraph, err := CompileToWorkflowGraph(CompileOptions{
+		Dossier:            d,
+		Plan:               dossier.ExecutionPlan{ID: "p-settings", Steps: baseSteps},
+		Registry:           reg,
+		AvailableProviders: []agent.Provider{agent.Claude, agent.Codex},
+	})
+	if err != nil {
+		t.Fatalf("CompileToWorkflowGraph settings-default: %v", err)
+	}
+	byID := map[string]config.WorkflowNode{}
+	for _, n := range settingsGraph.Nodes {
+		byID[n.ID] = n
+	}
+	if byID["s1"].Permission != "" || !byID["s1"].PlanMode {
+		t.Fatalf("read-only step in default mode = (%q, planMode=%v), want (\"\", true)", byID["s1"].Permission, byID["s1"].PlanMode)
+	}
+	if byID["s2"].Permission != "" || byID["s2"].PlanMode {
+		t.Fatalf("impl step in default mode = (%q, planMode=%v), want (\"\", false)", byID["s2"].Permission, byID["s2"].PlanMode)
+	}
+	if byID["s3"].Permission != "" || byID["s3"].PlanMode {
+		t.Fatalf("sync step in default mode = (%q, planMode=%v), want (\"\", false)", byID["s3"].Permission, byID["s3"].PlanMode)
+	}
+
+	// Explicit Auto mode compiles to PermissionAuto with orthogonal PlanMode on read-only blocks.
+	autoGraph, err := CompileToWorkflowGraph(CompileOptions{
+		Dossier:            d,
+		Plan:               dossier.ExecutionPlan{ID: "p-auto", Permission: agent.PermissionAuto, Steps: baseSteps},
+		Registry:           reg,
+		AvailableProviders: []agent.Provider{agent.Claude, agent.Codex},
+	})
+	if err != nil {
+		t.Fatalf("CompileToWorkflowGraph auto: %v", err)
+	}
+	byID = map[string]config.WorkflowNode{}
+	for _, n := range autoGraph.Nodes {
+		byID[n.ID] = n
+	}
+	if byID["s1"].Permission != string(agent.PermissionAuto) || !byID["s1"].PlanMode {
+		t.Fatalf("read-only step in auto mode = (%q, planMode=%v), want (auto, true)", byID["s1"].Permission, byID["s1"].PlanMode)
+	}
+	if byID["s2"].Permission != string(agent.PermissionAuto) || byID["s2"].PlanMode {
+		t.Fatalf("impl step in auto mode = (%q, planMode=%v), want (auto, false)", byID["s2"].Permission, byID["s2"].PlanMode)
+	}
+	if byID["s3"].Permission != string(agent.PermissionAuto) || byID["s3"].PlanMode {
+		t.Fatalf("sync step in auto mode = (%q, planMode=%v), want (auto, false)", byID["s3"].Permission, byID["s3"].PlanMode)
+	}
+
+	// Explicit Edit mode restores read-only=plan, impl=edit, external=ask.
+	editGraph, err := CompileToWorkflowGraph(CompileOptions{
+		Dossier:            d,
+		Plan:               dossier.ExecutionPlan{ID: "p-edit", Permission: agent.PermissionEdit, Steps: baseSteps},
+		Registry:           reg,
+		AvailableProviders: []agent.Provider{agent.Claude, agent.Codex},
+	})
+	if err != nil {
+		t.Fatalf("CompileToWorkflowGraph edit: %v", err)
+	}
+	byID = map[string]config.WorkflowNode{}
+	for _, n := range editGraph.Nodes {
+		byID[n.ID] = n
+	}
+	if byID["s1"].Permission != string(agent.PermissionPlan) || !byID["s1"].PlanMode {
+		t.Fatalf("read-only step in edit mode = (%q, planMode=%v), want (plan, true)", byID["s1"].Permission, byID["s1"].PlanMode)
+	}
+	if byID["s2"].Permission != string(agent.PermissionEdit) || byID["s2"].PlanMode {
+		t.Fatalf("impl step in edit mode = (%q, planMode=%v), want (edit, false)", byID["s2"].Permission, byID["s2"].PlanMode)
+	}
+	if byID["s3"].Permission != string(agent.PermissionAsk) || byID["s3"].PlanMode {
+		t.Fatalf("sync step in edit mode = (%q, planMode=%v), want (ask, false)", byID["s3"].Permission, byID["s3"].PlanMode)
+	}
+}

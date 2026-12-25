@@ -126,9 +126,11 @@ func CompileToWorkflowGraph(opts CompileOptions) (config.WorkflowGraph, error) {
 			}
 			node.Effort = blk.Executor.Effort
 			node.Profile = blk.Executor.ProfileID
-			if blk.Boundary.PermissionCeiling != "" {
-				node.Permission = string(blk.Boundary.PermissionCeiling)
+			perm, planMode := resolveBlockNodePermission(opts.Plan.Permission, blk)
+			if perm != "" {
+				node.Permission = string(perm)
 			}
+			node.PlanMode = planMode
 			if blk.Boundary.Isolation == IsolationEphemeralWorktree {
 				node.Worktree = true
 			}
@@ -188,6 +190,40 @@ func CompileToWorkflowGraph(opts CompileOptions) (config.WorkflowGraph, error) {
 	}
 	config.AutoLayoutWorkflow(&g)
 	return g, nil
+}
+
+func resolveBlockNodePermission(planPerm agent.Permission, blk CapabilityBlock) (agent.Permission, bool) {
+	readOnly := blk.Boundary.SideEffect == SideEffectReadOnly
+	switch planPerm {
+	case "":
+		// Default: inherit each provider's configured permission from Settings
+		// (resolved by workflow.Engine via DefaultPermission for the actual
+		// provider running the node), while keeping orthogonal PlanMode on
+		// read-only blocks for providers that support it (e.g. Codex).
+		return "", readOnly
+	case agent.PermissionAuto:
+		return agent.PermissionAuto, readOnly
+	case agent.PermissionEdit:
+		if readOnly {
+			return agent.PermissionPlan, true
+		}
+		if blk.Boundary.SideEffect == SideEffectExternalWrite {
+			return agent.PermissionAsk, false
+		}
+		return agent.PermissionEdit, false
+	case agent.PermissionAsk:
+		if readOnly {
+			return agent.PermissionPlan, true
+		}
+		return agent.PermissionAsk, false
+	case agent.PermissionPlan:
+		return agent.PermissionPlan, true
+	default:
+		if blk.Boundary.PermissionCeiling != "" {
+			return blk.Boundary.PermissionCeiling, readOnly
+		}
+		return agent.PermissionPlan, readOnly
+	}
 }
 
 func resolveMountedSkills(blockSkills, extraSkills []string, byName map[string]agent.Skill) []agent.Skill {
