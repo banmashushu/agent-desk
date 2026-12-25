@@ -72,86 +72,138 @@ func (m *Model) dossierSourceCount(it todos.Item) int {
 }
 
 // ingestSignalViaIntake clusters sig into an existing Case (or creates a new
-// Case) and immediately runs Option A read-only auto-prep off the UI thread.
-func (m *Model) ingestSignalViaIntake(sig intake.Signal) (intake.IngestResult, error) {
+// Case) off the UI thread (so optional AI semantic clustering never blocks UI
+// frames) and then runs Option A read-only auto-prep.
+func (m *Model) ingestSignalViaIntake(sig intake.Signal, onDone func(intake.IngestResult)) {
 	eng := m.intakeEngine
 	if eng == nil {
-		return intake.IngestResult{}, nil
+		return
 	}
-	res, err := eng.Ingest(context.Background(), sig)
-	if err != nil {
-		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
-		return intake.IngestResult{}, err
+	finish := func(res intake.IngestResult, err error) {
+		if err != nil {
+			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+			return
+		}
+		if m.todos.tab == todosTabInbox || m.todos.tab == todosTabDone {
+			m.todos.tab = todosTabActive
+		}
+		m.selectTodoItem(res.Case)
+		if res.Merged {
+			m.toast(feedback.ToastProps{
+				Title: locales.TodosClusterMergedToast(res.Case.Title),
+				Type:  feedback.ToastSuccess,
+			})
+		} else {
+			m.toast(feedback.ToastProps{
+				Title: locales.TodosClusterCreatedToast(res.Case.Title),
+				Type:  feedback.ToastInfo,
+			})
+		}
+		if onDone != nil {
+			onDone(res)
+		}
+		m.triggerCasePrepAsync(res.Case.ID)
 	}
-	if m.todos.tab == todosTabInbox || m.todos.tab == todosTabDone {
-		m.todos.tab = todosTabActive
+
+	if m.post == nil || m.background == nil {
+		res, err := eng.Ingest(context.Background(), sig)
+		finish(res, err)
+		return
 	}
-	m.selectTodoItem(res.Case)
-	if res.Merged {
-		m.toast(feedback.ToastProps{
-			Title: locales.TodosClusterMergedToast(res.Case.Title),
-			Type:  feedback.ToastSuccess,
+	post := m.post
+	m.background(func() {
+		res, err := eng.Ingest(context.Background(), sig)
+		m.toMain(post, func() {
+			finish(res, err)
 		})
-	} else {
-		m.toast(feedback.ToastProps{
-			Title: locales.TodosClusterCreatedToast(res.Case.Title),
-			Type:  feedback.ToastInfo,
-		})
-	}
-	m.triggerCasePrepAsync(res.Case.ID)
-	return res, nil
+	})
 }
 
-// ingestTodoItemsViaIntake routes extracted Slack / Paste items through the
-// Option A auto-clustering & read-only auto-prep pipeline.
-func (m *Model) ingestTodoItemsViaIntake(items []todos.Item) (created, merged int) {
+// ingestTodoItemsViaIntakeAsync filters already-seen/ignored drafts and routes
+// the remaining Slack / Paste items through Option A auto-clustering off the UI
+// thread, followed by read-only auto-prep.
+func (m *Model) ingestTodoItemsViaIntakeAsync(items []todos.Item, onDone func(created, merged int)) {
 	eng := m.intakeEngine
 	if eng == nil || len(items) == 0 {
-		return 0, 0
+		if onDone != nil {
+			onDone(0, 0)
+		}
+		return
 	}
-	var touchedIDs []string
-	seen := map[string]bool{}
-	for _, it := range items {
-		sig := intake.Signal{
-			Title:       it.Title,
-			Notes:       it.Notes,
-			Platform:    it.Source.Platform,
-			Connector:   it.Source.Connector,
-			ChannelID:   it.Source.ChannelID,
-			ChannelName: it.Source.ChannelName,
-			SenderName:  it.Source.SenderName,
-			MessageTS:   it.Source.MessageTS,
-			ThreadTS:    it.Source.ThreadTS,
-			Permalink:   it.Source.Permalink,
-			RawSnippet:  it.Source.RawSnippet,
-			ProjectDir:  it.ProjectDir,
-			Priority:    it.Priority,
-			Category:    it.Category,
-			MessageAt:   it.Source.MessageAt,
+	fresh, _ := m.todoStore().FilterIgnoredOrSeenDrafts(items)
+	if len(fresh) == 0 {
+		if onDone != nil {
+			onDone(0, 0)
 		}
-		res, err := eng.Ingest(context.Background(), sig)
-		if err != nil {
-			continue
+		return
+	}
+
+	run := func() (created, merged int, touchedIDs []string) {
+		seen := map[string]bool{}
+		for _, it := range fresh {
+			sig := intake.Signal{
+				Title:       it.Title,
+				Notes:       it.Notes,
+				Platform:    it.Source.Platform,
+				Connector:   it.Source.Connector,
+				ChannelID:   it.Source.ChannelID,
+				ChannelName: it.Source.ChannelName,
+				SenderName:  it.Source.SenderName,
+				MessageTS:   it.Source.MessageTS,
+				ThreadTS:    it.Source.ThreadTS,
+				Permalink:   it.Source.Permalink,
+				RawSnippet:  it.Source.RawSnippet,
+				ProjectDir:  it.ProjectDir,
+				Provider:    it.Provider,
+				Worktree:    it.Worktree,
+				PinnedToday: it.PinnedToday,
+				Priority:    it.Priority,
+				Category:    it.Category,
+				MessageAt:   it.Source.MessageAt,
+			}
+			res, err := eng.Ingest(context.Background(), sig)
+			if err != nil {
+				continue
+			}
+			if res.Merged {
+				merged++
+			} else {
+				created++
+			}
+			if !seen[res.Case.ID] {
+				seen[res.Case.ID] = true
+				touchedIDs = append(touchedIDs, res.Case.ID)
+			}
 		}
-		if res.Merged {
-			merged++
-		} else {
-			created++
+		return created, merged, touchedIDs
+	}
+
+	finish := func(created, merged int, touchedIDs []string) {
+		for _, id := range touchedIDs {
+			m.triggerCasePrepAsync(id)
 		}
-		if !seen[res.Case.ID] {
-			seen[res.Case.ID] = true
-			touchedIDs = append(touchedIDs, res.Case.ID)
+		if len(touchedIDs) > 0 {
+			if first, ok := m.todoStore().ByID(touchedIDs[0]); ok {
+				m.selectTodoItem(first)
+			}
+		}
+		if onDone != nil {
+			onDone(created, merged)
 		}
 	}
-	for _, id := range touchedIDs {
-		m.triggerCasePrepAsync(id)
+
+	if m.post == nil || m.background == nil {
+		created, merged, touchedIDs := run()
+		finish(created, merged, touchedIDs)
+		return
 	}
-	if len(touchedIDs) > 0 {
-		if first, ok := m.todoStore().ByID(touchedIDs[0]); ok {
-			m.selectTodoItem(first)
-		}
-	}
-	return created, merged
+	post := m.post
+	m.background(func() {
+		created, merged, touchedIDs := run()
+		m.toMain(post, func() {
+			finish(created, merged, touchedIDs)
+		})
+	})
 }
 
 // triggerCasePrepAsync runs Option A read-only auto-prep (hydrate + pre-analyze

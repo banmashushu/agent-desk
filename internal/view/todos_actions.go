@@ -359,31 +359,39 @@ func (m *Model) createTodoFromComposer(runAI bool) {
 		}
 	}
 
+	pinToday := m.todos.tab == todosTabToday
 	if m.intakeEngine != nil {
-		res, err := m.ingestSignalViaIntake(intake.Signal{
+		// Keep user notes separate from external raw snippet when an external link
+		// is present so PrepCase still hydrates the linked Jira/Confluence/GitHub item.
+		rawSnippet := notes
+		if parsed.HasLink {
+			rawSnippet = ""
+		}
+		sig := intake.Signal{
 			Title:       m.todos.quickAddTitle,
 			Notes:       notes,
 			Platform:    src.Platform,
 			ChannelName: src.ChannelName,
 			Permalink:   src.Permalink,
-			RawSnippet:  notes,
+			RawSnippet:  rawSnippet,
 			ProjectDir:  cwd,
+			Provider:    prov,
+			Worktree:    m.todos.quickAddWorktree,
+			PinnedToday: pinToday,
 			Priority:    prio,
 			Category:    cat,
-		})
-		if err != nil {
-			return
 		}
 		m.todos.quickAddTitle = ""
 		m.todos.quickAddLink = ""
 		m.todos.quickAddNotes = ""
-		if runAI {
-			m.dispatchTodoDefaultAI(res.Case.ID)
-		}
+		m.ingestSignalViaIntake(sig, func(res intake.IngestResult) {
+			if runAI {
+				m.dispatchTodoDefaultAI(res.Case.ID)
+			}
+		})
 		return
 	}
 
-	pinToday := m.todos.tab == todosTabToday
 	saved, err := m.todoStore().Save(todos.Item{
 		Title:       title,
 		Notes:       notes,

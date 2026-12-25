@@ -187,3 +187,203 @@ func TestTodosAutoConsolidateOnOpenAndIgnoreReadyCase(t *testing.T) {
 		t.Fatalf("expected Ready case ignored and removed, got %+v", todoSt.List())
 	}
 }
+
+func TestQuickAddAndRunAIPreservesProviderWorktreeAndTodayPin(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	todoSt := todos.NewMemoryStore()
+	dStore := dossier.NewMemoryStore()
+	eng := intake.New(intake.Options{
+		Todos:     todoSt,
+		Dossiers:  dStore,
+		Planner:   &blocks.Planner{Registry: blocks.NewRegistry()},
+		Providers: func() []agent.Provider { return core.providers },
+	})
+
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetDossierStore(dStore)
+	m.SetIntakeEngine(eng)
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+	})
+
+	m.OpenTodos()
+	m.todos.tab = todosTabToday
+	m.todos.quickAddTitle = "Fix payment webhook retry"
+	m.todos.quickAddProject = t.TempDir()
+	m.todos.quickAddProvider = agent.Codex
+	m.todos.quickAddWorktree = true
+
+	m.createTodoFromComposer(true)
+
+	all := todoSt.List()
+	if len(all) != 1 {
+		t.Fatalf("expected 1 case created, got %d", len(all))
+	}
+	got := all[0]
+	if got.Provider != agent.Codex {
+		t.Fatalf("Case Provider = %q, want codex", got.Provider)
+	}
+	if !got.Worktree {
+		t.Fatal("Case Worktree = false, want true")
+	}
+	if !got.PinnedToday {
+		t.Fatal("Case PinnedToday = false, want true")
+	}
+	if len(core.requests) != 1 {
+		t.Fatalf("expected 1 agent session started, got %d", len(core.requests))
+	}
+	if core.requests[0].Provider != agent.Codex || !core.requests[0].Worktree {
+		t.Fatalf("dispatched session = (provider=%q, worktree=%v), want (codex, true)", core.requests[0].Provider, core.requests[0].Worktree)
+	}
+}
+
+func TestSlackSyncViaIntakeSkipsIgnoredMessages(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude}
+	todoSt := todos.NewMemoryStore()
+	dStore := dossier.NewMemoryStore()
+	eng := intake.New(intake.Options{
+		Todos:     todoSt,
+		Dossiers:  dStore,
+		Planner:   &blocks.Planner{Registry: blocks.NewRegistry()},
+		Providers: func() []agent.Provider { return core.providers },
+	})
+
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetDossierStore(dStore)
+	m.SetIntakeEngine(eng)
+
+	msg := todos.Item{
+		Title:  "Check staging alert on billing",
+		Status: todos.StatusInbox,
+		Source: todos.Source{
+			Platform:    todos.PlatformSlack,
+			ChannelID:   "C123",
+			ChannelName: "#alerts",
+			MessageTS:   "1700000001.000100",
+			ThreadTS:    "1700000001.000100",
+			Permalink:   "https://slack.example.com/archives/C123/p1700000001000100",
+			RawSnippet:  "staging billing alert",
+		},
+	}
+
+	var c1, m1 int
+	m.ingestTodoItemsViaIntakeAsync([]todos.Item{msg}, func(c, mg int) { c1, m1 = c, mg })
+	if c1 != 1 || m1 != 0 || len(todoSt.List()) != 1 {
+		t.Fatalf("initial sync = (created=%d, merged=%d, list=%d), want (1,0,1)", c1, m1, len(todoSt.List()))
+	}
+
+	// Ignore the Case -> syncing the exact same Slack message again MUST skip it!
+	m.ignoreTodoCase(todoSt.List()[0].ID)
+	if len(todoSt.List()) != 0 {
+		t.Fatalf("expected 0 items after ignore, got %d", len(todoSt.List()))
+	}
+	var c2, m2 int
+	m.ingestTodoItemsViaIntakeAsync([]todos.Item{msg}, func(c, mg int) { c2, m2 = c, mg })
+	if c2 != 0 || m2 != 0 || len(todoSt.List()) != 0 {
+		t.Fatalf("ignored message was recreated! created=%d merged=%d list=%d", c2, m2, len(todoSt.List()))
+	}
+
+	// A genuinely newer reply in the same thread MUST still be imported.
+	newerReply := msg
+	newerReply.Title = "Escalated: billing now failing in prod"
+	newerReply.Source.MessageTS = "1700000099.000200"
+	newerReply.Source.Permalink = "https://slack.example.com/archives/C123/p1700000099000200"
+	newerReply.Source.RawSnippet = "now failing in prod"
+	var c3 int
+	m.ingestTodoItemsViaIntakeAsync([]todos.Item{newerReply}, func(c, _ int) { c3 = c })
+	if c3 != 1 || len(todoSt.List()) != 1 {
+		t.Fatalf("expected newer thread reply imported, created=%d list=%d", c3, len(todoSt.List()))
+	}
+}
+
+func TestQuickAddIntakeRunsSemanticClusteringOffUIThreadAndHydratesJiraWithNotes(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude}
+	todoSt := todos.NewMemoryStore()
+	dStore := dossier.NewMemoryStore()
+
+	// Seed an existing Case so semanticCluster is eligible when rule matching misses.
+	_, _ = todoSt.Save(todos.Item{Title: "Existing unrelated case", Status: todos.StatusTodo})
+
+	bgRan := false
+	aiRanOnUIThread := false
+	inUICallback := false
+	resolveCalls := 0
+	var gotHint string
+	var bgQueue []func()
+	var mainQueue []func()
+
+	eng := intake.New(intake.Options{
+		Todos:     todoSt,
+		Dossiers:  dStore,
+		Planner:   &blocks.Planner{Registry: blocks.NewRegistry()},
+		Providers: func() []agent.Provider { return core.providers },
+		RunReadOnlyAI: func(_ context.Context, _ string) (string, error) {
+			if inUICallback {
+				aiRanOnUIThread = true
+			}
+			return `{"matchId":"","reason":""}`, nil
+		},
+		ResolveLink: func(_ context.Context, _, hint string) (todos.Item, error) {
+			resolveCalls++
+			gotHint = hint
+			return todos.Item{
+				Title:  "PROJ-404 Missing webhook signature",
+				Notes:  "Fetched Jira description",
+				Source: todos.Source{RawSnippet: "Full Jira description"},
+			}, nil
+		},
+	})
+
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetDossierStore(dStore)
+	m.SetIntakeEngine(eng)
+	m.background = func(fn func()) {
+		bgRan = true
+		bgQueue = append(bgQueue, fn)
+	}
+	m.post = func(fn func()) {
+		mainQueue = append(mainQueue, fn)
+	}
+
+	m.todos.quickAddTitle = "https://jira.example.com/browse/PROJ-404"
+	m.todos.quickAddNotes = "focus on HMAC verification"
+	inUICallback = true
+	m.createTodoFromComposer(false)
+	inUICallback = false
+
+	if !bgRan {
+		t.Fatal("expected intake Ingest scheduled on background worker, not synchronously on UI thread")
+	}
+	if aiRanOnUIThread {
+		t.Fatal("semanticCluster RunReadOnlyAI executed synchronously on the UI thread!")
+	}
+
+	// Drain queued background + main callbacks (Ingest -> main -> PrepCase -> main).
+	for len(bgQueue) > 0 || len(mainQueue) > 0 {
+		for len(bgQueue) > 0 {
+			fn := bgQueue[0]
+			bgQueue = bgQueue[1:]
+			fn()
+		}
+		for len(mainQueue) > 0 {
+			fn := mainQueue[0]
+			mainQueue = mainQueue[1:]
+			fn()
+		}
+	}
+
+	if resolveCalls != 1 || gotHint != "focus on HMAC verification" {
+		t.Fatalf("expected Jira link hydrated with user notes hint, calls=%d hint=%q", resolveCalls, gotHint)
+	}
+}

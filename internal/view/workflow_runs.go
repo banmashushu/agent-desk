@@ -1673,7 +1673,7 @@ func (m *Model) rerunWorkflowRun(r wfengine.RunRecord) {
 			worktree = latest.Worktree || perRunOverride
 		}
 	}
-	rec, err := m.startWorkflowRunWithOptions(graph, r.Cwd, "", r.Task, worktree, "rerun", customGraph)
+	rec, err := m.startWorkflowRunWithDossier(graph, r.Cwd, r.Title, r.Task, worktree, "rerun", r.DossierID, customGraph)
 	if err == nil {
 		name := strings.TrimSpace(rec.WorkflowName)
 		if name == "" {

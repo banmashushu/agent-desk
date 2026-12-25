@@ -38,6 +38,9 @@ type Signal struct {
 	Permalink   string
 	RawSnippet  string
 	ProjectDir  string
+	Provider    agent.Provider
+	Worktree    bool
+	PinnedToday bool
 	Priority    todos.Priority
 	Category    todos.Category
 	MessageAt   time.Time
@@ -142,6 +145,26 @@ func (e *Engine) Ingest(ctx context.Context, sig Signal) (IngestResult, error) {
 		updatedCase, err := e.opts.Todos.RecordIncomingSignal(matched.ID, now)
 		if err == nil {
 			matched = updatedCase
+		}
+		// Preserve explicit user overrides from quick-add (e.g. chosen Provider,
+		// Worktree isolation, or Today pin) when merging into an existing Case.
+		changed := false
+		if sig.Provider != "" && matched.Provider != sig.Provider {
+			matched.Provider = sig.Provider
+			changed = true
+		}
+		if sig.Worktree && !matched.Worktree {
+			matched.Worktree = true
+			changed = true
+		}
+		if sig.PinnedToday && !matched.PinnedToday {
+			matched.PinnedToday = true
+			changed = true
+		}
+		if changed {
+			if saved, sErr := e.opts.Todos.Save(matched); sErr == nil {
+				matched = saved
+			}
 		}
 		d, _, _ = e.opts.Dossiers.Get(d.ID)
 		e.notify(matched.ID)
@@ -248,13 +271,15 @@ func (e *Engine) PrepCase(ctx context.Context, caseID string) error {
 		}
 	}
 
-	// Step 1: Read-only link hydration for sources that only have a bare URL.
+	// Step 1: Read-only link hydration for sources that have not yet fetched remote content.
 	if e.opts.ResolveLink != nil {
 		for _, src := range d.Sources {
 			if strings.TrimSpace(src.URI) == "" {
 				continue
 			}
-			needsHydrate := strings.TrimSpace(src.Summary) == "" || strings.EqualFold(strings.TrimSpace(src.Summary), strings.TrimSpace(src.URI))
+			needsHydrate := !src.Hydrated && (strings.TrimSpace(src.RawArtifactPath) == "" ||
+				strings.TrimSpace(src.Summary) == "" ||
+				strings.EqualFold(strings.TrimSpace(src.Summary), strings.TrimSpace(src.URI)))
 			if !needsHydrate {
 				continue
 			}
@@ -266,8 +291,19 @@ func (e *Engine) PrepCase(ctx context.Context, caseID string) error {
 				if summary == "" {
 					summary = strings.TrimSpace(resolved.Title)
 				}
+				rawBody := firstNonEmpty(strings.TrimSpace(resolved.Source.RawSnippet), strings.TrimSpace(resolved.Notes))
+				if rawBody != "" {
+					srcID := src.ID
+					if srcID == "" {
+						srcID = "src-" + fmt.Sprintf("%d", e.now().UnixNano())
+					}
+					if rel, wErr := e.opts.Dossiers.WriteSourceRaw(d.ID, srcID, rawBody); wErr == nil {
+						src.RawArtifactPath = rel
+					}
+				}
 				src.Title = firstNonEmpty(resolved.Title, src.Title)
 				src.Summary = firstNonEmpty(summary, src.Summary)
+				src.Hydrated = true
 				_, _ = e.opts.Dossiers.AddSource(d.ID, src)
 				// Upgrade placeholder todo title if resolver got a better title.
 				if resolved.Title != "" && (strings.HasPrefix(it.Title, "http://") || strings.HasPrefix(it.Title, "https://") || strings.HasPrefix(it.Title, "Issue ") || strings.HasPrefix(it.Title, "Jira ")) {
@@ -324,14 +360,33 @@ func (e *Engine) PrepCase(ctx context.Context, caseID string) error {
 	}
 	plan.DossierID = d.ID
 	plan.Status = dossier.PlanProposed
-	if _, err := e.opts.Dossiers.SavePlan(plan); err != nil {
+	// Never overwrite an active/running/paused plan or a pending replan in
+	// plan.json: if the Case already has an active run/plan, persist the new
+	// draft separately in plan_draft.json.
+	if it.LinkedWorkflowRunID != "" {
+		// Ensure existing active plan stays untouched even if not yet marked running.
+		if curPlan, found, lErr := e.opts.Dossiers.LoadPlan(d.ID); lErr == nil && found && curPlan.LinkedRunID == "" {
+			curPlan.LinkedRunID = it.LinkedWorkflowRunID
+			_, _ = e.opts.Dossiers.SavePlan(curPlan)
+		}
+	}
+	_, savedToMain, err := e.opts.Dossiers.SaveProposedPlanIfIdle(plan)
+	if err != nil {
 		_, _ = e.opts.Todos.SetPrepState(caseID, todos.PrepFailed, prepSummary, err.Error())
 		e.notify(caseID)
 		return err
 	}
 
-	// Step 4: Mark Case Ready for human approval (zero side effects performed).
-	_, _ = e.opts.Todos.SetPrepState(caseID, todos.PrepReady, prepSummary, "")
+	// Step 4: Mark Case Ready for human approval (if idle) or preserve active
+	// status with refreshed pre-analysis summary.
+	nextPrep := todos.PrepReady
+	if !savedToMain || it.LinkedWorkflowRunID != "" {
+		nextPrep = it.PrepStatus
+		if nextPrep == todos.PrepPrepping || nextPrep == todos.PrepNone {
+			nextPrep = todos.PrepReady
+		}
+	}
+	_, _ = e.opts.Todos.SetPrepState(caseID, nextPrep, prepSummary, "")
 	e.notify(caseID)
 	return nil
 }
@@ -378,12 +433,13 @@ func (e *Engine) SplitSource(caseID, sourceID string) (todos.Item, error) {
 		title = string([]rune(title)[:80]) + "..."
 	}
 	newItem, err := e.opts.Todos.Save(todos.Item{
-		Title:      title,
-		Notes:      target.Summary,
-		Status:     todos.StatusTodo,
-		Category:   orig.Category,
-		Priority:   orig.Priority,
-		ProjectDir: orig.ProjectDir,
+		Title:            title,
+		Notes:            target.Summary,
+		Status:           todos.StatusTodo,
+		Category:         orig.Category,
+		Priority:         orig.Priority,
+		ProjectDir:       orig.ProjectDir,
+		SplitFromCaseIDs: []string{caseID},
 		Source: todos.Source{
 			Platform:    target.Platform,
 			Connector:   target.Connector,
@@ -397,9 +453,18 @@ func (e *Engine) SplitSource(caseID, sourceID string) (todos.Item, error) {
 	if err != nil {
 		return todos.Item{}, err
 	}
+	_ = e.opts.Todos.RecordSplitExclusion(caseID, newItem.ID)
 	newD, err := e.opts.Dossiers.EnsureForTodo(newItem)
 	if err != nil {
 		return todos.Item{}, err
+	}
+	if strings.TrimSpace(target.RawArtifactPath) != "" {
+		if newSrcID, newRel, cErr := e.opts.Dossiers.CopySourceRaw(d.ID, target.RawArtifactPath, newD.ID); cErr == nil {
+			migrated := target
+			migrated.ID = newSrcID
+			migrated.RawArtifactPath = newRel
+			_, _ = e.opts.Dossiers.AddSource(newD.ID, migrated)
+		}
 	}
 	if linked, err := e.opts.Todos.LinkDossier(newItem.ID, newD.ID); err == nil {
 		newItem = linked
@@ -449,8 +514,17 @@ func (e *Engine) MoveSource(fromCaseID, sourceID, toCaseID string) error {
 	if toItem.DossierID != toD.ID {
 		_, _ = e.opts.Todos.LinkDossier(toItem.ID, toD.ID)
 	}
-	target.ID = "" // allocate a fresh ID on the destination dossier
-	if _, err := e.opts.Dossiers.AddSource(toD.ID, target); err != nil {
+	migrated := target
+	migrated.ID = "" // allocate a fresh ID on the destination dossier
+	if strings.TrimSpace(target.RawArtifactPath) != "" {
+		newSrcID, newRel, cErr := e.opts.Dossiers.CopySourceRaw(fromD.ID, target.RawArtifactPath, toD.ID)
+		if cErr != nil {
+			return fmt.Errorf("intake: migrate source raw file: %w", cErr)
+		}
+		migrated.ID = newSrcID
+		migrated.RawArtifactPath = newRel
+	}
+	if _, err := e.opts.Dossiers.AddSource(toD.ID, migrated); err != nil {
 		return err
 	}
 	if err := e.opts.Dossiers.RemoveSource(fromD.ID, sourceID); err != nil {
@@ -492,38 +566,15 @@ func (e *Engine) MergeCases(ids []string) (todos.Item, error) {
 		if !exists {
 			continue
 		}
+		_ = e.opts.Todos.ClearSplitExclusion(primary.ID, otherID)
 		if strings.TrimSpace(other.DossierID) != "" && other.DossierID != primaryD.ID {
-			if otherD, ok, gErr := e.opts.Dossiers.Get(other.DossierID); gErr == nil && ok {
-				for _, src := range otherD.Sources {
-					src.ID = ""
-					_, _ = e.opts.Dossiers.AddSource(primaryD.ID, src)
+			if _, ok, gErr := e.opts.Dossiers.Get(other.DossierID); gErr == nil && ok {
+				if mErr := e.opts.Dossiers.MigrateContents(other.DossierID, primaryD.ID); mErr != nil {
+					return todos.Item{}, fmt.Errorf("intake: migrate dossier %s into %s: %w", other.DossierID, primaryD.ID, mErr)
 				}
-				for _, f := range otherD.Facts.ConfirmedFacts {
-					_, _ = e.opts.Dossiers.RecordFact(primaryD.ID, dossier.RecordFactRequest{
-						Statement:       f.Statement,
-						Confirmed:       true,
-						EvidenceRefs:    f.EvidenceRefs,
-						ProducedByStep:  f.ProducedByStep,
-						VerifiedByHuman: f.VerifiedByHuman,
-					})
-				}
-				for _, h := range otherD.Facts.Hypotheses {
-					_, _ = e.opts.Dossiers.RecordFact(primaryD.ID, dossier.RecordFactRequest{
-						Statement:      h.Statement,
-						Confirmed:      false,
-						EvidenceRefs:   h.EvidenceRefs,
-						ProducedByStep: h.ProducedByStep,
-					})
-				}
-				for _, dec := range otherD.Facts.Decisions {
-					dec.ID = ""
-					_, _ = e.opts.Dossiers.AddDecision(primaryD.ID, dec)
-				}
-				for _, mc := range otherD.MemoryCandidates {
-					mc.ID = ""
-					_, _ = e.opts.Dossiers.ProposeMemory(primaryD.ID, mc)
-				}
-				absorbedDossierIDs = append(absorbedDossierIDs, otherD.ID)
+				absorbedDossierIDs = append(absorbedDossierIDs, other.DossierID)
+			} else if gErr != nil {
+				return todos.Item{}, fmt.Errorf("intake: read dossier %s: %w", other.DossierID, gErr)
 			}
 		} else {
 			// Other item did not have a dossier yet; migrate its provenance directly.
@@ -537,8 +588,15 @@ func (e *Engine) MergeCases(ids []string) (todos.Item, error) {
 				Permalink:   other.Source.Permalink,
 				RawSnippet:  other.Source.RawSnippet,
 			}, other, e.now())
+			if raw := strings.TrimSpace(other.Source.RawSnippet); raw != "" {
+				if rel, wErr := e.opts.Dossiers.WriteSourceRaw(primaryD.ID, "src-"+fmt.Sprintf("%d", e.now().UnixNano()), raw); wErr == nil {
+					src.RawArtifactPath = rel
+				}
+			}
 			if src.URI != "" || src.Summary != "" || src.Title != "" {
-				_, _ = e.opts.Dossiers.AddSource(primaryD.ID, src)
+				if _, aErr := e.opts.Dossiers.AddSource(primaryD.ID, src); aErr != nil {
+					return todos.Item{}, aErr
+				}
 			}
 		}
 	}
@@ -600,6 +658,9 @@ func (e *Engine) ConsolidateExisting(ctx context.Context) (mergedCount int, touc
 		for i := 0; i < len(active) && !mergedThisPass; i++ {
 			for j := i + 1; j < len(active); j++ {
 				a, b := active[i], active[j]
+				if todos.AreSplitExcluded(a, b) {
+					continue
+				}
 				if _, _, ok := todos.MatchExistingCase(b, []todos.Item{a}); !ok {
 					// If deterministic matching did not hit, optionally check semantic
 					// similarity via AI only when both share the same non-empty channel.
@@ -691,33 +752,42 @@ func (e *Engine) signalToCandidateItem(sig Signal, now time.Time) todos.Item {
 	if msgAt.IsZero() {
 		msgAt = now
 	}
+	src := todos.NormalizeSlackSource(todos.Source{
+		Platform:    plat,
+		Connector:   strings.TrimSpace(sig.Connector),
+		ChannelID:   strings.TrimSpace(sig.ChannelID),
+		ChannelName: strings.TrimSpace(sig.ChannelName),
+		SenderName:  strings.TrimSpace(sig.SenderName),
+		MessageTS:   strings.TrimSpace(sig.MessageTS),
+		ThreadTS:    strings.TrimSpace(sig.ThreadTS),
+		Permalink:   firstNonEmpty(parsed.URL, sig.Permalink),
+		RawSnippet:  strings.TrimSpace(sig.RawSnippet),
+		MessageAt:   msgAt,
+	})
 	return todos.Item{
 		Title:        title,
 		Notes:        strings.TrimSpace(sig.Notes),
 		Status:       todos.StatusTodo,
 		Category:     cat,
 		Priority:     prio,
+		PinnedToday:  sig.PinnedToday,
 		ProjectDir:   proj,
+		Provider:     sig.Provider,
+		Worktree:     sig.Worktree,
+		Fingerprint:  todos.ComputeFingerprint(src),
 		LastSignalAt: msgAt,
-		Source: todos.Source{
-			Platform:    plat,
-			Connector:   strings.TrimSpace(sig.Connector),
-			ChannelID:   strings.TrimSpace(sig.ChannelID),
-			ChannelName: strings.TrimSpace(sig.ChannelName),
-			SenderName:  strings.TrimSpace(sig.SenderName),
-			MessageTS:   strings.TrimSpace(sig.MessageTS),
-			ThreadTS:    strings.TrimSpace(sig.ThreadTS),
-			Permalink:   firstNonEmpty(parsed.URL, sig.Permalink),
-			RawSnippet:  strings.TrimSpace(sig.RawSnippet),
-			MessageAt:   msgAt,
-		},
+		Source:       src,
 	}
 }
 
 func signalToSourceRef(sig Signal, cand todos.Item, now time.Time) dossier.SourceRef {
-	summary := strings.TrimSpace(sig.RawSnippet)
-	if summary == "" {
+	raw := strings.TrimSpace(sig.RawSnippet)
+	summary := raw
+	if summary == "" && strings.TrimSpace(cand.Source.Permalink) == "" {
 		summary = strings.TrimSpace(sig.Notes)
+	}
+	if summary == "" {
+		summary = strings.TrimSpace(cand.Source.Permalink)
 	}
 	if summary == "" {
 		summary = strings.TrimSpace(cand.Title)
@@ -730,6 +800,7 @@ func signalToSourceRef(sig Signal, cand todos.Item, now time.Time) dossier.Sourc
 		Author:    cand.Source.SenderName,
 		Channel:   cand.Source.ChannelName,
 		Summary:   summary,
+		Hydrated:  raw != "",
 		FetchedAt: now,
 	}
 }
@@ -738,7 +809,7 @@ func (e *Engine) semanticCluster(ctx context.Context, cand todos.Item, existing 
 	var active []todos.Item
 	candKeys := todos.ExtractIssueKeys(cand)
 	for _, ex := range existing {
-		if ex.IsDone() {
+		if ex.IsDone() || todos.AreSplitExcluded(cand, ex) {
 			continue
 		}
 		if len(candKeys) > 0 {

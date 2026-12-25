@@ -1729,6 +1729,7 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		WorktreeMerged:       false,
 		WorktreeMergeFiles:   0,
 		Trigger:              trigger,
+		DossierID:            prev.DossierID,
 		CustomGraph:          customGraph,
 		Status:               RunRunning,
 		StartedAt:            startedAt,
@@ -2188,6 +2189,54 @@ func (r *activeRun) applyReplan(newGraph config.WorkflowGraph) (RunRecord, error
 		r.mu.Unlock()
 		return RunRecord{}, errors.New("workflow: no pending replan on this run")
 	}
+	needWT := newGraph.Worktree && !r.runHasWorktree
+	cwd := r.rec.Cwd
+	wtTitle := strings.TrimSpace(newGraph.Name)
+	if wtTitle == "" {
+		wtTitle = strings.TrimSpace(r.rec.WorkflowName)
+	}
+	if wtTitle == "" {
+		wtTitle = "workflow"
+	}
+	r.mu.Unlock()
+
+	var createdWT *gitx.Worktree
+	if needWT {
+		if r.eng.worktrees == nil {
+			return RunRecord{}, errors.New("workflow: worktree creator unavailable for replan requiring worktree isolation")
+		}
+		wt, err := r.eng.worktrees.Create(r.runCtx, cwd, wtTitle)
+		if err != nil {
+			return RunRecord{}, fmt.Errorf("workflow: create worktree for replan: %w", err)
+		}
+		createdWT = &wt
+	}
+
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() || r.rec.PendingReplan == nil {
+		r.mu.Unlock()
+		if createdWT != nil {
+			r.removeUnusedWorktree(createdWT)
+		}
+		return RunRecord{}, errors.New("workflow: run state changed while preparing replan worktree")
+	}
+	if createdWT != nil && !r.runHasWorktree {
+		wtDir := createdWT.Cwd
+		if wtDir == "" {
+			wtDir = createdWT.Path
+		}
+		r.rec.WorktreePath = createdWT.Path
+		r.rec.WorktreeRepo = createdWT.Repo
+		r.rec.WorktreeBase = createdWT.Base
+		r.rec.WorktreeCarriedDirty = createdWT.CarriedDirty
+		r.rec.WorktreeDir = wtDir
+		r.rec.WorktreeRef = createdWT.Branch
+		r.workCwd = wtDir
+		r.runHasWorktree = true
+	} else if createdWT != nil {
+		r.removeUnusedWorktree(createdWT)
+	}
+
 	g := newGraph.Clone()
 	nextNodes := make(map[string]*NodeState, len(g.Nodes))
 	nextByID := make(map[string]config.WorkflowNode, len(g.Nodes))
@@ -2555,7 +2604,7 @@ func (r *activeRun) onNodeCompletedLocked(nodeID string) {
 	if srcState == nil {
 		return
 	}
-	if srcState.Status == NodeDone && r.eng.onNodeDone != nil && r.rec.DossierID != "" {
+	if (srcState.Status == NodeDone || (srcState.Status == NodeFailed && srcNode.Kind == config.NodeShell)) && r.eng.onNodeDone != nil && r.rec.DossierID != "" {
 		r.eng.onNodeDone(r.rec.Clone(), srcNode, *srcState)
 	}
 

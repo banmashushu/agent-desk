@@ -63,6 +63,7 @@ type SourceRef struct {
 	Summary         string         `json:"summary,omitempty"`
 	RawArtifactPath string         `json:"rawArtifactPath,omitempty"`
 	ContentHash     string         `json:"contentHash,omitempty"`
+	Hydrated        bool           `json:"hydrated,omitempty"`
 	FetchedAt       time.Time      `json:"fetchedAt,omitempty"`
 	Stale           bool           `json:"stale,omitempty"`
 }
@@ -378,6 +379,7 @@ func SeedFromTodo(it todos.Item, now time.Time) TaskDossier {
 			Author:    strings.TrimSpace(it.Source.SenderName),
 			Channel:   strings.TrimSpace(it.Source.ChannelName),
 			Summary:   summary,
+			Hydrated:  strings.TrimSpace(it.Source.RawSnippet) != "",
 			FetchedAt: it.Source.MessageAt,
 		})
 	}

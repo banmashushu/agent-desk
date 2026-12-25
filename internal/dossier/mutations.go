@@ -79,6 +79,9 @@ func (s *Store) AddSource(dossierID string, src SourceRef) (SourceRef, error) {
 			if src.Platform != "" {
 				d.Sources[i].Platform = src.Platform
 			}
+			if src.Hydrated {
+				d.Sources[i].Hydrated = true
+			}
 			d.Sources[i].FetchedAt = src.FetchedAt
 			d.Sources[i].Stale = false
 			if err := s.saveLocked(&d); err != nil {

@@ -41,9 +41,9 @@ func ApplyPolicies(plan dossier.ExecutionPlan, reg *Registry, pctx PolicyContext
 	var notes []string
 	hasLocalWrite := false
 	hasVerify := false
+	var localWriteIDs []string
 	lastWriteIdx := -1
 	firstDeliverIdx := -1
-	firstExternalWriteIdx := -1
 
 	for i, st := range out.Steps {
 		if !st.Enabled || st.Status == dossier.StepSkipped {
@@ -56,9 +56,7 @@ func ApplyPolicies(plan dossier.ExecutionPlan, reg *Registry, pctx PolicyContext
 		if blk.Boundary.SideEffect == SideEffectLocalWrite {
 			hasLocalWrite = true
 			lastWriteIdx = i
-		}
-		if blk.Boundary.SideEffect == SideEffectExternalWrite && firstExternalWriteIdx < 0 {
-			firstExternalWriteIdx = i
+			localWriteIDs = append(localWriteIDs, st.ID)
 		}
 		if blk.Category == CategoryVerify {
 			hasVerify = true
@@ -92,57 +90,132 @@ func ApplyPolicies(plan dossier.ExecutionPlan, reg *Registry, pctx PolicyContext
 				Enabled:         true,
 				Status:          dossier.StepPending,
 			}
-			if lastWriteIdx >= 0 {
-				verifyStep.DependsOn = []string{out.Steps[lastWriteIdx].ID}
+			if len(localWriteIDs) > 0 {
+				verifyStep.DependsOn = slices.Clone(localWriteIDs)
 			}
 			insertAt := len(out.Steps)
 			if firstDeliverIdx >= 0 && firstDeliverIdx > lastWriteIdx {
 				insertAt = firstDeliverIdx
-				// Make the deliver step wait on the newly inserted verification step.
-				out.Steps[firstDeliverIdx].DependsOn = appendUnique(out.Steps[firstDeliverIdx].DependsOn, verifyStep.ID)
+				// Re-route deliver steps after lastWriteIdx to depend on verifyStep
+				// rather than bypassing verification via direct write edges.
+				for j := firstDeliverIdx; j < len(out.Steps); j++ {
+					st := &out.Steps[j]
+					if !st.Enabled || st.Status == dossier.StepSkipped {
+						continue
+					}
+					blk, ok := reg.Get(st.BlockID)
+					if !ok || blk.Category != CategoryDeliver {
+						continue
+					}
+					// Replace direct deps on localWriteIDs with verifyStep.ID.
+					filtered := make([]string, 0, len(st.DependsOn)+1)
+					for _, dep := range st.DependsOn {
+						if !slices.Contains(localWriteIDs, dep) {
+							filtered = append(filtered, dep)
+						}
+					}
+					st.DependsOn = appendUnique(filtered, verifyStep.ID)
+				}
 			}
 			out.Steps = slices.Insert(out.Steps, insertAt, verifyStep)
 			notes = append(notes, fmt.Sprintf("Auto-added verification step (`%s`) before delivery.", cmd))
-			// Adjust external write index if we inserted ahead of it.
-			if firstExternalWriteIdx >= insertAt {
-				firstExternalWriteIdx++
-			}
 		} else {
 			notes = append(notes, "No project test command detected; skipped auto-injecting shell verification step.")
 		}
 	}
 
-	// 3. Human approval gate invariant before external writes.
-	if firstExternalWriteIdx >= 0 {
-		hasPrecedingGate := false
-		for i := 0; i < firstExternalWriteIdx; i++ {
-			st := out.Steps[i]
-			if !st.Enabled || st.Status == dossier.StepSkipped {
+	// 3. Human approval gate invariant before EVERY external write step.
+	// Verify via transitive DependsOn edges (not merely list position) so
+	// parallel branches can never execute an external write before an approval
+	// gate actually completes.
+	addedGateNote := false
+	for i := 0; i < len(out.Steps); i++ {
+		st := out.Steps[i]
+		if !st.Enabled || st.Status == dossier.StepSkipped {
+			continue
+		}
+		blk, ok := reg.Get(st.BlockID)
+		if !ok || blk.Boundary.SideEffect != SideEffectExternalWrite {
+			continue
+		}
+		anc := enabledStepAncestors(out.Steps, st.ID)
+		hasGateAnc := false
+		for _, cand := range out.Steps {
+			if !cand.Enabled || cand.Status == dossier.StepSkipped || !anc[cand.ID] {
 				continue
 			}
-			if blk, ok := reg.Get(st.BlockID); ok && (blk.Category == CategoryGate || blk.Boundary.RequiresHumanApproval) {
-				hasPrecedingGate = true
+			if cb, ok := reg.Get(cand.BlockID); ok && (cb.Category == CategoryGate || cb.Boundary.RequiresHumanApproval) {
+				hasGateAnc = true
 				break
 			}
 		}
-		if !hasPrecedingGate {
-			gateStep := dossier.PlanStep{
-				ID:            uniqueStepID(out.Steps, "policy-gate"),
-				BlockID:       BlockGateConfirm,
-				Title:         "Approve External Action",
-				Goal:          "Review deliverables before writing to external platforms",
-				AddedByPolicy: PolicyGateExternalWrite,
-				PolicyNote:    "Auto-added by policy: human confirmation required before external writes",
-				Enabled:       true,
-				Status:        dossier.StepPending,
+		if hasGateAnc {
+			continue
+		}
+
+		// Try wiring to an existing preceding enabled gate that does not depend
+		// on st (avoiding cycles) so parallel gate + sync steps sharing the same
+		// upstream draft become strictly ordered gate -> sync.
+		var wireGateID string
+		for j := i - 1; j >= 0; j-- {
+			cand := out.Steps[j]
+			if !cand.Enabled || cand.Status == dossier.StepSkipped {
+				continue
 			}
-			if firstExternalWriteIdx > 0 {
-				prev := out.Steps[firstExternalWriteIdx-1].ID
-				gateStep.DependsOn = []string{prev}
+			cb, ok := reg.Get(cand.BlockID)
+			if !ok || (cb.Category != CategoryGate && !cb.Boundary.RequiresHumanApproval) {
+				continue
 			}
-			out.Steps[firstExternalWriteIdx].DependsOn = appendUnique(out.Steps[firstExternalWriteIdx].DependsOn, gateStep.ID)
-			out.Steps = slices.Insert(out.Steps, firstExternalWriteIdx, gateStep)
+			gateAnc := enabledStepAncestors(out.Steps, cand.ID)
+			if gateAnc[st.ID] {
+				continue // wiring cand -> st would form a cycle
+			}
+			wireGateID = cand.ID
+			break
+		}
+		if wireGateID != "" {
+			gateAnc := enabledStepAncestors(out.Steps, wireGateID)
+			filtered := make([]string, 0, len(out.Steps[i].DependsOn)+1)
+			for _, dep := range out.Steps[i].DependsOn {
+				if !gateAnc[dep] {
+					filtered = append(filtered, dep)
+				}
+			}
+			out.Steps[i].DependsOn = appendUnique(filtered, wireGateID)
+			if !addedGateNote {
+				notes = append(notes, "Enforced human approval gate dependency before external write action.")
+				addedGateNote = true
+			}
+			continue
+		}
+
+		// No suitable existing gate: insert a dedicated policy gate right before st.
+		gateStep := dossier.PlanStep{
+			ID:            uniqueStepID(out.Steps, "policy-gate"),
+			BlockID:       BlockGateConfirm,
+			Title:         "Approve External Action",
+			Goal:          "Review deliverables before writing to external platforms",
+			AddedByPolicy: PolicyGateExternalWrite,
+			PolicyNote:    "Auto-added by policy: human confirmation required before external writes",
+			Enabled:       true,
+			Status:        dossier.StepPending,
+		}
+		if len(out.Steps[i].DependsOn) > 0 {
+			gateStep.DependsOn = slices.Clone(out.Steps[i].DependsOn)
+		} else {
+			for j := i - 1; j >= 0; j-- {
+				if out.Steps[j].Enabled && out.Steps[j].Status != dossier.StepSkipped {
+					gateStep.DependsOn = []string{out.Steps[j].ID}
+					break
+				}
+			}
+		}
+		out.Steps[i].DependsOn = []string{gateStep.ID}
+		out.Steps = slices.Insert(out.Steps, i, gateStep)
+		i++ // advance past the inserted gate
+		if !addedGateNote {
 			notes = append(notes, "Auto-added human approval gate before external write action.")
+			addedGateNote = true
 		}
 	}
 
@@ -226,6 +299,38 @@ func uniqueStepID(steps []dossier.PlanStep, base string) string {
 			return cand
 		}
 	}
+}
+
+func enabledStepAncestors(steps []dossier.PlanStep, targetID string) map[string]bool {
+	deps := make(map[string][]string, len(steps))
+	enabled := make(map[string]bool, len(steps))
+	for _, st := range steps {
+		if st.Enabled && st.Status != dossier.StepSkipped {
+			enabled[st.ID] = true
+			deps[st.ID] = st.DependsOn
+		}
+	}
+	visited := map[string]bool{}
+	var stack []string
+	for _, d := range deps[targetID] {
+		if enabled[d] {
+			stack = append(stack, d)
+		}
+	}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		for _, p := range deps[cur] {
+			if enabled[p] && !visited[p] {
+				stack = append(stack, p)
+			}
+		}
+	}
+	return visited
 }
 
 func appendUnique(in []string, val string) []string {

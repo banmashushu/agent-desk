@@ -68,12 +68,25 @@ func CompileToWorkflowGraph(opts CompileOptions) (config.WorkflowGraph, error) {
 	}
 	var edges []config.WorkflowEdge
 	edgeIdx := 0
+	blockByStepID := make(map[string]CapabilityBlock, len(enabled))
+	for _, st := range enabled {
+		if blk, ok := reg.Get(st.BlockID); ok {
+			blockByStepID[st.ID] = blk
+		}
+	}
 	addEdge := func(from, to string) {
 		edgeIdx++
+		cond := config.EdgeAlways
+		if fromBlk, ok := blockByStepID[from]; ok {
+			if fromBlk.Category == CategoryVerify || fromBlk.Executor.Kind == ExecutorShell {
+				cond = config.EdgeOnSuccess
+			}
+		}
 		edges = append(edges, config.WorkflowEdge{
-			ID:   fmt.Sprintf("e%d", edgeIdx),
-			From: from,
-			To:   to,
+			ID:        fmt.Sprintf("e%d", edgeIdx),
+			From:      from,
+			To:        to,
+			Condition: cond,
 		})
 	}
 
@@ -151,12 +164,33 @@ func CompileToWorkflowGraph(opts CompileOptions) (config.WorkflowGraph, error) {
 		nodes = append(nodes, node)
 
 		// Connect dependencies (skipping any disabled steps by falling back to
-		// the nearest preceding enabled step or root input).
+		// the nearest preceding enabled step or root input). Perform transitive
+		// reduction so a direct edge like impl -> deliver does not bypass a
+		// stricter impl -> verify (EdgeOnSuccess) -> deliver chain.
 		var validDeps []string
 		for _, dep := range st.DependsOn {
 			if enabledIDs[dep] && !slices.Contains(validDeps, dep) {
 				validDeps = append(validDeps, dep)
 			}
+		}
+		if len(validDeps) > 1 {
+			reduced := make([]string, 0, len(validDeps))
+			for _, u := range validDeps {
+				redundant := false
+				for _, v := range validDeps {
+					if u == v {
+						continue
+					}
+					if enabledStepAncestors(enabled, v)[u] {
+						redundant = true
+						break
+					}
+				}
+				if !redundant {
+					reduced = append(reduced, u)
+				}
+			}
+			validDeps = reduced
 		}
 		if len(validDeps) == 0 {
 			if i == 0 {
@@ -296,10 +330,14 @@ func RenderLiveNodePrompt(
 		},
 		ReadSourceRaw: dStore.ReadSourceRaw,
 	})
-	// Only append brief upstream fallback if the dossier has no artifacts yet and
-	// upstream carries non-empty handoff text (e.g. from a shell check or gate note).
-	if strings.TrimSpace(upstream) != "" && len(d.ActiveArtifacts()) == 0 {
-		projected += "\n\n## Immediate Upstream Output\n" + strings.TrimSpace(upstream)
+	// Always include a concise immediate upstream excerpt when non-empty so
+	// shell exit codes, verification results, or human gate notes are never
+	// hidden behind previously written artifacts.
+	if up := strings.TrimSpace(upstream); up != "" {
+		if runes := []rune(up); len(runes) > 2000 {
+			up = strings.TrimSpace(string(runes[:2000])) + "\n...(truncated)"
+		}
+		projected += "\n\n## Immediate Upstream Output\n" + up
 	}
 	return projected, true
 }

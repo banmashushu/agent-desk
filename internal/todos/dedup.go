@@ -521,6 +521,18 @@ func tokenSimilarity(a, b map[string]bool) (dice float64, containment float64) {
 	return dice, containment
 }
 
+// AreSplitExcluded reports whether the user previously split a and b apart
+// manually so automatic clustering/consolidation must not re-merge them.
+func AreSplitExcluded(a, b Item) bool {
+	if a.ID != "" && slices.Contains(b.SplitFromCaseIDs, a.ID) {
+		return true
+	}
+	if b.ID != "" && slices.Contains(a.SplitFromCaseIDs, b.ID) {
+		return true
+	}
+	return false
+}
+
 // MatchExistingCase determines whether an incoming signal item belongs to an
 // existing active Case (non-done item) using deterministic rules: shared ticket
 // keys (Jira/Linear/GitHub), identical permalink, identical chat thread, or
@@ -535,7 +547,7 @@ func MatchExistingCase(candidate Item, existing []Item) (matched Item, reason st
 
 	// Pass 1: exact high-confidence matches (ticket key, permalink, thread).
 	for _, ex := range existing {
-		if ex.IsDone() {
+		if ex.IsDone() || AreSplitExcluded(candidate, ex) {
 			continue
 		}
 		exKeys := ExtractIssueKeys(ex)
@@ -561,7 +573,7 @@ func MatchExistingCase(candidate Item, existing []Item) (matched Item, reason st
 
 	// Pass 2: strong semantic/bigram similarity (only when issue keys do not conflict).
 	for _, ex := range existing {
-		if ex.IsDone() {
+		if ex.IsDone() || AreSplitExcluded(candidate, ex) {
 			continue
 		}
 		exKeys := ExtractIssueKeys(ex)

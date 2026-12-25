@@ -120,16 +120,17 @@ func (m *Model) runTodoPasteExtraction() {
 			return
 		}
 		if m.intakeEngine != nil && len(items) > 0 {
-			created, merged := m.ingestTodoItemsViaIntake(items)
 			m.todos.pasteText = ""
 			m.todos.pasteOpen = false
-			if created+merged > 0 {
-				m.todos.tab = todosTabActive
-				m.ensureTodoSelection()
-				m.toast(feedback.ToastProps{Title: m.formatIntakeSyncToast(created, merged), Type: feedback.ToastSuccess})
-			} else {
-				m.toast(feedback.ToastProps{Title: locales.TodosSyncUpToDateToast(), Type: feedback.ToastInfo})
-			}
+			m.ingestTodoItemsViaIntakeAsync(items, func(created, merged int) {
+				if created+merged > 0 {
+					m.todos.tab = todosTabActive
+					m.ensureTodoSelection()
+					m.toast(feedback.ToastProps{Title: m.formatIntakeSyncToast(created, merged), Type: feedback.ToastSuccess})
+				} else {
+					m.toast(feedback.ToastProps{Title: locales.TodosSyncUpToDateToast(), Type: feedback.ToastInfo})
+				}
+			})
 			return
 		}
 		added, _, ierr := m.todoStore().IngestDrafts(items)

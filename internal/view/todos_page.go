@@ -1632,20 +1632,37 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 		if len(res.Channels) > 0 {
 			_ = st.SetKnownChannels(res.Channels)
 		}
-		if m.intakeEngine != nil && len(res.Items) > 0 {
-			created, merged := m.ingestTodoItemsViaIntake(res.Items)
-			m.autoConsolidateTodosAsync()
-			if created+merged > 0 {
-				if m.todos.open {
-					m.todos.tab = todosTabReady
+		if m.intakeEngine != nil {
+			if len(res.Items) == 0 {
+				if !quiet {
+					m.toast(feedback.ToastProps{
+						Title: locales.TodosSyncUpToDateToast(),
+						Type:  feedback.ToastInfo,
+					})
 				}
-				m.ensureTodoSelection()
-				m.toast(feedback.ToastProps{
-					Title: m.formatIntakeSyncToast(created, merged),
-					Type:  feedback.ToastSuccess,
-				})
 				return
 			}
+			m.ingestTodoItemsViaIntakeAsync(res.Items, func(created, merged int) {
+				m.autoConsolidateTodosAsync()
+				if created+merged > 0 {
+					if m.todos.open {
+						m.todos.tab = todosTabReady
+					}
+					m.ensureTodoSelection()
+					m.toast(feedback.ToastProps{
+						Title: m.formatIntakeSyncToast(created, merged),
+						Type:  feedback.ToastSuccess,
+					})
+					return
+				}
+				if !quiet {
+					m.toast(feedback.ToastProps{
+						Title: locales.TodosSyncUpToDateToast(),
+						Type:  feedback.ToastInfo,
+					})
+				}
+			})
+			return
 		}
 		added, _, ierr := st.IngestDrafts(res.Items)
 		if ierr != nil {

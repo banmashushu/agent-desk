@@ -2,15 +2,18 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/app"
 	"agent-desk/internal/blocks"
 	"agent-desk/internal/config"
 	"agent-desk/internal/dossier"
+	"agent-desk/internal/gitx"
 )
 
 func TestWorkflowEngineLiveDossierProjectionAndAutoArchive(t *testing.T) {
@@ -296,5 +299,207 @@ func TestWorkflowEngineMidFlightReplanPauseAndPivot(t *testing.T) {
 	mu.Unlock()
 	if len(ranAll) != 2 || ranAll[0] != "[WF] Analyze" || ranAll[1] != "[WF] Draft Ops Reply" {
 		t.Fatalf("unexpected executed sequence: %v", ranAll)
+	}
+}
+
+type stubReplanWTCreator struct {
+	mu      sync.Mutex
+	calls   int
+	failErr error
+	wtCwd   string
+}
+
+func (s *stubReplanWTCreator) Create(_ context.Context, cwd, _ string) (gitx.Worktree, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if s.failErr != nil {
+		return gitx.Worktree{}, s.failErr
+	}
+	return gitx.Worktree{
+		Path:   s.wtCwd,
+		Cwd:    s.wtCwd,
+		Repo:   cwd,
+		Branch: "agent-desk/replan-wt",
+		Base:   "HEAD",
+	}, nil
+}
+
+func (s *stubReplanWTCreator) Remove(gitx.Worktree) error { return nil }
+
+func TestApplyReplanCreatesAndSwitchesWorktreeWhenPivotingToCodeWrite(t *testing.T) {
+	origDir := t.TempDir()
+	wtDir := t.TempDir()
+
+	var eng *Engine
+	var runner *fakeAgentRunner
+	runner = newFakeAgentRunner(func(id, _ string) (string, agent.Status) {
+		for _, s := range runner.Sessions() {
+			if s.ID == id && s.Title == "[WF] Analyze" {
+				if runs := eng.List(10); len(runs) > 0 {
+					_ = eng.RequestReplan(runs[0].ID, PendingReplanInfo{
+						Action:     "insert_steps",
+						Reason:     "Needs code patch",
+						FromNodeID: "analyze",
+					})
+				}
+			}
+		}
+		return "ok", agent.StatusDone
+	})
+
+	wtCreator := &stubReplanWTCreator{wtCwd: wtDir}
+	eng = NewEngine(EngineOptions{
+		Agents:    runner,
+		Worktrees: wtCreator,
+	})
+	defer eng.Close()
+
+	// Start read-only run WITHOUT worktree.
+	startGraph := config.WorkflowGraph{
+		ID:       "g-readonly",
+		Name:     "ReadOnly",
+		Worktree: false,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "analyze", Kind: config.NodeAgent, Title: "Analyze", Provider: "claude", Prompt: "inspect"},
+			{ID: "reply", Kind: config.NodeAgent, Title: "Reply", Provider: "claude", Prompt: "summarize"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "analyze"},
+			{ID: "e2", From: "analyze", To: "reply"},
+		},
+	}
+	rec, err := eng.Start(context.Background(), RunRequest{
+		Graph:    startGraph,
+		Task:     "investigate bug",
+		Cwd:      origDir,
+		Worktree: false,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Wait until paused for replan.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur, ok := eng.Get(rec.ID); ok && cur.PendingReplan != nil && cur.Nodes["analyze"].Status == NodeDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	pivotedGraph := config.WorkflowGraph{
+		ID:       "g-pivoted",
+		Name:     "PivotedWrite",
+		Worktree: true,
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "analyze", Kind: config.NodeAgent, Title: "Analyze", Provider: "claude", Prompt: "inspect"},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex", Prompt: "patch"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "analyze"},
+			{ID: "e2", From: "analyze", To: "impl"},
+		},
+	}
+
+	// 1. If worktree creation fails, ApplyReplan MUST fail and keep the run paused (never write to origDir!).
+	wtCreator.failErr = errors.New("git worktree add failed")
+	if _, err := eng.ApplyReplan(rec.ID, pivotedGraph); err == nil {
+		t.Fatal("expected ApplyReplan error when worktree creation fails")
+	}
+	cur, _ := eng.Get(rec.ID)
+	if cur.PendingReplan == nil || cur.WorktreeDir != "" {
+		t.Fatalf("expected run to remain paused without worktree after error, got %+v", cur)
+	}
+
+	// 2. When worktree creation succeeds, run switches to wtDir and impl session runs in wtDir!
+	wtCreator.failErr = nil
+	if _, err := eng.ApplyReplan(rec.ID, pivotedGraph); err != nil {
+		t.Fatalf("ApplyReplan: %v", err)
+	}
+	final, err := eng.Wait(context.Background(), rec.ID)
+	if err != nil || final.Status != RunDone {
+		t.Fatalf("Wait = (%+v, %v)", final, err)
+	}
+	if final.WorktreeDir != wtDir {
+		t.Fatalf("expected RunRecord.WorktreeDir = %q, got %q", wtDir, final.WorktreeDir)
+	}
+	var implCwd string
+	runner.mu.Lock()
+	for _, r := range runner.requests {
+		if r.WorkflowNodeID == "impl" {
+			implCwd = r.Cwd
+		}
+	}
+	runner.mu.Unlock()
+	if implCwd != wtDir {
+		t.Fatalf("expected impl session Cwd = %q (worktree), got %q (origDir=%q)", wtDir, implCwd, origDir)
+	}
+}
+
+func TestRerunFromNodePreservesDossierID(t *testing.T) {
+	var mu sync.Mutex
+	var boundDossiers []string
+	runner := newFakeAgentRunner(func(_, _ string) (string, agent.Status) {
+		return "ok", agent.StatusDone
+	})
+	_ = app.NewSessionRequest{}
+	eng := NewEngine(EngineOptions{
+		Agents: runner,
+		BindSessionDossier: func(_, dossierID, _, _ string) {
+			mu.Lock()
+			boundDossiers = append(boundDossiers, dossierID)
+			mu.Unlock()
+		},
+	})
+	defer eng.Close()
+
+	graph := config.WorkflowGraph{
+		ID:   "g-rerun-dos",
+		Name: "Rerun Dossier",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "In"},
+			{ID: "s1", Kind: config.NodeAgent, Title: "Step 1", Provider: "claude", Prompt: "one"},
+			{ID: "s2", Kind: config.NodeAgent, Title: "Step 2", Provider: "codex", Prompt: "two"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "s1"},
+			{ID: "e2", From: "s1", To: "s2"},
+		},
+	}
+
+	rec, err := eng.Start(context.Background(), RunRequest{
+		Graph:     graph,
+		Task:      "preserve dossier",
+		Cwd:       t.TempDir(),
+		DossierID: "dos-preserve-123",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := eng.Wait(context.Background(), rec.ID); err != nil {
+		t.Fatalf("Wait initial: %v", err)
+	}
+
+	rerunRec, err := eng.RerunFromNode(context.Background(), RerunRequest{
+		RunID:      rec.ID,
+		FromNodeID: "s2",
+	})
+	if err != nil {
+		t.Fatalf("RerunFromNode: %v", err)
+	}
+	if rerunRec.DossierID != "dos-preserve-123" {
+		t.Fatalf("RerunFromNode lost DossierID: got %q, want dos-preserve-123", rerunRec.DossierID)
+	}
+	final, err := eng.Wait(context.Background(), rec.ID)
+	if err != nil || final.DossierID != "dos-preserve-123" {
+		t.Fatalf("Wait after rerun = (dossier=%q, err=%v)", final.DossierID, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(boundDossiers) != 3 || boundDossiers[2] != "dos-preserve-123" {
+		t.Fatalf("expected BindSessionDossier called with dos-preserve-123 on rerun, got %v", boundDossiers)
 	}
 }

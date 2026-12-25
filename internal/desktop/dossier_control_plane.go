@@ -419,7 +419,10 @@ func (w *workspaceControlPlane) approveRunReplan(runID, note string) (workflow.R
 		return workflow.RunRecord{}, err
 	}
 	if !found || plan.PendingReplan == nil {
-		return wfEng.DismissReplan(runID)
+		return workflow.RunRecord{}, errors.New("pending replan proposal not found on active plan; please refresh")
+	}
+	if plan.LinkedRunID != "" && plan.LinkedRunID != runID {
+		return workflow.RunRecord{}, fmt.Errorf("plan is bound to run %q (expected %q); please refresh", plan.LinkedRunID, runID)
 	}
 
 	// Sync completed node states from the live run into plan steps before pivoting.
@@ -532,7 +535,21 @@ func (w *workspaceControlPlane) onWorkflowNodeDone(run workflow.RunRecord, node 
 	if dStore == nil || strings.TrimSpace(run.DossierID) == "" {
 		return
 	}
-	blocks.ArchiveNodeOutput(w.liveBlockRegistry(), dStore, run.DossierID, node, st.Output, st.GateNote)
+	out := st.Output
+	if st.Status == workflow.NodeFailed {
+		var parts []string
+		if st.HasExit {
+			parts = append(parts, fmt.Sprintf("Command failed (exit code %d)", st.ExitCode))
+		}
+		if e := strings.TrimSpace(st.ErrText); e != "" {
+			parts = append(parts, e)
+		}
+		if o := strings.TrimSpace(st.Output); o != "" {
+			parts = append(parts, o)
+		}
+		out = strings.Join(parts, "\n")
+	}
+	blocks.ArchiveNodeOutput(w.liveBlockRegistry(), dStore, run.DossierID, node, out, st.GateNote)
 }
 
 func scanDossierSkills(projectDir string) []agent.Skill {

@@ -143,6 +143,7 @@ type Item struct {
 	PrepError           string         `json:"prepError,omitempty"`
 	UnreadSignals       int            `json:"unreadSignals,omitempty"`
 	LastSignalAt        time.Time      `json:"lastSignalAt,omitempty"`
+	SplitFromCaseIDs    []string       `json:"splitFromCaseIds,omitempty"`
 	CreatedAt           time.Time      `json:"createdAt"`
 	UpdatedAt           time.Time      `json:"updatedAt"`
 }
@@ -900,6 +901,122 @@ func (s *Store) Save(it Item) (Item, error) {
 		return Item{}, err
 	}
 	return cloneItem(it), nil
+}
+
+// FilterIgnoredOrSeenDrafts filters incoming synced drafts against existing
+// fingerprints, ignored history, thread watermarks, and ignored issue keys
+// without mutating the store. Newer replies in an existing/ignored thread pass
+// through normally.
+func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped int) {
+	if s == nil || len(drafts) == 0 {
+		return nil, 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return nil, len(drafts)
+	}
+	seenFP := make(map[string]bool, (len(s.items)+len(s.ignored)+len(drafts))*2)
+	maxThreadTS := make(map[string]string, len(s.items)+len(s.ignored))
+	recordWatermark := func(keys []string, msgTS string) {
+		if _, _, ok := parseSlackTSParts(msgTS); !ok {
+			return
+		}
+		for _, k := range keys {
+			if cur, exists := maxThreadTS[k]; !exists {
+				maxThreadTS[k] = msgTS
+			} else if cmp, ok := compareSlackTS(msgTS, cur); ok && cmp > 0 {
+				maxThreadTS[k] = msgTS
+			}
+		}
+	}
+	for _, it := range s.items {
+		if it.Fingerprint != "" {
+			seenFP[it.Fingerprint] = true
+		}
+		normSrc := NormalizeSlackSource(it.Source)
+		if cfp := ComputeFingerprint(normSrc); cfp != "" {
+			seenFP[cfp] = true
+		}
+		recordWatermark(slackThreadKeys(normSrc), firstNonEmpty(normSrc.MessageTS, normSrc.ThreadTS))
+	}
+	ignoredIssueAt := make(map[string]time.Time)
+	for _, ig := range s.ignored {
+		if ig.Fingerprint != "" {
+			seenFP[ig.Fingerprint] = true
+		}
+		recordWatermark(ig.ThreadKeys, ig.MessageTS)
+		for _, k := range ig.IssueKeys {
+			if prev, exists := ignoredIssueAt[k]; !exists || ig.IgnoredAt.After(prev) {
+				ignoredIssueAt[k] = ig.IgnoredAt
+			}
+		}
+	}
+	isCoveredByIgnoredIssueKeys := func(dKeys []string, dMsgTime time.Time) bool {
+		if len(dKeys) == 0 || len(ignoredIssueAt) == 0 {
+			return false
+		}
+		for _, k := range dKeys {
+			igAt, ok := ignoredIssueAt[k]
+			if !ok {
+				return false
+			}
+			if !dMsgTime.IsZero() && dMsgTime.After(igAt) {
+				return false
+			}
+		}
+		return true
+	}
+
+	for _, d := range drafts {
+		d.Title = strings.TrimSpace(d.Title)
+		if d.Title == "" {
+			continue
+		}
+		if d.Source.Platform == "" {
+			d.Source.Platform = PlatformSlack
+		}
+		d.Source = NormalizeSlackSource(d.Source)
+		d.Fingerprint = ComputeFingerprint(d.Source)
+		if d.Fingerprint == "" {
+			sum := sha1.Sum([]byte(string(d.Source.Platform) + "\x00" + strings.ToLower(d.Source.ChannelName) + "\x00" + strings.ToLower(d.Title)))
+			d.Fingerprint = hex.EncodeToString(sum[:12])
+		}
+		if seenFP[d.Fingerprint] {
+			skipped++
+			continue
+		}
+		tKeys := slackThreadKeys(d.Source)
+		dMsgTS := firstNonEmpty(d.Source.MessageTS, d.Source.ThreadTS)
+		if len(tKeys) > 0 && dMsgTS != "" {
+			var knownMax string
+			for _, k := range tKeys {
+				if ts := maxThreadTS[k]; ts != "" {
+					if knownMax == "" {
+						knownMax = ts
+					} else if cmp, ok := compareSlackTS(ts, knownMax); ok && cmp > 0 {
+						knownMax = ts
+					}
+				}
+			}
+			if knownMax != "" {
+				if cmp, ok := compareSlackTS(dMsgTS, knownMax); ok && cmp <= 0 {
+					skipped++
+					continue
+				}
+			}
+		}
+		dKeys := ExtractIssueKeys(d)
+		dMsgTime := slackMessageTime(d.Source)
+		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) {
+			skipped++
+			continue
+		}
+		seenFP[d.Fingerprint] = true
+		recordWatermark(tKeys, dMsgTS)
+		fresh = append(fresh, d)
+	}
+	return fresh, skipped
 }
 
 // IngestDrafts deduplicates and inserts chat-extracted todo candidates into the
@@ -2051,6 +2168,49 @@ func (s *Store) SetPrepState(todoID string, status PrepStatus, summary, errText 
 	return cloneItem(s.items[idx]), nil
 }
 
+// RecordSplitExclusion records a persistent bidirectional exclusion between
+// caseA and caseB so automatic clustering/consolidation will not re-merge a
+// pair the user manually split apart.
+func (s *Store) RecordSplitExclusion(caseA, caseB string) error {
+	if s == nil || caseA == "" || caseB == "" || caseA == caseB {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	idxA := s.indexLocked(caseA)
+	idxB := s.indexLocked(caseB)
+	if idxA >= 0 && !slices.Contains(s.items[idxA].SplitFromCaseIDs, caseB) {
+		s.items[idxA].SplitFromCaseIDs = append(s.items[idxA].SplitFromCaseIDs, caseB)
+	}
+	if idxB >= 0 && !slices.Contains(s.items[idxB].SplitFromCaseIDs, caseA) {
+		s.items[idxB].SplitFromCaseIDs = append(s.items[idxB].SplitFromCaseIDs, caseA)
+	}
+	return s.saveLocked()
+}
+
+// ClearSplitExclusion removes any persisted split exclusion between caseA and
+// caseB (called when the user explicitly merges them back together).
+func (s *Store) ClearSplitExclusion(caseA, caseB string) error {
+	if s == nil || caseA == "" || caseB == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	if idxA := s.indexLocked(caseA); idxA >= 0 {
+		s.items[idxA].SplitFromCaseIDs = slices.DeleteFunc(s.items[idxA].SplitFromCaseIDs, func(id string) bool { return id == caseB })
+	}
+	if idxB := s.indexLocked(caseB); idxB >= 0 {
+		s.items[idxB].SplitFromCaseIDs = slices.DeleteFunc(s.items[idxB].SplitFromCaseIDs, func(id string) bool { return id == caseA })
+	}
+	return s.saveLocked()
+}
+
 // RecordIncomingSignal increments UnreadSignals when a new external signal is
 // automatically clustered into an existing Case.
 func (s *Store) RecordIncomingSignal(todoID string, at time.Time) (Item, error) {
@@ -2576,6 +2736,9 @@ func cloneItem(it Item) Item {
 	out := it
 	if len(it.Checklist) > 0 {
 		out.Checklist = slices.Clone(it.Checklist)
+	}
+	if len(it.SplitFromCaseIDs) > 0 {
+		out.SplitFromCaseIDs = slices.Clone(it.SplitFromCaseIDs)
 	}
 	if it.DueAt != nil {
 		t := *it.DueAt
