@@ -133,7 +133,11 @@ func TestM1RightPanelBranchAndTasksTabs(t *testing.T) {
 	m.Select("s-claude")
 	tt := newTester(t, m)
 
-	// Switch to Branch tab and verify embedded commit graph renders.
+	// Switch to Branch tab via More overflow menu and verify embedded commit graph renders.
+	if err := tt.Click(locales.PanelTabMore()); err != nil {
+		t.Fatalf("click More tools menu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click(locales.PanelTabBranch()); err != nil {
 		t.Fatalf("click Branch tab: %v", err)
 	}

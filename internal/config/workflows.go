@@ -50,9 +50,13 @@ type WorkflowNode struct {
 	Effort     string  `json:"effort,omitempty"`     // optional per-node reasoning effort override
 	Profile    string  `json:"profile,omitempty"`    // optional AgentProfile ID or name
 	Permission string  `json:"permission,omitempty"` // "plan", "ask", "edit", "auto"
+	PlanMode   bool    `json:"planMode,omitempty"`   // orthogonal read-only planning mode (on providers supporting OrthogonalPlanMode)
 	Prompt     string  `json:"prompt,omitempty"`     // supports {{task}}, {{upstream}}, {{iteration}}, {{exit_code}}
-	Command    string  `json:"command,omitempty"`    // for "shell" nodes
-	Worktree   bool    `json:"worktree,omitempty"`   // isolate this node in its own git worktree
+	Command     string   `json:"command,omitempty"`     // for "shell" nodes
+	BlockID     string   `json:"blockId,omitempty"`     // CapabilityBlock ID when compiled from a Smart Plan
+	BlockGoal   string   `json:"blockGoal,omitempty"`   // step-level goal for live TaskDossier re-projection
+	ExtraSkills []string `json:"extraSkills,omitempty"` // extra skill names mounted onto this block
+	Worktree    bool     `json:"worktree,omitempty"`    // isolate this node in its own git worktree
 	MaxRetries int     `json:"maxRetries,omitempty"` // optional bounded node retry count
 	X          float32 `json:"x"`
 	Y          float32 `json:"y"`
@@ -106,6 +110,9 @@ type WorkflowGraph struct {
 func (g WorkflowGraph) Clone() WorkflowGraph {
 	out := g
 	out.Nodes = slices.Clone(g.Nodes)
+	for i := range out.Nodes {
+		out.Nodes[i].ExtraSkills = slices.Clone(out.Nodes[i].ExtraSkills)
+	}
 	out.Edges = slices.Clone(g.Edges)
 	return out
 }

@@ -18,8 +18,11 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/blocks"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/dossier"
+	"agent-desk/internal/intake"
 	"agent-desk/internal/ports"
 	"agent-desk/internal/quota"
 	"agent-desk/internal/schedule"
@@ -162,9 +165,13 @@ type Model struct {
 	// tasksStore and taskBoard power the 4-column Kanban Task Board with dependency auto-start.
 	tasksStore *tasks.Store
 	taskBoard  taskBoardState
-	// todosStore and todos power the Workbench Todos page with Claude Slack MCP sync.
-	todosStore *todos.Store
-	todos      todosPageState
+	// todosStore and todos power the Workbench Case Repository & Todos hub.
+	todosStore    *todos.Store
+	dossierStore  *dossier.Store
+	blocksCatalog *blocks.CatalogStore
+	smartPlanner  *blocks.Planner
+	intakeEngine  *intake.Engine
+	todos         todosPageState
 	// accountsStore powers multi-account switching per provider.
 	accountsStore    *config.AccountsStore
 	accountsMenuOpen bool
@@ -831,7 +838,6 @@ func (m *Model) Refresh() {
 		}
 	}
 	m.look()
-	m.advanceWorkflowCanvas()
 	if m.onSelect != nil {
 		s, ok := m.Selected()
 		m.onSelect(s, ok)

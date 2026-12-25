@@ -23,6 +23,7 @@ import (
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
 	"agent-desk/internal/config"
+	"agent-desk/internal/intake"
 	"agent-desk/internal/todos"
 	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
@@ -57,9 +58,10 @@ const (
 )
 
 const (
-	todoExecAgent    = 0
-	todoExecWorkflow = 1
-	todoExecSquad    = 2
+	todoExecSmartPlan = 0
+	todoExecAgent     = 1
+	todoExecWorkflow  = 2
+	todoExecSquad     = 3
 )
 
 type todoGroupSection struct {
@@ -358,6 +360,38 @@ func (m *Model) createTodoFromComposer(runAI bool) {
 	}
 
 	pinToday := m.todos.tab == todosTabToday
+	if m.intakeEngine != nil {
+		// Keep user notes separate from external raw snippet when an external link
+		// is present so PrepCase still hydrates the linked Jira/Confluence/GitHub item.
+		rawSnippet := notes
+		if parsed.HasLink {
+			rawSnippet = ""
+		}
+		sig := intake.Signal{
+			Title:       m.todos.quickAddTitle,
+			Notes:       notes,
+			Platform:    src.Platform,
+			ChannelName: src.ChannelName,
+			Permalink:   src.Permalink,
+			RawSnippet:  rawSnippet,
+			ProjectDir:  cwd,
+			Provider:    prov,
+			Worktree:    m.todos.quickAddWorktree,
+			PinnedToday: pinToday,
+			Priority:    prio,
+			Category:    cat,
+		}
+		m.todos.quickAddTitle = ""
+		m.todos.quickAddLink = ""
+		m.todos.quickAddNotes = ""
+		m.ingestSignalViaIntake(sig, func(res intake.IngestResult) {
+			if runAI {
+				m.dispatchTodoDefaultAI(res.Case.ID)
+			}
+		})
+		return
+	}
+
 	saved, err := m.todoStore().Save(todos.Item{
 		Title:       title,
 		Notes:       notes,
@@ -861,7 +895,15 @@ func (m *Model) mergeTodoIDs(ids []string, runAI bool) {
 	if m.todos.editID != "" && slices.Contains(ids, m.todos.editID) && strings.TrimSpace(m.todos.editDraft.Title) != "" {
 		m.persistTodoDraftField(m.todos.editID)
 	}
-	merged, err := m.todoStore().MergeItems(ids)
+	var (
+		merged todos.Item
+		err    error
+	)
+	if m.intakeEngine != nil {
+		merged, err = m.intakeEngine.MergeCases(ids)
+	} else {
+		merged, err = m.todoStore().MergeItems(ids)
+	}
 	if err != nil {
 		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 		return
@@ -885,6 +927,8 @@ func (m *Model) mergeTodoIDs(ids []string, runAI bool) {
 	})
 	if runAI {
 		m.dispatchTodoDefaultAI(merged.ID)
+	} else if m.intakeEngine != nil {
+		m.triggerCasePrepAsync(merged.ID)
 	}
 }
 
@@ -1426,6 +1470,25 @@ func todoLatestSessionSummaryText(snap agent.Snapshot) string {
 }
 
 func (m *Model) todoExecutionSummaryForReply(it todos.Item) string {
+	// Prefer structured TaskDossier deliverables & confirmed facts when available.
+	if did := strings.TrimSpace(it.DossierID); did != "" {
+		if d, ok, err := m.dossiers().Get(did); err == nil && ok {
+			var parts []string
+			for _, f := range d.Facts.ConfirmedFacts {
+				if stmt := strings.TrimSpace(f.Statement); stmt != "" {
+					parts = append(parts, "Confirmed: "+stmt)
+				}
+			}
+			for _, a := range d.ActiveArtifacts() {
+				if sum := strings.TrimSpace(a.Summary); sum != "" {
+					parts = append(parts, fmt.Sprintf("[%s] %s", a.Kind, sum))
+				}
+			}
+			if len(parts) > 0 {
+				return truncateSingleLine(strings.Join(parts, " | "), 480)
+			}
+		}
+	}
 	if snap, ok := m.taskSessionSnapshot(it.LinkedSessionID); ok {
 		if sum := todoLatestSessionSummaryText(snap); sum != "" {
 			return sum
@@ -1778,16 +1841,17 @@ func (m *Model) todoDispatchCard(c *ui.Context, tk *theme.Tokens, live todos.Ite
 			})
 		})
 
-		// Execution mode tabs: Single Agent | Multi-Stage Workflow | Agent Squad.
+		// Execution mode tabs: Smart Plan (default) | Single Agent | Agent Squad | Presets.
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 			modes := []struct {
 				mode  int
 				label string
 				icon  *ui.SVG
 			}{
+				{todoExecSmartPlan, locales.TodosExecModeSmartPlan(), lucide.Sparkles()},
 				{todoExecAgent, locales.TodosExecModeAgent(), lucide.Bot()},
-				{todoExecWorkflow, locales.TodosExecModeWorkflow(), lucide.Workflow()},
 				{todoExecSquad, locales.TodosExecModeSquad(), lucide.Users()},
+				{todoExecWorkflow, locales.TodosExecModeWorkflow(), lucide.Workflow()},
 			}
 			for _, em := range modes {
 				modeVal := em.mode
@@ -1804,7 +1868,7 @@ func (m *Model) todoDispatchCard(c *ui.Context, tk *theme.Tokens, live todos.Ite
 			}
 		})
 
-		// Live linked Workflow run progress card (shown across all modes when linked).
+		// Live linked Workflow / Smart Plan run progress card (shown across all modes when linked).
 		wfRun, hasWFRun := m.workflowRunByID(live.LinkedWorkflowRunID)
 		if hasWFRun {
 			m.todoLinkedWorkflowDetailCard(c, tk, live, wfRun)
@@ -1818,16 +1882,13 @@ func (m *Model) todoDispatchCard(c *ui.Context, tk *theme.Tokens, live todos.Ite
 
 		// Mode-specific configuration & launch controls.
 		switch m.todos.execMode {
+		case todoExecSmartPlan:
+			m.todoSmartPlanSection(c, tk, live, providers, hasLiveSess, hasWFRun)
+
 		case todoExecWorkflow:
 			graphs := m.allWorkflowGraphs(d.ProjectDir)
 			if len(graphs) == 0 {
 				ui.Text(c, locales.TodosWorkflowEmpty()).FontSize(11.5).TextColor(tk.TextDescription)
-				if action.Button(c.Key(todosKey("open-wf-canvas:"+live.ID)), locales.TodosOpenWorkflowCanvas(), action.ButtonProps{
-					Size: theme.Small,
-				}).Clicked() {
-					m.todos.open = false
-					m.OpenWorkflowCanvas()
-				}
 			} else {
 				if d.WorkflowID == "" {
 					d.WorkflowID = graphs[0].ID
@@ -1905,7 +1966,10 @@ func (m *Model) todoDispatchCard(c *ui.Context, tk *theme.Tokens, live todos.Ite
 				})
 		}
 
-		// Primary action row.
+		// Primary action row (Smart Plan renders its own inline actions above).
+		if m.todos.execMode == todoExecSmartPlan {
+			return
+		}
 		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 			switch m.todos.execMode {
 			case todoExecWorkflow:

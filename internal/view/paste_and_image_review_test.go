@@ -2,6 +2,7 @@ package view
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/config"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -127,6 +129,11 @@ func TestWorkflowTemplateFillsItsTaskSlotWithThePaste(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var started wfengine.RunRequest
+	r.m.settings.hooks.WorkflowsRun.Start = func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+		started = req
+		return wfengine.RunRecord{ID: "run-paste-1", WorkflowID: req.Graph.ID, WorkflowName: req.Graph.Name, Task: req.Task, Status: wfengine.RunRunning, Graph: req.Graph}, nil
+	}
 	r.m.setWorkflowTarget("s-claude", saved.ID)
 	tt := newTester(t, r.m)
 	typeInComposer(t, tt, "")
@@ -135,8 +142,8 @@ func TestWorkflowTemplateFillsItsTaskSlotWithThePaste(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	want := strings.TrimRight(payload, "\n")
-	if !r.m.wfCanvas.open || r.m.wfCanvas.graph.ID != saved.ID || r.m.wfCanvas.task != want {
-		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want (%q, %q)", r.m.wfCanvas.open, r.m.wfCanvas.graph.ID, r.m.wfCanvas.task, saved.ID, want)
+	if !r.m.wfCanvas.open || started.Graph.ID != saved.ID || started.Task != want {
+		t.Fatalf("started = (open=%v id=%q task=%q), want (%q, %q)", r.m.wfCanvas.open, started.Graph.ID, started.Task, saved.ID, want)
 	}
 	if n := len(r.m.pastedBlocks["s-claude"]); n != 0 {
 		t.Fatalf("%d paste chips stayed behind after the workflow went", n)

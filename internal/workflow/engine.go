@@ -94,8 +94,17 @@ type EngineOptions struct {
 	Route func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
 	// ProfileLookup optionally resolves a node's Profile ID or name into an AgentProfile.
 	ProfileLookup func(nameOrID string) (config.AgentProfile, bool)
-	Logger        *slog.Logger
-	Now           func() time.Time
+	// BindSessionDossier optionally associates a newly created worker session
+	// with a TaskDossier and step ID before its first prompt is dispatched.
+	BindSessionDossier func(sessionID, dossierID, runID, nodeID string)
+	// RenderNodePrompt optionally re-projects a live prompt from the run's
+	// TaskDossier right before dispatching an agent node.
+	RenderNodePrompt func(run RunRecord, node config.WorkflowNode, upstream string, attempt int) (string, bool)
+	// OnNodeDone optionally archives a completed node's output or human gate
+	// decision back into the TaskDossier before downstream nodes are dispatched.
+	OnNodeDone func(run RunRecord, node config.WorkflowNode, st NodeState)
+	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 type rerunGuard struct {
@@ -105,15 +114,18 @@ type rerunGuard struct {
 
 // Engine orchestrates concurrent headless and interactive workflow runs.
 type Engine struct {
-	agents        AgentRunner
-	worktrees     WorktreeCreator
-	store         *RunStore
-	shell         ShellRunner
-	permFn        func(agent.Provider) agent.Permission
-	route         func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
-	profileLookup func(nameOrID string) (config.AgentProfile, bool)
-	logger        *slog.Logger
-	now           func() time.Time
+	agents             AgentRunner
+	worktrees          WorktreeCreator
+	store              *RunStore
+	shell              ShellRunner
+	permFn             func(agent.Provider) agent.Permission
+	route              func(preferred agent.Provider, background bool, exclude []agent.Provider) (router.Decision, error)
+	profileLookup      func(nameOrID string) (config.AgentProfile, bool)
+	bindSessionDossier func(sessionID, dossierID, runID, nodeID string)
+	renderNodePrompt   func(run RunRecord, node config.WorkflowNode, upstream string, attempt int) (string, bool)
+	onNodeDone         func(run RunRecord, node config.WorkflowNode, st NodeState)
+	logger             *slog.Logger
+	now                func() time.Time
 
 	mu        sync.Mutex
 	runs      map[string]*activeRun
@@ -151,9 +163,12 @@ func NewEngine(opts EngineOptions) *Engine {
 		store:            opts.Store,
 		shell:            shell,
 		permFn:           opts.DefaultPermission,
-		route:            opts.Route,
-		profileLookup:    opts.ProfileLookup,
-		logger:           logger,
+		route:              opts.Route,
+		profileLookup:      opts.ProfileLookup,
+		bindSessionDossier: opts.BindSessionDossier,
+		renderNodePrompt:   opts.RenderNodePrompt,
+		onNodeDone:         opts.OnNodeDone,
+		logger:             logger,
 		now:              now,
 		runs:             map[string]*activeRun{},
 		rerunning:        map[string]*rerunGuard{},
@@ -325,6 +340,7 @@ func (e *Engine) Start(ctx context.Context, req RunRequest) (RunRecord, error) {
 		WorktreeBase:         wtBase,
 		WorktreeCarriedDirty: wtCarriedDirty,
 		Trigger:              req.Trigger,
+		DossierID:            strings.TrimSpace(req.DossierID),
 		CustomGraph:          req.CustomGraph,
 		Status:               RunRunning,
 		StartedAt:            now,
@@ -412,6 +428,44 @@ func (e *Engine) ApproveGate(runID, nodeID, note string) error {
 		return fmt.Errorf("workflow: run %q is not active", runID)
 	}
 	return ar.approveGate(nodeID, note)
+}
+
+// RequestReplan attaches a pending mid-flight adaptive pivot to an active run,
+// pausing dispatch of any further downstream nodes once currently running nodes
+// finish until the user calls ApplyReplan or DismissReplan.
+func (e *Engine) RequestReplan(runID string, info PendingReplanInfo) error {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		return fmt.Errorf("workflow: run %q is not active", runID)
+	}
+	return ar.requestReplan(info)
+}
+
+// ApplyReplan replaces the remaining pending graph of an active paused run with
+// newGraph while preserving completed upstream nodes and the isolated worktree,
+// then immediately resumes scheduling.
+func (e *Engine) ApplyReplan(runID string, newGraph config.WorkflowGraph) (RunRecord, error) {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		return RunRecord{}, fmt.Errorf("workflow: run %q is not active", runID)
+	}
+	return ar.applyReplan(newGraph)
+}
+
+// DismissReplan clears a pending mid-flight replan proposal and resumes the
+// original remaining nodes of runID.
+func (e *Engine) DismissReplan(runID string) (RunRecord, error) {
+	e.mu.Lock()
+	ar := e.runs[runID]
+	e.mu.Unlock()
+	if ar == nil {
+		return RunRecord{}, fmt.Errorf("workflow: run %q is not active", runID)
+	}
+	return ar.dismissReplan()
 }
 
 // Stop cancels all running shells and interrupts active agent sessions in runID.
@@ -1367,6 +1421,7 @@ func nodeExecConfigChanged(a, b config.WorkflowNode) bool {
 	return a.Kind != b.Kind ||
 		a.Provider != b.Provider ||
 		a.Permission != b.Permission ||
+		a.PlanMode != b.PlanMode ||
 		a.Worktree != b.Worktree
 }
 
@@ -1674,6 +1729,7 @@ func (e *Engine) RerunFromNode(ctx context.Context, req RerunRequest) (RunRecord
 		WorktreeMerged:       false,
 		WorktreeMergeFiles:   0,
 		Trigger:              trigger,
+		DossierID:            prev.DossierID,
 		CustomGraph:          customGraph,
 		Status:               RunRunning,
 		StartedAt:            startedAt,
@@ -2081,6 +2137,9 @@ func (r *activeRun) approveGate(nodeID, note string) error {
 	st.Output = formatGateOutput(r.upstreamSummaryLocked(nodeID), st.GateNote)
 	st.Status = NodeDone
 	st.FinishedAt = r.eng.now().UTC()
+	if r.eng.onNodeDone != nil && r.rec.DossierID != "" {
+		r.eng.onNodeDone(r.rec.Clone(), r.nodeByID[nodeID], *st)
+	}
 	r.rec.Status = RunRunning
 	ops, rev, snap := r.advanceLocked()
 	r.mu.Unlock()
@@ -2089,6 +2148,135 @@ func (r *activeRun) approveGate(nodeID, note string) error {
 	r.drainCleanupWTs()
 	r.executeOps(ops)
 	return nil
+}
+
+func (r *activeRun) requestReplan(info PendingReplanInfo) error {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return errors.New("workflow: run already finished")
+	}
+	if info.RequestedAt.IsZero() {
+		info.RequestedAt = r.eng.now().UTC()
+	}
+	r.rec.PendingReplan = info.Clone()
+	hasActive := false
+	for _, st := range r.rec.Nodes {
+		if st != nil && st.Status == NodeRunning {
+			hasActive = true
+			break
+		}
+	}
+	if !hasActive {
+		r.rec.Status = RunWaitingGate
+	}
+	rev, snap := r.nextSnapLocked()
+	r.mu.Unlock()
+	r.publishAndMaybeClose(rev, snap)
+	return nil
+}
+
+func (r *activeRun) applyReplan(newGraph config.WorkflowGraph) (RunRecord, error) {
+	if len(newGraph.Nodes) == 0 || config.WorkflowHasCycle(newGraph) {
+		return RunRecord{}, config.ErrBadWorkflow
+	}
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return RunRecord{}, errors.New("workflow: run already finished")
+	}
+	if r.rec.PendingReplan == nil {
+		r.mu.Unlock()
+		return RunRecord{}, errors.New("workflow: no pending replan on this run")
+	}
+	needWT := newGraph.Worktree && !r.runHasWorktree
+	cwd := r.rec.Cwd
+	wtTitle := strings.TrimSpace(newGraph.Name)
+	if wtTitle == "" {
+		wtTitle = strings.TrimSpace(r.rec.WorkflowName)
+	}
+	if wtTitle == "" {
+		wtTitle = "workflow"
+	}
+	r.mu.Unlock()
+
+	var createdWT *gitx.Worktree
+	if needWT {
+		if r.eng.worktrees == nil {
+			return RunRecord{}, errors.New("workflow: worktree creator unavailable for replan requiring worktree isolation")
+		}
+		wt, err := r.eng.worktrees.Create(r.runCtx, cwd, wtTitle)
+		if err != nil {
+			return RunRecord{}, fmt.Errorf("workflow: create worktree for replan: %w", err)
+		}
+		createdWT = &wt
+	}
+
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() || r.rec.PendingReplan == nil {
+		r.mu.Unlock()
+		if createdWT != nil {
+			r.removeUnusedWorktree(createdWT)
+		}
+		return RunRecord{}, errors.New("workflow: run state changed while preparing replan worktree")
+	}
+	if createdWT != nil && !r.runHasWorktree {
+		wtDir := createdWT.Cwd
+		if wtDir == "" {
+			wtDir = createdWT.Path
+		}
+		r.rec.WorktreePath = createdWT.Path
+		r.rec.WorktreeRepo = createdWT.Repo
+		r.rec.WorktreeBase = createdWT.Base
+		r.rec.WorktreeCarriedDirty = createdWT.CarriedDirty
+		r.rec.WorktreeDir = wtDir
+		r.rec.WorktreeRef = createdWT.Branch
+		r.workCwd = wtDir
+		r.runHasWorktree = true
+	} else if createdWT != nil {
+		r.removeUnusedWorktree(createdWT)
+	}
+
+	g := newGraph.Clone()
+	nextNodes := make(map[string]*NodeState, len(g.Nodes))
+	nextByID := make(map[string]config.WorkflowNode, len(g.Nodes))
+	for _, n := range g.Nodes {
+		nextByID[n.ID] = n
+		if prev := r.rec.Nodes[n.ID]; prev != nil && (prev.Status == NodeDone || prev.Status == NodeRunning) {
+			nextNodes[n.ID] = prev.Clone()
+		} else {
+			nextNodes[n.ID] = &NodeState{NodeID: n.ID, Status: NodeIdle}
+		}
+	}
+	r.rec.Graph = g
+	r.rec.Nodes = nextNodes
+	r.nodeByID = nextByID
+	r.rec.PendingReplan = nil
+	r.rec.Status = RunRunning
+	ops, rev, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
+	r.executeOps(ops)
+	return snap, nil
+}
+
+func (r *activeRun) dismissReplan() (RunRecord, error) {
+	r.mu.Lock()
+	if r.stopped || r.rec.Status.Terminal() {
+		r.mu.Unlock()
+		return RunRecord{}, errors.New("workflow: run already finished")
+	}
+	r.rec.PendingReplan = nil
+	r.rec.Status = RunRunning
+	ops, rev, snap := r.advanceLocked()
+	r.mu.Unlock()
+
+	r.publishAndMaybeClose(rev, snap)
+	r.drainCleanupWTs()
+	r.executeOps(ops)
+	return snap, nil
 }
 
 func (r *activeRun) stop() {
@@ -2416,6 +2604,9 @@ func (r *activeRun) onNodeCompletedLocked(nodeID string) {
 	if srcState == nil {
 		return
 	}
+	if (srcState.Status == NodeDone || (srcState.Status == NodeFailed && srcNode.Kind == config.NodeShell)) && r.eng.onNodeDone != nil && r.rec.DossierID != "" {
+		r.eng.onNodeDone(r.rec.Clone(), srcNode, *srcState)
+	}
 
 	// 1. Check outgoing bounded loop back-edges first.
 	for _, e := range r.rec.Graph.Edges {
@@ -2496,7 +2687,9 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, uint64, RunRecord) {
 	// empty Shell) unlock their successors in the same scheduling pass.
 	// Dispatch all ready Idle nodes before marking unreachable Idle nodes
 	// Skipped so newly started nodes are visible to canBeReachedByActiveWorkLocked.
-	for {
+	// When a mid-flight adaptive Re-plan is pending human approval, pause
+	// scheduling of any new Idle nodes so obsolete downstream stages do not start.
+	for r.rec.PendingReplan == nil {
 		changed := false
 		for _, n := range r.rec.Graph.Nodes {
 			st := r.rec.Nodes[n.ID]
@@ -2601,7 +2794,7 @@ func (r *activeRun) advanceLocked() ([]dispatchOp, uint64, RunRecord) {
 	// Second pass: if nothing is running or waiting, any remaining Idle nodes
 	// whose incoming branches never fired become Skipped.
 	hasActive := false
-	hasGate := false
+	hasGate := r.rec.PendingReplan != nil
 	for _, st := range r.rec.Nodes {
 		if st.Status == NodeRunning {
 			hasActive = true
@@ -3028,7 +3221,10 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 	}
 	effort := strings.TrimSpace(op.node.Effort)
 	nodeForPerm := op.node
-	if nodeForPerm.Permission == "" && hasProfile && profile.Permission != "" {
+	// Compiled CapabilityBlocks with empty Permission explicitly inherit each
+	// provider's Settings permission (r.eng.permFn); only non-block nodes fall
+	// back to an attached AgentProfile's default permission.
+	if nodeForPerm.Permission == "" && nodeForPerm.BlockID == "" && hasProfile && profile.Permission != "" {
 		nodeForPerm.Permission = string(profile.Permission)
 	}
 
@@ -3037,6 +3233,7 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 		Cwd:            cwd,
 		Model:          model,
 		Effort:         effort,
+		PlanMode:       op.node.PlanMode && agent.CapabilitiesFor(p).OrthogonalPlanMode,
 		Worktree:       delegateWT,
 		Permission:     clampPermission(nodeForPerm.AgentPermission(p, r.eng.permFn), r.permCeiling),
 		Env:            r.env,
@@ -3054,6 +3251,9 @@ func (r *activeRun) newAgentSession(op dispatchOp) (string, agent.Provider, *git
 	}
 	if title := strings.TrimSpace(op.node.Title); title != "" {
 		_ = r.eng.agents.Rename(id, "[WF] "+title)
+	}
+	if r.eng.bindSessionDossier != nil && r.rec.DossierID != "" {
+		r.eng.bindSessionDossier(id, r.rec.DossierID, r.id, op.node.ID)
 	}
 	return id, p, nodeWT, nil
 }
@@ -3215,24 +3415,31 @@ func (r *activeRun) failNode(op dispatchOp, reason string) {
 func (r *activeRun) renderPromptLocked(n config.WorkflowNode, attempt int) string {
 	up := r.upstreamSummaryLocked(n.ID)
 	exitCode := r.lastUpstreamExitCodeLocked(n.ID)
-	tmpl := strings.TrimSpace(n.Prompt)
 	var out string
-	if tmpl == "" {
-		if up != "" {
-			out = up
-		} else {
-			out = r.rec.Task
+	if r.eng.renderNodePrompt != nil && r.rec.DossierID != "" {
+		if rendered, ok := r.eng.renderNodePrompt(r.rec.Clone(), n, up, attempt); ok {
+			out = rendered
 		}
-	} else {
-		replacer := strings.NewReplacer(
-			"{{task}}", r.rec.Task,
-			"{{upstream}}", up,
-			"{{iteration}}", strconv.Itoa(attempt),
-			"{{exit_code}}", strconv.Itoa(exitCode),
-		)
-		out = replacer.Replace(tmpl)
-		if !strings.Contains(tmpl, "{{upstream}}") && up != "" {
-			out += "\n\n---\n上游节点输出：\n" + up
+	}
+	if out == "" {
+		tmpl := strings.TrimSpace(n.Prompt)
+		if tmpl == "" {
+			if up != "" {
+				out = up
+			} else {
+				out = r.rec.Task
+			}
+		} else {
+			replacer := strings.NewReplacer(
+				"{{task}}", r.rec.Task,
+				"{{upstream}}", up,
+				"{{iteration}}", strconv.Itoa(attempt),
+				"{{exit_code}}", strconv.Itoa(exitCode),
+			)
+			out = replacer.Replace(tmpl)
+			if !strings.Contains(tmpl, "{{upstream}}") && up != "" {
+				out += "\n\n---\n上游节点输出：\n" + up
+			}
 		}
 	}
 	if note := strings.TrimSpace(r.rerunNotes[n.ID]); note != "" {

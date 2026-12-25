@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"agent-desk/internal/agent"
+	"agent-desk/internal/blocks"
 	"agent-desk/internal/config"
+	"agent-desk/internal/dossier"
 	"agent-desk/internal/gitx"
 	"agent-desk/internal/mcpserver"
 	"agent-desk/internal/store"
@@ -43,6 +45,10 @@ type workspaceControlPlane struct {
 	mu                   sync.RWMutex
 	memories             *config.MemoryStore
 	wfCatalog            *config.Workflows
+	dossiers             *dossier.Store
+	blockReg             *blocks.Registry
+	blockCatalog         *blocks.CatalogStore
+	sessionDossiers      map[string]sessionDossierBinding
 	automations          *config.Automations
 	runAutomation        func(ctx context.Context, id string) (string, error)
 	onAutomationsChanged func()
@@ -64,9 +70,10 @@ type workspaceControlPlane struct {
 
 func newWorkspaceControlPlane(eng *engine) *workspaceControlPlane {
 	return &workspaceControlPlane{
-		eng:         eng,
-		boards:      map[string]blackboardRecord{},
-		wfRunOwners: map[string]string{},
+		eng:             eng,
+		boards:          map[string]blackboardRecord{},
+		wfRunOwners:     map[string]string{},
+		sessionDossiers: map[string]sessionDossierBinding{},
 	}
 }
 

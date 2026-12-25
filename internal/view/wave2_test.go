@@ -15,6 +15,10 @@ func TestWave2HelperSideChatAndQuoteToMain(t *testing.T) {
 	m := NewModel(core)
 	tt := newTester(t, m)
 
+	if err := tt.Click(locales.PanelTabMore()); err != nil {
+		t.Fatalf("click More tools menu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click(locales.PanelTabHelper()); err != nil {
 		t.Fatalf("click Helper tab: %v", err)
 	}
@@ -80,6 +84,10 @@ func TestWave2PortsTabListsAndStopsProcess(t *testing.T) {
 	}
 	tt := newTester(t, m)
 
+	if err := tt.Click(locales.PanelTabMore()); err != nil {
+		t.Fatalf("click More tools menu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click(locales.PanelTabPorts()); err != nil {
 		t.Fatalf("click Ports tab: %v", err)
 	}

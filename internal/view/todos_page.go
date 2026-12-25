@@ -21,6 +21,7 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/dossier"
 	"agent-desk/internal/tasks"
 	"agent-desk/internal/todos"
 	"agent-desk/locales"
@@ -33,6 +34,7 @@ const (
 	todosTabToday  = 1
 	todosTabActive = 2
 	todosTabDone   = 3
+	todosTabReady  = 4
 )
 
 // TodoSlackSyncFunc pulls and extracts actionable todo items via Claude's
@@ -53,6 +55,7 @@ type TodoPasteExtractFunc func(ctx context.Context, rawText string) ([]todos.Ite
 type todosPageState struct {
 	open             bool
 	seededInitial    bool
+	consolidatedOnce bool
 	tab              int
 	catFilter        todos.Category // "" means all
 	channelFilter    string         // "" means all channels/sources
@@ -87,6 +90,18 @@ type todosPageState struct {
 	startingAgent          map[string]bool
 	startingWorkflow       map[string]bool
 	startingSquad          map[string]bool
+	smartPlanByID          map[string]*dossier.ExecutionPlan
+	smartPlanHint          string
+	smartPlanHintByID      map[string]string
+	smartPlanPlaybookByID  map[string]string
+	planningByID           map[string]bool
+	launchingPlanByID      map[string]bool
+	dossierOpenByID        map[string]bool
+	dossierTabByID         map[string]int
+	dossierNewSource       string
+	dossierNewDecision     string
+	dossierExpandedArt     map[string]bool
+	dossierMoveMenu        map[string]bool
 
 	// Sync & AI drafter/link-resolver callbacks & live state.
 	slackSyncFn     TodoSlackSyncFunc
@@ -180,6 +195,10 @@ func (m *Model) OpenTodos() {
 		}
 	}
 	m.ensureTodoSelection()
+	if !m.todos.consolidatedOnce && m.intakeEngine != nil {
+		m.todos.consolidatedOnce = true
+		m.autoConsolidateTodosAsync()
+	}
 }
 
 // liveSlackConnectorStatus reports any detected Slack MCP connector in Claude
@@ -260,13 +279,28 @@ func (m *Model) selectTodoItem(it todos.Item) {
 	m.todos.newSubtaskText = ""
 	m.todos.followUpText = m.todos.followUpByID[it.ID]
 	m.todos.replyDraftText = m.todos.replyDraftByID[it.ID]
+	m.todos.smartPlanHint = m.todos.smartPlanHintByID[it.ID]
+	m.todos.dossierNewSource = ""
+	m.todos.dossierNewDecision = ""
+	if it.UnreadSignals > 0 {
+		if cleared, err := m.todoStore().ClearUnreadSignals(it.ID); err == nil {
+			m.todos.editDraft.UnreadSignals = cleared.UnreadSignals
+		}
+	}
+	m.reloadTodoSmartPlan(it)
 	switch {
-	case it.LinkedWorkflowRunID != "" || (it.LinkedSessionID == "" && it.WorkflowID != ""):
-		m.todos.execMode = todoExecWorkflow
-	case it.LinkedSessionID == "" && it.SquadID != "":
+	case it.LinkedSessionID != "":
+		m.todos.execMode = todoExecAgent
+	case it.LinkedWorkflowRunID != "":
+		if m.todos.smartPlanByID[it.ID] != nil {
+			m.todos.execMode = todoExecSmartPlan
+		} else {
+			m.todos.execMode = todoExecWorkflow
+		}
+	case it.SquadID != "":
 		m.todos.execMode = todoExecSquad
 	default:
-		m.todos.execMode = todoExecAgent
+		m.todos.execMode = todoExecSmartPlan
 	}
 }
 
@@ -318,6 +352,10 @@ func (m *Model) visibleTodosBeforeChannel(all []todos.Item) []todos.Item {
 			}
 		case todosTabDone:
 			if !it.IsDone() {
+				continue
+			}
+		case todosTabReady:
+			if it.IsDone() || it.PrepStatus != todos.PrepReady || it.LinkedWorkflowRunID != "" || it.LinkedSessionID != "" {
 				continue
 			}
 		}
@@ -615,10 +653,12 @@ func (m *Model) todosAuthProblemBanner(c *ui.Context, tk *theme.Tokens) {
 func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos.Counts, channelBuckets []todoChannelBucketInfo) {
 	ui.Column(c).Shrink(0).Padding(8, 16).Gap(8).Children(func() {
 		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			readyCount := m.readyForApprovalCount()
 			tabs := []struct {
 				idx   int
 				label string
 			}{
+				{todosTabReady, locales.TodosTabReady(strconv.Itoa(readyCount))},
 				{todosTabInbox, locales.TodosTabInbox(strconv.Itoa(counts.Inbox))},
 				{todosTabToday, locales.TodosTabToday(strconv.Itoa(counts.Today))},
 				{todosTabActive, locales.TodosTabAll(strconv.Itoa(counts.Active))},
@@ -770,6 +810,8 @@ func (m *Model) todosEmptyState(c *ui.Context, tk *theme.Tokens) {
 		msg = locales.TodosEmptyToday()
 	case todosTabDone:
 		msg = locales.TodosEmptyDone()
+	case todosTabReady:
+		msg = locales.TodosEmptyReady()
 	}
 	ui.Column(c).Fill().Center().Padding(32).Gap(10).Children(func() {
 		ui.Icon(c, lucide.CheckCheck()).FontSize(26).TextColor(tk.TextTertiary)
@@ -918,6 +960,22 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 				if it.Status == todos.StatusDoing {
 					display.Tag(c, locales.TodosStatusDoing(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
 				}
+				if !it.IsDone() && it.LinkedWorkflowRunID == "" && it.LinkedSessionID == "" {
+					switch it.PrepStatus {
+					case todos.PrepPrepping:
+						display.Tag(c, locales.TodosPrepPreppingBadge(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
+					case todos.PrepReady:
+						display.Tag(c, locales.TodosPrepReadyBadge(), display.TagProps{Size: theme.Small, Color: display.TagSuccess})
+					case todos.PrepFailed:
+						display.Tag(c, locales.TodosPrepFailedBadge(), display.TagProps{Size: theme.Small, Color: display.TagError})
+					}
+				}
+				if it.UnreadSignals > 0 && !it.IsDone() {
+					display.Tag(c, locales.TodosUnreadSignalsBadge(strconv.Itoa(it.UnreadSignals)), display.TagProps{Size: theme.Small, Color: display.TagWarning})
+				}
+				if srcN := m.dossierSourceCount(it); srcN > 1 {
+					display.Tag(c, locales.TodosSourcesCountBadge(strconv.Itoa(srcN)), display.TagProps{Size: theme.Small})
+				}
 				if m.todos.resolvingLink[it.ID] {
 					display.Tag(c, locales.TodosResolvingLink(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
 				}
@@ -969,25 +1027,44 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 			})
 		})
 
-		// 1-click Run AI button & Pin to Today icon on active rows.
+		// 1-click Approve/Run AI, Ignore (for Ready/Prep cases), & Pin to Today on active rows.
 		if !it.IsDone() {
 			if it.LinkedSessionID == "" && it.LinkedWorkflowRunID == "" {
-				launchingRow := m.todos.startingAgent[it.ID] || m.todos.startingWorkflow[it.ID] || m.todos.startingSquad[it.ID]
-				runBtn := ui.ButtonBase(c.Key(todosKey("row-ai:"+it.ID))).Label(locales.TodosRowRunAI() + ": " + it.Title).
-					Row().Height(24).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-					Radius(tk.BorderRadiusSM).Border(1, tk.PrimaryBorder).Cursor(ui.CursorPointer).Shrink(0).Disabled(launchingRow)
-				if runBtn.Hovered() {
-					runBtn.Background(tk.PrimaryBg)
+				if it.PrepStatus == todos.PrepReady || m.todos.tab == todosTabReady {
+					if action.Button(c.Key(todosKey("row-approve:"+it.ID)), locales.TodosApproveAndExecuteBtn(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Shrink(0).Clicked() {
+						m.selectTodoItem(it)
+						if m.todos.smartPlanByID[it.ID] != nil && m.hasHeadlessWorkflowEngine() {
+							m.launchTodoSmartPlan(it.ID)
+						} else {
+							m.dispatchTodoDefaultAI(it.ID)
+						}
+					}
+					if action.Button(c.Key(todosKey("row-ign:"+it.ID)), locales.TodosIgnore(), action.ButtonProps{
+						Size: theme.Small,
+					}).Label(locales.TodosIgnore() + " " + it.Title).Shrink(0).Clicked() {
+						m.ignoreTodoCase(it.ID)
+					}
 				} else {
-					runBtn.Background(tk.FillQuaternary)
-				}
-				runBtn.Children(func() {
-					ui.Icon(c, lucide.Bot()).FontSize(11).TextColor(tk.Primary).Shrink(0)
-					ui.Text(c, locales.TodosRowRunAI()).FontSize(11).FontWeight(500).TextColor(tk.PrimaryText).SingleLine()
-				})
-				if runBtn.Clicked() {
-					m.selectTodoItem(it)
-					m.dispatchTodoDefaultAI(it.ID)
+					launchingRow := m.todos.startingAgent[it.ID] || m.todos.startingWorkflow[it.ID] || m.todos.startingSquad[it.ID]
+					runBtn := ui.ButtonBase(c.Key(todosKey("row-ai:"+it.ID))).Label(locales.TodosRowRunAI() + ": " + it.Title).
+						Row().Height(24).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+						Radius(tk.BorderRadiusSM).Border(1, tk.PrimaryBorder).Cursor(ui.CursorPointer).Shrink(0).Disabled(launchingRow)
+					if runBtn.Hovered() {
+						runBtn.Background(tk.PrimaryBg)
+					} else {
+						runBtn.Background(tk.FillQuaternary)
+					}
+					runBtn.Children(func() {
+						ui.Icon(c, lucide.Bot()).FontSize(11).TextColor(tk.Primary).Shrink(0)
+						ui.Text(c, locales.TodosRowRunAI()).FontSize(11).FontWeight(500).TextColor(tk.PrimaryText).SingleLine()
+					})
+					if runBtn.Clicked() {
+						m.selectTodoItem(it)
+						m.dispatchTodoDefaultAI(it.ID)
+					}
 				}
 			}
 
@@ -1032,6 +1109,9 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 	ui.Scroll(c.Key(todosKey("detail-scroll:"+live.ID))).Grow(1).Basis(0).MinHeight(0).Padding(12).Gap(9).Children(func() {
 		// 1. AI Execution, Workflow, Squad & Task Board Linkage card (AI-First: top of inspector).
 		m.todoDispatchCard(c, tk, live, providers)
+
+		// 1b. Living Task Dossier Inspector (multi-source links, facts/hypotheses/decisions, versioned artifacts, memory candidates).
+		m.todoDossierCard(c, tk, live)
 
 		// 2. Reference Link & Original Chat Context card (editable URL + 1-click AI Resolve & Open).
 		m.todoSourceAndLinkCard(c, tk, live)
@@ -1551,6 +1631,38 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 		_ = st.RecordSlackSync(res.SyncedAt, res.Connector)
 		if len(res.Channels) > 0 {
 			_ = st.SetKnownChannels(res.Channels)
+		}
+		if m.intakeEngine != nil {
+			if len(res.Items) == 0 {
+				if !quiet {
+					m.toast(feedback.ToastProps{
+						Title: locales.TodosSyncUpToDateToast(),
+						Type:  feedback.ToastInfo,
+					})
+				}
+				return
+			}
+			m.ingestTodoItemsViaIntakeAsync(res.Items, func(created, merged int) {
+				m.autoConsolidateTodosAsync()
+				if created+merged > 0 {
+					if m.todos.open {
+						m.todos.tab = todosTabReady
+					}
+					m.ensureTodoSelection()
+					m.toast(feedback.ToastProps{
+						Title: m.formatIntakeSyncToast(created, merged),
+						Type:  feedback.ToastSuccess,
+					})
+					return
+				}
+				if !quiet {
+					m.toast(feedback.ToastProps{
+						Title: locales.TodosSyncUpToDateToast(),
+						Type:  feedback.ToastInfo,
+					})
+				}
+			})
+			return
 		}
 		added, _, ierr := st.IngestDrafts(res.Items)
 		if ierr != nil {

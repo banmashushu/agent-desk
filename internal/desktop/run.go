@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -14,11 +15,15 @@ import (
 	"github.com/egoist/mygo"
 
 	"agent-desk/internal/app"
+	"agent-desk/internal/blocks"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/dossier"
+	"agent-desk/internal/intake"
 	"agent-desk/internal/logx"
 	"agent-desk/internal/schedule"
 	"agent-desk/internal/store"
+	"agent-desk/internal/todos"
 	// The catalogs make the app's languages English and Simplified Chinese.
 	"agent-desk/locales"
 )
@@ -61,8 +66,15 @@ func Run() {
 	}
 	memories := openMemories(dir, logger)
 	envs := openEnvironments(dir, logger)
+	dossiers := dossier.Open(filepath.Join(dir, "dossiers"))
+	blockCatalog, catErr := blocks.OpenCatalog(filepath.Join(dir, "blocks.json"), filepath.Join(dir, "playbooks.json"))
+	if catErr != nil {
+		logger.Warn("opening blocks/playbooks catalog failed; keeping built-in defaults", "error", catErr)
+	}
 	if eng.workspace != nil {
 		eng.workspace.attachStores(memories, workflows)
+		eng.workspace.attachDossier(dossiers, blocks.NewRegistry())
+		eng.workspace.attachBlockCatalog(blockCatalog)
 		if err := eng.workspace.attachBlackboard(filepath.Join(dir, "blackboard.json")); err != nil {
 			logger.Warn("the shared blackboard file is kept as it is and not written until it reads", "error", err)
 		}
@@ -107,7 +119,30 @@ func Run() {
 	}
 	sh.model.SetProfilesStore(openProfiles(dir, logger))
 	sh.model.SetTasksStore(openTasks(dir, logger))
-	sh.attachTodos(openTodos(dir, logger))
+	todoSt := openTodos(dir, logger)
+	sh.attachTodos(todoSt)
+	smartPlanner := newSmartPlanner(settings, blockCatalog, eng.env)
+	var resolveLink func(context.Context, string, string) (todos.Item, error)
+	if eng.todoSync != nil {
+		resolveLink = eng.todoSync.ResolveFromLink
+	}
+	intakeEng := intake.New(intake.Options{
+		Todos:       todoSt,
+		Dossiers:    dossiers,
+		Catalog:     blockCatalog,
+		Planner:     smartPlanner,
+		Providers:   eng.desk.Providers,
+		ResolveLink: resolveLink,
+		RunReadOnlyAI: func(ctx context.Context, prompt string) (string, error) {
+			return runPlannerPrompt(ctx, settings.Get(), eng.env, prompt)
+		},
+		OnChanged: func(caseID string) {
+			sh.updateWindow(func() {
+				sh.model.OnIntakeCaseUpdated(caseID)
+			})
+		},
+	})
+	sh.attachDossier(dossiers, blockCatalog, smartPlanner, intakeEng)
 	sh.model.SetAccountsStore(openAccounts(dir, logger))
 	sh.model.SetRefineMemoryDraft(eng.refineMemoryDraft)
 	if eng.titler != nil {

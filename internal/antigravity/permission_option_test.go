@@ -45,6 +45,16 @@ func TestAutoAllowReadOnlyAgentDeskMCPToolsAndGroupScope(t *testing.T) {
 	if isAutoAllowedAgentDeskTool("mcp_agent_desk_chrome_click", agent.PermissionEdit) {
 		t.Fatalf("expected mutating chrome_click to require first-time approval")
 	}
+	for _, tool := range []string{"dossier_read", "dossier_record_fact", "dossier_write_artifact", "dossier_propose_memory", "plan_propose_replan"} {
+		for _, perm := range []agent.Permission{agent.PermissionPlan, agent.PermissionEdit, agent.PermissionAuto} {
+			if !isAutoAllowedAgentDeskTool("mcp_agent_desk_"+tool, perm) {
+				t.Fatalf("expected %s auto-allowed in %q mode", tool, perm)
+			}
+		}
+		if isAutoAllowedAgentDeskTool("mcp_agent_desk_"+tool, agent.PermissionAsk) {
+			t.Fatalf("expected %s to require approval in strict Ask mode", tool)
+		}
+	}
 	if got := toolPermissionScope("mcp_agent_desk_chrome_click"); got != "agent_desk:chrome:write" {
 		t.Fatalf("expected chrome write scope, got %q", got)
 	}

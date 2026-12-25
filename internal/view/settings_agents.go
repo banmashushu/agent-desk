@@ -420,6 +420,9 @@ func (m *Model) agentsSettings(c *ui.Context, tk *theme.Tokens) {
 			m.customAgentForm(c, tk)
 		}
 
+		// Dynamic Task Planner (dedicated engine & model for Smart Plans).
+		m.plannerSettingsCard(c, tk, &next)
+
 		// Collapsible footer group for uninstalled built-ins so they never clutter
 		// active pickers while still letting power users enter a custom binary path.
 		if len(notInstalled) > 0 {
@@ -430,6 +433,60 @@ func (m *Model) agentsSettings(c *ui.Context, tk *theme.Tokens) {
 	if !next.Equal(cur) {
 		m.saveChoices(next)
 	}
+}
+
+func (m *Model) plannerSettingsCard(c *ui.Context, tk *theme.Tokens, next *config.Settings) {
+	ui.Column(c.Key(agentSettingKey("planner-card"))).Gap(10).Padding(12, 14).
+		Radius(tk.BorderRadius).Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.Sparkles()).FontSize(14).TextColor(tk.Primary).Shrink(0)
+				ui.Text(c, locales.SettingsPlannerTitle()).FontSize(13).FontWeight(600).TextColor(tk.Text)
+			})
+			ui.Text(c, locales.SettingsPlannerDesc()).FontSize(tk.FontSizeSM).TextColor(tk.TextDescription)
+		})
+
+		provOpts := []field.SelectOption{
+			{Value: "", Label: locales.SettingsPlannerProviderAuto()},
+		}
+		for _, p := range m.core.Providers() {
+			provOpts = append(provOpts, field.SelectOption{Value: string(p), Label: providerName(p)})
+		}
+		chosenProv := string(next.PlannerProvider)
+		if chosenProv != "" {
+			found := false
+			for _, o := range provOpts {
+				if o.Value == chosenProv {
+					found = true
+					break
+				}
+			}
+			if !found {
+				provOpts = append(provOpts, field.SelectOption{Value: chosenProv, Label: providerName(next.PlannerProvider)})
+			}
+		}
+		settingRow(c, tk, locales.SettingsPlannerProvider(), "", func() {
+			ui.Box(c.Key(agentSettingKey("planner-prov"))).Width(220).Children(func() {
+				picker(c, &chosenProv, pickOptions(provOpts), pickerProps{Filled: true}).Label(locales.SettingsPlannerProvider())
+			})
+		})
+		if agent.Provider(chosenProv) != next.PlannerProvider {
+			next.PlannerProvider = agent.Provider(chosenProv)
+			next.PlannerModel = ""
+		}
+
+		if next.PlannerProvider != "" {
+			chosenModel := next.PlannerModel
+			settingRow(c, tk, locales.SettingsPlannerModel(), "", func() {
+				ui.Box(c.Key(agentSettingKey("planner-model:"+string(next.PlannerProvider)))).Width(220).Children(func() {
+					picker(c, &chosenModel, pickOptions(modelOptions(m.core.Models(next.PlannerProvider), chosenModel)), pickerProps{Filled: true}).Label(locales.SettingsPlannerModel())
+				})
+			})
+			if chosenModel != next.PlannerModel {
+				next.PlannerModel = chosenModel
+			}
+		}
+	})
 }
 
 func (m *Model) unifiedAgentCard(c *ui.Context, tk *theme.Tokens, next *config.Settings, item unifiedAgentItem) {

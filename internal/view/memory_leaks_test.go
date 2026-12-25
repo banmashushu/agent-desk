@@ -578,6 +578,9 @@ func TestWorkflowCanvasRunsCapAndPrune(t *testing.T) {
 		if m.wfCanvas.expandedStepLogs == nil {
 			m.wfCanvas.expandedStepLogs = map[string]bool{}
 		}
+		if m.wfCanvas.stepLogScroll == nil {
+			m.wfCanvas.stepLogScroll = map[string]*ui.ScrollState{}
+		}
 		note := "note-" + runID
 		m.wfCanvas.inspectedNode[runID] = "n1"
 		m.wfCanvas.runPanX[runID] = 10
@@ -586,6 +589,7 @@ func TestWorkflowCanvasRunsCapAndPrune(t *testing.T) {
 		m.wfCanvas.gateNotes[runID+"\x00n1"] = &note
 		m.wfCanvas.expandedOutputs[runID+"\x00n1"] = true
 		m.wfCanvas.expandedStepLogs[runID+"\x00n1"] = true
+		m.wfCanvas.stepLogScroll[runID+"\x00n1"] = &ui.ScrollState{}
 	}
 	assertRunMapsCleared := func(runID string) {
 		t.Helper()
@@ -609,6 +613,9 @@ func TestWorkflowCanvasRunsCapAndPrune(t *testing.T) {
 		}
 		if _, ok := m.wfCanvas.expandedStepLogs[runID+"\x00n1"]; ok {
 			t.Fatalf("expandedStepLogs[%s] not pruned", runID)
+		}
+		if _, ok := m.wfCanvas.stepLogScroll[runID+"\x00n1"]; ok {
+			t.Fatalf("stepLogScroll[%s] not pruned", runID)
 		}
 	}
 

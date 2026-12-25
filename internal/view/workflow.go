@@ -11,7 +11,10 @@ import (
 	"agent-desk/internal/config"
 )
 
-var errWorkflowRunning = errors.New("a workflow is already running on the canvas")
+var (
+	errWorkflowRunning           = errors.New("a workflow is already running on the canvas")
+	errWorkflowEngineUnavailable = errors.New("headless workflow engine is unavailable")
+)
 
 // allWorkflowGraphs returns the single unified catalog of DAG workflows:
 // built-in canvas templates, user-saved workflows (workflows.json), and
@@ -53,8 +56,8 @@ func (m *Model) workflowGraphByKey(key, projectDir string) (config.WorkflowGraph
 }
 
 // launchWorkflowFromComposer takes session id's current draft (with any pasted
-// blocks expanded), switches to the Workflow Canvas loaded with workflow g
-// bound to the session's workspace directory, and immediately starts the DAG run.
+// blocks expanded) and immediately starts a headless multi-engine run in the
+// Runs Monitor bound to the session's workspace directory.
 func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) error {
 	draft := m.draft(id)
 	task := strings.TrimSpace(m.composeMessageText(id, *draft))
@@ -62,28 +65,13 @@ func (m *Model) launchWorkflowFromComposer(id string, g config.WorkflowGraph) er
 		return agent.ErrEmptyMessage
 	}
 	cwd := m.sessionProjectDir(id)
-	if m.hasHeadlessWorkflowEngine() {
-		if _, err := m.startWorkflowRun(g, cwd, task, g.Worktree, "composer"); err != nil {
-			return err
-		}
-		m.OpenWorkflowRun(m.wfCanvas.selectedRunID)
-		*draft = ""
-		m.dropPastes(id)
-		return nil
+	if !m.hasHeadlessWorkflowEngine() {
+		return errWorkflowEngineUnavailable
 	}
-	if m.wfCanvas.running {
-		return errWorkflowRunning
-	}
-
-	m.OpenWorkflowCanvas()
-	m.loadWorkflowGraph(g)
-	if cwd != "" {
-		m.wfCanvas.cwd = cwd
-	}
-	m.wfCanvas.task = task
-	if err := m.startWorkflowCanvas(); err != nil {
+	if _, err := m.startWorkflowRun(g, cwd, task, g.Worktree, "composer"); err != nil {
 		return err
 	}
+	m.OpenWorkflowRun(m.wfCanvas.selectedRunID)
 	*draft = ""
 	m.dropPastes(id)
 	return nil

@@ -50,23 +50,21 @@ func TestWorkflowCanvasDeepLinkEdgeInspectorAndEngineHook(t *testing.T) {
 	})
 
 	m.OpenWorkflowByID("ci-autofix", repoDir, "Fix failing Go tests")
-	if !m.wfCanvas.open || m.wfCanvas.graph.ID != "builtin:ci-autofix" {
-		t.Fatalf("expected builtin:ci-autofix loaded, got open=%v id=%q", m.wfCanvas.open, m.wfCanvas.graph.ID)
+	if !m.wfCanvas.open || !m.wfCanvas.launchOpen || m.wfCanvas.launchTemplateID != "builtin:ci-autofix" {
+		t.Fatalf("expected builtin:ci-autofix in launch modal, got open=%v launchOpen=%v id=%q", m.wfCanvas.open, m.wfCanvas.launchOpen, m.wfCanvas.launchTemplateID)
 	}
-	if m.wfCanvas.cwd != repoDir || m.wfCanvas.task != "Fix failing Go tests" {
-		t.Fatalf("cwd=%q task=%q", m.wfCanvas.cwd, m.wfCanvas.task)
+	if m.wfCanvas.launchCwd != repoDir || m.wfCanvas.launchTask != "Fix failing Go tests" {
+		t.Fatalf("cwd=%q task=%q", m.wfCanvas.launchCwd, m.wfCanvas.launchTask)
 	}
 
-	// Select the loop edge verify -> fix and verify Edge Inspector renders.
-	m.wfCanvas.selectedEdge = wfEdgeKey("verify", "fix")
 	tt := ui.NewTester(m.Root, 1400, 900)
 	tt.Frame()
-	if _, ok := tt.Find(locales.WfCanvasEdgeTitle()); !ok {
-		t.Fatal("expected Connection Rules card when loop edge is selected")
-	}
 
-	// Starting the workflow delegates to headless workflow.Engine hook with Worktree=true.
-	m.startWorkflowCanvas()
+	// Starting the workflow via Launch modal delegates to headless workflow.Engine hook with Worktree=true.
+	if err := tt.Click(locales.WfLaunchStart()); err != nil {
+		t.Fatalf("click start: %v", err)
+	}
+	tt.Frame()
 	if startedReq.Graph.ID != "builtin:ci-autofix" || !startedReq.Worktree {
 		t.Fatalf("unexpected headless start req: %+v", startedReq)
 	}

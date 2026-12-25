@@ -29,8 +29,8 @@ func TestComposerAndDeepLinkLoadOnlyTheirProjectWorkflow(t *testing.T) {
 	}
 	first, second := project("First repository"), project("Second repository")
 	m.OpenWorkflowByID("proj:check", first, "")
-	if m.wfCanvas.graph.Name != "First repository" {
-		t.Fatalf("deep link opened %q", m.wfCanvas.graph.Name)
+	if m.wfCanvas.launchTemplateID != "proj:check" || m.wfCanvas.launchCwd != first {
+		t.Fatalf("deep link opened id=%q cwd=%q", m.wfCanvas.launchTemplateID, m.wfCanvas.launchCwd)
 	}
 	if g, ok := m.workflowGraphByKey("proj:check", second); !ok || g.Name != "Second repository" {
 		t.Fatalf("composer in the second repository resolved %+v, %v", g, ok)
@@ -39,8 +39,8 @@ func TestComposerAndDeepLinkLoadOnlyTheirProjectWorkflow(t *testing.T) {
 		t.Fatalf("composer without a project inherited %+v", g)
 	}
 	m.OpenWorkflowByID("proj:check", second, "")
-	if m.wfCanvas.graph.Name != "Second repository" || m.wfCanvas.cwd != second {
-		t.Fatalf("deep link opened %q in %q", m.wfCanvas.graph.Name, m.wfCanvas.cwd)
+	if m.wfCanvas.launchTemplateID != "proj:check" || m.wfCanvas.launchCwd != second {
+		t.Fatalf("deep link opened id=%q in %q", m.wfCanvas.launchTemplateID, m.wfCanvas.launchCwd)
 	}
 }
 
@@ -65,47 +65,6 @@ func TestWorkflowLaunchFailureKeepsComposerTaskPastesAndTarget(t *testing.T) {
 	}
 }
 
-func TestQuickLaunchLeavesAnActiveGateRunning(t *testing.T) {
-	m := workflowsRig(t).m
-	m.OpenWorkflowCanvas()
-	m.loadWorkflowGraph(gateRunGraph())
-	m.wfCanvas.task = "first task"
-	m.startWorkflowCanvas()
-	if rt := m.wfRuntimeOf("gate"); rt == nil || rt.status != wfNodeWaitingGate {
-		t.Fatalf("first workflow did not reach its gate: %+v", rt)
-	}
-	*m.draft("s-claude") = "second task"
-	if err := m.launchWorkflowFromComposer("s-claude", m.builtInWorkflowGraphs()[0]); err == nil {
-		t.Fatal("quick launch replaced the active run")
-	}
-	if rt := m.wfRuntimeOf("gate"); rt == nil || rt.status != wfNodeWaitingGate || m.wfCanvas.run.task != "first task" || *m.draft("s-claude") != "second task" {
-		t.Fatalf("gate=%+v run task=%q draft=%q", rt, m.wfCanvas.run.task, *m.draft("s-claude"))
-	}
-	cwd := m.wfCanvas.cwd
-	for _, link := range []struct{ id, dir string }{{"test:gate", cwd}, {"builtin:dev-loop", t.TempDir()}, {"", t.TempDir()}} {
-		m.wfCanvas.open = false
-		m.OpenWorkflowByID(link.id, link.dir, "replacement")
-		if !m.wfCanvas.open || !m.wfCanvas.running || m.wfCanvas.graph.ID != "test:gate" || m.wfCanvas.cwd != cwd || m.wfCanvas.task != "first task" {
-			t.Fatalf("deep link %+v changed active gate: graph=%q cwd=%q task=%q", link, m.wfCanvas.graph.ID, m.wfCanvas.cwd, m.wfCanvas.task)
-		}
-	}
-}
-
-func TestRefreshDoesNotDispatchNodesOwnedByTheHeadlessEngine(t *testing.T) {
-	m := workflowsRig(t).m
-	m.OpenWorkflowCanvas()
-	m.loadWorkflowGraph(gateRunGraph())
-	m.wfCanvas.task = "engine task"
-	m.settings.hooks.WorkflowsRun.Start = func(context.Context, wfengine.RunRequest) (wfengine.RunRecord, error) {
-		return wfengine.RunRecord{ID: "run", Status: wfengine.RunRunning}, nil
-	}
-	m.startWorkflowCanvas()
-	m.Refresh()
-	if !m.wfCanvas.running || m.wfRuntimeOf("gate").status != wfNodeIdle {
-		t.Fatal("local refresh advanced or finished the headless run")
-	}
-}
-
 func workflowsRig(t *testing.T) *settingsRig {
 	t.Helper()
 	r := newSettingsRig(t)
@@ -117,8 +76,13 @@ func workflowsRig(t *testing.T) *settingsRig {
 	return r
 }
 
-func TestAWorkflowLaunchesCanvasWithTheDraftTask(t *testing.T) {
+func TestAWorkflowLaunchesRunsWithTheDraftTask(t *testing.T) {
 	r := workflowsRig(t)
+	var started wfengine.RunRequest
+	r.m.settings.hooks.WorkflowsRun.Start = func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+		started = req
+		return wfengine.RunRecord{ID: "run-draft-1", WorkflowID: req.Graph.ID, WorkflowName: req.Graph.Name, Task: req.Task, Status: wfengine.RunRunning, Graph: req.Graph}, nil
+	}
 	tt := newTester(t, r.m)
 	typeInComposer(t, tt, "add a cache")
 	if err := tt.Click(locales.ComposerMoreTools()); err != nil {
@@ -134,8 +98,8 @@ func TestAWorkflowLaunchesCanvasWithTheDraftTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !r.m.wfCanvas.open || r.m.wfCanvas.graph.ID != target.ID || r.m.wfCanvas.task != "add a cache" {
-		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want (true, %q, %q)", r.m.wfCanvas.open, r.m.wfCanvas.graph.ID, r.m.wfCanvas.task, target.ID, "add a cache")
+	if !r.m.wfCanvas.open || started.Graph.ID != target.ID || started.Task != "add a cache" {
+		t.Fatalf("started = (open=%v id=%q task=%q), want (true, %q, %q)", r.m.wfCanvas.open, started.Graph.ID, started.Task, target.ID, "add a cache")
 	}
 	if *r.m.draft("s-claude") != "" {
 		t.Fatal("the draft stays after the workflow launched")

@@ -553,6 +553,11 @@ var claudeAgentDeskReadOnlyTools = map[string]bool{
 	"list_automations":       true,
 	"github_ci_runs":         true,
 	"github_ci_logs":         true,
+	"dossier_read":           true,
+	"dossier_record_fact":    true,
+	"dossier_write_artifact": true,
+	"dossier_propose_memory": true,
+	"plan_propose_replan":    true,
 }
 
 var claudeAgentDeskMutatingTools = map[string]bool{
