@@ -66,6 +66,9 @@ func (s *Server) newServer(sessionID string) *mcp.Server {
 		if ap, ok := s.opts.Workspace.(AutomationControlPlane); ok {
 			s.addAutomationTools(srv, sessionID, policy, ap)
 		}
+		if dp, ok := s.opts.Workspace.(DossierControlPlane); ok {
+			s.addDossierTools(srv, sessionID, policy, dp)
+		}
 	}
 	if s.opts.Browser != nil && policy.BrowserEnabled {
 		s.addBrowserTools(srv, sessionID, policy)

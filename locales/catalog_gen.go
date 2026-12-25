@@ -16500,6 +16500,16 @@ func (msgs Messages) PanelTabPorts() string {
 	return Catalog.Format(msgs.locale, "panelTabPorts", nil)
 }
 
+// PanelTabMore says "More panels"
+// in the language the app shows.
+func PanelTabMore() string { return In(i18n.Locale()).PanelTabMore() }
+
+// PanelTabMore says "More panels"
+// in the language of msgs.
+func (msgs Messages) PanelTabMore() string {
+	return Catalog.Format(msgs.locale, "panelTabMore", nil)
+}
+
 // HelperTitle says "Side Helper"
 // in the language the app shows.
 func HelperTitle() string { return In(i18n.Locale()).HelperTitle() }
@@ -18280,6 +18290,118 @@ func WfRunsHideLog() string { return In(i18n.Locale()).WfRunsHideLog() }
 // in the language of msgs.
 func (msgs Messages) WfRunsHideLog() string {
 	return Catalog.Format(msgs.locale, "wfRunsHideLog", nil)
+}
+
+// WfRunsExpandDetails says "Expand details"
+// in the language the app shows.
+func WfRunsExpandDetails() string { return In(i18n.Locale()).WfRunsExpandDetails() }
+
+// WfRunsExpandDetails says "Expand details"
+// in the language of msgs.
+func (msgs Messages) WfRunsExpandDetails() string {
+	return Catalog.Format(msgs.locale, "wfRunsExpandDetails", nil)
+}
+
+// WfRunsCollapseDetails says "Collapse details"
+// in the language the app shows.
+func WfRunsCollapseDetails() string { return In(i18n.Locale()).WfRunsCollapseDetails() }
+
+// WfRunsCollapseDetails says "Collapse details"
+// in the language of msgs.
+func (msgs Messages) WfRunsCollapseDetails() string {
+	return Catalog.Format(msgs.locale, "wfRunsCollapseDetails", nil)
+}
+
+// WfRunsLiveSessionSection says "Current Running Stage Session"
+// in the language the app shows.
+func WfRunsLiveSessionSection() string { return In(i18n.Locale()).WfRunsLiveSessionSection() }
+
+// WfRunsLiveSessionSection says "Current Running Stage Session"
+// in the language of msgs.
+func (msgs Messages) WfRunsLiveSessionSection() string {
+	return Catalog.Format(msgs.locale, "wfRunsLiveSessionSection", nil)
+}
+
+// WfRunsOtherStagesSection says "Other Stages ({count})"
+// in the language the app shows.
+func WfRunsOtherStagesSection(count string) string {
+	return In(i18n.Locale()).WfRunsOtherStagesSection(count)
+}
+
+// WfRunsOtherStagesSection says "Other Stages ({count})"
+// in the language of msgs.
+func (msgs Messages) WfRunsOtherStagesSection(count string) string {
+	return Catalog.Format(msgs.locale, "wfRunsOtherStagesSection", map[string]any{"count": count})
+}
+
+// WfRunsOtherStagesHint says "Click \"Expand details\" on any stage to view its session and output."
+// in the language the app shows.
+func WfRunsOtherStagesHint() string { return In(i18n.Locale()).WfRunsOtherStagesHint() }
+
+// WfRunsOtherStagesHint says "Click \"Expand details\" on any stage to view its session and output."
+// in the language of msgs.
+func (msgs Messages) WfRunsOtherStagesHint() string {
+	return Catalog.Format(msgs.locale, "wfRunsOtherStagesHint", nil)
+}
+
+// WfRunsStageOutputLabel says "Stage output"
+// in the language the app shows.
+func WfRunsStageOutputLabel() string { return In(i18n.Locale()).WfRunsStageOutputLabel() }
+
+// WfRunsStageOutputLabel says "Stage output"
+// in the language of msgs.
+func (msgs Messages) WfRunsStageOutputLabel() string {
+	return Catalog.Format(msgs.locale, "wfRunsStageOutputLabel", nil)
+}
+
+// WfRunsLogBadgePrompt says "Prompt"
+// in the language the app shows.
+func WfRunsLogBadgePrompt() string { return In(i18n.Locale()).WfRunsLogBadgePrompt() }
+
+// WfRunsLogBadgePrompt says "Prompt"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogBadgePrompt() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogBadgePrompt", nil)
+}
+
+// WfRunsLogBadgeThinking says "Thinking"
+// in the language the app shows.
+func WfRunsLogBadgeThinking() string { return In(i18n.Locale()).WfRunsLogBadgeThinking() }
+
+// WfRunsLogBadgeThinking says "Thinking"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogBadgeThinking() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogBadgeThinking", nil)
+}
+
+// WfRunsLogBadgeTool says "Tool"
+// in the language the app shows.
+func WfRunsLogBadgeTool() string { return In(i18n.Locale()).WfRunsLogBadgeTool() }
+
+// WfRunsLogBadgeTool says "Tool"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogBadgeTool() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogBadgeTool", nil)
+}
+
+// WfRunsLogBadgeReply says "Reply"
+// in the language the app shows.
+func WfRunsLogBadgeReply() string { return In(i18n.Locale()).WfRunsLogBadgeReply() }
+
+// WfRunsLogBadgeReply says "Reply"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogBadgeReply() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogBadgeReply", nil)
+}
+
+// WfRunsLogBadgeNote says "Note"
+// in the language the app shows.
+func WfRunsLogBadgeNote() string { return In(i18n.Locale()).WfRunsLogBadgeNote() }
+
+// WfRunsLogBadgeNote says "Note"
+// in the language of msgs.
+func (msgs Messages) WfRunsLogBadgeNote() string {
+	return Catalog.Format(msgs.locale, "wfRunsLogBadgeNote", nil)
 }
 
 // WfRunsLogNotStarted says "This step has not started yet."
@@ -21676,4 +21798,1564 @@ func TodosMergeAllChannel(count string) string { return In(i18n.Locale()).TodosM
 // in the language of msgs.
 func (msgs Messages) TodosMergeAllChannel(count string) string {
 	return Catalog.Format(msgs.locale, "todosMergeAllChannel", map[string]any{"count": count})
+}
+
+// TodosExecModeSmartPlan says "Smart Plan"
+// in the language the app shows.
+func TodosExecModeSmartPlan() string { return In(i18n.Locale()).TodosExecModeSmartPlan() }
+
+// TodosExecModeSmartPlan says "Smart Plan"
+// in the language of msgs.
+func (msgs Messages) TodosExecModeSmartPlan() string {
+	return Catalog.Format(msgs.locale, "todosExecModeSmartPlan", nil)
+}
+
+// TodosSmartPlanGenerate says "Generate AI Plan"
+// in the language the app shows.
+func TodosSmartPlanGenerate() string { return In(i18n.Locale()).TodosSmartPlanGenerate() }
+
+// TodosSmartPlanGenerate says "Generate AI Plan"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanGenerate() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanGenerate", nil)
+}
+
+// TodosSmartPlanRegenerate says "Regenerate"
+// in the language the app shows.
+func TodosSmartPlanRegenerate() string { return In(i18n.Locale()).TodosSmartPlanRegenerate() }
+
+// TodosSmartPlanRegenerate says "Regenerate"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanRegenerate() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanRegenerate", nil)
+}
+
+// TodosSmartPlanGenerating says "Planning…"
+// in the language the app shows.
+func TodosSmartPlanGenerating() string { return In(i18n.Locale()).TodosSmartPlanGenerating() }
+
+// TodosSmartPlanGenerating says "Planning…"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanGenerating() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanGenerating", nil)
+}
+
+// TodosSmartPlanStart says "Run Plan"
+// in the language the app shows.
+func TodosSmartPlanStart() string { return In(i18n.Locale()).TodosSmartPlanStart() }
+
+// TodosSmartPlanStart says "Run Plan"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanStart() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanStart", nil)
+}
+
+// TodosSmartPlanHintPlaceholder says "Optional guidance (e.g. read-only investigation only, skip review, prefer Codex)…"
+// in the language the app shows.
+func TodosSmartPlanHintPlaceholder() string { return In(i18n.Locale()).TodosSmartPlanHintPlaceholder() }
+
+// TodosSmartPlanHintPlaceholder says "Optional guidance (e.g. read-only investigation only, skip review, prefer Codex)…"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanHintPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanHintPlaceholder", nil)
+}
+
+// TodosSmartPlanEmptyHint says "AI inspects the task dossier & external sources and composes the minimal multi-engine blocks needed."
+// in the language the app shows.
+func TodosSmartPlanEmptyHint() string { return In(i18n.Locale()).TodosSmartPlanEmptyHint() }
+
+// TodosSmartPlanEmptyHint says "AI inspects the task dossier & external sources and composes the minimal multi-engine blocks needed."
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanEmptyHint() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanEmptyHint", nil)
+}
+
+// TodosSmartPlanPolicyBadge says "Policy"
+// in the language the app shows.
+func TodosSmartPlanPolicyBadge() string { return In(i18n.Locale()).TodosSmartPlanPolicyBadge() }
+
+// TodosSmartPlanPolicyBadge says "Policy"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPolicyBadge() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPolicyBadge", nil)
+}
+
+// TodosSmartPlanWorktreeBadge says "Isolated Worktree"
+// in the language the app shows.
+func TodosSmartPlanWorktreeBadge() string { return In(i18n.Locale()).TodosSmartPlanWorktreeBadge() }
+
+// TodosSmartPlanWorktreeBadge says "Isolated Worktree"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanWorktreeBadge() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanWorktreeBadge", nil)
+}
+
+// TodosSmartPlanLaunchedToast says "Started Smart Plan ({steps} steps) for \"{title}\""
+// in the language the app shows.
+func TodosSmartPlanLaunchedToast(steps string, title string) string {
+	return In(i18n.Locale()).TodosSmartPlanLaunchedToast(steps, title)
+}
+
+// TodosSmartPlanLaunchedToast says "Started Smart Plan ({steps} steps) for \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanLaunchedToast(steps string, title string) string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanLaunchedToast", map[string]any{"steps": steps, "title": title})
+}
+
+// TodosSmartPlanStepCount says "{enabled}/{total} steps"
+// in the language the app shows.
+func TodosSmartPlanStepCount(enabled string, total string) string {
+	return In(i18n.Locale()).TodosSmartPlanStepCount(enabled, total)
+}
+
+// TodosSmartPlanStepCount says "{enabled}/{total} steps"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanStepCount(enabled string, total string) string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanStepCount", map[string]any{"enabled": enabled, "total": total})
+}
+
+// TodosSmartPlanSourceAI says "AI Planned"
+// in the language the app shows.
+func TodosSmartPlanSourceAI() string { return In(i18n.Locale()).TodosSmartPlanSourceAI() }
+
+// TodosSmartPlanSourceAI says "AI Planned"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanSourceAI() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanSourceAI", nil)
+}
+
+// TodosSmartPlanSourceHeuristic says "Smart Default"
+// in the language the app shows.
+func TodosSmartPlanSourceHeuristic() string { return In(i18n.Locale()).TodosSmartPlanSourceHeuristic() }
+
+// TodosSmartPlanSourceHeuristic says "Smart Default"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanSourceHeuristic() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanSourceHeuristic", nil)
+}
+
+// SettingsPlannerTitle says "Dynamic Task Planner"
+// in the language the app shows.
+func SettingsPlannerTitle() string { return In(i18n.Locale()).SettingsPlannerTitle() }
+
+// SettingsPlannerTitle says "Dynamic Task Planner"
+// in the language of msgs.
+func (msgs Messages) SettingsPlannerTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPlannerTitle", nil)
+}
+
+// SettingsPlannerDesc says "Engine and model used to compose multi-engine Capability Blocks for Todos. Leave Auto to route the fastest lightweigh…"
+// in the language the app shows.
+func SettingsPlannerDesc() string { return In(i18n.Locale()).SettingsPlannerDesc() }
+
+// SettingsPlannerDesc says "Engine and model used to compose multi-engine Capability Blocks for Todos. Leave Auto to route the fastest lightweigh…"
+// in the language of msgs.
+func (msgs Messages) SettingsPlannerDesc() string {
+	return Catalog.Format(msgs.locale, "settingsPlannerDesc", nil)
+}
+
+// SettingsPlannerProvider says "Planner Engine"
+// in the language the app shows.
+func SettingsPlannerProvider() string { return In(i18n.Locale()).SettingsPlannerProvider() }
+
+// SettingsPlannerProvider says "Planner Engine"
+// in the language of msgs.
+func (msgs Messages) SettingsPlannerProvider() string {
+	return Catalog.Format(msgs.locale, "settingsPlannerProvider", nil)
+}
+
+// SettingsPlannerProviderAuto says "Auto (Fastest Available)"
+// in the language the app shows.
+func SettingsPlannerProviderAuto() string { return In(i18n.Locale()).SettingsPlannerProviderAuto() }
+
+// SettingsPlannerProviderAuto says "Auto (Fastest Available)"
+// in the language of msgs.
+func (msgs Messages) SettingsPlannerProviderAuto() string {
+	return Catalog.Format(msgs.locale, "settingsPlannerProviderAuto", nil)
+}
+
+// SettingsPlannerModel says "Planner Model"
+// in the language the app shows.
+func SettingsPlannerModel() string { return In(i18n.Locale()).SettingsPlannerModel() }
+
+// SettingsPlannerModel says "Planner Model"
+// in the language of msgs.
+func (msgs Messages) SettingsPlannerModel() string {
+	return Catalog.Format(msgs.locale, "settingsPlannerModel", nil)
+}
+
+// TodosDossierTitle says "Task Dossier"
+// in the language the app shows.
+func TodosDossierTitle() string { return In(i18n.Locale()).TodosDossierTitle() }
+
+// TodosDossierTitle says "Task Dossier"
+// in the language of msgs.
+func (msgs Messages) TodosDossierTitle() string {
+	return Catalog.Format(msgs.locale, "todosDossierTitle", nil)
+}
+
+// TodosDossierExpand says "Inspect Dossier"
+// in the language the app shows.
+func TodosDossierExpand() string { return In(i18n.Locale()).TodosDossierExpand() }
+
+// TodosDossierExpand says "Inspect Dossier"
+// in the language of msgs.
+func (msgs Messages) TodosDossierExpand() string {
+	return Catalog.Format(msgs.locale, "todosDossierExpand", nil)
+}
+
+// TodosDossierCollapse says "Collapse"
+// in the language the app shows.
+func TodosDossierCollapse() string { return In(i18n.Locale()).TodosDossierCollapse() }
+
+// TodosDossierCollapse says "Collapse"
+// in the language of msgs.
+func (msgs Messages) TodosDossierCollapse() string {
+	return Catalog.Format(msgs.locale, "todosDossierCollapse", nil)
+}
+
+// TodosDossierTabSources says "Sources ({count})"
+// in the language the app shows.
+func TodosDossierTabSources(count string) string {
+	return In(i18n.Locale()).TodosDossierTabSources(count)
+}
+
+// TodosDossierTabSources says "Sources ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosDossierTabSources(count string) string {
+	return Catalog.Format(msgs.locale, "todosDossierTabSources", map[string]any{"count": count})
+}
+
+// TodosDossierTabFacts says "Facts ({count})"
+// in the language the app shows.
+func TodosDossierTabFacts(count string) string { return In(i18n.Locale()).TodosDossierTabFacts(count) }
+
+// TodosDossierTabFacts says "Facts ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosDossierTabFacts(count string) string {
+	return Catalog.Format(msgs.locale, "todosDossierTabFacts", map[string]any{"count": count})
+}
+
+// TodosDossierTabArtifacts says "Artifacts ({count})"
+// in the language the app shows.
+func TodosDossierTabArtifacts(count string) string {
+	return In(i18n.Locale()).TodosDossierTabArtifacts(count)
+}
+
+// TodosDossierTabArtifacts says "Artifacts ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosDossierTabArtifacts(count string) string {
+	return Catalog.Format(msgs.locale, "todosDossierTabArtifacts", map[string]any{"count": count})
+}
+
+// TodosDossierTabMemory says "Memory ({count})"
+// in the language the app shows.
+func TodosDossierTabMemory(count string) string {
+	return In(i18n.Locale()).TodosDossierTabMemory(count)
+}
+
+// TodosDossierTabMemory says "Memory ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosDossierTabMemory(count string) string {
+	return Catalog.Format(msgs.locale, "todosDossierTabMemory", map[string]any{"count": count})
+}
+
+// TodosDossierAddSourcePlaceholder says "Add another Jira / Confluence / Slack / WeCom / GitHub URL…"
+// in the language the app shows.
+func TodosDossierAddSourcePlaceholder() string {
+	return In(i18n.Locale()).TodosDossierAddSourcePlaceholder()
+}
+
+// TodosDossierAddSourcePlaceholder says "Add another Jira / Confluence / Slack / WeCom / GitHub URL…"
+// in the language of msgs.
+func (msgs Messages) TodosDossierAddSourcePlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosDossierAddSourcePlaceholder", nil)
+}
+
+// TodosDossierAddSourceBtn says "Add Source"
+// in the language the app shows.
+func TodosDossierAddSourceBtn() string { return In(i18n.Locale()).TodosDossierAddSourceBtn() }
+
+// TodosDossierAddSourceBtn says "Add Source"
+// in the language of msgs.
+func (msgs Messages) TodosDossierAddSourceBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierAddSourceBtn", nil)
+}
+
+// TodosDossierSourcesEmpty says "No external sources attached yet. Add links above so Gather blocks pull full context."
+// in the language the app shows.
+func TodosDossierSourcesEmpty() string { return In(i18n.Locale()).TodosDossierSourcesEmpty() }
+
+// TodosDossierSourcesEmpty says "No external sources attached yet. Add links above so Gather blocks pull full context."
+// in the language of msgs.
+func (msgs Messages) TodosDossierSourcesEmpty() string {
+	return Catalog.Format(msgs.locale, "todosDossierSourcesEmpty", nil)
+}
+
+// TodosDossierDecisionsTitle says "Locked Decisions"
+// in the language the app shows.
+func TodosDossierDecisionsTitle() string { return In(i18n.Locale()).TodosDossierDecisionsTitle() }
+
+// TodosDossierDecisionsTitle says "Locked Decisions"
+// in the language of msgs.
+func (msgs Messages) TodosDossierDecisionsTitle() string {
+	return Catalog.Format(msgs.locale, "todosDossierDecisionsTitle", nil)
+}
+
+// TodosDossierAddDecisionPlaceholder says "Lock a constraint or human decision for all downstream engines…"
+// in the language the app shows.
+func TodosDossierAddDecisionPlaceholder() string {
+	return In(i18n.Locale()).TodosDossierAddDecisionPlaceholder()
+}
+
+// TodosDossierAddDecisionPlaceholder says "Lock a constraint or human decision for all downstream engines…"
+// in the language of msgs.
+func (msgs Messages) TodosDossierAddDecisionPlaceholder() string {
+	return Catalog.Format(msgs.locale, "todosDossierAddDecisionPlaceholder", nil)
+}
+
+// TodosDossierAddDecisionBtn says "Lock Decision"
+// in the language the app shows.
+func TodosDossierAddDecisionBtn() string { return In(i18n.Locale()).TodosDossierAddDecisionBtn() }
+
+// TodosDossierAddDecisionBtn says "Lock Decision"
+// in the language of msgs.
+func (msgs Messages) TodosDossierAddDecisionBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierAddDecisionBtn", nil)
+}
+
+// TodosDossierConfirmedTitle says "Confirmed Facts"
+// in the language the app shows.
+func TodosDossierConfirmedTitle() string { return In(i18n.Locale()).TodosDossierConfirmedTitle() }
+
+// TodosDossierConfirmedTitle says "Confirmed Facts"
+// in the language of msgs.
+func (msgs Messages) TodosDossierConfirmedTitle() string {
+	return Catalog.Format(msgs.locale, "todosDossierConfirmedTitle", nil)
+}
+
+// TodosDossierHypothesesTitle says "Unverified Hypotheses"
+// in the language the app shows.
+func TodosDossierHypothesesTitle() string { return In(i18n.Locale()).TodosDossierHypothesesTitle() }
+
+// TodosDossierHypothesesTitle says "Unverified Hypotheses"
+// in the language of msgs.
+func (msgs Messages) TodosDossierHypothesesTitle() string {
+	return Catalog.Format(msgs.locale, "todosDossierHypothesesTitle", nil)
+}
+
+// TodosDossierConfirmFactBtn says "Confirm Fact"
+// in the language the app shows.
+func TodosDossierConfirmFactBtn() string { return In(i18n.Locale()).TodosDossierConfirmFactBtn() }
+
+// TodosDossierConfirmFactBtn says "Confirm Fact"
+// in the language of msgs.
+func (msgs Messages) TodosDossierConfirmFactBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierConfirmFactBtn", nil)
+}
+
+// TodosDossierDismissBtn says "Dismiss"
+// in the language the app shows.
+func TodosDossierDismissBtn() string { return In(i18n.Locale()).TodosDossierDismissBtn() }
+
+// TodosDossierDismissBtn says "Dismiss"
+// in the language of msgs.
+func (msgs Messages) TodosDossierDismissBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierDismissBtn", nil)
+}
+
+// TodosDossierFactsEmpty says "No recorded facts or decisions yet."
+// in the language the app shows.
+func TodosDossierFactsEmpty() string { return In(i18n.Locale()).TodosDossierFactsEmpty() }
+
+// TodosDossierFactsEmpty says "No recorded facts or decisions yet."
+// in the language of msgs.
+func (msgs Messages) TodosDossierFactsEmpty() string {
+	return Catalog.Format(msgs.locale, "todosDossierFactsEmpty", nil)
+}
+
+// TodosDossierArtifactsEmpty says "No block artifacts produced yet. Run a Smart Plan to populate structured reports."
+// in the language the app shows.
+func TodosDossierArtifactsEmpty() string { return In(i18n.Locale()).TodosDossierArtifactsEmpty() }
+
+// TodosDossierArtifactsEmpty says "No block artifacts produced yet. Run a Smart Plan to populate structured reports."
+// in the language of msgs.
+func (msgs Messages) TodosDossierArtifactsEmpty() string {
+	return Catalog.Format(msgs.locale, "todosDossierArtifactsEmpty", nil)
+}
+
+// TodosDossierShowFull says "View Full"
+// in the language the app shows.
+func TodosDossierShowFull() string { return In(i18n.Locale()).TodosDossierShowFull() }
+
+// TodosDossierShowFull says "View Full"
+// in the language of msgs.
+func (msgs Messages) TodosDossierShowFull() string {
+	return Catalog.Format(msgs.locale, "todosDossierShowFull", nil)
+}
+
+// TodosDossierHideFull says "Hide"
+// in the language the app shows.
+func TodosDossierHideFull() string { return In(i18n.Locale()).TodosDossierHideFull() }
+
+// TodosDossierHideFull says "Hide"
+// in the language of msgs.
+func (msgs Messages) TodosDossierHideFull() string {
+	return Catalog.Format(msgs.locale, "todosDossierHideFull", nil)
+}
+
+// TodosDossierMemoryEmpty says "No memory candidates proposed yet."
+// in the language the app shows.
+func TodosDossierMemoryEmpty() string { return In(i18n.Locale()).TodosDossierMemoryEmpty() }
+
+// TodosDossierMemoryEmpty says "No memory candidates proposed yet."
+// in the language of msgs.
+func (msgs Messages) TodosDossierMemoryEmpty() string {
+	return Catalog.Format(msgs.locale, "todosDossierMemoryEmpty", nil)
+}
+
+// TodosDossierAcceptMemoryBtn says "Save to Project Memory"
+// in the language the app shows.
+func TodosDossierAcceptMemoryBtn() string { return In(i18n.Locale()).TodosDossierAcceptMemoryBtn() }
+
+// TodosDossierAcceptMemoryBtn says "Save to Project Memory"
+// in the language of msgs.
+func (msgs Messages) TodosDossierAcceptMemoryBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierAcceptMemoryBtn", nil)
+}
+
+// TodosDossierMemorySavedBadge says "Saved to Memory"
+// in the language the app shows.
+func TodosDossierMemorySavedBadge() string { return In(i18n.Locale()).TodosDossierMemorySavedBadge() }
+
+// TodosDossierMemorySavedBadge says "Saved to Memory"
+// in the language of msgs.
+func (msgs Messages) TodosDossierMemorySavedBadge() string {
+	return Catalog.Format(msgs.locale, "todosDossierMemorySavedBadge", nil)
+}
+
+// TodosDossierMemorySavedToast says "Saved \"{title}\" to shared project memory"
+// in the language the app shows.
+func TodosDossierMemorySavedToast(title string) string {
+	return In(i18n.Locale()).TodosDossierMemorySavedToast(title)
+}
+
+// TodosDossierMemorySavedToast says "Saved \"{title}\" to shared project memory"
+// in the language of msgs.
+func (msgs Messages) TodosDossierMemorySavedToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosDossierMemorySavedToast", map[string]any{"title": title})
+}
+
+// TodosDossierUseAsReplyBtn says "Use as Reply Draft"
+// in the language the app shows.
+func TodosDossierUseAsReplyBtn() string { return In(i18n.Locale()).TodosDossierUseAsReplyBtn() }
+
+// TodosDossierUseAsReplyBtn says "Use as Reply Draft"
+// in the language of msgs.
+func (msgs Messages) TodosDossierUseAsReplyBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierUseAsReplyBtn", nil)
+}
+
+// TodosDossierCopyArtifactBtn says "Copy"
+// in the language the app shows.
+func TodosDossierCopyArtifactBtn() string { return In(i18n.Locale()).TodosDossierCopyArtifactBtn() }
+
+// TodosDossierCopyArtifactBtn says "Copy"
+// in the language of msgs.
+func (msgs Messages) TodosDossierCopyArtifactBtn() string {
+	return Catalog.Format(msgs.locale, "todosDossierCopyArtifactBtn", nil)
+}
+
+// WfRunsReplanTitle says "Adaptive Re-plan Proposed"
+// in the language the app shows.
+func WfRunsReplanTitle() string { return In(i18n.Locale()).WfRunsReplanTitle() }
+
+// WfRunsReplanTitle says "Adaptive Re-plan Proposed"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanTitle() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanTitle", nil)
+}
+
+// WfRunsReplanApply says "Apply Re-plan & Continue"
+// in the language the app shows.
+func WfRunsReplanApply() string { return In(i18n.Locale()).WfRunsReplanApply() }
+
+// WfRunsReplanApply says "Apply Re-plan & Continue"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanApply() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanApply", nil)
+}
+
+// WfRunsReplanDismiss says "Keep Original Plan"
+// in the language the app shows.
+func WfRunsReplanDismiss() string { return In(i18n.Locale()).WfRunsReplanDismiss() }
+
+// WfRunsReplanDismiss says "Keep Original Plan"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanDismiss() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanDismiss", nil)
+}
+
+// WfRunsReplanNotePlaceholder says "Optional guidance or answer to lock into the Task Dossier…"
+// in the language the app shows.
+func WfRunsReplanNotePlaceholder() string { return In(i18n.Locale()).WfRunsReplanNotePlaceholder() }
+
+// WfRunsReplanNotePlaceholder says "Optional guidance or answer to lock into the Task Dossier…"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanNotePlaceholder() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanNotePlaceholder", nil)
+}
+
+// WfRunsReplanQuestions says "Questions for you:"
+// in the language the app shows.
+func WfRunsReplanQuestions() string { return In(i18n.Locale()).WfRunsReplanQuestions() }
+
+// WfRunsReplanQuestions says "Questions for you:"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanQuestions() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanQuestions", nil)
+}
+
+// WfRunsReplanNewSteps says "Proposed next blocks:"
+// in the language the app shows.
+func WfRunsReplanNewSteps() string { return In(i18n.Locale()).WfRunsReplanNewSteps() }
+
+// WfRunsReplanNewSteps says "Proposed next blocks:"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanNewSteps() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanNewSteps", nil)
+}
+
+// WfRunsReplanAppliedToast says "Applied adaptive replan and resumed run"
+// in the language the app shows.
+func WfRunsReplanAppliedToast() string { return In(i18n.Locale()).WfRunsReplanAppliedToast() }
+
+// WfRunsReplanAppliedToast says "Applied adaptive replan and resumed run"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanAppliedToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanAppliedToast", nil)
+}
+
+// WfRunsReplanDismissedToast says "Dismissed replan and resumed original plan"
+// in the language the app shows.
+func WfRunsReplanDismissedToast() string { return In(i18n.Locale()).WfRunsReplanDismissedToast() }
+
+// WfRunsReplanDismissedToast says "Dismissed replan and resumed original plan"
+// in the language of msgs.
+func (msgs Messages) WfRunsReplanDismissedToast() string {
+	return Catalog.Format(msgs.locale, "wfRunsReplanDismissedToast", nil)
+}
+
+// WfHubTabBlocks says "Blocks & Playbooks"
+// in the language the app shows.
+func WfHubTabBlocks() string { return In(i18n.Locale()).WfHubTabBlocks() }
+
+// WfHubTabBlocks says "Blocks & Playbooks"
+// in the language of msgs.
+func (msgs Messages) WfHubTabBlocks() string {
+	return Catalog.Format(msgs.locale, "wfHubTabBlocks", nil)
+}
+
+// BlocksHubPlaybooksTitle says "Soft Playbooks"
+// in the language the app shows.
+func BlocksHubPlaybooksTitle() string { return In(i18n.Locale()).BlocksHubPlaybooksTitle() }
+
+// BlocksHubPlaybooksTitle says "Soft Playbooks"
+// in the language of msgs.
+func (msgs Messages) BlocksHubPlaybooksTitle() string {
+	return Catalog.Format(msgs.locale, "blocksHubPlaybooksTitle", nil)
+}
+
+// BlocksHubPlaybooksDesc says "Non-binding starting recipes that guide the AI Planner. AI adapts, adds, or skips blocks freely based on task context."
+// in the language the app shows.
+func BlocksHubPlaybooksDesc() string { return In(i18n.Locale()).BlocksHubPlaybooksDesc() }
+
+// BlocksHubPlaybooksDesc says "Non-binding starting recipes that guide the AI Planner. AI adapts, adds, or skips blocks freely based on task context."
+// in the language of msgs.
+func (msgs Messages) BlocksHubPlaybooksDesc() string {
+	return Catalog.Format(msgs.locale, "blocksHubPlaybooksDesc", nil)
+}
+
+// BlocksHubBlocksTitle says "Capability Blocks"
+// in the language the app shows.
+func BlocksHubBlocksTitle() string { return In(i18n.Locale()).BlocksHubBlocksTitle() }
+
+// BlocksHubBlocksTitle says "Capability Blocks"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlocksTitle() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlocksTitle", nil)
+}
+
+// BlocksHubBlocksDesc says "Composable execution units with engine, permission ceiling, worktree isolation, and mounted Skills."
+// in the language the app shows.
+func BlocksHubBlocksDesc() string { return In(i18n.Locale()).BlocksHubBlocksDesc() }
+
+// BlocksHubBlocksDesc says "Composable execution units with engine, permission ceiling, worktree isolation, and mounted Skills."
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlocksDesc() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlocksDesc", nil)
+}
+
+// BlocksHubNewBlockBtn says "New Custom Block"
+// in the language the app shows.
+func BlocksHubNewBlockBtn() string { return In(i18n.Locale()).BlocksHubNewBlockBtn() }
+
+// BlocksHubNewBlockBtn says "New Custom Block"
+// in the language of msgs.
+func (msgs Messages) BlocksHubNewBlockBtn() string {
+	return Catalog.Format(msgs.locale, "blocksHubNewBlockBtn", nil)
+}
+
+// BlocksHubBlockName says "Block Name"
+// in the language the app shows.
+func BlocksHubBlockName() string { return In(i18n.Locale()).BlocksHubBlockName() }
+
+// BlocksHubBlockName says "Block Name"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockName() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockName", nil)
+}
+
+// BlocksHubBlockNamePlaceholder says "e.g. Go Race & Vet Check, Frontend E2E Analyst…"
+// in the language the app shows.
+func BlocksHubBlockNamePlaceholder() string { return In(i18n.Locale()).BlocksHubBlockNamePlaceholder() }
+
+// BlocksHubBlockNamePlaceholder says "e.g. Go Race & Vet Check, Frontend E2E Analyst…"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockNamePlaceholder", nil)
+}
+
+// BlocksHubBlockCategory says "Category"
+// in the language the app shows.
+func BlocksHubBlockCategory() string { return In(i18n.Locale()).BlocksHubBlockCategory() }
+
+// BlocksHubBlockCategory says "Category"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockCategory() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockCategory", nil)
+}
+
+// BlocksHubBlockExecutor says "Executor"
+// in the language the app shows.
+func BlocksHubBlockExecutor() string { return In(i18n.Locale()).BlocksHubBlockExecutor() }
+
+// BlocksHubBlockExecutor says "Executor"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockExecutor() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockExecutor", nil)
+}
+
+// BlocksHubBlockExecutorAgent says "AI Agent"
+// in the language the app shows.
+func BlocksHubBlockExecutorAgent() string { return In(i18n.Locale()).BlocksHubBlockExecutorAgent() }
+
+// BlocksHubBlockExecutorAgent says "AI Agent"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockExecutorAgent() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockExecutorAgent", nil)
+}
+
+// BlocksHubBlockExecutorShell says "Shell Command"
+// in the language the app shows.
+func BlocksHubBlockExecutorShell() string { return In(i18n.Locale()).BlocksHubBlockExecutorShell() }
+
+// BlocksHubBlockExecutorShell says "Shell Command"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockExecutorShell() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockExecutorShell", nil)
+}
+
+// BlocksHubBlockCommand says "Shell Command"
+// in the language the app shows.
+func BlocksHubBlockCommand() string { return In(i18n.Locale()).BlocksHubBlockCommand() }
+
+// BlocksHubBlockCommand says "Shell Command"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockCommand() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockCommand", nil)
+}
+
+// BlocksHubBlockCommandPlaceholder says "e.g. go tool mygo vet . && go test -race ./..."
+// in the language the app shows.
+func BlocksHubBlockCommandPlaceholder() string {
+	return In(i18n.Locale()).BlocksHubBlockCommandPlaceholder()
+}
+
+// BlocksHubBlockCommandPlaceholder says "e.g. go tool mygo vet . && go test -race ./..."
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockCommandPlaceholder() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockCommandPlaceholder", nil)
+}
+
+// BlocksHubBlockSkills says "Mounted Skills (comma-separated)"
+// in the language the app shows.
+func BlocksHubBlockSkills() string { return In(i18n.Locale()).BlocksHubBlockSkills() }
+
+// BlocksHubBlockSkills says "Mounted Skills (comma-separated)"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockSkills() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockSkills", nil)
+}
+
+// BlocksHubBlockSkillsPlaceholder says "e.g. mygo-maintenance, security-review"
+// in the language the app shows.
+func BlocksHubBlockSkillsPlaceholder() string {
+	return In(i18n.Locale()).BlocksHubBlockSkillsPlaceholder()
+}
+
+// BlocksHubBlockSkillsPlaceholder says "e.g. mygo-maintenance, security-review"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockSkillsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockSkillsPlaceholder", nil)
+}
+
+// BlocksHubBlockGuidance says "Guidance / Description"
+// in the language the app shows.
+func BlocksHubBlockGuidance() string { return In(i18n.Locale()).BlocksHubBlockGuidance() }
+
+// BlocksHubBlockGuidance says "Guidance / Description"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockGuidance() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockGuidance", nil)
+}
+
+// BlocksHubBlockGuidancePlaceholder says "What this block does and when the AI Planner should pick it…"
+// in the language the app shows.
+func BlocksHubBlockGuidancePlaceholder() string {
+	return In(i18n.Locale()).BlocksHubBlockGuidancePlaceholder()
+}
+
+// BlocksHubBlockGuidancePlaceholder says "What this block does and when the AI Planner should pick it…"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockGuidancePlaceholder() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockGuidancePlaceholder", nil)
+}
+
+// BlocksHubBlockSaveBtn says "Save Block"
+// in the language the app shows.
+func BlocksHubBlockSaveBtn() string { return In(i18n.Locale()).BlocksHubBlockSaveBtn() }
+
+// BlocksHubBlockSaveBtn says "Save Block"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockSaveBtn() string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockSaveBtn", nil)
+}
+
+// BlocksHubBlockSavedToast says "Saved custom capability block \"{name}\""
+// in the language the app shows.
+func BlocksHubBlockSavedToast(name string) string {
+	return In(i18n.Locale()).BlocksHubBlockSavedToast(name)
+}
+
+// BlocksHubBlockSavedToast says "Saved custom capability block \"{name}\""
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockSavedToast(name string) string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockSavedToast", map[string]any{"name": name})
+}
+
+// BlocksHubBlockDeletedToast says "Deleted custom block \"{name}\""
+// in the language the app shows.
+func BlocksHubBlockDeletedToast(name string) string {
+	return In(i18n.Locale()).BlocksHubBlockDeletedToast(name)
+}
+
+// BlocksHubBlockDeletedToast says "Deleted custom block \"{name}\""
+// in the language of msgs.
+func (msgs Messages) BlocksHubBlockDeletedToast(name string) string {
+	return Catalog.Format(msgs.locale, "blocksHubBlockDeletedToast", map[string]any{"name": name})
+}
+
+// BlocksHubPlaybookDeletedToast says "Deleted custom playbook \"{name}\""
+// in the language the app shows.
+func BlocksHubPlaybookDeletedToast(name string) string {
+	return In(i18n.Locale()).BlocksHubPlaybookDeletedToast(name)
+}
+
+// BlocksHubPlaybookDeletedToast says "Deleted custom playbook \"{name}\""
+// in the language of msgs.
+func (msgs Messages) BlocksHubPlaybookDeletedToast(name string) string {
+	return Catalog.Format(msgs.locale, "blocksHubPlaybookDeletedToast", map[string]any{"name": name})
+}
+
+// BlocksHubBuiltinBadge says "Built-in"
+// in the language the app shows.
+func BlocksHubBuiltinBadge() string { return In(i18n.Locale()).BlocksHubBuiltinBadge() }
+
+// BlocksHubBuiltinBadge says "Built-in"
+// in the language of msgs.
+func (msgs Messages) BlocksHubBuiltinBadge() string {
+	return Catalog.Format(msgs.locale, "blocksHubBuiltinBadge", nil)
+}
+
+// BlocksHubCustomBadge says "Custom"
+// in the language the app shows.
+func BlocksHubCustomBadge() string { return In(i18n.Locale()).BlocksHubCustomBadge() }
+
+// BlocksHubCustomBadge says "Custom"
+// in the language of msgs.
+func (msgs Messages) BlocksHubCustomBadge() string {
+	return Catalog.Format(msgs.locale, "blocksHubCustomBadge", nil)
+}
+
+// TodosSmartPlanPlaybookAuto says "Auto Recipe"
+// in the language the app shows.
+func TodosSmartPlanPlaybookAuto() string { return In(i18n.Locale()).TodosSmartPlanPlaybookAuto() }
+
+// TodosSmartPlanPlaybookAuto says "Auto Recipe"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanPlaybookAuto() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanPlaybookAuto", nil)
+}
+
+// TodosSmartPlanSavePlaybook says "Save as Playbook"
+// in the language the app shows.
+func TodosSmartPlanSavePlaybook() string { return In(i18n.Locale()).TodosSmartPlanSavePlaybook() }
+
+// TodosSmartPlanSavePlaybook says "Save as Playbook"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanSavePlaybook() string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanSavePlaybook", nil)
+}
+
+// TodosSmartPlanSavedPlaybookToast says "Saved \"{name}\" as a reusable Soft Playbook"
+// in the language the app shows.
+func TodosSmartPlanSavedPlaybookToast(name string) string {
+	return In(i18n.Locale()).TodosSmartPlanSavedPlaybookToast(name)
+}
+
+// TodosSmartPlanSavedPlaybookToast says "Saved \"{name}\" as a reusable Soft Playbook"
+// in the language of msgs.
+func (msgs Messages) TodosSmartPlanSavedPlaybookToast(name string) string {
+	return Catalog.Format(msgs.locale, "todosSmartPlanSavedPlaybookToast", map[string]any{"name": name})
+}
+
+// BlockCatGather says "Gather"
+// in the language the app shows.
+func BlockCatGather() string { return In(i18n.Locale()).BlockCatGather() }
+
+// BlockCatGather says "Gather"
+// in the language of msgs.
+func (msgs Messages) BlockCatGather() string {
+	return Catalog.Format(msgs.locale, "blockCatGather", nil)
+}
+
+// BlockCatAnalyze says "Analyze"
+// in the language the app shows.
+func BlockCatAnalyze() string { return In(i18n.Locale()).BlockCatAnalyze() }
+
+// BlockCatAnalyze says "Analyze"
+// in the language of msgs.
+func (msgs Messages) BlockCatAnalyze() string {
+	return Catalog.Format(msgs.locale, "blockCatAnalyze", nil)
+}
+
+// BlockCatImplement says "Implement"
+// in the language the app shows.
+func BlockCatImplement() string { return In(i18n.Locale()).BlockCatImplement() }
+
+// BlockCatImplement says "Implement"
+// in the language of msgs.
+func (msgs Messages) BlockCatImplement() string {
+	return Catalog.Format(msgs.locale, "blockCatImplement", nil)
+}
+
+// BlockCatVerify says "Verify"
+// in the language the app shows.
+func BlockCatVerify() string { return In(i18n.Locale()).BlockCatVerify() }
+
+// BlockCatVerify says "Verify"
+// in the language of msgs.
+func (msgs Messages) BlockCatVerify() string {
+	return Catalog.Format(msgs.locale, "blockCatVerify", nil)
+}
+
+// BlockCatGate says "Gate"
+// in the language the app shows.
+func BlockCatGate() string { return In(i18n.Locale()).BlockCatGate() }
+
+// BlockCatGate says "Gate"
+// in the language of msgs.
+func (msgs Messages) BlockCatGate() string {
+	return Catalog.Format(msgs.locale, "blockCatGate", nil)
+}
+
+// BlockCatDeliver says "Deliver"
+// in the language the app shows.
+func BlockCatDeliver() string { return In(i18n.Locale()).BlockCatDeliver() }
+
+// BlockCatDeliver says "Deliver"
+// in the language of msgs.
+func (msgs Messages) BlockCatDeliver() string {
+	return Catalog.Format(msgs.locale, "blockCatDeliver", nil)
+}
+
+// BlockExecAgent says "AI Agent"
+// in the language the app shows.
+func BlockExecAgent() string { return In(i18n.Locale()).BlockExecAgent() }
+
+// BlockExecAgent says "AI Agent"
+// in the language of msgs.
+func (msgs Messages) BlockExecAgent() string {
+	return Catalog.Format(msgs.locale, "blockExecAgent", nil)
+}
+
+// BlockExecShell says "Shell"
+// in the language the app shows.
+func BlockExecShell() string { return In(i18n.Locale()).BlockExecShell() }
+
+// BlockExecShell says "Shell"
+// in the language of msgs.
+func (msgs Messages) BlockExecShell() string {
+	return Catalog.Format(msgs.locale, "blockExecShell", nil)
+}
+
+// BlockExecMCP says "MCP Action"
+// in the language the app shows.
+func BlockExecMCP() string { return In(i18n.Locale()).BlockExecMCP() }
+
+// BlockExecMCP says "MCP Action"
+// in the language of msgs.
+func (msgs Messages) BlockExecMCP() string {
+	return Catalog.Format(msgs.locale, "blockExecMCP", nil)
+}
+
+// BlockExecGate says "Human Gate"
+// in the language the app shows.
+func BlockExecGate() string { return In(i18n.Locale()).BlockExecGate() }
+
+// BlockExecGate says "Human Gate"
+// in the language of msgs.
+func (msgs Messages) BlockExecGate() string {
+	return Catalog.Format(msgs.locale, "blockExecGate", nil)
+}
+
+// BlockEffectReadOnly says "Read-only"
+// in the language the app shows.
+func BlockEffectReadOnly() string { return In(i18n.Locale()).BlockEffectReadOnly() }
+
+// BlockEffectReadOnly says "Read-only"
+// in the language of msgs.
+func (msgs Messages) BlockEffectReadOnly() string {
+	return Catalog.Format(msgs.locale, "blockEffectReadOnly", nil)
+}
+
+// BlockEffectLocalWrite says "Local Write"
+// in the language the app shows.
+func BlockEffectLocalWrite() string { return In(i18n.Locale()).BlockEffectLocalWrite() }
+
+// BlockEffectLocalWrite says "Local Write"
+// in the language of msgs.
+func (msgs Messages) BlockEffectLocalWrite() string {
+	return Catalog.Format(msgs.locale, "blockEffectLocalWrite", nil)
+}
+
+// BlockEffectExternalWrite says "External Write"
+// in the language the app shows.
+func BlockEffectExternalWrite() string { return In(i18n.Locale()).BlockEffectExternalWrite() }
+
+// BlockEffectExternalWrite says "External Write"
+// in the language of msgs.
+func (msgs Messages) BlockEffectExternalWrite() string {
+	return Catalog.Format(msgs.locale, "blockEffectExternalWrite", nil)
+}
+
+// ArtifactKindContextBrief says "Context Brief"
+// in the language the app shows.
+func ArtifactKindContextBrief() string { return In(i18n.Locale()).ArtifactKindContextBrief() }
+
+// ArtifactKindContextBrief says "Context Brief"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindContextBrief() string {
+	return Catalog.Format(msgs.locale, "artifactKindContextBrief", nil)
+}
+
+// ArtifactKindRootCause says "Root Cause"
+// in the language the app shows.
+func ArtifactKindRootCause() string { return In(i18n.Locale()).ArtifactKindRootCause() }
+
+// ArtifactKindRootCause says "Root Cause"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindRootCause() string {
+	return Catalog.Format(msgs.locale, "artifactKindRootCause", nil)
+}
+
+// ArtifactKindDesignPlan says "Design Plan"
+// in the language the app shows.
+func ArtifactKindDesignPlan() string { return In(i18n.Locale()).ArtifactKindDesignPlan() }
+
+// ArtifactKindDesignPlan says "Design Plan"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindDesignPlan() string {
+	return Catalog.Format(msgs.locale, "artifactKindDesignPlan", nil)
+}
+
+// ArtifactKindCodePatch says "Code Patch"
+// in the language the app shows.
+func ArtifactKindCodePatch() string { return In(i18n.Locale()).ArtifactKindCodePatch() }
+
+// ArtifactKindCodePatch says "Code Patch"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindCodePatch() string {
+	return Catalog.Format(msgs.locale, "artifactKindCodePatch", nil)
+}
+
+// ArtifactKindTestReport says "Test Report"
+// in the language the app shows.
+func ArtifactKindTestReport() string { return In(i18n.Locale()).ArtifactKindTestReport() }
+
+// ArtifactKindTestReport says "Test Report"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindTestReport() string {
+	return Catalog.Format(msgs.locale, "artifactKindTestReport", nil)
+}
+
+// ArtifactKindReviewFindings says "Review Findings"
+// in the language the app shows.
+func ArtifactKindReviewFindings() string { return In(i18n.Locale()).ArtifactKindReviewFindings() }
+
+// ArtifactKindReviewFindings says "Review Findings"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindReviewFindings() string {
+	return Catalog.Format(msgs.locale, "artifactKindReviewFindings", nil)
+}
+
+// ArtifactKindReplyDraft says "Reply Draft"
+// in the language the app shows.
+func ArtifactKindReplyDraft() string { return In(i18n.Locale()).ArtifactKindReplyDraft() }
+
+// ArtifactKindReplyDraft says "Reply Draft"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindReplyDraft() string {
+	return Catalog.Format(msgs.locale, "artifactKindReplyDraft", nil)
+}
+
+// ArtifactKindTicketUpdate says "Ticket Update"
+// in the language the app shows.
+func ArtifactKindTicketUpdate() string { return In(i18n.Locale()).ArtifactKindTicketUpdate() }
+
+// ArtifactKindTicketUpdate says "Ticket Update"
+// in the language of msgs.
+func (msgs Messages) ArtifactKindTicketUpdate() string {
+	return Catalog.Format(msgs.locale, "artifactKindTicketUpdate", nil)
+}
+
+// ReplanActionInsert says "Insert Steps"
+// in the language the app shows.
+func ReplanActionInsert() string { return In(i18n.Locale()).ReplanActionInsert() }
+
+// ReplanActionInsert says "Insert Steps"
+// in the language of msgs.
+func (msgs Messages) ReplanActionInsert() string {
+	return Catalog.Format(msgs.locale, "replanActionInsert", nil)
+}
+
+// ReplanActionReplace says "Pivot Plan"
+// in the language the app shows.
+func ReplanActionReplace() string { return In(i18n.Locale()).ReplanActionReplace() }
+
+// ReplanActionReplace says "Pivot Plan"
+// in the language of msgs.
+func (msgs Messages) ReplanActionReplace() string {
+	return Catalog.Format(msgs.locale, "replanActionReplace", nil)
+}
+
+// ReplanActionPause says "Needs Decision"
+// in the language the app shows.
+func ReplanActionPause() string { return In(i18n.Locale()).ReplanActionPause() }
+
+// ReplanActionPause says "Needs Decision"
+// in the language of msgs.
+func (msgs Messages) ReplanActionPause() string {
+	return Catalog.Format(msgs.locale, "replanActionPause", nil)
+}
+
+// DossierDecidedByHuman says "Human"
+// in the language the app shows.
+func DossierDecidedByHuman() string { return In(i18n.Locale()).DossierDecidedByHuman() }
+
+// DossierDecidedByHuman says "Human"
+// in the language of msgs.
+func (msgs Messages) DossierDecidedByHuman() string {
+	return Catalog.Format(msgs.locale, "dossierDecidedByHuman", nil)
+}
+
+// PlaybookBugfixName says "Bug Triage & Minimal Fix"
+// in the language the app shows.
+func PlaybookBugfixName() string { return In(i18n.Locale()).PlaybookBugfixName() }
+
+// PlaybookBugfixName says "Bug Triage & Minimal Fix"
+// in the language of msgs.
+func (msgs Messages) PlaybookBugfixName() string {
+	return Catalog.Format(msgs.locale, "playbookBugfixName", nil)
+}
+
+// PlaybookBugfixDesc says "Gather external ticket/thread context, locate root cause read-only, confirm direction, patch in worktree, and draft r…"
+// in the language the app shows.
+func PlaybookBugfixDesc() string { return In(i18n.Locale()).PlaybookBugfixDesc() }
+
+// PlaybookBugfixDesc says "Gather external ticket/thread context, locate root cause read-only, confirm direction, patch in worktree, and draft r…"
+// in the language of msgs.
+func (msgs Messages) PlaybookBugfixDesc() string {
+	return Catalog.Format(msgs.locale, "playbookBugfixDesc", nil)
+}
+
+// PlaybookFeatureName says "Feature Design & Delivery"
+// in the language the app shows.
+func PlaybookFeatureName() string { return In(i18n.Locale()).PlaybookFeatureName() }
+
+// PlaybookFeatureName says "Feature Design & Delivery"
+// in the language of msgs.
+func (msgs Messages) PlaybookFeatureName() string {
+	return Catalog.Format(msgs.locale, "playbookFeatureName", nil)
+}
+
+// PlaybookFeatureDesc says "Design read-only first, pause for human plan sign-off, implement cleanly in worktree, and run independent code review."
+// in the language the app shows.
+func PlaybookFeatureDesc() string { return In(i18n.Locale()).PlaybookFeatureDesc() }
+
+// PlaybookFeatureDesc says "Design read-only first, pause for human plan sign-off, implement cleanly in worktree, and run independent code review."
+// in the language of msgs.
+func (msgs Messages) PlaybookFeatureDesc() string {
+	return Catalog.Format(msgs.locale, "playbookFeatureDesc", nil)
+}
+
+// PlaybookInvestigationName says "Read-Only Investigation & Reply"
+// in the language the app shows.
+func PlaybookInvestigationName() string { return In(i18n.Locale()).PlaybookInvestigationName() }
+
+// PlaybookInvestigationName says "Read-Only Investigation & Reply"
+// in the language of msgs.
+func (msgs Messages) PlaybookInvestigationName() string {
+	return Catalog.Format(msgs.locale, "playbookInvestigationName", nil)
+}
+
+// PlaybookInvestigationDesc says "Pure read-only evidence gathering and root-cause analysis ending in a stakeholder reply draft (no code edits)."
+// in the language the app shows.
+func PlaybookInvestigationDesc() string { return In(i18n.Locale()).PlaybookInvestigationDesc() }
+
+// PlaybookInvestigationDesc says "Pure read-only evidence gathering and root-cause analysis ending in a stakeholder reply draft (no code edits)."
+// in the language of msgs.
+func (msgs Messages) PlaybookInvestigationDesc() string {
+	return Catalog.Format(msgs.locale, "playbookInvestigationDesc", nil)
+}
+
+// PlaybookReviewName says "Independent Code Review"
+// in the language the app shows.
+func PlaybookReviewName() string { return In(i18n.Locale()).PlaybookReviewName() }
+
+// PlaybookReviewName says "Independent Code Review"
+// in the language of msgs.
+func (msgs Messages) PlaybookReviewName() string {
+	return Catalog.Format(msgs.locale, "playbookReviewName", nil)
+}
+
+// PlaybookReviewDesc says "Inspect diffs with a strict read-only reviewer and draft structured review feedback."
+// in the language the app shows.
+func PlaybookReviewDesc() string { return In(i18n.Locale()).PlaybookReviewDesc() }
+
+// PlaybookReviewDesc says "Inspect diffs with a strict read-only reviewer and draft structured review feedback."
+// in the language of msgs.
+func (msgs Messages) PlaybookReviewDesc() string {
+	return Catalog.Format(msgs.locale, "playbookReviewDesc", nil)
+}
+
+// BuiltinBlockGatherName says "Gather External Context"
+// in the language the app shows.
+func BuiltinBlockGatherName() string { return In(i18n.Locale()).BuiltinBlockGatherName() }
+
+// BuiltinBlockGatherName says "Gather External Context"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockGatherName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockGatherName", nil)
+}
+
+// BuiltinBlockGatherDesc says "Inspect linked Jira/Confluence/GitHub/Slack/Sentry references in read-only mode and synthesize a clean context brief."
+// in the language the app shows.
+func BuiltinBlockGatherDesc() string { return In(i18n.Locale()).BuiltinBlockGatherDesc() }
+
+// BuiltinBlockGatherDesc says "Inspect linked Jira/Confluence/GitHub/Slack/Sentry references in read-only mode and synthesize a clean context brief."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockGatherDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockGatherDesc", nil)
+}
+
+// BuiltinBlockRootCauseName says "Root-Cause Analysis"
+// in the language the app shows.
+func BuiltinBlockRootCauseName() string { return In(i18n.Locale()).BuiltinBlockRootCauseName() }
+
+// BuiltinBlockRootCauseName says "Root-Cause Analysis"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockRootCauseName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockRootCauseName", nil)
+}
+
+// BuiltinBlockRootCauseDesc says "Trace bugs, errors, or regressions from symptoms to exact code lines and separate confirmed facts from hypotheses."
+// in the language the app shows.
+func BuiltinBlockRootCauseDesc() string { return In(i18n.Locale()).BuiltinBlockRootCauseDesc() }
+
+// BuiltinBlockRootCauseDesc says "Trace bugs, errors, or regressions from symptoms to exact code lines and separate confirmed facts from hypotheses."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockRootCauseDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockRootCauseDesc", nil)
+}
+
+// BuiltinBlockDesignName says "Design & Implementation Plan"
+// in the language the app shows.
+func BuiltinBlockDesignName() string { return In(i18n.Locale()).BuiltinBlockDesignName() }
+
+// BuiltinBlockDesignName says "Design & Implementation Plan"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockDesignName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockDesignName", nil)
+}
+
+// BuiltinBlockDesignDesc says "Read the codebase and produce a concise, concrete implementation plan covering affected files, edge cases, and test s…"
+// in the language the app shows.
+func BuiltinBlockDesignDesc() string { return In(i18n.Locale()).BuiltinBlockDesignDesc() }
+
+// BuiltinBlockDesignDesc says "Read the codebase and produce a concise, concrete implementation plan covering affected files, edge cases, and test s…"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockDesignDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockDesignDesc", nil)
+}
+
+// BuiltinBlockGateName says "Human Approval Checkpoint"
+// in the language the app shows.
+func BuiltinBlockGateName() string { return In(i18n.Locale()).BuiltinBlockGateName() }
+
+// BuiltinBlockGateName says "Human Approval Checkpoint"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockGateName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockGateName", nil)
+}
+
+// BuiltinBlockGateDesc says "Pause execution for human review and decision before high-impact code changes or external actions."
+// in the language the app shows.
+func BuiltinBlockGateDesc() string { return In(i18n.Locale()).BuiltinBlockGateDesc() }
+
+// BuiltinBlockGateDesc says "Pause execution for human review and decision before high-impact code changes or external actions."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockGateDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockGateDesc", nil)
+}
+
+// BuiltinBlockImplName says "Implement Code & Tests"
+// in the language the app shows.
+func BuiltinBlockImplName() string { return In(i18n.Locale()).BuiltinBlockImplName() }
+
+// BuiltinBlockImplName says "Implement Code & Tests"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockImplName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockImplName", nil)
+}
+
+// BuiltinBlockImplDesc says "Apply targeted code changes and focused regression/unit tests in an isolated git worktree."
+// in the language the app shows.
+func BuiltinBlockImplDesc() string { return In(i18n.Locale()).BuiltinBlockImplDesc() }
+
+// BuiltinBlockImplDesc says "Apply targeted code changes and focused regression/unit tests in an isolated git worktree."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockImplDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockImplDesc", nil)
+}
+
+// BuiltinBlockVerifyShellName says "Automated Checks & Tests"
+// in the language the app shows.
+func BuiltinBlockVerifyShellName() string { return In(i18n.Locale()).BuiltinBlockVerifyShellName() }
+
+// BuiltinBlockVerifyShellName says "Automated Checks & Tests"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockVerifyShellName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockVerifyShellName", nil)
+}
+
+// BuiltinBlockVerifyShellDesc says "Run deterministic project test/build/lint commands to verify the change passes without regressions."
+// in the language the app shows.
+func BuiltinBlockVerifyShellDesc() string { return In(i18n.Locale()).BuiltinBlockVerifyShellDesc() }
+
+// BuiltinBlockVerifyShellDesc says "Run deterministic project test/build/lint commands to verify the change passes without regressions."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockVerifyShellDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockVerifyShellDesc", nil)
+}
+
+// BuiltinBlockVerifyReviewName says "Independent Code Review"
+// in the language the app shows.
+func BuiltinBlockVerifyReviewName() string { return In(i18n.Locale()).BuiltinBlockVerifyReviewName() }
+
+// BuiltinBlockVerifyReviewName says "Independent Code Review"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockVerifyReviewName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockVerifyReviewName", nil)
+}
+
+// BuiltinBlockVerifyReviewDesc says "Review git diffs with a read-only reviewer engine to catch correctness bugs, races, security issues, and missing tests."
+// in the language the app shows.
+func BuiltinBlockVerifyReviewDesc() string { return In(i18n.Locale()).BuiltinBlockVerifyReviewDesc() }
+
+// BuiltinBlockVerifyReviewDesc says "Review git diffs with a read-only reviewer engine to catch correctness bugs, races, security issues, and missing tests."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockVerifyReviewDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockVerifyReviewDesc", nil)
+}
+
+// BuiltinBlockReplyDraftName says "Draft Stakeholder Reply / Update"
+// in the language the app shows.
+func BuiltinBlockReplyDraftName() string { return In(i18n.Locale()).BuiltinBlockReplyDraftName() }
+
+// BuiltinBlockReplyDraftName says "Draft Stakeholder Reply / Update"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockReplyDraftName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockReplyDraftName", nil)
+}
+
+// BuiltinBlockReplyDraftDesc says "Draft a concise, ready-to-send status update for Slack, WeCom, Jira, or PR comments summarizing findings and verifica…"
+// in the language the app shows.
+func BuiltinBlockReplyDraftDesc() string { return In(i18n.Locale()).BuiltinBlockReplyDraftDesc() }
+
+// BuiltinBlockReplyDraftDesc says "Draft a concise, ready-to-send status update for Slack, WeCom, Jira, or PR comments summarizing findings and verifica…"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockReplyDraftDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockReplyDraftDesc", nil)
+}
+
+// BuiltinBlockSyncExtName says "Sync Update to External Platform"
+// in the language the app shows.
+func BuiltinBlockSyncExtName() string { return In(i18n.Locale()).BuiltinBlockSyncExtName() }
+
+// BuiltinBlockSyncExtName says "Sync Update to External Platform"
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockSyncExtName() string {
+	return Catalog.Format(msgs.locale, "builtinBlockSyncExtName", nil)
+}
+
+// BuiltinBlockSyncExtDesc says "Post an approved status update or comment back to Jira, GitHub, Linear, or Slack using connected MCP connectors."
+// in the language the app shows.
+func BuiltinBlockSyncExtDesc() string { return In(i18n.Locale()).BuiltinBlockSyncExtDesc() }
+
+// BuiltinBlockSyncExtDesc says "Post an approved status update or comment back to Jira, GitHub, Linear, or Slack using connected MCP connectors."
+// in the language of msgs.
+func (msgs Messages) BuiltinBlockSyncExtDesc() string {
+	return Catalog.Format(msgs.locale, "builtinBlockSyncExtDesc", nil)
+}
+
+// PolicyNoteWorktree says "Enabled isolated git worktree automatically because this plan modifies local code."
+// in the language the app shows.
+func PolicyNoteWorktree() string { return In(i18n.Locale()).PolicyNoteWorktree() }
+
+// PolicyNoteWorktree says "Enabled isolated git worktree automatically because this plan modifies local code."
+// in the language of msgs.
+func (msgs Messages) PolicyNoteWorktree() string {
+	return Catalog.Format(msgs.locale, "policyNoteWorktree", nil)
+}
+
+// PolicyNoteVerifyAdded says "Auto-added verification step ({cmd}) before delivery."
+// in the language the app shows.
+func PolicyNoteVerifyAdded(cmd string) string { return In(i18n.Locale()).PolicyNoteVerifyAdded(cmd) }
+
+// PolicyNoteVerifyAdded says "Auto-added verification step ({cmd}) before delivery."
+// in the language of msgs.
+func (msgs Messages) PolicyNoteVerifyAdded(cmd string) string {
+	return Catalog.Format(msgs.locale, "policyNoteVerifyAdded", map[string]any{"cmd": cmd})
+}
+
+// PolicyNoteVerifySkipped says "No project test command detected; skipped auto-injecting shell verification step."
+// in the language the app shows.
+func PolicyNoteVerifySkipped() string { return In(i18n.Locale()).PolicyNoteVerifySkipped() }
+
+// PolicyNoteVerifySkipped says "No project test command detected; skipped auto-injecting shell verification step."
+// in the language of msgs.
+func (msgs Messages) PolicyNoteVerifySkipped() string {
+	return Catalog.Format(msgs.locale, "policyNoteVerifySkipped", nil)
+}
+
+// PolicyNoteGateExternal says "Auto-added human approval gate before external write action."
+// in the language the app shows.
+func PolicyNoteGateExternal() string { return In(i18n.Locale()).PolicyNoteGateExternal() }
+
+// PolicyNoteGateExternal says "Auto-added human approval gate before external write action."
+// in the language of msgs.
+func (msgs Messages) PolicyNoteGateExternal() string {
+	return Catalog.Format(msgs.locale, "policyNoteGateExternal", nil)
+}
+
+// PolicyNoteVerifyDisabled says "Disabled shell verification step because no project test command was detected."
+// in the language the app shows.
+func PolicyNoteVerifyDisabled() string { return In(i18n.Locale()).PolicyNoteVerifyDisabled() }
+
+// PolicyNoteVerifyDisabled says "Disabled shell verification step because no project test command was detected."
+// in the language of msgs.
+func (msgs Messages) PolicyNoteVerifyDisabled() string {
+	return Catalog.Format(msgs.locale, "policyNoteVerifyDisabled", nil)
+}
+
+// TodosTabReady says "Ready ({count})"
+// in the language the app shows.
+func TodosTabReady(count string) string { return In(i18n.Locale()).TodosTabReady(count) }
+
+// TodosTabReady says "Ready ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosTabReady(count string) string {
+	return Catalog.Format(msgs.locale, "todosTabReady", map[string]any{"count": count})
+}
+
+// TodosPrepPreppingBadge says "Auto-Prepping…"
+// in the language the app shows.
+func TodosPrepPreppingBadge() string { return In(i18n.Locale()).TodosPrepPreppingBadge() }
+
+// TodosPrepPreppingBadge says "Auto-Prepping…"
+// in the language of msgs.
+func (msgs Messages) TodosPrepPreppingBadge() string {
+	return Catalog.Format(msgs.locale, "todosPrepPreppingBadge", nil)
+}
+
+// TodosPrepReadyBadge says "Ready for Approval"
+// in the language the app shows.
+func TodosPrepReadyBadge() string { return In(i18n.Locale()).TodosPrepReadyBadge() }
+
+// TodosPrepReadyBadge says "Ready for Approval"
+// in the language of msgs.
+func (msgs Messages) TodosPrepReadyBadge() string {
+	return Catalog.Format(msgs.locale, "todosPrepReadyBadge", nil)
+}
+
+// TodosPrepFailedBadge says "Prep Failed"
+// in the language the app shows.
+func TodosPrepFailedBadge() string { return In(i18n.Locale()).TodosPrepFailedBadge() }
+
+// TodosPrepFailedBadge says "Prep Failed"
+// in the language of msgs.
+func (msgs Messages) TodosPrepFailedBadge() string {
+	return Catalog.Format(msgs.locale, "todosPrepFailedBadge", nil)
+}
+
+// TodosUnreadSignalsBadge says "+{count} new"
+// in the language the app shows.
+func TodosUnreadSignalsBadge(count string) string {
+	return In(i18n.Locale()).TodosUnreadSignalsBadge(count)
+}
+
+// TodosUnreadSignalsBadge says "+{count} new"
+// in the language of msgs.
+func (msgs Messages) TodosUnreadSignalsBadge(count string) string {
+	return Catalog.Format(msgs.locale, "todosUnreadSignalsBadge", map[string]any{"count": count})
+}
+
+// TodosSourcesCountBadge says "{count} sources"
+// in the language the app shows.
+func TodosSourcesCountBadge(count string) string {
+	return In(i18n.Locale()).TodosSourcesCountBadge(count)
+}
+
+// TodosSourcesCountBadge says "{count} sources"
+// in the language of msgs.
+func (msgs Messages) TodosSourcesCountBadge(count string) string {
+	return Catalog.Format(msgs.locale, "todosSourcesCountBadge", map[string]any{"count": count})
+}
+
+// TodosPreAnalysisTitle says "AI Pre-Analysis (Read-Only)"
+// in the language the app shows.
+func TodosPreAnalysisTitle() string { return In(i18n.Locale()).TodosPreAnalysisTitle() }
+
+// TodosPreAnalysisTitle says "AI Pre-Analysis (Read-Only)"
+// in the language of msgs.
+func (msgs Messages) TodosPreAnalysisTitle() string {
+	return Catalog.Format(msgs.locale, "todosPreAnalysisTitle", nil)
+}
+
+// TodosApproveAndExecuteBtn says "Approve & Run Plan"
+// in the language the app shows.
+func TodosApproveAndExecuteBtn() string { return In(i18n.Locale()).TodosApproveAndExecuteBtn() }
+
+// TodosApproveAndExecuteBtn says "Approve & Run Plan"
+// in the language of msgs.
+func (msgs Messages) TodosApproveAndExecuteBtn() string {
+	return Catalog.Format(msgs.locale, "todosApproveAndExecuteBtn", nil)
+}
+
+// TodosRePrepBtn says "Re-Analyze"
+// in the language the app shows.
+func TodosRePrepBtn() string { return In(i18n.Locale()).TodosRePrepBtn() }
+
+// TodosRePrepBtn says "Re-Analyze"
+// in the language of msgs.
+func (msgs Messages) TodosRePrepBtn() string {
+	return Catalog.Format(msgs.locale, "todosRePrepBtn", nil)
+}
+
+// TodosClusterMergedToast says "Clustered into existing case \"{title}\" — refreshing pre-analysis"
+// in the language the app shows.
+func TodosClusterMergedToast(title string) string {
+	return In(i18n.Locale()).TodosClusterMergedToast(title)
+}
+
+// TodosClusterMergedToast says "Clustered into existing case \"{title}\" — refreshing pre-analysis"
+// in the language of msgs.
+func (msgs Messages) TodosClusterMergedToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosClusterMergedToast", map[string]any{"title": title})
+}
+
+// TodosClusterCreatedToast says "Created new case \"{title}\" — auto-prepping read-only"
+// in the language the app shows.
+func TodosClusterCreatedToast(title string) string {
+	return In(i18n.Locale()).TodosClusterCreatedToast(title)
+}
+
+// TodosClusterCreatedToast says "Created new case \"{title}\" — auto-prepping read-only"
+// in the language of msgs.
+func (msgs Messages) TodosClusterCreatedToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosClusterCreatedToast", map[string]any{"title": title})
+}
+
+// TodosSplitSourceBtn says "Split Out"
+// in the language the app shows.
+func TodosSplitSourceBtn() string { return In(i18n.Locale()).TodosSplitSourceBtn() }
+
+// TodosSplitSourceBtn says "Split Out"
+// in the language of msgs.
+func (msgs Messages) TodosSplitSourceBtn() string {
+	return Catalog.Format(msgs.locale, "todosSplitSourceBtn", nil)
+}
+
+// TodosMoveSourceBtn says "Move To"
+// in the language the app shows.
+func TodosMoveSourceBtn() string { return In(i18n.Locale()).TodosMoveSourceBtn() }
+
+// TodosMoveSourceBtn says "Move To"
+// in the language of msgs.
+func (msgs Messages) TodosMoveSourceBtn() string {
+	return Catalog.Format(msgs.locale, "todosMoveSourceBtn", nil)
+}
+
+// TodosSplitSourceToast says "Split source into new case \"{title}\""
+// in the language the app shows.
+func TodosSplitSourceToast(title string) string {
+	return In(i18n.Locale()).TodosSplitSourceToast(title)
+}
+
+// TodosSplitSourceToast says "Split source into new case \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosSplitSourceToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosSplitSourceToast", map[string]any{"title": title})
+}
+
+// TodosMoveSourceToast says "Moved source into \"{title}\""
+// in the language the app shows.
+func TodosMoveSourceToast(title string) string { return In(i18n.Locale()).TodosMoveSourceToast(title) }
+
+// TodosMoveSourceToast says "Moved source into \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosMoveSourceToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosMoveSourceToast", map[string]any{"title": title})
+}
+
+// TodosEmptyReady says "No cases awaiting approval yet. Incoming signals automatically cluster and prepare plans here."
+// in the language the app shows.
+func TodosEmptyReady() string { return In(i18n.Locale()).TodosEmptyReady() }
+
+// TodosEmptyReady says "No cases awaiting approval yet. Incoming signals automatically cluster and prepare plans here."
+// in the language of msgs.
+func (msgs Messages) TodosEmptyReady() string {
+	return Catalog.Format(msgs.locale, "todosEmptyReady", nil)
 }

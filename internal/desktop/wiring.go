@@ -345,6 +345,22 @@ func newEngine(logger *slog.Logger, settings *config.Store) (*engine, error) {
 			}
 			return config.AgentProfile{}, false
 		},
+		BindSessionDossier: func(sessionID, dossierID, runID, nodeID string) {
+			if e.workspace != nil {
+				e.workspace.bindSessionDossier(sessionID, dossierID, runID, nodeID)
+			}
+		},
+		RenderNodePrompt: func(run workflow.RunRecord, node config.WorkflowNode, upstream string, attempt int) (string, bool) {
+			if e.workspace == nil {
+				return "", false
+			}
+			return e.workspace.renderWorkflowDossierPrompt(run, node, upstream, attempt)
+		},
+		OnNodeDone: func(run workflow.RunRecord, node config.WorkflowNode, st workflow.NodeState) {
+			if e.workspace != nil {
+				e.workspace.onWorkflowNodeDone(run, node, st)
+			}
+		},
 		Logger: logger,
 	})
 	e.remote = remote.NewBridge(e.desk, logger)

@@ -14,11 +14,14 @@ import (
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
+	"agent-desk/internal/blocks"
 	"agent-desk/internal/chromeuse"
 	"agent-desk/internal/computeruse"
 	"agent-desk/internal/config"
 	"agent-desk/internal/daemon"
+	"agent-desk/internal/dossier"
 	"agent-desk/internal/gitx"
+	"agent-desk/internal/intake"
 	"agent-desk/internal/remote"
 	"agent-desk/internal/router"
 	"agent-desk/internal/schedule"
@@ -192,6 +195,18 @@ func newShell(eng *engine, core app.Core, settings *config.Store, envs *config.E
 					return errors.New("workflow engine unavailable")
 				}
 				return eng.workflows.ApproveGate(runID, nodeID, note)
+			},
+			ApproveReplan: func(runID, note string) (workflow.RunRecord, error) {
+				if eng.workspace == nil {
+					return workflow.RunRecord{}, errors.New("workspace control plane unavailable")
+				}
+				return eng.workspace.approveRunReplan(runID, note)
+			},
+			DismissReplan: func(runID string) (workflow.RunRecord, error) {
+				if eng.workspace == nil {
+					return workflow.RunRecord{}, errors.New("workspace control plane unavailable")
+				}
+				return eng.workspace.dismissRunReplan(runID)
 			},
 			Stop: func(runID string) {
 				if eng.workflows != nil {
@@ -541,6 +556,13 @@ func (s *shell) attachTodos(st *todos.Store) {
 		s.model.SetTodoReplyDrafter(s.eng.todoSync.DraftReply)
 		s.model.SetTodoLinkResolver(s.eng.todoSync.ResolveFromLink)
 	}
+}
+
+func (s *shell) attachDossier(st *dossier.Store, catalog *blocks.CatalogStore, planner *blocks.Planner, intakeEng *intake.Engine) {
+	s.model.SetDossierStore(st)
+	s.model.SetBlocksCatalog(catalog)
+	s.model.SetSmartPlanner(planner)
+	s.model.SetIntakeEngine(intakeEng)
 }
 
 const todoDueReminderLead = 15 * time.Minute

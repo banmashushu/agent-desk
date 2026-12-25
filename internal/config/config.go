@@ -42,6 +42,10 @@ type Settings struct {
 	DefaultModels ChildModels `json:"defaultModels"`
 	// ChildModels are the models the agents a session starts run.
 	ChildModels ChildModels `json:"childModels"`
+	// PlannerProvider and PlannerModel optionally pin the AI engine and model
+	// used by Agent Desk's Dynamic Task Planner (empty auto-routes a lightweight model).
+	PlannerProvider agent.Provider `json:"plannerProvider,omitempty"`
+	PlannerModel    string         `json:"plannerModel,omitempty"`
 	// Notify chooses the system notifications shown while agent-desk is
 	// in the background.
 	Notify Notify `json:"notify"`

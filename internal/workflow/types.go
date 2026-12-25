@@ -81,6 +81,28 @@ func (n NodeState) Clone() *NodeState {
 	return &c
 }
 
+// PendingReplanInfo describes a mid-flight adaptive plan pivot awaiting human
+// confirmation before downstream nodes are dispatched.
+type PendingReplanInfo struct {
+	Action      string    `json:"action"` // insert_steps | replace_remaining | pause_for_human
+	Reason      string    `json:"reason"`
+	FromNodeID  string    `json:"fromNodeId,omitempty"`
+	NewTitles   []string  `json:"newTitles,omitempty"`
+	Questions   []string  `json:"questions,omitempty"`
+	RequestedAt time.Time `json:"requestedAt,omitempty"`
+}
+
+// Clone returns a deep copy of p.
+func (p *PendingReplanInfo) Clone() *PendingReplanInfo {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.NewTitles = slices.Clone(p.NewTitles)
+	cp.Questions = slices.Clone(p.Questions)
+	return &cp
+}
+
 // RunRecord is a complete immutable snapshot of a workflow run, persisted to
 // ~/.agent-desk/workflow-runs.json and broadcast to UI / CLI subscribers.
 type RunRecord struct {
@@ -99,7 +121,9 @@ type RunRecord struct {
 	WorktreeMerged       bool                  `json:"worktreeMerged,omitempty"`
 	WorktreeMergeFiles   int                   `json:"worktreeMergeFiles,omitempty"`
 	PRURL                string                `json:"prUrl,omitempty"`
-	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink"
+	Trigger              string                `json:"trigger,omitempty"` // "canvas", "cli", "cron", "github_ci_failure", "deeplink", "smart_plan"
+	DossierID            string                `json:"dossierId,omitempty"`
+	PendingReplan        *PendingReplanInfo    `json:"pendingReplan,omitempty"`
 	// CustomGraph reports that this run was launched from a dynamically generated
 	// or unsaved ad-hoc graph rather than an unmodified catalog template, so it
 	// must not be flagged as outdated or overwritten by catalog lookup.
@@ -117,6 +141,7 @@ type RunRecord struct {
 func (r RunRecord) Clone() RunRecord {
 	out := r
 	out.Graph = r.Graph.Clone()
+	out.PendingReplan = r.PendingReplan.Clone()
 	out.Nodes = make(map[string]*NodeState, len(r.Nodes))
 	for k, v := range r.Nodes {
 		if v != nil {
@@ -171,6 +196,7 @@ type RunRequest struct {
 	Worktree          bool
 	Env               []string
 	Trigger           string
+	DossierID         string
 	CustomGraph       bool
 	AutoApproveGates  bool
 	PermissionCeiling agent.Permission

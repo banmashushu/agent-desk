@@ -520,3 +520,58 @@ func tokenSimilarity(a, b map[string]bool) (dice float64, containment float64) {
 	containment = float64(shared) / float64(len(small))
 	return dice, containment
 }
+
+// MatchExistingCase determines whether an incoming signal item belongs to an
+// existing active Case (non-done item) using deterministic rules: shared ticket
+// keys (Jira/Linear/GitHub), identical permalink, identical chat thread, or
+// strong text similarity without conflicting issue keys.
+func MatchExistingCase(candidate Item, existing []Item) (matched Item, reason string, ok bool) {
+	candKeys := ExtractIssueKeys(candidate)
+	candLink := strings.TrimRight(strings.ToLower(strings.TrimSpace(candidate.Source.Permalink)), "/")
+	candThread := ""
+	if candidate.Source.ChannelID != "" && candidate.Source.ThreadTS != "" {
+		candThread = candidate.Source.ChannelID + ":" + candidate.Source.ThreadTS
+	}
+
+	// Pass 1: exact high-confidence matches (ticket key, permalink, thread).
+	for _, ex := range existing {
+		if ex.IsDone() {
+			continue
+		}
+		exKeys := ExtractIssueKeys(ex)
+		if len(candKeys) > 0 && len(exKeys) > 0 && !hasConflictingIssueKeys(candKeys, exKeys) {
+			for _, ck := range candKeys {
+				if slices.Contains(exKeys, ck) {
+					return ex, "issue_key:" + strings.TrimPrefix(strings.TrimPrefix(ck, "issue:"), "gh:"), true
+				}
+			}
+		}
+		if candLink != "" {
+			exLink := strings.TrimRight(strings.ToLower(strings.TrimSpace(ex.Source.Permalink)), "/")
+			if exLink != "" && exLink == candLink {
+				return ex, "permalink", true
+			}
+		}
+		if candThread != "" && ex.Source.ChannelID != "" && ex.Source.ThreadTS != "" {
+			if ex.Source.ChannelID+":"+ex.Source.ThreadTS == candThread {
+				return ex, "thread", true
+			}
+		}
+	}
+
+	// Pass 2: strong semantic/bigram similarity (only when issue keys do not conflict).
+	for _, ex := range existing {
+		if ex.IsDone() {
+			continue
+		}
+		exKeys := ExtractIssueKeys(ex)
+		if hasConflictingIssueKeys(candKeys, exKeys) {
+			continue
+		}
+		if areSimilarTodoItems(candidate, ex, candKeys, exKeys) {
+			return ex, "similar_context", true
+		}
+	}
+
+	return Item{}, "", false
+}

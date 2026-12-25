@@ -190,17 +190,6 @@ func (m *Model) wfLaunchModal(c *ui.Context, tk *theme.Tokens) {
 
 			// Footer actions.
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ok {
-					if action.Button(c.Key(wfLaunchKey("edit-tpl")), locales.WfRunsEditTemplate(), action.ButtonProps{
-						Size: theme.Small,
-					}).Clicked() {
-						m.loadWorkflowGraph(selected)
-						m.wfCanvas.cwd = m.wfCanvas.launchCwd
-						m.wfCanvas.task = m.wfCanvas.launchTask
-						m.wfCanvas.tab = wfTabTemplates
-						m.wfCanvas.launchOpen = false
-					}
-				}
 				ui.Spacer(c)
 				if action.Button(c.Key(wfLaunchKey("cancel")), locales.WfCanvasCancelConnect(), action.ButtonProps{
 					Size: theme.Small,
@@ -229,20 +218,9 @@ func (m *Model) submitWorkflowLaunchModal(g config.WorkflowGraph) {
 		m.toast(feedback.ToastProps{Title: locales.WfCanvasNeedTask(), Type: feedback.ToastWarning})
 		return
 	}
-	if m.hasHeadlessWorkflowEngine() {
-		if _, err := m.startWorkflowRunWithTitle(g, cwd, m.wfCanvas.launchTitle, task, m.wfCanvas.launchWorktree, "launch_modal"); err != nil {
-			return
-		}
-		m.wfCanvas.launchOpen = false
-		m.wfCanvas.open = true
-		m.wfCanvas.tab = wfTabRuns
+	if _, err := m.startWorkflowRunWithTitle(g, cwd, m.wfCanvas.launchTitle, task, m.wfCanvas.launchWorktree, "launch_modal"); err != nil {
 		return
 	}
-	// Offline fallback without headless engine hook.
-	m.loadWorkflowGraph(g)
-	m.wfCanvas.cwd = cwd
-	m.wfCanvas.task = task
-	m.wfCanvas.graph.Worktree = m.wfCanvas.launchWorktree
 	m.wfCanvas.launchOpen = false
-	_ = m.startWorkflowCanvas()
+	m.wfCanvas.open = true
 }

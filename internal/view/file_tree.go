@@ -45,8 +45,9 @@ type fileTreeEntry struct {
 }
 
 type fileTreeState struct {
-	tab         int
-	query       string
+	tab          int
+	moreMenuOpen bool
+	query        string
 	showHidden  bool
 	expanded    map[string]bool
 	dirCache    map[string][]fileTreeEntry
@@ -111,31 +112,33 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 		tasksLabel += " (" + strconv.Itoa(taskCount) + ")"
 	}
 	portCount := len(m.portsPanel.entries)
-	// Single-row compact icon rail with tooltips & numeric badges — never wraps
-	// into jagged multi-row stacks in narrow right inspector panes.
+	portsLabel := locales.PanelTabPorts()
+	if portCount > 0 {
+		portsLabel += " (" + strconv.Itoa(portCount) + ")"
+	}
+
+	// Converged 3 primary tabs (Changes, Files, Tasks) with clear short text labels
+	// plus a compact "···" overflow menu housing lower-frequency tools (Branch,
+	// Helper, Ports, Preview) so the narrow right inspector never turns into a
+	// crowded wall of unlabeled icons.
 	ui.Row(c).Padding(3).Gap(2).Radius(tk.BorderRadiusSM + 2).Background(tk.FillQuaternary).
 		AlignItems(ui.Center).Children(func() {
 		type tabSpec struct {
-			idx   int
-			icon  *ui.SVG
-			label string
-			count int
+			idx      int
+			icon     *ui.SVG
+			text     string
+			a11yName string
+			count    int
 		}
-		tabs := []tabSpec{
-			{panelTabChanges, lucide.GitCommitHorizontal(), changesLabel, changeCount},
-			{panelTabBranch, lucide.GitBranch(), locales.PanelTabBranch(), 0},
-			{panelTabTasks, lucide.ListChecks(), tasksLabel, taskCount},
-			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles(), 0},
-			{panelTabHelper, lucide.Sparkles(), locales.PanelTabHelper(), 0},
-			{panelTabPorts, lucide.Radio(), locales.PanelTabPorts(), portCount},
+		primary := []tabSpec{
+			{panelTabChanges, lucide.GitCommitHorizontal(), locales.PanelTabChanges(), changesLabel, changeCount},
+			{panelTabFiles, lucide.FolderTree(), locales.PanelTabFiles(), locales.PanelTabFiles(), 0},
+			{panelTabTasks, lucide.ListChecks(), locales.PanelTabTasks(), tasksLabel, taskCount},
 		}
-		if m.webPreview.active {
-			tabs = append(tabs, tabSpec{panelTabPreview, lucide.Globe(), locales.PanelTabPreview(), 0})
-		}
-		for _, tb := range tabs {
+		for _, tb := range primary {
 			active := m.fileTree.tab == tb.idx
-			btn := ui.ButtonBase(c.Key(fileTreeKey("tab:"+strconv.Itoa(tb.idx)))).Label(tb.label).
-				Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 4).Gap(3).
+			btn := ui.ButtonBase(c.Key(fileTreeKey("tab:"+strconv.Itoa(tb.idx)))).Label(tb.a11yName).
+				Row().Grow(1).Basis(0).MinWidth(0).Height(26).Padding(0, 6).Gap(4).
 				Justify(ui.Center).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 			if active {
 				btn.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
@@ -148,6 +151,11 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 					col = tk.Primary
 				}
 				ui.Icon(c, tb.icon).FontSize(13).TextColor(col).Shrink(0)
+				txtCol := tk.TextSecondary
+				if active {
+					txtCol = tk.Text
+				}
+				ui.Text(c, tb.text).FontSize(11.5).FontWeight(500).TextColor(txtCol).SingleLine()
 				if tb.count > 0 {
 					cntCol := tk.TextTertiary
 					if active {
@@ -156,10 +164,74 @@ func (m *Model) panelTabBar(c *ui.Context, tk *theme.Tokens, s agent.Snapshot) {
 					ui.Text(c, strconv.Itoa(tb.count)).Font("monospace").FontSize(10).FontWeight(600).TextColor(cntCol).SingleLine().Shrink(0)
 				}
 			})
-			overlay.Tooltip(c, btn, tb.label, overlay.TooltipProps{})
+			overlay.Tooltip(c, btn, tb.a11yName, overlay.TooltipProps{})
 			if btn.Clicked() {
 				m.fileTree.tab = tb.idx
-				if tb.idx == panelTabPreview && m.panelWidth < previewMinPanelWidth {
+			}
+		}
+
+		// Secondary tools overflow menu: Branch, Helper, Ports, Preview (when active).
+		moreItems := []overlay.MenuItem{
+			{Key: strconv.Itoa(panelTabBranch), Label: locales.PanelTabBranch(), Icon: lucide.GitBranch()},
+			{Key: strconv.Itoa(panelTabHelper), Label: locales.PanelTabHelper(), Icon: lucide.Sparkles()},
+			{Key: strconv.Itoa(panelTabPorts), Label: portsLabel, Icon: lucide.Radio()},
+		}
+		if m.webPreview.active {
+			moreItems = append(moreItems, overlay.MenuItem{
+				Key:   strconv.Itoa(panelTabPreview),
+				Label: locales.PanelTabPreview(),
+				Icon:  lucide.Globe(),
+			})
+		}
+
+		moreIcon := lucide.Ellipsis()
+		moreActive := false
+		moreTooltip := locales.PanelTabMore()
+		switch m.fileTree.tab {
+		case panelTabBranch:
+			moreActive = true
+			moreIcon = lucide.GitBranch()
+			moreTooltip = locales.PanelTabBranch()
+		case panelTabHelper:
+			moreActive = true
+			moreIcon = lucide.Sparkles()
+			moreTooltip = locales.PanelTabHelper()
+		case panelTabPorts:
+			moreActive = true
+			moreIcon = lucide.Radio()
+			moreTooltip = portsLabel
+		case panelTabPreview:
+			moreActive = true
+			moreIcon = lucide.Globe()
+			moreTooltip = locales.PanelTabPreview()
+		}
+
+		open := m.fileTree.moreMenuOpen
+		picked := overlay.DropdownMenu(c.Key(fileTreeKey("tab-more")), &open, overlay.DropdownMenuProps{Items: moreItems}, func(el ui.Element) {
+			el.Label(locales.PanelTabMore()).Row().Height(26).Padding(0, 7).Gap(3).
+				Justify(ui.Center).AlignItems(ui.Center).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).Shrink(0)
+			if moreActive {
+				el.Background(tk.BgContainer).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
+			} else if el.Hovered() {
+				el.Background(tk.FillTertiary)
+			}
+			el.Children(func() {
+				col := tk.TextSecondary
+				if moreActive {
+					col = tk.Primary
+				}
+				ui.Icon(c, moreIcon).FontSize(13).TextColor(col).Shrink(0)
+				if !moreActive && portCount > 0 {
+					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Primary).Shrink(0)
+				}
+			})
+			overlay.Tooltip(c, el, moreTooltip, overlay.TooltipProps{})
+		})
+		m.fileTree.moreMenuOpen = open
+		if picked != "" {
+			if idx, err := strconv.Atoi(picked); err == nil {
+				m.fileTree.tab = idx
+				if idx == panelTabPreview && m.panelWidth < previewMinPanelWidth {
 					m.panelWidth = previewMinPanelWidth
 				}
 			}

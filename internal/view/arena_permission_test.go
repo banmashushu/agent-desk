@@ -56,16 +56,11 @@ func TestWorkflowAgentWithoutAPermissionIgnoresACancelledDialog(t *testing.T) {
 	r.m.newSession.permission, r.m.newSession.permissionOf = string(agent.PermissionAuto), agent.Claude
 	r.m.newSession.open = false
 
-	g := gateRunGraph()
-	g.Nodes = g.Nodes[:1:1]
-	g.Nodes = append(g.Nodes, config.WorkflowNode{ID: "exec", Kind: config.NodeAgent, Title: "Build", Provider: string(agent.Claude), Prompt: "{{task}}", X: 280})
-	g.Edges = []config.WorkflowEdge{{ID: "e1", From: "start", To: "exec"}}
-	r.m.OpenWorkflowCanvas()
-	r.m.loadWorkflowGraph(g)
-	r.m.wfCanvas.task = "Build it"
-	r.m.startWorkflowCanvas()
-	want := agent.PermissionPlan
-	if len(r.core.requests) != 1 || r.core.requests[0].Permission != want {
-		t.Fatalf("requests = %+v", r.core.requests)
+	// Verify permission resolution for a workflow agent node uses the saved setting,
+	// not the transient new-session modal draft.
+	n := config.WorkflowNode{ID: "exec", Kind: config.NodeAgent, Title: "Build", Provider: string(agent.Claude), Prompt: "{{task}}"}
+	got := n.AgentPermission(agent.Claude, r.store.Get().Permission)
+	if want := agent.PermissionPlan; got != want {
+		t.Fatalf("node permission = %q, want %q", got, want)
 	}
 }

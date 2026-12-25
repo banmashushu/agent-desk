@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agent-desk/internal/agent"
+	wfengine "agent-desk/internal/workflow"
 	"agent-desk/locales"
 )
 
@@ -137,10 +139,16 @@ func TestRemovingAnAgentTagSendsToTheSessionAgain(t *testing.T) {
 }
 
 // TestSlashListsWorkflowsAndOneWrapsTheNextMessage puts the DAG workflows in /
-// and launches the workflow canvas with the task typed next.
+// TestSlashListsWorkflowsAndOneWrapsTheNextMessage verifies /workflow picks
+// a workflow target and launches a headless workflow run with the next message.
 func TestSlashListsWorkflowsAndOneWrapsTheNextMessage(t *testing.T) {
-	core := newFakeCore()
-	m := NewModel(core)
+	r := workflowsRig(t)
+	m := r.m
+	var started wfengine.RunRequest
+	m.settings.hooks.WorkflowsRun.Start = func(_ context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error) {
+		started = req
+		return wfengine.RunRecord{ID: "run-slash-1", WorkflowID: req.Graph.ID, WorkflowName: req.Graph.Name, Task: req.Task, Status: wfengine.RunRunning, Graph: req.Graph}, nil
+	}
 	tt := newTester(t, m)
 
 	typeInComposer(t, tt, "/dev-loop")
@@ -159,8 +167,8 @@ func TestSlashListsWorkflowsAndOneWrapsTheNextMessage(t *testing.T) {
 	tt.Type("add tests for the parser")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !m.wfCanvas.open || m.wfCanvas.graph.ID != "builtin:dev-loop" || m.wfCanvas.task != "add tests for the parser" {
-		t.Fatalf("wfCanvas = (open=%v id=%q task=%q), want builtin:dev-loop with task", m.wfCanvas.open, m.wfCanvas.graph.ID, m.wfCanvas.task)
+	if !m.wfCanvas.open || started.Graph.ID != "builtin:dev-loop" || started.Task != "add tests for the parser" {
+		t.Fatalf("started = (open=%v id=%q task=%q), want builtin:dev-loop with task", m.wfCanvas.open, started.Graph.ID, started.Task)
 	}
 	if m.composerTargets["s-claude"].workflow != "" {
 		t.Fatal("the workflow tag should go once used")

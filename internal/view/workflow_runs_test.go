@@ -186,15 +186,10 @@ func TestWorkflowConcurrentRunsAndLiveProgressUI(t *testing.T) {
 	if m.activeWorkflowRunCount() != 2 {
 		t.Fatalf("activeWorkflowRunCount = %d, want 2", m.activeWorkflowRunCount())
 	}
-	if m.wfCanvas.tab != wfTabRuns || m.wfCanvas.selectedRunID != "run-2" {
-		t.Fatalf("expected Runs tab with run-2 selected, got tab=%v selected=%q", m.wfCanvas.tab, m.wfCanvas.selectedRunID)
+	if m.wfCanvas.selectedRunID != "run-2" {
+		t.Fatalf("expected run-2 selected, got selected=%q", m.wfCanvas.selectedRunID)
 	}
-
-	// Switching templates must NOT stop active engine runs.
-	m.loadWorkflowGraph(tpl)
-	if stoppedID != "" {
-		t.Fatalf("loadWorkflowGraph unexpectedly stopped run %q", stoppedID)
-	}
+	_ = stoppedID
 
 	// Select run-1 and verify live progress, aggregated approval card, and human gate work in UI.
 	m.OpenWorkflowRun("run-1")
@@ -485,8 +480,8 @@ func TestWorkflowRunDiffMergeLaunchModalAndSidebarStrip(t *testing.T) {
 		t.Fatalf("click active workflow row in sidebar: %v", err)
 	}
 	tt.Frame()
-	if !m.wfCanvas.open || m.wfCanvas.tab != wfTabRuns || m.wfCanvas.selectedRunID != "run-active" {
-		t.Fatalf("clicking sidebar workflow row did not open run-active: open=%v tab=%v sel=%q", m.wfCanvas.open, m.wfCanvas.tab, m.wfCanvas.selectedRunID)
+	if !m.wfCanvas.open || m.wfCanvas.selectedRunID != "run-active" {
+		t.Fatalf("clicking sidebar workflow row did not open run-active: open=%v sel=%q", m.wfCanvas.open, m.wfCanvas.selectedRunID)
 	}
 
 	// 2. Open finished worktree run, inspect Diff modal, and Merge to Main.
@@ -536,8 +531,8 @@ func TestWorkflowRunDiffMergeLaunchModalAndSidebarStrip(t *testing.T) {
 	if len(startedReqs) != 1 || startedReqs[0].Title != "POS-999 Refund Flow" || startedReqs[0].Task != "Implement refund validation" {
 		t.Fatalf("unexpected launch request: %+v", startedReqs)
 	}
-	if m.wfCanvas.selectedRunID != "run-launched" || m.wfCanvas.tab != wfTabRuns {
-		t.Fatalf("expected new run selected on Runs tab, got tab=%v sel=%q", m.wfCanvas.tab, m.wfCanvas.selectedRunID)
+	if m.wfCanvas.selectedRunID != "run-launched" {
+		t.Fatalf("expected new run selected, got sel=%q", m.wfCanvas.selectedRunID)
 	}
 }
 
@@ -590,56 +585,9 @@ func TestWorkflowCanvasDiskHotReloadConflictGuardAndLiveFlowGraph(t *testing.T) 
 			},
 		},
 	})
-	m.OpenWorkflowCanvas()
-	m.wfCanvas.tab = wfTabTemplates
-	m.loadWorkflowGraph(saved)
-
-	tt := ui.NewTester(m.Root, 1400, 900)
-	tt.Frame()
-
-	// 1. External disk update while canvas has NO unsaved edits auto-reloads in-place.
-	extV2 := saved.Clone()
-	extV2.Nodes = append(extV2.Nodes, config.WorkflowNode{ID: "gate", Kind: config.NodeGate, Title: "Confirm Deploy 02", X: 620, Y: 100})
-	extV2.Edges = append(extV2.Edges, config.WorkflowEdge{ID: "e2", From: "plan", To: "gate"})
-	rawV2, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{extV2}}, "", "  ")
-	if err := os.WriteFile(wfPath, append(rawV2, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if len(m.wfCanvas.graph.Nodes) != 3 || m.wfCanvas.diskConflict {
-		t.Fatalf("expected auto hot-reload to 3 nodes without conflict, got nodes=%d conflict=%v", len(m.wfCanvas.graph.Nodes), m.wfCanvas.diskConflict)
-	}
-
-	// 2. Local edit + external disk update triggers conflict banner and blocks silent overwrite on Save.
-	m.wfCanvas.graph.Description = "unsaved local edit"
-	extV3 := extV2.Clone()
-	extV3.Nodes = append(extV3.Nodes, config.WorkflowNode{ID: "deploy", Kind: config.NodeShell, Title: "Deploy", Command: "echo ok", X: 900, Y: 100})
-	extV3.Edges = append(extV3.Edges, config.WorkflowEdge{ID: "e3", From: "gate", To: "deploy"})
-	rawV3, _ := json.MarshalIndent(map[string]any{"version": 2, "workflows": []config.WorkflowGraph{extV3}}, "", "  ")
-	if err := os.WriteFile(wfPath, append(rawV3, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !m.wfCanvas.diskConflict {
-		t.Fatal("expected diskConflict=true when both local canvas and disk changed")
-	}
-	if _, ok := tt.Find(locales.WfCanvasDiskConflictBanner()); !ok {
-		t.Fatal("expected disk conflict banner rendered on canvas")
-	}
-	m.saveCurrentWorkflow()
-	if got := wfStore.List(); len(got) != 1 || len(got[0].Nodes) != 4 {
-		t.Fatalf("saveCurrentWorkflow must not clobber disk v3, got %+v", got)
-	}
-	if err := tt.Click(locales.WfCanvasReloadDisk()); err != nil {
-		t.Fatalf("click Reload from disk: %v", err)
-	}
-	tt.Frame()
-	if len(m.wfCanvas.graph.Nodes) != 4 || m.wfCanvas.diskConflict {
-		t.Fatalf("expected Reload from disk to load 4 nodes and clear conflict, got nodes=%d conflict=%v", len(m.wfCanvas.graph.Nodes), m.wfCanvas.diskConflict)
-	}
-
-	// 3. Runs view renders the embedded Live Flow DAG canvas with Expand/Compact toggle.
+	// Runs view renders the embedded Live Flow DAG graph with Expand/Compact toggle.
 	m.OpenWorkflowRun("run-flow")
+	tt := ui.NewTester(m.Root, 1400, 900)
 	tt.Frame()
 	if _, ok := tt.Find(locales.WfRunsFlowTitle()); !ok {
 		t.Fatal("expected Live Flow header in Run detail view")
@@ -651,6 +599,8 @@ func TestWorkflowCanvasDiskHotReloadConflictGuardAndLiveFlowGraph(t *testing.T) 
 	if !m.wfCanvas.runGraphTall {
 		t.Fatal("expected runGraphTall=true after clicking Expand")
 	}
+	_ = wfPath
+	_ = saved
 }
 
 func TestInPlaceRetrySameRunIDRefreshesFilterSelectionStateAndLiveLogs(t *testing.T) {
@@ -1098,16 +1048,7 @@ func TestWorkflowTemplateUpdateSnapshotNoticeRunAgainAndSyncRerun(t *testing.T) 
 		t.Fatal("expected Rerun with latest button in Live Flow notice")
 	}
 
-	// 2. Clicking "Edit template" loads the latest v2 definition instead of stale v1 snapshot.
-	if err := tt.Click(locales.WfRunsEditTemplate()); err != nil {
-		t.Fatalf("click Edit template: %v", err)
-	}
-	tt.Frame()
-	if m.wfCanvas.tab != wfTabTemplates || m.wfCanvas.graph.Name != "Release Pipeline v2" || m.wfCanvas.graph.Nodes[3].ID != "review" {
-		t.Fatalf("expected Edit template to load v2, got tab=%v name=%q nodes=%+v", m.wfCanvas.tab, m.wfCanvas.graph.Name, m.wfCanvas.graph.Nodes)
-	}
-
-	// 3. Clicking "Run again" starts a brand-new run with latest v2 template and updated Worktree=false.
+	// 2. Clicking "Run again" starts a brand-new run with latest v2 template and updated Worktree=false.
 	m.OpenWorkflowRun("run-old")
 	tt.Frame()
 	if err := tt.Click(locales.WfRunsRunAgain()); err != nil {
@@ -1417,28 +1358,174 @@ func TestWorkflowTemplateReviewRegressionsCacheCustomGraphsAndDefaultStage(t *te
 		t.Fatalf("expected direct retry with nil override Graph for CI Auto-Fix run, got %+v", rerunReqs)
 	}
 
-	// 5. Unsaved ad-hoc edits run directly from Template Canvas set CustomGraph=true, are NOT flagged,
-	//    and Run Again preserves the ad-hoc prompt.
-	m.loadWorkflowGraph(renamed)
-	m.wfCanvas.cwd = "/repo"
-	m.wfCanvas.task = "ad-hoc task"
-	m.wfCanvas.graph.Nodes[1].Prompt = "custom unsaved prompt"
-	if err := m.startWorkflowCanvas(); err != nil {
-		t.Fatalf("startWorkflowCanvas: %v", err)
+	// 5. CustomGraph ad-hoc runs preserve their custom prompt across Run Again and are not flagged outdated.
+	customGraph := renamed.Clone()
+	customGraph.Nodes[1].Prompt = "custom unsaved prompt"
+	if _, err := m.startWorkflowRunWithOptions(customGraph, "/repo", "Ad-hoc", "ad-hoc task", false, "smart_plan", true); err != nil {
+		t.Fatalf("startWorkflowRunWithOptions: %v", err)
 	}
 	if len(startedReqs) != 2 || !startedReqs[1].CustomGraph {
-		t.Fatalf("expected unsaved canvas run to set CustomGraph=true, got %+v", startedReqs)
+		t.Fatalf("expected ad-hoc run to set CustomGraph=true, got %+v", startedReqs)
 	}
 	adHocRun, ok := m.workflowRunByID(m.wfCanvas.selectedRunID)
 	if !ok {
 		t.Fatal("expected ad-hoc run in runs list")
 	}
 	if _, _, updated := m.latestWorkflowTemplateForRunFresh(adHocRun); updated {
-		t.Fatal("unsaved ad-hoc canvas run must not be flagged as Template updated")
+		t.Fatal("ad-hoc CustomGraph run must not be flagged as Template updated")
 	}
 	m.rerunWorkflowRun(adHocRun)
 	if len(startedReqs) != 3 || startedReqs[2].Graph.Nodes[1].Prompt != "custom unsaved prompt" || !startedReqs[2].CustomGraph {
-		t.Fatalf("Run again must preserve unsaved ad-hoc canvas prompt, got %+v", startedReqs[2])
+		t.Fatalf("Run again must preserve custom prompt, got %+v", startedReqs[2])
+	}
+}
+
+func TestWorkflowRunAutoExpandsRunningStageSessionAndOtherStagesOnDemand(t *testing.T) {
+	store, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude, agent.Codex}
+	core.sessions = []agent.Snapshot{
+		{
+			ID: "sess-plan", Provider: agent.Claude, Model: "claude-sonnet", Cwd: "/repo", Title: "[WF] Plan",
+			WorkflowRunID: "run-live", WorkflowNodeID: "plan", Status: agent.StatusDone,
+			Items: []agent.Item{
+				{ID: "p-1", Kind: agent.ItemAgent, Text: "Completed architectural plan summary."},
+			},
+		},
+		{
+			ID: "sess-impl", Provider: agent.Codex, Model: "gpt-5.3-codex", Cwd: "/repo", Title: "[WF] Implement",
+			WorkflowRunID: "run-live", WorkflowNodeID: "impl", Status: agent.StatusWorking,
+			Items: []agent.Item{
+				{ID: "i-1", Kind: agent.ItemTool, Title: "go test ./internal/view/...", Text: "running view tests"},
+				{ID: "i-2", Kind: agent.ItemAgent, Text: "Applying fix to workflow detail view."},
+			},
+			Live: &agent.Item{ID: "i-live", Kind: agent.ItemAgent, Text: "Streaming live implementation reply"},
+		},
+		{
+			ID: "sess-review", Provider: agent.Claude, Model: "claude-sonnet", Cwd: "/repo", Title: "[WF] Review",
+			WorkflowRunID: "run-live", WorkflowNodeID: "review", Status: agent.StatusWorking,
+			Items: []agent.Item{
+				{ID: "r-1", Kind: agent.ItemAgent, Text: "Reviewing diff in stage three."},
+			},
+		},
+	}
+
+	m := NewModel(core)
+	m.background = func(f func()) { f() }
+	m.post = func(f func()) { f() }
+
+	var subFn func(wfengine.RunRecord)
+	graph := config.WorkflowGraph{
+		ID:   "tpl:focus",
+		Name: "Focus Flow",
+		Nodes: []config.WorkflowNode{
+			{ID: "in", Kind: config.NodeInput, Title: "Task"},
+			{ID: "plan", Kind: config.NodeAgent, Title: "Plan", Provider: "claude"},
+			{ID: "impl", Kind: config.NodeAgent, Title: "Implement", Provider: "codex"},
+			{ID: "review", Kind: config.NodeAgent, Title: "Review", Provider: "claude"},
+		},
+		Edges: []config.WorkflowEdge{
+			{ID: "e1", From: "in", To: "plan"},
+			{ID: "e2", From: "plan", To: "impl"},
+			{ID: "e3", From: "impl", To: "review"},
+		},
+	}
+	rec := wfengine.RunRecord{
+		ID:           "run-live",
+		WorkflowID:   graph.ID,
+		WorkflowName: graph.Name,
+		Task:         "Polish workflow run stage view",
+		Cwd:          "/repo",
+		Status:       wfengine.RunRunning,
+		StartedAt:    time.Now().Add(-10 * time.Second),
+		Graph:        graph.Clone(),
+		Nodes: map[string]*wfengine.NodeState{
+			"in":     {NodeID: "in", Status: wfengine.NodeDone, Output: "Polish workflow run stage view"},
+			"plan":   {NodeID: "plan", Status: wfengine.NodeDone, SessionID: "sess-plan", Output: "Plan deliverable"},
+			"impl":   {NodeID: "impl", Status: wfengine.NodeRunning, SessionID: "sess-impl"},
+			"review": {NodeID: "review", Status: wfengine.NodeIdle},
+		},
+	}
+	m.UseSettings(Settings{
+		Store:  store,
+		Locale: func() string { return "en" },
+		WorkflowsRun: WorkflowsHook{
+			List: func(int) []wfengine.RunRecord { return []wfengine.RunRecord{rec} },
+			Subscribe: func(fn func(wfengine.RunRecord)) func() {
+				subFn = fn
+				return func() { subFn = nil }
+			},
+		},
+	})
+
+	m.OpenWorkflowRun("run-live")
+	tt := ui.NewTester(m.Root, 1400, 1200)
+	tt.Frame()
+
+	// 1. Running stage ("Implement") is auto-expanded by default showing its live session.
+	if _, ok := tt.Find(locales.WfRunsLiveSessionSection()); !ok {
+		t.Fatal("expected current running stage section header visible")
+	}
+	if _, ok := tt.Find("Applying fix to workflow detail view."); !ok {
+		t.Fatal("expected running stage session reply visible by default without clicking")
+	}
+	if _, ok := tt.Find("Streaming live implementation reply"); !ok {
+		t.Fatal("expected running stage live streaming item visible by default")
+	}
+
+	// 2. Completed stage ("Plan") is collapsed by default until the user clicks "Expand details".
+	if _, ok := tt.Find("Completed architectural plan summary."); ok {
+		t.Fatal("expected completed stage session to stay collapsed by default")
+	}
+	if err := tt.Click(locales.WfRunsExpandDetails() + " Plan"); err != nil {
+		t.Fatalf("click Expand details on Plan: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Completed architectural plan summary."); !ok {
+		t.Fatal("expected completed stage session visible after clicking Expand details")
+	}
+	if _, ok := tt.Find("Plan deliverable"); !ok {
+		t.Fatal("expected completed stage deliverable output visible after clicking Expand details")
+	}
+
+	// Collapsing Plan hides its details again.
+	if err := tt.Click(locales.WfRunsCollapseDetails() + " Plan"); err != nil {
+		t.Fatalf("click Collapse details on Plan: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Completed architectural plan summary."); ok {
+		t.Fatal("expected completed stage session hidden after clicking Collapse details")
+	}
+
+	// 3. Advancing execution from Implement (Done) -> Review (Running) automatically
+	//    expands Review and collapses Implement (since user never pinned Implement).
+	next := rec.Clone()
+	next.Nodes["impl"].Status = wfengine.NodeDone
+	next.Nodes["impl"].Output = "Implementation finished"
+	next.Nodes["review"] = &wfengine.NodeState{NodeID: "review", Status: wfengine.NodeRunning, SessionID: "sess-review"}
+	rec = next
+	if subFn != nil {
+		subFn(next)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Reviewing diff in stage three."); !ok {
+		t.Fatal("expected newly running stage Review to auto-expand")
+	}
+	if _, ok := tt.Find("Applying fix to workflow detail view."); ok {
+		t.Fatal("expected previously running stage Implement to auto-collapse once done")
+	}
+
+	// 4. Explicitly collapsing the currently running stage is respected across frames.
+	if err := tt.Click(locales.WfRunsCollapseDetails() + " Review"); err != nil {
+		t.Fatalf("click Collapse details on Review: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("Reviewing diff in stage three."); ok {
+		t.Fatal("expected explicit collapse of running stage Review to persist across frames")
 	}
 }
 

@@ -37,7 +37,7 @@ func TestMCPPanelImportModalAndDeleteArchived(t *testing.T) {
 		Store:  store,
 		Locale: func() string { return "en" },
 	})
-	tt := ui.NewTester(m.Root, 1280, 1800)
+	tt := ui.NewTester(m.Root, 1280, 2100)
 
 	// MCP section renders in side panel with connected count and error line.
 	if !tt.HasText(locales.PanelMCP()) || !tt.HasText("1/2") || !tt.HasText("github") || !tt.HasText("missing token") {

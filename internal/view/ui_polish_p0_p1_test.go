@@ -130,11 +130,9 @@ func TestP0CRightPanelSingleRowIconRailAndRelativeAge(t *testing.T) {
 
 	labels := []string{
 		locales.PanelTabChanges(),
-		locales.PanelTabBranch(),
-		locales.PanelTabTasks(),
 		locales.PanelTabFiles(),
-		locales.PanelTabHelper(),
-		locales.PanelTabPorts(),
+		locales.PanelTabTasks(),
+		locales.PanelTabMore(),
 	}
 	first, ok := tt.Find(labels[0])
 	if !ok {

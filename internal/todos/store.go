@@ -61,6 +61,18 @@ const (
 	PriorityLow    Priority = "low"
 )
 
+// PrepStatus tracks Option A automatic read-only pre-processing (ingest ->
+// cluster -> context hydration -> pre-analysis -> plan draft) before human
+// approval to execute.
+type PrepStatus string
+
+const (
+	PrepNone     PrepStatus = ""
+	PrepPrepping PrepStatus = "prepping"
+	PrepReady    PrepStatus = "ready"
+	PrepFailed   PrepStatus = "failed"
+)
+
 // Platform identifies where a todo item originated.
 type Platform string
 
@@ -125,6 +137,12 @@ type Item struct {
 	LinkedSessionID     string         `json:"linkedSessionId,omitempty"`
 	LinkedWorkflowRunID string         `json:"linkedWorkflowRunId,omitempty"`
 	LinkedTaskID        string         `json:"linkedTaskId,omitempty"`
+	DossierID           string         `json:"dossierId,omitempty"`
+	PrepStatus          PrepStatus     `json:"prepStatus,omitempty"`
+	PrepSummary         string         `json:"prepSummary,omitempty"`
+	PrepError           string         `json:"prepError,omitempty"`
+	UnreadSignals       int            `json:"unreadSignals,omitempty"`
+	LastSignalAt        time.Time      `json:"lastSignalAt,omitempty"`
 	CreatedAt           time.Time      `json:"createdAt"`
 	UpdatedAt           time.Time      `json:"updatedAt"`
 }
@@ -1627,6 +1645,9 @@ func (s *Store) MergeItems(ids []string) (Item, error) {
 		if merged.LinkedTaskID == "" && it.LinkedTaskID != "" {
 			merged.LinkedTaskID = it.LinkedTaskID
 		}
+		if merged.DossierID == "" && it.DossierID != "" {
+			merged.DossierID = it.DossierID
+		}
 		if (merged.Source.Platform == "" || merged.Source.Platform == PlatformManual) && normSrc.Platform != "" && normSrc.Platform != PlatformManual {
 			merged.Source = normSrc
 		} else {
@@ -1986,6 +2007,93 @@ func (s *Store) LinkWorkflowRun(todoID, runID string) (Item, error) {
 // forcing a status change.
 func (s *Store) UnlinkWorkflowRun(todoID string) (Item, error) {
 	return s.LinkWorkflowRun(todoID, "")
+}
+
+// LinkDossier associates a persistent TaskDossier with todoID.
+func (s *Store) LinkDossier(todoID, dossierID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	s.items[idx].DossierID = strings.TrimSpace(dossierID)
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// SetPrepState updates the Option A automatic read-only pre-analysis status on todoID.
+func (s *Store) SetPrepState(todoID string, status PrepStatus, summary, errText string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	s.items[idx].PrepStatus = status
+	if summary != "" || status == PrepReady {
+		s.items[idx].PrepSummary = strings.TrimSpace(summary)
+	}
+	s.items[idx].PrepError = strings.TrimSpace(errText)
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// RecordIncomingSignal increments UnreadSignals when a new external signal is
+// automatically clustered into an existing Case.
+func (s *Store) RecordIncomingSignal(todoID string, at time.Time) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	s.items[idx].UnreadSignals++
+	s.items[idx].LastSignalAt = at
+	s.items[idx].UpdatedAt = time.Now()
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// ClearUnreadSignals marks newly merged signals on todoID as reviewed by the user.
+func (s *Store) ClearUnreadSignals(todoID string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	if s.items[idx].UnreadSignals == 0 {
+		return cloneItem(s.items[idx]), nil
+	}
+	s.items[idx].UnreadSignals = 0
+	if err := s.saveLocked(); err != nil {
+		return Item{}, err
+	}
+	return cloneItem(s.items[idx]), nil
 }
 
 // BatchSetStatus updates Status on all matching item IDs in one atomic write.

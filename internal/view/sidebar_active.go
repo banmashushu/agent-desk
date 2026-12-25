@@ -191,7 +191,7 @@ func (m *Model) sidebarActiveSection(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (m *Model) sidebarActiveWorkflowRow(c *ui.Context, tk *theme.Tokens, r wfengine.RunRecord) {
-	selected := m.wfCanvas.open && m.wfCanvas.tab == wfTabRuns && m.wfCanvas.selectedRunID == r.ID
+	selected := m.wfCanvas.open && m.wfCanvas.selectedRunID == r.ID
 	done, total, _ := workflowRunProgress(r)
 	approvals := m.workflowRunApprovals(r)
 	waiting := r.Status == wfengine.RunWaitingGate || len(approvals) > 0

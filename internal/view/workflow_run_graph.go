@@ -548,3 +548,20 @@ func evalCubicBezier(x0, y0, cx1, cy1, cx2, cy2, x1, y1, t float32) (float32, fl
 	y := uuu*y0 + 3*uu*t*cy1 + 3*u*tt*cy2 + ttt*y1
 	return x, y
 }
+
+func drawWorkflowGrid(p *ui.Painter, r ui.Rect, panX, panY float32, dotColor ui.Color) {
+	const step = float32(24)
+	offX := float32(math.Mod(float64(panX), float64(step)))
+	if offX < 0 {
+		offX += step
+	}
+	offY := float32(math.Mod(float64(panY), float64(step)))
+	if offY < 0 {
+		offY += step
+	}
+	for y := r.Y + offY; y < r.Y+r.H; y += step {
+		for x := r.X + offX; x < r.X+r.W; x += step {
+			p.Fill(ui.Rect{X: x - 1, Y: y - 1, W: 2, H: 2}, dotColor, 1)
+		}
+	}
+}

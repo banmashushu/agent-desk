@@ -73,6 +73,8 @@ type WorkflowsHook struct {
 	Start         func(ctx context.Context, req wfengine.RunRequest) (wfengine.RunRecord, error)
 	List          func(limit int) []wfengine.RunRecord
 	ApproveGate   func(runID, nodeID, note string) error
+	ApproveReplan func(runID, note string) (wfengine.RunRecord, error)
+	DismissReplan func(runID string) (wfengine.RunRecord, error)
 	Stop          func(runID string)
 	Rename        func(runID, title string) (wfengine.RunRecord, error)
 	Delete        func(runID string) error
