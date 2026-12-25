@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.42 (2026-12-25)
+
+- feat(workflow,todos,view): context-first dynamic orchestration, case intake hub, and live stage UX (#13 by @zhuiyiccc)
+- fix(intake,dossier,blocks,workflow,view): resolve all 11 PR review findings (5 P1 + 6 P2) (c89329a)
+- fix(workflow,blocks,claude,antigravity): inherit Settings permissions by default and auto-allow dossier MCP tools (9b8b733)
+- feat(workflow,todos,view): context-first dynamic orchestration, case intake hub, and live stage UX (bec8e4d)
+
 ## v0.7.41 (2026-12-24)
 
 ### Highlights
