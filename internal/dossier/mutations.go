@@ -57,10 +57,17 @@ func (s *Store) AddSource(dossierID string, src SourceRef) (SourceRef, error) {
 	if src.FetchedAt.IsZero() {
 		src.FetchedAt = now
 	}
-	// Deduplicate by exact URI or explicit ID.
+	// Deduplicate by exact URI, explicit ID, or matching (Platform, ChannelID, MessageTS).
+	src.ChannelID = strings.TrimSpace(src.ChannelID)
+	src.MessageTS = strings.TrimSpace(src.MessageTS)
+	src.ThreadTS = strings.TrimSpace(src.ThreadTS)
 	for i := range d.Sources {
-		if (src.ID != "" && d.Sources[i].ID == src.ID) ||
-			(src.URI != "" && strings.EqualFold(strings.TrimSpace(d.Sources[i].URI), src.URI)) {
+		sameID := src.ID != "" && d.Sources[i].ID == src.ID
+		sameURI := src.URI != "" && strings.EqualFold(strings.TrimSpace(d.Sources[i].URI), src.URI)
+		sameMsgTS := src.MessageTS != "" && d.Sources[i].MessageTS == src.MessageTS &&
+			d.Sources[i].Platform == src.Platform &&
+			(src.ChannelID == "" || d.Sources[i].ChannelID == "" || strings.EqualFold(d.Sources[i].ChannelID, src.ChannelID))
+		if sameID || sameURI || sameMsgTS {
 			if src.Title != "" {
 				d.Sources[i].Title = src.Title
 			}
@@ -70,8 +77,20 @@ func (s *Store) AddSource(dossierID string, src SourceRef) (SourceRef, error) {
 			if src.Author != "" {
 				d.Sources[i].Author = src.Author
 			}
+			if src.ChannelID != "" {
+				d.Sources[i].ChannelID = src.ChannelID
+			}
 			if src.Channel != "" {
 				d.Sources[i].Channel = src.Channel
+			}
+			if src.MessageTS != "" {
+				d.Sources[i].MessageTS = src.MessageTS
+			}
+			if src.ThreadTS != "" {
+				d.Sources[i].ThreadTS = src.ThreadTS
+			}
+			if src.URI != "" && d.Sources[i].URI == "" {
+				d.Sources[i].URI = src.URI
 			}
 			if src.RawArtifactPath != "" {
 				d.Sources[i].RawArtifactPath = src.RawArtifactPath

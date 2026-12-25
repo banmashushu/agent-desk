@@ -23409,3 +23409,121 @@ func TodosEmptyReady() string { return In(i18n.Locale()).TodosEmptyReady() }
 func (msgs Messages) TodosEmptyReady() string {
 	return Catalog.Format(msgs.locale, "todosEmptyReady", nil)
 }
+
+// TodosSyncIntakeCreatedToast says "Synced {count} new todo(s) — running read-only pre-analysis"
+// in the language the app shows.
+func TodosSyncIntakeCreatedToast(count string) string {
+	return In(i18n.Locale()).TodosSyncIntakeCreatedToast(count)
+}
+
+// TodosSyncIntakeCreatedToast says "Synced {count} new todo(s) — running read-only pre-analysis"
+// in the language of msgs.
+func (msgs Messages) TodosSyncIntakeCreatedToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosSyncIntakeCreatedToast", map[string]any{"count": count})
+}
+
+// TodosSyncIntakeMergedToast says "Merged {count} new update(s) into existing todo(s)"
+// in the language the app shows.
+func TodosSyncIntakeMergedToast(count string) string {
+	return In(i18n.Locale()).TodosSyncIntakeMergedToast(count)
+}
+
+// TodosSyncIntakeMergedToast says "Merged {count} new update(s) into existing todo(s)"
+// in the language of msgs.
+func (msgs Messages) TodosSyncIntakeMergedToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosSyncIntakeMergedToast", map[string]any{"count": count})
+}
+
+// TodosSyncIntakeCreatedAndMergedToast says "Synced {created} new todo(s) and merged {merged} update(s) into existing todo(s)"
+// in the language the app shows.
+func TodosSyncIntakeCreatedAndMergedToast(created string, merged string) string {
+	return In(i18n.Locale()).TodosSyncIntakeCreatedAndMergedToast(created, merged)
+}
+
+// TodosSyncIntakeCreatedAndMergedToast says "Synced {created} new todo(s) and merged {merged} update(s) into existing todo(s)"
+// in the language of msgs.
+func (msgs Messages) TodosSyncIntakeCreatedAndMergedToast(created string, merged string) string {
+	return Catalog.Format(msgs.locale, "todosSyncIntakeCreatedAndMergedToast", map[string]any{"created": created, "merged": merged})
+}
+
+// TodosTabIgnored says "Ignored ({count})"
+// in the language the app shows.
+func TodosTabIgnored(count string) string { return In(i18n.Locale()).TodosTabIgnored(count) }
+
+// TodosTabIgnored says "Ignored ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosTabIgnored(count string) string {
+	return Catalog.Format(msgs.locale, "todosTabIgnored", map[string]any{"count": count})
+}
+
+// TodosStatusIgnored says "Ignored"
+// in the language the app shows.
+func TodosStatusIgnored() string { return In(i18n.Locale()).TodosStatusIgnored() }
+
+// TodosStatusIgnored says "Ignored"
+// in the language of msgs.
+func (msgs Messages) TodosStatusIgnored() string {
+	return Catalog.Format(msgs.locale, "todosStatusIgnored", nil)
+}
+
+// TodosRestoreBtn says "Restore"
+// in the language the app shows.
+func TodosRestoreBtn() string { return In(i18n.Locale()).TodosRestoreBtn() }
+
+// TodosRestoreBtn says "Restore"
+// in the language of msgs.
+func (msgs Messages) TodosRestoreBtn() string {
+	return Catalog.Format(msgs.locale, "todosRestoreBtn", nil)
+}
+
+// TodosRestoredToast says "Restored todo: \"{title}\""
+// in the language the app shows.
+func TodosRestoredToast(title string) string { return In(i18n.Locale()).TodosRestoredToast(title) }
+
+// TodosRestoredToast says "Restored todo: \"{title}\""
+// in the language of msgs.
+func (msgs Messages) TodosRestoredToast(title string) string {
+	return Catalog.Format(msgs.locale, "todosRestoredToast", map[string]any{"title": title})
+}
+
+// TodosClearIgnored says "Clear Ignored ({count})"
+// in the language the app shows.
+func TodosClearIgnored(count string) string { return In(i18n.Locale()).TodosClearIgnored(count) }
+
+// TodosClearIgnored says "Clear Ignored ({count})"
+// in the language of msgs.
+func (msgs Messages) TodosClearIgnored(count string) string {
+	return Catalog.Format(msgs.locale, "todosClearIgnored", map[string]any{"count": count})
+}
+
+// TodosClearedIgnoredToast says "Cleared {count} ignored todo(s)"
+// in the language the app shows.
+func TodosClearedIgnoredToast(count string) string {
+	return In(i18n.Locale()).TodosClearedIgnoredToast(count)
+}
+
+// TodosClearedIgnoredToast says "Cleared {count} ignored todo(s)"
+// in the language of msgs.
+func (msgs Messages) TodosClearedIgnoredToast(count string) string {
+	return Catalog.Format(msgs.locale, "todosClearedIgnoredToast", map[string]any{"count": count})
+}
+
+// TodosEmptyIgnored says "No ignored items yet. Dismissed items stay archived here, won't be re-synced, and can be restored anytime."
+// in the language the app shows.
+func TodosEmptyIgnored() string { return In(i18n.Locale()).TodosEmptyIgnored() }
+
+// TodosEmptyIgnored says "No ignored items yet. Dismissed items stay archived here, won't be re-synced, and can be restored anytime."
+// in the language of msgs.
+func (msgs Messages) TodosEmptyIgnored() string {
+	return Catalog.Format(msgs.locale, "todosEmptyIgnored", nil)
+}
+
+// TodosIgnoredBannerDesc says "This item is ignored and won't be re-imported on future syncs. Restore it to Todos to follow up or run with AI."
+// in the language the app shows.
+func TodosIgnoredBannerDesc() string { return In(i18n.Locale()).TodosIgnoredBannerDesc() }
+
+// TodosIgnoredBannerDesc says "This item is ignored and won't be re-imported on future syncs. Restore it to Todos to follow up or run with AI."
+// in the language of msgs.
+func (msgs Messages) TodosIgnoredBannerDesc() string {
+	return Catalog.Format(msgs.locale, "todosIgnoredBannerDesc", nil)
+}

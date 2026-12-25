@@ -59,7 +59,10 @@ type SourceRef struct {
 	Title           string         `json:"title,omitempty"`
 	URI             string         `json:"uri,omitempty"`
 	Author          string         `json:"author,omitempty"`
+	ChannelID       string         `json:"channelId,omitempty"`
 	Channel         string         `json:"channel,omitempty"`
+	MessageTS       string         `json:"messageTs,omitempty"`
+	ThreadTS        string         `json:"threadTs,omitempty"`
 	Summary         string         `json:"summary,omitempty"`
 	RawArtifactPath string         `json:"rawArtifactPath,omitempty"`
 	ContentHash     string         `json:"contentHash,omitempty"`
@@ -377,7 +380,10 @@ func SeedFromTodo(it todos.Item, now time.Time) TaskDossier {
 			Title:     goal,
 			URI:       strings.TrimSpace(it.Source.Permalink),
 			Author:    strings.TrimSpace(it.Source.SenderName),
+			ChannelID: strings.TrimSpace(it.Source.ChannelID),
 			Channel:   strings.TrimSpace(it.Source.ChannelName),
+			MessageTS: strings.TrimSpace(it.Source.MessageTS),
+			ThreadTS:  strings.TrimSpace(it.Source.ThreadTS),
 			Summary:   summary,
 			Hydrated:  strings.TrimSpace(it.Source.RawSnippet) != "",
 			FetchedAt: it.Source.MessageAt,
@@ -385,6 +391,23 @@ func SeedFromTodo(it todos.Item, now time.Time) TaskDossier {
 	}
 
 	return d
+}
+
+// ToTodoSource converts a Dossier SourceRef back into a normalized todos.Source
+// for deduplication, splitting, and ignore-history tracking.
+func (sr SourceRef) ToTodoSource() todos.Source {
+	return todos.NormalizeSlackSource(todos.Source{
+		Platform:    sr.Platform,
+		Connector:   strings.TrimSpace(sr.Connector),
+		ChannelID:   strings.TrimSpace(sr.ChannelID),
+		ChannelName: strings.TrimSpace(sr.Channel),
+		SenderName:  strings.TrimSpace(sr.Author),
+		MessageTS:   strings.TrimSpace(sr.MessageTS),
+		ThreadTS:    strings.TrimSpace(sr.ThreadTS),
+		Permalink:   strings.TrimSpace(sr.URI),
+		RawSnippet:  strings.TrimSpace(sr.Summary),
+		MessageAt:   sr.FetchedAt,
+	})
 }
 
 func inferTaskKind(it todos.Item) TaskKind {

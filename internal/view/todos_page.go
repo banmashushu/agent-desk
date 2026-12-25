@@ -30,11 +30,12 @@ import (
 type todosKey string
 
 const (
-	todosTabInbox  = 0
-	todosTabToday  = 1
-	todosTabActive = 2
-	todosTabDone   = 3
-	todosTabReady  = 4
+	todosTabInbox   = 0
+	todosTabToday   = 1
+	todosTabActive  = 2
+	todosTabDone    = 3
+	todosTabReady   = 4
+	todosTabIgnored = 5
 )
 
 // TodoSlackSyncFunc pulls and extracts actionable todo items via Claude's
@@ -347,7 +348,7 @@ func (m *Model) visibleTodosBeforeChannel(all []todos.Item) []todos.Item {
 				continue
 			}
 		case todosTabActive:
-			if it.IsInbox() || it.IsDone() {
+			if it.IsInbox() || it.IsDone() || it.IsIgnored() {
 				continue
 			}
 		case todosTabDone:
@@ -355,7 +356,11 @@ func (m *Model) visibleTodosBeforeChannel(all []todos.Item) []todos.Item {
 				continue
 			}
 		case todosTabReady:
-			if it.IsDone() || it.PrepStatus != todos.PrepReady || it.LinkedWorkflowRunID != "" || it.LinkedSessionID != "" {
+			if it.IsDone() || it.IsIgnored() || it.PrepStatus != todos.PrepReady || it.LinkedWorkflowRunID != "" || it.LinkedSessionID != "" {
+				continue
+			}
+		case todosTabIgnored:
+			if !it.IsIgnored() {
 				continue
 			}
 		}
@@ -389,8 +394,15 @@ func (m *Model) visibleTodos(all []todos.Item) []todos.Item {
 	return out
 }
 
+func (m *Model) baseTodosForCurrentTab() []todos.Item {
+	if m.todos.tab == todosTabIgnored {
+		return m.todoStore().IgnoredList()
+	}
+	return m.todoStore().List()
+}
+
 func (m *Model) ensureTodoSelection() {
-	all := m.todoStore().List()
+	all := m.baseTodosForCurrentTab()
 	vis := m.visibleTodos(all)
 	if m.todos.selectedID != "" {
 		for _, it := range vis {
@@ -416,7 +428,7 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 		edge = tk.BorderSecondary
 	}
 	st := m.todoStore()
-	all := st.List()
+	all := m.baseTodosForCurrentTab()
 	now := m.nowTime()
 	counts := st.Counts(now)
 	slackCfg := st.SlackConfig()
@@ -447,6 +459,7 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 		}
 		if !foundInVis {
 			m.ensureTodoSelection()
+			all = m.baseTodosForCurrentTab()
 			visible = m.visibleTodos(all)
 		}
 	} else if len(visible) > 0 {
@@ -483,8 +496,8 @@ func (m *Model) todosPage(c *ui.Context, tk *theme.Tokens) {
 				m.todosBatchToolbar(c, tk, visible)
 			}
 
-			// 3. AI-First & Link-Aware Composer bar (shown on Inbox / Today / Active tabs).
-			if m.todos.tab != todosTabDone {
+			// 3. AI-First & Link-Aware Composer bar (shown on Inbox / Today / Active / Ready tabs).
+			if m.todos.tab != todosTabDone && m.todos.tab != todosTabIgnored {
 				m.todosComposerBar(c, tk)
 				ui.Box(c).Height(1).Background(tk.BorderSecondary)
 			}
@@ -663,6 +676,7 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 				{todosTabToday, locales.TodosTabToday(strconv.Itoa(counts.Today))},
 				{todosTabActive, locales.TodosTabAll(strconv.Itoa(counts.Active))},
 				{todosTabDone, locales.TodosTabDone(strconv.Itoa(counts.Done))},
+				{todosTabIgnored, locales.TodosTabIgnored(strconv.Itoa(counts.Ignored))},
 			}
 			for _, tb := range tabs {
 				v := action.Default
@@ -696,9 +710,19 @@ func (m *Model) todosFilterToolbar(c *ui.Context, tk *theme.Tokens, counts todos
 				if action.Button(c.Key(todosKey("clear-done")), locales.TodosClearDone(strconv.Itoa(counts.Done)), action.ButtonProps{
 					Size: theme.Small,
 				}).Shrink(0).Clicked() {
-					if n, err := m.todoStore().ClearCompleted(); err == nil && n > 0 {
+					if n, err := m.clearCompletedTodoCases(); err == nil && n > 0 {
 						m.ensureTodoSelection()
 						m.toast(feedback.ToastProps{Title: locales.TodosClearedDoneToast(strconv.Itoa(n)), Type: feedback.ToastInfo})
+					}
+				}
+			}
+			if m.todos.tab == todosTabIgnored && counts.Ignored > 0 {
+				if action.Button(c.Key(todosKey("clear-ignored")), locales.TodosClearIgnored(strconv.Itoa(counts.Ignored)), action.ButtonProps{
+					Size: theme.Small,
+				}).Shrink(0).Clicked() {
+					if n, err := m.clearIgnoredTodoCases(); err == nil && n > 0 {
+						m.ensureTodoSelection()
+						m.toast(feedback.ToastProps{Title: locales.TodosClearedIgnoredToast(strconv.Itoa(n)), Type: feedback.ToastInfo})
 					}
 				}
 			}
@@ -812,6 +836,8 @@ func (m *Model) todosEmptyState(c *ui.Context, tk *theme.Tokens) {
 		msg = locales.TodosEmptyDone()
 	case todosTabReady:
 		msg = locales.TodosEmptyReady()
+	case todosTabIgnored:
+		msg = locales.TodosEmptyIgnored()
 	}
 	ui.Column(c).Fill().Center().Padding(32).Gap(10).Children(func() {
 		ui.Icon(c, lucide.CheckCheck()).FontSize(26).TextColor(tk.TextTertiary)
@@ -880,8 +906,7 @@ func (m *Model) todoInboxCard(c *ui.Context, tk *theme.Tokens, it todos.Item) {
 			if action.Button(c.Key(todosKey("ign:"+it.ID)), locales.TodosIgnore(), action.ButtonProps{
 				Size: theme.Small,
 			}).Clicked() {
-				_ = m.todoStore().Ignore(it.ID)
-				m.ensureTodoSelection()
+				m.ignoreTodoCase(it.ID)
 			}
 		})
 	})
@@ -905,9 +930,11 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 		if m.todos.batchMode {
 			m.todoBatchCheckButton(c.Key(todosKey("bchk:"+it.ID)), tk, it)
 		}
-		// Check / Complete toggle button.
+		// Check / Complete / Restore toggle button.
 		chkTip := locales.TodosMarkDone()
-		if it.IsDone() {
+		if it.IsIgnored() {
+			chkTip = locales.TodosRestoreBtn()
+		} else if it.IsDone() {
 			chkTip = locales.TodosMarkTodo()
 		}
 		chkBtn := ui.ButtonBase(c.Key(todosKey("chk:"+it.ID))).Label(chkTip).
@@ -918,7 +945,13 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 		}
 		chkIcon := lucide.Circle()
 		chkCol := tk.TextTertiary
-		if it.IsDone() {
+		if it.IsIgnored() {
+			chkIcon = lucide.EyeOff()
+			if hoveredChk {
+				chkIcon = lucide.RotateCcw()
+				chkCol = tk.Primary
+			}
+		} else if it.IsDone() {
 			chkIcon = lucide.CircleCheck()
 			chkCol = tk.Success
 		} else if hoveredChk {
@@ -933,13 +966,17 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 		})
 		overlay.Tooltip(c, chkBtn, chkTip, overlay.TooltipProps{})
 		if chkBtn.Clicked() {
-			next := todos.StatusDone
-			if it.IsDone() {
-				next = todos.StatusTodo
-			}
-			if updated, err := m.todoStore().SetStatus(it.ID, next); err == nil {
-				if m.todos.selectedID == it.ID {
-					m.selectTodoItem(updated)
+			if it.IsIgnored() {
+				m.restoreTodoCase(it.ID)
+			} else {
+				next := todos.StatusDone
+				if it.IsDone() {
+					next = todos.StatusTodo
+				}
+				if updated, err := m.todoStore().SetStatus(it.ID, next); err == nil {
+					if m.todos.selectedID == it.ID {
+						m.selectTodoItem(updated)
+					}
 				}
 			}
 		}
@@ -950,17 +987,19 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 				// Priority dot.
 				ui.Box(c).Size(7, 7).Radius(4).Background(todoPriorityDotColor(tk, it.Priority)).Shrink(0)
 				titleCol := tk.Text
-				if it.IsDone() {
+				if it.IsDone() || it.IsIgnored() {
 					titleCol = tk.TextTertiary
 				}
 				ui.Text(c, it.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(500).TextColor(titleCol).SingleLine()
 			})
 
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				if it.Status == todos.StatusDoing {
+				if it.IsIgnored() {
+					display.Tag(c, locales.TodosStatusIgnored(), display.TagProps{Size: theme.Small})
+				} else if it.Status == todos.StatusDoing {
 					display.Tag(c, locales.TodosStatusDoing(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
 				}
-				if !it.IsDone() && it.LinkedWorkflowRunID == "" && it.LinkedSessionID == "" {
+				if !it.IsDone() && !it.IsIgnored() && it.LinkedWorkflowRunID == "" && it.LinkedSessionID == "" {
 					switch it.PrepStatus {
 					case todos.PrepPrepping:
 						display.Tag(c, locales.TodosPrepPreppingBadge(), display.TagProps{Size: theme.Small, Color: display.TagProcessing})
@@ -1008,7 +1047,7 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 				}
 				if it.DueAt != nil && !it.DueAt.IsZero() {
 					dueStr := it.DueAt.In(time.Local).Format("01-02 15:04")
-					if !it.IsDone() && it.DueAt.Before(now) {
+					if !it.IsDone() && !it.IsIgnored() && it.DueAt.Before(now) {
 						ui.Text(c, locales.TodosOverduePrefix(dueStr)).FontSize(11).FontWeight(500).TextColor(tk.ErrorText)
 					} else {
 						ui.Text(c, locales.TodosDuePrefix(dueStr)).FontSize(11).TextColor(tk.TextDescription)
@@ -1027,8 +1066,19 @@ func (m *Model) todoListRow(c *ui.Context, tk *theme.Tokens, it todos.Item, now 
 			})
 		})
 
-		// 1-click Approve/Run AI, Ignore (for Ready/Prep cases), & Pin to Today on active rows.
-		if !it.IsDone() {
+		// 1-click Restore/Delete on Ignored rows, or Approve/Run AI, Ignore, & Pin to Today on active rows.
+		if it.IsIgnored() {
+			if action.Button(c.Key(todosKey("row-restore:"+it.ID)), locales.TodosRestoreBtn(), action.ButtonProps{
+				Size:    theme.Small,
+				Variant: action.Primary,
+			}).Label(locales.TodosRestoreBtn() + " " + it.Title).Shrink(0).Clicked() {
+				m.restoreTodoCase(it.ID)
+			}
+			if action.ActionIcon(c.Key(todosKey("row-del-ign:"+it.ID)), lucide.Trash2(), small(locales.TodosDelete())).
+				Label(locales.TodosDelete() + " " + it.Title).Shrink(0).Clicked() {
+				m.deleteTodoCase(it.ID)
+			}
+		} else if !it.IsDone() {
 			if it.LinkedSessionID == "" && it.LinkedWorkflowRunID == "" {
 				if it.PrepStatus == todos.PrepReady || m.todos.tab == todosTabReady {
 					if action.Button(c.Key(todosKey("row-approve:"+it.ID)), locales.TodosApproveAndExecuteBtn(), action.ButtonProps{
@@ -1107,8 +1157,32 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 	}
 
 	ui.Scroll(c.Key(todosKey("detail-scroll:"+live.ID))).Grow(1).Basis(0).MinHeight(0).Padding(12).Gap(9).Children(func() {
-		// 1. AI Execution, Workflow, Squad & Task Board Linkage card (AI-First: top of inspector).
-		m.todoDispatchCard(c, tk, live, providers)
+		if live.IsIgnored() {
+			ui.Column(c).Padding(10, 12).Gap(8).Radius(tk.BorderRadius).
+				Background(tk.BgContainer).Border(1, tk.BorderSecondary).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.EyeOff()).FontSize(13).TextColor(tk.TextSecondary).Shrink(0)
+					ui.Text(c, locales.TodosStatusIgnored()).Grow(1).FontSize(12).FontWeight(600).TextColor(tk.Text)
+				})
+				ui.Text(c, locales.TodosIgnoredBannerDesc()).FontSize(11.5).TextColor(tk.TextDescription)
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					if action.Button(c.Key(todosKey("dt-restore:"+live.ID)), locales.TodosRestoreBtn(), action.ButtonProps{
+						Size:    theme.Small,
+						Variant: action.Primary,
+					}).Clicked() {
+						m.restoreTodoCase(live.ID)
+					}
+					if action.Button(c.Key(todosKey("dt-del-top:"+live.ID)), locales.TodosDelete(), action.ButtonProps{
+						Size: theme.Small,
+					}).Clicked() {
+						m.deleteTodoCase(live.ID)
+					}
+				})
+			})
+		} else {
+			// 1. AI Execution, Workflow, Squad & Task Board Linkage card (AI-First: top of inspector).
+			m.todoDispatchCard(c, tk, live, providers)
+		}
 
 		// 1b. Living Task Dossier Inspector (multi-source links, facts/hypotheses/decisions, versioned artifacts, memory candidates).
 		m.todoDossierCard(c, tk, live)
@@ -1117,7 +1191,9 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 		m.todoSourceAndLinkCard(c, tk, live)
 
 		// 2b. Same-channel sibling Slack todos card (1-click Merge In / Merge All).
-		m.todoSameChannelSiblingsCard(c, tk, live)
+		if !live.IsIgnored() {
+			m.todoSameChannelSiblingsCard(c, tk, live)
+		}
 
 		// 3. Editable fields: Title, Notes, Status, Category, Priority, Due Date.
 		ui.Column(c).Gap(4).Children(func() {
@@ -1151,6 +1227,7 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 					{todos.StatusTodo, locales.TodosStatusTodo()},
 					{todos.StatusDoing, locales.TodosStatusDoing()},
 					{todos.StatusDone, locales.TodosStatusDone()},
+					{todos.StatusIgnored, locales.TodosStatusIgnored()},
 				}
 				for _, entry := range statuses {
 					stVal := entry.st
@@ -1240,8 +1317,7 @@ func (m *Model) todoDetailPanel(c *ui.Context, tk *theme.Tokens, live todos.Item
 			if action.Button(c.Key(todosKey("dt-del:"+live.ID)), locales.TodosDelete(), action.ButtonProps{
 				Size: theme.Small,
 			}).Clicked() {
-				_ = m.todoStore().Delete(live.ID)
-				m.ensureTodoSelection()
+				m.deleteTodoCase(live.ID)
 				return
 			}
 		})
@@ -1588,6 +1664,8 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 		}
 	}
 	existingTitles := append(openHints, doneSlackHints...)
+	ignoredSince := m.nowTime().Add(-168 * time.Hour)
+	existingTitles = append(existingTitles, st.IgnoredSyncHints(ignoredSince, 30)...)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.todos.syncing = true
@@ -1646,7 +1724,9 @@ func (m *Model) TriggerSlackTodoSync(quiet bool) {
 				m.autoConsolidateTodosAsync()
 				if created+merged > 0 {
 					if m.todos.open {
-						m.todos.tab = todosTabReady
+						if m.todos.tab == todosTabInbox || m.todos.tab == todosTabDone || m.todos.tab == todosTabReady || m.todos.tab == todosTabIgnored {
+							m.todos.tab = todosTabActive
+						}
 					}
 					m.ensureTodoSelection()
 					m.toast(feedback.ToastProps{

@@ -142,6 +142,9 @@ func (e *Engine) Ingest(ctx context.Context, sig Signal) (IngestResult, error) {
 		if err != nil {
 			return IngestResult{}, err
 		}
+		if withSrc, mErr := e.opts.Todos.AppendMergedSource(matched.ID, cand.Source); mErr == nil {
+			matched = withSrc
+		}
 		updatedCase, err := e.opts.Todos.RecordIncomingSignal(matched.ID, now)
 		if err == nil {
 			matched = updatedCase
@@ -421,6 +424,7 @@ func (e *Engine) SplitSource(caseID, sourceID string) (todos.Item, error) {
 	if err := e.opts.Dossiers.RemoveSource(d.ID, sourceID); err != nil {
 		return todos.Item{}, err
 	}
+	_, _ = e.opts.Todos.RemoveMergedSource(caseID, target.ToTodoSource())
 
 	title := strings.TrimSpace(target.Title)
 	if title == "" {
@@ -440,15 +444,7 @@ func (e *Engine) SplitSource(caseID, sourceID string) (todos.Item, error) {
 		Priority:         orig.Priority,
 		ProjectDir:       orig.ProjectDir,
 		SplitFromCaseIDs: []string{caseID},
-		Source: todos.Source{
-			Platform:    target.Platform,
-			Connector:   target.Connector,
-			ChannelName: target.Channel,
-			SenderName:  target.Author,
-			Permalink:   target.URI,
-			RawSnippet:  target.Summary,
-			MessageAt:   target.FetchedAt,
-		},
+		Source:           target.ToTodoSource(),
 	})
 	if err != nil {
 		return todos.Item{}, err
@@ -530,6 +526,9 @@ func (e *Engine) MoveSource(fromCaseID, sourceID, toCaseID string) error {
 	if err := e.opts.Dossiers.RemoveSource(fromD.ID, sourceID); err != nil {
 		return err
 	}
+	todoSrc := target.ToTodoSource()
+	_, _ = e.opts.Todos.RemoveMergedSource(fromCaseID, todoSrc)
+	_, _ = e.opts.Todos.AppendMergedSource(toCaseID, todoSrc)
 	_, _ = e.opts.Todos.RecordIncomingSignal(toItem.ID, e.now())
 	e.notify(fromCaseID)
 	e.notify(toCaseID)
@@ -583,8 +582,11 @@ func (e *Engine) MergeCases(ids []string) (todos.Item, error) {
 				Notes:       other.Notes,
 				Platform:    other.Source.Platform,
 				Connector:   other.Source.Connector,
+				ChannelID:   other.Source.ChannelID,
 				ChannelName: other.Source.ChannelName,
 				SenderName:  other.Source.SenderName,
+				MessageTS:   other.Source.MessageTS,
+				ThreadTS:    other.Source.ThreadTS,
 				Permalink:   other.Source.Permalink,
 				RawSnippet:  other.Source.RawSnippet,
 			}, other, e.now())
@@ -608,6 +610,13 @@ func (e *Engine) MergeCases(ids []string) (todos.Item, error) {
 	if merged.DossierID != primaryD.ID {
 		if linked, lErr := e.opts.Todos.LinkDossier(merged.ID, primaryD.ID); lErr == nil {
 			merged = linked
+		}
+	}
+	if refreshedD, ok, gErr := e.opts.Dossiers.Get(primaryD.ID); gErr == nil && ok {
+		for _, sr := range refreshedD.Sources {
+			if withSrc, mErr := e.opts.Todos.AppendMergedSource(merged.ID, sr.ToTodoSource()); mErr == nil {
+				merged = withSrc
+			}
 		}
 	}
 	for _, oldDID := range absorbedDossierIDs {
@@ -798,7 +807,10 @@ func signalToSourceRef(sig Signal, cand todos.Item, now time.Time) dossier.Sourc
 		Title:     cand.Title,
 		URI:       cand.Source.Permalink,
 		Author:    cand.Source.SenderName,
+		ChannelID: cand.Source.ChannelID,
 		Channel:   cand.Source.ChannelName,
+		MessageTS: cand.Source.MessageTS,
+		ThreadTS:  cand.Source.ThreadTS,
 		Summary:   summary,
 		Hydrated:  raw != "",
 		FetchedAt: now,

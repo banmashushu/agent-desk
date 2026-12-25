@@ -2296,5 +2296,16 @@
   "todosMoveSourceBtn": "移至其他组",
   "todosSplitSourceToast": "已拆分出独立处理组「{title}」",
   "todosMoveSourceToast": "已将来源移入处理组「{title}」",
-  "todosEmptyReady": "暂无待放行的处理组。新接入的来源会自动归组并完成只读预分析，停在此处等你把控放行。"
+  "todosEmptyReady": "暂无待放行的处理组。新接入的来源会自动归组并完成只读预分析，停在此处等你把控放行。",
+  "todosSyncIntakeCreatedToast": "已同步 {count} 条新待办（后台正在只读预分析）",
+  "todosSyncIntakeMergedToast": "已将 {count} 条新消息合并至已有待办",
+  "todosSyncIntakeCreatedAndMergedToast": "已同步 {created} 条新待办，并合并 {merged} 条更新至已有待办",
+  "todosTabIgnored": "已忽略 ({count})",
+  "todosStatusIgnored": "已忽略",
+  "todosRestoreBtn": "恢复为待办",
+  "todosRestoredToast": "已恢复待办：「{title}」",
+  "todosClearIgnored": "清理已忽略 ({count})",
+  "todosClearedIgnoredToast": "已清理 {count} 条已忽略待办",
+  "todosEmptyIgnored": "还没有已忽略的待办事项。被忽略的事项会收纳在此且不再被重复同步，也可随时一键恢复。",
+  "todosIgnoredBannerDesc": "该事项已忽略，后续同步不会再次拉取。如需重新跟进或派发给 AI，可先恢复为待办。"
 }

@@ -387,3 +387,150 @@ func TestQuickAddIntakeRunsSemanticClusteringOffUIThreadAndHydratesJiraWithNotes
 		t.Fatalf("expected Jira link hydrated with user notes hint, calls=%d hint=%q", resolveCalls, gotHint)
 	}
 }
+
+func TestSlackSyncViaIntakeRemembersAllClusteredSourcesOnIgnoreAndSwitchesToActiveTab(t *testing.T) {
+	core := newFakeCore()
+	core.providers = []agent.Provider{agent.Claude}
+	todoSt := todos.NewMemoryStore()
+	dStore := dossier.NewMemoryStore()
+	eng := intake.New(intake.Options{
+		Todos:     todoSt,
+		Dossiers:  dStore,
+		Planner:   &blocks.Planner{Registry: blocks.NewRegistry()},
+		Providers: func() []agent.Provider { return core.providers },
+	})
+
+	sigChannel := todos.Item{
+		Title: "排查扫码点餐结算页白屏异常",
+		Source: todos.Source{
+			Platform:    todos.PlatformSlack,
+			ChannelID:   "C01QA",
+			ChannelName: "#qa-bugs",
+			SenderName:  "alice",
+			MessageTS:   "1735100100.000100",
+			Permalink:   "https://slack.example.com/archives/C01QA/p1735100100000100",
+			RawSnippet:  "@me 扫码点餐结算页偶发白屏异常，帮忙看下",
+		},
+	}
+	sigDM := todos.Item{
+		Title: "修复扫码点餐结算页白屏问题",
+		Source: todos.Source{
+			Platform:    todos.PlatformSlack,
+			ChannelID:   "D01ALICE",
+			ChannelName: "@alice",
+			SenderName:  "alice",
+			MessageTS:   "1735100150.000200",
+			Permalink:   "https://slack.example.com/archives/D01ALICE/p1735100150000200",
+			RawSnippet:  "扫码点餐结算页偶发白屏异常，私信再同步你一下",
+		},
+	}
+
+	var capturedHints []string
+	m := NewModel(core)
+	m.SetTodosStore(todoSt)
+	m.SetDossierStore(dStore)
+	m.SetIntakeEngine(eng)
+	m.SetTodoSlackSyncer(func(_ context.Context, _ todos.SlackSyncConfig, existingTitles []string, _ func(string)) (todos.SyncResult, error) {
+		capturedHints = append([]string(nil), existingTitles...)
+		return todos.SyncResult{
+			Connector: "claude.ai Slack",
+			Items:     []todos.Item{sigChannel, sigDM},
+		}, nil
+	}, nil)
+
+	m.OpenTodos()
+	m.todos.tab = todosTabReady
+
+	// 1. Manual sync clusters both channel + DM signals into 1 Case and switches
+	// from Ready to Active tab so newly synced items are immediately visible.
+	m.TriggerSlackTodoSync(false)
+	if len(todoSt.List()) != 1 {
+		t.Fatalf("expected 1 clustered Case, got %d", len(todoSt.List()))
+	}
+	if m.todos.tab != todosTabActive {
+		t.Fatalf("expected sync to switch tab to todosTabActive (%d), got %d", todosTabActive, m.todos.tab)
+	}
+	caseItem := todoSt.List()[0]
+	if m.todos.selectedID != caseItem.ID {
+		t.Fatalf("expected newly synced Case %q selected, got %q", caseItem.ID, m.todos.selectedID)
+	}
+	if len(caseItem.MergedSources) != 1 {
+		t.Fatalf("expected secondary DM source recorded on MergedSources, got %+v", caseItem.MergedSources)
+	}
+
+	// 2. Syncing again while active skips BOTH primary and secondary merged DM sources.
+	var c2, m2 int
+	m.ingestTodoItemsViaIntakeAsync([]todos.Item{sigChannel, sigDM}, func(c, mg int) { c2, m2 = c, mg })
+	if c2 != 0 || m2 != 0 {
+		t.Fatalf("expected repeated sync of clustered sources to be skipped (0,0), got (%d,%d)", c2, m2)
+	}
+
+	// 3. Ignore the clustered Case -> next sync receives [IGNORED] prompt hint AND
+	// neither primary channel message nor secondary merged DM can resurrect it!
+	m.ignoreTodoCase(caseItem.ID)
+	if len(todoSt.List()) != 0 {
+		t.Fatalf("expected 0 items after ignoreTodoCase, got %d", len(todoSt.List()))
+	}
+	m.TriggerSlackTodoSync(false)
+	if len(todoSt.List()) != 0 {
+		t.Fatalf("ignored multi-source Case resurrected on re-sync: %+v", todoSt.List())
+	}
+	foundIgnoredHint := false
+	for _, h := range capturedHints {
+		if strings.HasPrefix(h, "[IGNORED] ") && strings.Contains(h, "扫码点餐结算页") {
+			foundIgnoredHint = true
+			break
+		}
+	}
+	if !foundIgnoredHint {
+		t.Fatalf("expected [IGNORED] hint passed to Slack sync prompt, got %v", capturedHints)
+	}
+
+	// 4. Ignored item appears in the dedicated Ignored (1) tab, supports 1-click
+	// Restore (with Dossier intact), and Clear Ignored still keeps sync suppressed!
+	if gotIg := len(todoSt.IgnoredList()); gotIg != 1 {
+		t.Fatalf("IgnoredList() len = %d, want 1", gotIg)
+	}
+	tt := ui.NewTester(m.Root, 1400, 2200)
+	tt.Frame()
+
+	if err := tt.Click(locales.TodosTabIgnored("1")); err != nil {
+		t.Fatalf("click Ignored (1) tab: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("排查扫码点餐结算页白屏异常") {
+		t.Fatalf("expected ignored item visible on Ignored tab, got %v", tt.Texts())
+	}
+
+	// Click Restore on the row -> returns to Active Todos with Dossier preserved.
+	if err := tt.Click(locales.TodosRestoreBtn() + " 排查扫码点餐结算页白屏异常"); err != nil {
+		t.Fatalf("click Restore on ignored row: %v", err)
+	}
+	tt.Frame()
+	if len(todoSt.List()) != 1 || len(todoSt.IgnoredList()) != 0 {
+		t.Fatalf("after Restore: active=%d ignored=%d, want (1,0)", len(todoSt.List()), len(todoSt.IgnoredList()))
+	}
+	restored := todoSt.List()[0]
+	if restored.DossierID == "" {
+		t.Fatalf("expected DossierID preserved across Ignore -> Restore")
+	}
+	if _, ok, err := dStore.Get(restored.DossierID); err != nil || !ok {
+		t.Fatalf("expected Dossier still present on disk after Restore, ok=%v err=%v", ok, err)
+	}
+
+	// Ignore again, then click Clear Ignored (1) -> card is cleared from Ignored tab,
+	// AND re-syncing Slack STILL does not re-import it!
+	m.ignoreTodoCase(restored.ID)
+	tt.Frame()
+	if err := tt.Click(locales.TodosClearIgnored("1")); err != nil {
+		t.Fatalf("click Clear Ignored (1): %v", err)
+	}
+	tt.Frame()
+	if len(todoSt.IgnoredList()) != 0 || len(todoSt.List()) != 0 {
+		t.Fatalf("expected empty active & ignored lists after Clear Ignored, got active=%d ignored=%d", len(todoSt.List()), len(todoSt.IgnoredList()))
+	}
+	m.TriggerSlackTodoSync(false)
+	if len(todoSt.List()) != 0 {
+		t.Fatalf("cleared ignored Case resurrected on re-sync: %+v", todoSt.List())
+	}
+}

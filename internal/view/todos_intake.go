@@ -84,7 +84,7 @@ func (m *Model) ingestSignalViaIntake(sig intake.Signal, onDone func(intake.Inge
 			m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 			return
 		}
-		if m.todos.tab == todosTabInbox || m.todos.tab == todosTabDone {
+		if m.todos.tab == todosTabInbox || m.todos.tab == todosTabDone || m.todos.tab == todosTabIgnored {
 			m.todos.tab = todosTabActive
 		}
 		m.selectTodoItem(res.Case)
@@ -182,13 +182,29 @@ func (m *Model) ingestTodoItemsViaIntakeAsync(items []todos.Item, onDone func(cr
 		for _, id := range touchedIDs {
 			m.triggerCasePrepAsync(id)
 		}
-		if len(touchedIDs) > 0 {
-			if first, ok := m.todoStore().ByID(touchedIDs[0]); ok {
-				m.selectTodoItem(first)
-			}
-		}
 		if onDone != nil {
 			onDone(created, merged)
+		}
+		if len(touchedIDs) > 0 {
+			if first, ok := m.todoStore().ByID(touchedIDs[0]); ok {
+				if m.todos.open {
+					if m.todos.catFilter != "" && m.todos.catFilter != first.Category {
+						m.todos.catFilter = ""
+					}
+					if m.todos.channelFilter != "" {
+						if k, _, _ := todoSourceBucket(first.Source); k != m.todos.channelFilter {
+							m.todos.channelFilter = ""
+						}
+					}
+					if q := strings.ToLower(strings.TrimSpace(m.todos.searchQuery)); q != "" {
+						hay := strings.ToLower(first.Title + " " + first.Notes + " " + first.Source.ChannelName + " " + first.Source.SenderName + " " + first.Source.RawSnippet)
+						if !strings.Contains(hay, q) {
+							m.todos.searchQuery = ""
+						}
+					}
+				}
+				m.selectTodoItem(first)
+			}
 		}
 	}
 
@@ -264,8 +280,14 @@ func (m *Model) moveTodoSource(fromCaseID, sourceID, toCaseID string) {
 }
 
 func (m *Model) formatIntakeSyncToast(created, merged int) string {
-	total := created + merged
-	return locales.TodosSyncAddedToast(strconv.Itoa(total))
+	switch {
+	case created > 0 && merged > 0:
+		return locales.TodosSyncIntakeCreatedAndMergedToast(strconv.Itoa(created), strconv.Itoa(merged))
+	case merged > 0:
+		return locales.TodosSyncIntakeMergedToast(strconv.Itoa(merged))
+	default:
+		return locales.TodosSyncIntakeCreatedToast(strconv.Itoa(created))
+	}
 }
 
 // autoConsolidateTodosAsync automatically merges any existing unmerged Cases
@@ -310,27 +332,141 @@ func (m *Model) autoConsolidateTodosAsync() {
 	})
 }
 
-// ignoreTodoCase dismisses a Case (including Ready-for-Approval cases), records
-// its fingerprint/issue keys so future auto-syncs will not recreate it, and
-// cleans up any cached plan state.
+func (m *Model) extraSourcesFromDossier(it todos.Item) []todos.Source {
+	did := strings.TrimSpace(it.DossierID)
+	if did == "" {
+		return nil
+	}
+	d, ok, err := m.dossiers().Get(did)
+	if err != nil || !ok || len(d.Sources) == 0 {
+		return nil
+	}
+	out := make([]todos.Source, 0, len(d.Sources))
+	for _, sr := range d.Sources {
+		out = append(out, sr.ToTodoSource())
+	}
+	return out
+}
+
+func (m *Model) cleanupRemovedTodoArtifacts(it todos.Item) {
+	if m.todos.smartPlanByID != nil {
+		delete(m.todos.smartPlanByID, it.ID)
+	}
+	if strings.TrimSpace(it.DossierID) != "" {
+		_ = m.dossiers().Delete(it.DossierID)
+	}
+	if m.todos.selectedID == it.ID {
+		m.todos.selectedID = ""
+		m.todos.editID = ""
+	}
+}
+
+// ignoreTodoCase moves a Case (including Ready-for-Approval cases) into the
+// Ignored tab and records all of its primary and clustered Dossier sources/issue
+// keys so future syncs will not recreate it, while keeping its Dossier intact
+// in case the user restores it later.
 func (m *Model) ignoreTodoCase(todoID string) {
 	it, ok := m.todoStore().ByID(todoID)
 	if !ok {
 		return
 	}
-	if err := m.todoStore().Ignore(todoID); err != nil {
+	extra := m.extraSourcesFromDossier(it)
+	if err := m.todoStore().IgnoreWithExtraSources(todoID, extra); err != nil {
 		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
 		return
-	}
-	if m.todos.smartPlanByID != nil {
-		delete(m.todos.smartPlanByID, todoID)
-	}
-	if strings.TrimSpace(it.DossierID) != "" {
-		_ = m.dossiers().Delete(it.DossierID)
 	}
 	if m.todos.selectedID == todoID {
 		m.todos.selectedID = ""
 		m.todos.editID = ""
 	}
 	m.ensureTodoSelection()
+}
+
+// restoreTodoCase moves a dismissed item from the Ignored tab back into Active Todos.
+func (m *Model) restoreTodoCase(todoID string) {
+	restored, err := m.todoStore().Restore(todoID)
+	if err != nil {
+		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	if m.todos.selectedID == todoID {
+		m.todos.selectedID = ""
+		m.todos.editID = ""
+	}
+	m.ensureTodoSelection()
+	m.toast(feedback.ToastProps{
+		Title: locales.TodosRestoredToast(truncateSingleLine(restored.Title, 40)),
+		Type:  feedback.ToastSuccess,
+	})
+}
+
+func (m *Model) clearIgnoredTodoCases() (int, error) {
+	ignoredItems := m.todoStore().IgnoredList()
+	for _, it := range ignoredItems {
+		for _, ex := range m.extraSourcesFromDossier(it) {
+			_, _ = m.todoStore().AppendMergedSource(it.ID, ex)
+		}
+	}
+	n, err := m.todoStore().ClearIgnored()
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range ignoredItems {
+		m.cleanupRemovedTodoArtifacts(it)
+	}
+	return n, nil
+}
+
+func (m *Model) deleteTodoCase(todoID string) {
+	it, ok := m.todoStore().ByID(todoID)
+	if !ok {
+		return
+	}
+	extra := m.extraSourcesFromDossier(it)
+	if err := m.todoStore().DeleteWithExtraSources(todoID, extra); err != nil {
+		m.toast(feedback.ToastProps{Title: locales.ComposerSendFailed(), Description: err.Error(), Type: feedback.ToastError})
+		return
+	}
+	m.cleanupRemovedTodoArtifacts(it)
+	m.ensureTodoSelection()
+}
+
+func (m *Model) batchDeleteTodoCases(ids []string) (int, error) {
+	var removed []todos.Item
+	for _, id := range ids {
+		if it, ok := m.todoStore().ByID(id); ok {
+			for _, ex := range m.extraSourcesFromDossier(it) {
+				_, _ = m.todoStore().AppendMergedSource(it.ID, ex)
+			}
+			removed = append(removed, it)
+		}
+	}
+	n, err := m.todoStore().BatchDelete(ids)
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range removed {
+		m.cleanupRemovedTodoArtifacts(it)
+	}
+	return n, nil
+}
+
+func (m *Model) clearCompletedTodoCases() (int, error) {
+	var doneItems []todos.Item
+	for _, it := range m.todoStore().List() {
+		if it.IsDone() {
+			for _, ex := range m.extraSourcesFromDossier(it) {
+				_, _ = m.todoStore().AppendMergedSource(it.ID, ex)
+			}
+			doneItems = append(doneItems, it)
+		}
+	}
+	n, err := m.todoStore().ClearCompleted()
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range doneItems {
+		m.cleanupRemovedTodoArtifacts(it)
+	}
+	return n, nil
 }
