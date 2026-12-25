@@ -2,8 +2,11 @@ package blocks_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"agent-desk/internal/agent"
 	"agent-desk/internal/app"
@@ -55,18 +58,20 @@ func TestPolicyEnforcesGateDependencyOnParallelAndMultipleExternalWrites(t *test
 		t.Fatalf("Start: %v", err)
 	}
 
-	// Poll until gate reaches NodeWaitingGate.
+	// Poll until gate reaches RunWaitingGate.
 	var snap wfengine.RunRecord
-	for i := 0; i < 200; i++ {
-		if cur, ok := eng.Get(rec.ID); ok && cur.Status == wfengine.RunWaitingGate {
-			snap = cur
-			break
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur, ok := eng.Get(rec.ID); ok {
+			if cur.Status == wfengine.RunWaitingGate {
+				snap = cur
+				break
+			}
+			if cur.Status.Terminal() {
+				t.Fatalf("run terminated without waiting at gate: %+v", cur.Nodes)
+			}
 		}
-		if cur, ok := eng.Get(rec.ID); ok && cur.Status.Terminal() {
-			t.Fatalf("run terminated without waiting at gate: %+v", cur.Nodes)
-		}
-		// tiny yield
-		_ = context.Background()
+		time.Sleep(5 * time.Millisecond)
 	}
 	if snap.Status != wfengine.RunWaitingGate {
 		cur, _ := eng.Get(rec.ID)
@@ -170,9 +175,11 @@ func TestVerifyFailureSkipsDeliveryEvenWhenDeliverDependsOnImplAndVerify(t *test
 }
 
 type stubBlockAgentRunner struct {
+	mu       sync.Mutex
 	seq      int
 	sessions []agent.Snapshot
-	sub      func()
+	nextSub  int
+	subs     map[int]func()
 }
 
 func (r *stubBlockAgentRunner) Providers() []agent.Provider {
@@ -180,8 +187,10 @@ func (r *stubBlockAgentRunner) Providers() []agent.Provider {
 }
 
 func (r *stubBlockAgentRunner) NewSession(req app.NewSessionRequest) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.seq++
-	id := "stub-sess-" + string(rune('0'+r.seq))
+	id := fmt.Sprintf("stub-sess-%d", r.seq)
 	r.sessions = append(r.sessions, agent.Snapshot{
 		ID:             id,
 		Provider:       req.Provider,
@@ -194,25 +203,47 @@ func (r *stubBlockAgentRunner) NewSession(req app.NewSessionRequest) (string, er
 }
 func (r *stubBlockAgentRunner) Rename(string, string) error { return nil }
 func (r *stubBlockAgentRunner) Send(id, _ string) error {
+	r.mu.Lock()
 	for i := range r.sessions {
 		if r.sessions[i].ID == id {
 			r.sessions[i].Status = agent.StatusDone
 			r.sessions[i].Items = []agent.Item{{ID: "rep", Kind: agent.ItemAgent, Text: "done"}}
 		}
 	}
-	if r.sub != nil {
-		go r.sub()
+	cbs := make([]func(), 0, len(r.subs))
+	for _, fn := range r.subs {
+		cbs = append(cbs, fn)
+	}
+	r.mu.Unlock()
+	for _, fn := range cbs {
+		go fn()
 	}
 	return nil
 }
 func (r *stubBlockAgentRunner) Interrupt(string) error { return nil }
 func (r *stubBlockAgentRunner) Close(string) error     { return nil }
 func (r *stubBlockAgentRunner) Sessions() []agent.Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	out := make([]agent.Snapshot, len(r.sessions))
-	copy(out, r.sessions)
+	for i, s := range r.sessions {
+		s.Items = append([]agent.Item(nil), s.Items...)
+		out[i] = s
+	}
 	return out
 }
 func (r *stubBlockAgentRunner) Subscribe(fn func()) func() {
-	r.sub = fn
-	return func() { r.sub = nil }
+	r.mu.Lock()
+	if r.subs == nil {
+		r.subs = make(map[int]func())
+	}
+	r.nextSub++
+	id := r.nextSub
+	r.subs[id] = fn
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		delete(r.subs, id)
+		r.mu.Unlock()
+	}
 }
