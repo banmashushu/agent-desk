@@ -2337,5 +2337,16 @@
   "todosMoveSourceBtn": "Move To",
   "todosSplitSourceToast": "Split source into new case \"{title}\"",
   "todosMoveSourceToast": "Moved source into \"{title}\"",
-  "todosEmptyReady": "No cases awaiting approval yet. Incoming signals automatically cluster and prepare plans here."
+  "todosEmptyReady": "No cases awaiting approval yet. Incoming signals automatically cluster and prepare plans here.",
+  "todosSyncIntakeCreatedToast": "Synced {count} new todo(s) — running read-only pre-analysis",
+  "todosSyncIntakeMergedToast": "Merged {count} new update(s) into existing todo(s)",
+  "todosSyncIntakeCreatedAndMergedToast": "Synced {created} new todo(s) and merged {merged} update(s) into existing todo(s)",
+  "todosTabIgnored": "Ignored ({count})",
+  "todosStatusIgnored": "Ignored",
+  "todosRestoreBtn": "Restore",
+  "todosRestoredToast": "Restored todo: \"{title}\"",
+  "todosClearIgnored": "Clear Ignored ({count})",
+  "todosClearedIgnoredToast": "Cleared {count} ignored todo(s)",
+  "todosEmptyIgnored": "No ignored items yet. Dismissed items stay archived here, won't be re-synced, and can be restored anytime.",
+  "todosIgnoredBannerDesc": "This item is ignored and won't be re-imported on future syncs. Restore it to Todos to follow up or run with AI."
 }

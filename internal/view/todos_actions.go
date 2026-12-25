@@ -631,6 +631,8 @@ func (m *Model) OpenTodoByID(todoID string) {
 	}
 	now := m.nowTime()
 	switch {
+	case it.IsIgnored():
+		m.todos.tab = todosTabIgnored
 	case it.IsInbox():
 		m.todos.tab = todosTabInbox
 	case it.IsDone():
@@ -1101,7 +1103,13 @@ func sortTodos(items []todos.Item, mode todoSortMode, now time.Time) {
 			}
 			return false
 		default:
-			// Smart default: Doing/Today items first on Active views, then Priority, then Due date.
+			// Smart default: items with unread newly-synced signals first, then
+			// Doing/Today items on Active views, then Priority, then Due date.
+			aUnread := !a.IsDone() && a.UnreadSignals > 0
+			bUnread := !b.IsDone() && b.UnreadSignals > 0
+			if aUnread != bUnread {
+				return aUnread
+			}
 			aFocus := !a.IsDone() && (a.Status == todos.StatusDoing || a.IsToday(now))
 			bFocus := !b.IsDone() && (b.Status == todos.StatusDoing || b.IsToday(now))
 			if aFocus != bFocus {
@@ -1287,7 +1295,7 @@ func (m *Model) todosBatchToolbar(c *ui.Context, tk *theme.Tokens, visible []tod
 			launched := 0
 			for _, id := range selectedIDs {
 				it, ok := m.todoStore().ByID(id)
-				if !ok || it.IsDone() || it.LinkedSessionID != "" || it.LinkedWorkflowRunID != "" {
+				if !ok || it.IsDone() || it.IsIgnored() || it.LinkedSessionID != "" || it.LinkedWorkflowRunID != "" {
 					continue
 				}
 				m.dispatchTodoDefaultAI(id)
@@ -1350,7 +1358,7 @@ func (m *Model) todosBatchToolbar(c *ui.Context, tk *theme.Tokens, visible []tod
 		if action.Button(c.Key(todosKey("batch-del")), locales.TodosBatchDelete(), action.ButtonProps{
 			Size: theme.Small,
 		}).Disabled(selCount == 0).Clicked() {
-			if n, err := m.todoStore().BatchDelete(selectedIDs); err == nil {
+			if n, err := m.batchDeleteTodoCases(selectedIDs); err == nil {
 				clear(m.todos.batchSelected)
 				m.todos.editID = ""
 				m.ensureTodoSelection()

@@ -88,6 +88,9 @@ func ExtractIssueKeys(it Item) []string {
 		it.Source.RawSnippet,
 		it.Notes,
 	}
+	for _, ms := range it.MergedSources {
+		fields = append(fields, ms.Permalink, ms.ChannelName, ms.RawSnippet)
+	}
 	for _, text := range fields {
 		if strings.TrimSpace(text) == "" {
 			continue
@@ -138,18 +141,42 @@ func FormatExistingSyncHint(it Item) string {
 	if len(extraKeys) > 0 {
 		head += " [" + strings.Join(extraKeys, ", ") + "]"
 	}
-	if it.Source.Platform == PlatformSlack {
-		norm := NormalizeSlackSource(it.Source)
+	var bestSlackTS, bestCh string
+	considerSlack := func(src Source) {
+		if src.Platform != PlatformSlack && !strings.Contains(strings.ToLower(src.Permalink), ".slack.com/archives/") {
+			return
+		}
+		norm := NormalizeSlackSource(src)
 		ts := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
 		ch := firstNonEmpty(norm.ChannelName, norm.ChannelID)
-		switch {
-		case ch != "" && ts != "":
-			return head + " (" + ch + ", syncedUpToTs=" + ts + ")"
-		case ts != "":
-			return head + " (syncedUpToTs=" + ts + ")"
-		case ch != "":
-			return head + " (" + ch + ")"
+		if bestCh == "" && ch != "" {
+			bestCh = ch
 		}
+		if ts != "" {
+			if bestSlackTS == "" {
+				bestSlackTS = ts
+				if ch != "" {
+					bestCh = ch
+				}
+			} else if cmp, ok := compareSlackTS(ts, bestSlackTS); ok && cmp > 0 {
+				bestSlackTS = ts
+				if ch != "" {
+					bestCh = ch
+				}
+			}
+		}
+	}
+	considerSlack(it.Source)
+	for _, ms := range it.MergedSources {
+		considerSlack(ms)
+	}
+	switch {
+	case bestCh != "" && bestSlackTS != "":
+		return head + " (" + bestCh + ", syncedUpToTs=" + bestSlackTS + ")"
+	case bestSlackTS != "":
+		return head + " (syncedUpToTs=" + bestSlackTS + ")"
+	case bestCh != "":
+		return head + " (" + bestCh + ")"
 	}
 	return head
 }
@@ -563,10 +590,22 @@ func MatchExistingCase(candidate Item, existing []Item) (matched Item, reason st
 			if exLink != "" && exLink == candLink {
 				return ex, "permalink", true
 			}
+			for _, ms := range ex.MergedSources {
+				msLink := strings.TrimRight(strings.ToLower(strings.TrimSpace(ms.Permalink)), "/")
+				if msLink != "" && msLink == candLink {
+					return ex, "permalink", true
+				}
+			}
 		}
-		if candThread != "" && ex.Source.ChannelID != "" && ex.Source.ThreadTS != "" {
-			if ex.Source.ChannelID+":"+ex.Source.ThreadTS == candThread {
+		if candThread != "" {
+			if ex.Source.ChannelID != "" && ex.Source.ThreadTS != "" && ex.Source.ChannelID+":"+ex.Source.ThreadTS == candThread {
 				return ex, "thread", true
+			}
+			for _, ms := range ex.MergedSources {
+				normMS := NormalizeSlackSource(ms)
+				if normMS.ChannelID != "" && normMS.ThreadTS != "" && normMS.ChannelID+":"+normMS.ThreadTS == candThread {
+					return ex, "thread", true
+				}
 			}
 		}
 	}

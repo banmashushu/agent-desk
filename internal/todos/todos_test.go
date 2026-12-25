@@ -966,3 +966,82 @@ func TestIngestDedupManualJiraTodoAndSimilarMessagesWithoutJiraKey(t *testing.T)
 		t.Fatalf("similar EN bug messages without Jira = (%d, %d, %v), want (1, 1, nil)", added, skipped, err)
 	}
 }
+
+func TestIgnoreSuppressesMissingChannelIDPreSyncThreadRepliesAndSimilarMessages(t *testing.T) {
+	st := NewMemoryStore()
+	tSync := time.Unix(1735000200, 0)
+	if err := st.RecordSlackSync(tSync, "claude.ai Slack"); err != nil {
+		t.Fatalf("RecordSlackSync: %v", err)
+	}
+
+	// Sync 1 extracted a DM/thread item anchored on parent ts=1735000100.
+	saved, err := st.Save(Item{
+		Title:  "确认周五团建聚餐人数与忌口",
+		Status: StatusTodo,
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01GEN",
+			ChannelName: "#general",
+			SenderName:  "alice",
+			MessageTS:   "1735000100.000100",
+			ThreadTS:    "1735000100.000100",
+			RawSnippet:  "@me 帮忙确认下周五团建聚餐人数与忌口",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := st.Ignore(saved.ID); err != nil {
+		t.Fatalf("Ignore: %v", err)
+	}
+
+	// IgnoredSyncHints must expose the dismissed item + watermark for prompt injection.
+	hints := st.IgnoredSyncHints(time.Now().Add(-time.Hour), 10)
+	if len(hints) == 0 || !strings.HasPrefix(hints[0], "[IGNORED] ") || !strings.Contains(hints[0], "团建聚餐人数") {
+		t.Fatalf("expected [IGNORED] sync hint, got %v", hints)
+	}
+
+	// 1) LLM omits ChannelID on next sync (only ChannelName) -> still skipped!
+	noChID := Item{
+		Title: "确认周五团建聚餐人数与忌口",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelName: "#general",
+			SenderName:  "alice",
+			MessageTS:   "1735000100.000100",
+		},
+	}
+	// 2) LLM anchors on an existing pre-sync reply (ts=1735000150 <= tSync=1735000200) in the same thread -> skipped by synced watermark!
+	preSyncReply := Item{
+		Title: "补充团建餐厅地址",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "C01GEN",
+			ChannelName: "#general",
+			SenderName:  "bob",
+			MessageTS:   "1735000150.000200",
+			ThreadTS:    "1735000100.000100",
+			RawSnippet:  "餐厅定在科技园那边",
+		},
+	}
+	// 3) Cross-posted / adjacent DM burst message before IgnoredAt without shared thread_ts -> skipped by ignored topic similarity!
+	adjacentDM := Item{
+		Title: "核对周五团建聚餐人数与忌口",
+		Source: Source{
+			Platform:    PlatformSlack,
+			ChannelID:   "D01ALICE",
+			ChannelName: "@Alice Wang",
+			SenderName:  "alice",
+			MessageTS:   "1735000180.000300",
+			RawSnippet:  "麻烦帮忙确认下周五团建聚餐人数与忌口",
+		},
+	}
+
+	fresh, skipped := st.FilterIgnoredOrSeenDrafts([]Item{noChID, preSyncReply, adjacentDM})
+	if len(fresh) != 0 || skipped != 3 {
+		t.Fatalf("FilterIgnoredOrSeenDrafts = (fresh=%d, skipped=%d), want (0, 3); fresh=%+v", len(fresh), skipped, fresh)
+	}
+	if added, skip2, ierr := st.IngestDrafts([]Item{noChID, preSyncReply, adjacentDM}); ierr != nil || added != 0 || skip2 != 3 {
+		t.Fatalf("IngestDrafts = (%d, %d, %v), want (0, 3, nil)", added, skip2, ierr)
+	}
+}

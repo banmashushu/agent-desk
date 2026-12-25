@@ -648,3 +648,29 @@ func TestSlackSyncExcludesConnectedAppsAndBotsByDefaultAndRespectsToggle(t *test
 		t.Fatalf("expected all 5 items when IncludeAppMessages=true, got %d", len(allItems))
 	}
 }
+
+func TestSlackSyncPromptIncludesIgnoredHintsAndRealtimeDMRead(t *testing.T) {
+	now := time.Date(2026, 12, 25, 16, 0, 0, 0, time.Local)
+	cfg := todos.DefaultSlackSyncConfig()
+	hints := []string{
+		"POS-60536: 修复小费同步 (#qa-bugs, syncedUpToTs=1735100100.000100)",
+		"[IGNORED] 确认周五团建聚餐人数 (#general, ignoredUpToTs=1735100200.999999)",
+	}
+	prompt := buildSlackMCPSyncPrompt(cfg, hints, now)
+	for _, want := range []string{
+		"POS-60536: 修复小费同步 (#qa-bugs, syncedUpToTs=1735100100.000100)",
+		"Recently ignored / dismissed by user (DO NOT re-extract): 确认周五团建聚餐人数 (#general, ignoredUpToTs=1735100200.999999)",
+		"BYPASS SLACK SEARCH INDEX LAG",
+		"slack_list_user_channels",
+		"slack_read_channel",
+		"ts > syncedUpToTs",
+		"ignoredUpToTs",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("buildSlackMCPSyncPrompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "Already-synced todos & thread watermarks: [IGNORED]") {
+		t.Fatalf("expected [IGNORED] entries separated from active Already-synced hints:\n%s", prompt)
+	}
+}

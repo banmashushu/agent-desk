@@ -34,10 +34,11 @@ var ErrCorruptStore = errors.New("todos: todos.json is unreadable; refusing to o
 type Status string
 
 const (
-	StatusInbox Status = "inbox"
-	StatusTodo  Status = "todo"
-	StatusDoing Status = "doing"
-	StatusDone  Status = "done"
+	StatusInbox   Status = "inbox"
+	StatusTodo    Status = "todo"
+	StatusDoing   Status = "doing"
+	StatusDone    Status = "done"
+	StatusIgnored Status = "ignored"
 )
 
 // Category classifies the nature of a work todo item.
@@ -133,6 +134,7 @@ type Item struct {
 	SquadID             string         `json:"squadId,omitempty"`
 	Worktree            bool           `json:"worktree,omitempty"`
 	Source              Source         `json:"source,omitempty"`
+	MergedSources       []Source       `json:"mergedSources,omitempty"`
 	Fingerprint         string         `json:"fingerprint,omitempty"`
 	LinkedSessionID     string         `json:"linkedSessionId,omitempty"`
 	LinkedWorkflowRunID string         `json:"linkedWorkflowRunId,omitempty"`
@@ -154,10 +156,13 @@ func (it Item) IsInbox() bool { return it.Status == StatusInbox }
 // IsDone reports whether the item is completed.
 func (it Item) IsDone() bool { return it.Status == StatusDone }
 
+// IsIgnored reports whether the item has been dismissed into the Ignored list.
+func (it Item) IsIgnored() bool { return it.Status == StatusIgnored }
+
 // IsToday reports whether an active item belongs in Today's Focus (pinned,
 // currently in progress, or due on or before the end of now's local day).
 func (it Item) IsToday(now time.Time) bool {
-	if it.IsInbox() || it.IsDone() {
+	if it.IsInbox() || it.IsDone() || it.IsIgnored() {
 		return false
 	}
 	if it.PinnedToday || it.Status == StatusDoing {
@@ -242,10 +247,11 @@ func (it Item) BuildAgentPrompt() string {
 
 // Counts summarizes todo item totals across primary views.
 type Counts struct {
-	Inbox  int
-	Today  int
-	Active int
-	Done   int
+	Inbox   int
+	Today   int
+	Active  int
+	Done    int
+	Ignored int
 }
 
 // SlackSyncConfig stores user preferences and incremental cursor state for
@@ -356,6 +362,8 @@ func NormalizeStatus(raw Status) Status {
 		return StatusDoing
 	case StatusDone, "completed":
 		return StatusDone
+	case StatusIgnored, "dismissed":
+		return StatusIgnored
 	default:
 		return StatusTodo
 	}
@@ -655,28 +663,203 @@ func slackThreadKeys(src Source) []string {
 
 type ignoredRecord struct {
 	Fingerprint string    `json:"fingerprint"`
+	Platform    Platform  `json:"platform,omitempty"`
+	ChannelID   string    `json:"channelId,omitempty"`
+	ChannelName string    `json:"channelName,omitempty"`
+	Permalink   string    `json:"permalink,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	RawSnippet  string    `json:"rawSnippet,omitempty"`
 	ThreadKeys  []string  `json:"threadKeys,omitempty"`
 	IssueKeys   []string  `json:"issueKeys,omitempty"`
 	MessageTS   string    `json:"messageTs,omitempty"`
+	WatermarkTS string    `json:"watermarkTs,omitempty"`
+	MessageAt   time.Time `json:"messageAt,omitempty"`
 	IgnoredAt   time.Time `json:"ignoredAt"`
+	FoldedOnly  bool      `json:"foldedOnly,omitempty"`
+}
+
+type sourceAnchorIndex struct {
+	seen map[string]bool
+	byTS map[string]string
+}
+
+func newSourceAnchorIndex(capHint int) *sourceAnchorIndex {
+	if capHint < 16 {
+		capHint = 16
+	}
+	return &sourceAnchorIndex{
+		seen: make(map[string]bool, capHint),
+		byTS: make(map[string]string, capHint/2),
+	}
+}
+
+func normalizePermalinkKey(raw string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+}
+
+func normalizeChannelKey(raw string) string {
+	return strings.ToLower(strings.TrimLeft(strings.TrimSpace(raw), "#@"))
+}
+
+func (idx *sourceAnchorIndex) add(src Source, explicitFP string) {
+	if fp := strings.TrimSpace(explicitFP); fp != "" {
+		idx.seen[fp] = true
+	}
+	norm := NormalizeSlackSource(src)
+	if cfp := ComputeFingerprint(norm); cfp != "" {
+		idx.seen[cfp] = true
+	}
+	if link := normalizePermalinkKey(norm.Permalink); link != "" {
+		idx.seen["link:"+link] = true
+	}
+	plat := strings.ToLower(strings.TrimSpace(string(norm.Platform)))
+	if plat == "" || plat == string(PlatformManual) {
+		return
+	}
+	anchor := firstNonEmpty(
+		strings.TrimSpace(norm.MessageTS),
+		strings.TrimSpace(norm.Permalink),
+		strings.TrimSpace(norm.ThreadTS),
+	)
+	if anchor != "" {
+		if cid := strings.ToLower(strings.TrimSpace(norm.ChannelID)); cid != "" {
+			idx.seen["cid:"+plat+"\x00"+cid+"\x00"+anchor] = true
+		}
+		if cnm := normalizeChannelKey(norm.ChannelName); cnm != "" {
+			idx.seen["cnm:"+plat+"\x00"+cnm+"\x00"+anchor] = true
+		}
+	}
+	if _, _, ok := parseSlackTSParts(norm.MessageTS); ok {
+		tsKey := plat + "\x00" + norm.MessageTS
+		cid := strings.ToLower(strings.TrimSpace(norm.ChannelID))
+		if cid == "" {
+			idx.byTS[tsKey] = "*"
+		} else if prev, exists := idx.byTS[tsKey]; !exists {
+			idx.byTS[tsKey] = cid
+		} else if prev != "*" && prev != cid {
+			if strings.HasPrefix(prev, "multi:") {
+				parts := strings.Split(strings.TrimPrefix(prev, "multi:"), ",")
+				if !slices.Contains(parts, cid) {
+					idx.byTS[tsKey] = prev + "," + cid
+				}
+			} else {
+				idx.byTS[tsKey] = "multi:" + prev + "," + cid
+			}
+		}
+	}
+}
+
+func (idx *sourceAnchorIndex) has(src Source, explicitFP string) bool {
+	if fp := strings.TrimSpace(explicitFP); fp != "" && idx.seen[fp] {
+		return true
+	}
+	norm := NormalizeSlackSource(src)
+	if cfp := ComputeFingerprint(norm); cfp != "" && idx.seen[cfp] {
+		return true
+	}
+	if link := normalizePermalinkKey(norm.Permalink); link != "" && idx.seen["link:"+link] {
+		return true
+	}
+	plat := strings.ToLower(strings.TrimSpace(string(norm.Platform)))
+	if plat == "" || plat == string(PlatformManual) {
+		return false
+	}
+	anchor := firstNonEmpty(
+		strings.TrimSpace(norm.MessageTS),
+		strings.TrimSpace(norm.Permalink),
+		strings.TrimSpace(norm.ThreadTS),
+	)
+	if anchor != "" {
+		if cid := strings.ToLower(strings.TrimSpace(norm.ChannelID)); cid != "" && idx.seen["cid:"+plat+"\x00"+cid+"\x00"+anchor] {
+			return true
+		}
+		if cnm := normalizeChannelKey(norm.ChannelName); cnm != "" && idx.seen["cnm:"+plat+"\x00"+cnm+"\x00"+anchor] {
+			return true
+		}
+	}
+	if _, _, ok := parseSlackTSParts(norm.MessageTS); ok {
+		tsKey := plat + "\x00" + norm.MessageTS
+		if prev, exists := idx.byTS[tsKey]; exists {
+			cid := strings.ToLower(strings.TrimSpace(norm.ChannelID))
+			switch {
+			case cid == "" || prev == "*" || prev == cid:
+				return true
+			case strings.HasPrefix(prev, "multi:"):
+				if slices.Contains(strings.Split(strings.TrimPrefix(prev, "multi:"), ","), cid) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func maxSlackTS(a, b string) string {
+	a = normalizeSlackTSString(a)
+	b = normalizeSlackTSString(b)
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	if cmp, ok := compareSlackTS(b, a); ok && cmp > 0 {
+		return b
+	}
+	return a
+}
+
+func isSameTodoSource(a, b Source) bool {
+	na := NormalizeSlackSource(a)
+	nb := NormalizeSlackSource(b)
+	if fa, fb := ComputeFingerprint(na), ComputeFingerprint(nb); fa != "" && fb != "" && fa == fb {
+		return true
+	}
+	if la, lb := normalizePermalinkKey(na.Permalink), normalizePermalinkKey(nb.Permalink); la != "" && lb != "" && la == lb {
+		return true
+	}
+	if na.MessageTS != "" && na.MessageTS == nb.MessageTS {
+		if na.ChannelID == "" || nb.ChannelID == "" || strings.EqualFold(na.ChannelID, nb.ChannelID) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueMergedSource(dst []Source, primary Source, cand Source) []Source {
+	norm := NormalizeSlackSource(cand)
+	if norm.Platform == "" && norm.Permalink == "" && norm.MessageTS == "" && norm.RawSnippet == "" {
+		return dst
+	}
+	if isSameTodoSource(primary, norm) {
+		return dst
+	}
+	for _, ex := range dst {
+		if isSameTodoSource(ex, norm) {
+			return dst
+		}
+	}
+	return append(dst, norm)
 }
 
 type diskFile struct {
-	Version   int             `json:"version"`
-	Items     []Item          `json:"items"`
-	Ignored   []ignoredRecord `json:"ignored,omitempty"`
-	SlackSync SlackSyncConfig `json:"slackSync"`
+	Version      int             `json:"version"`
+	Items        []Item          `json:"items"`
+	IgnoredItems []Item          `json:"ignoredItems,omitempty"`
+	Ignored      []ignoredRecord `json:"ignored,omitempty"`
+	SlackSync    SlackSyncConfig `json:"slackSync"`
 }
 
-// Store persists workbench todos, ignored message fingerprints, and Slack MCP
-// sync configuration with atomic writes and corruption protection.
+// Store persists workbench todos, ignored items, ignored message fingerprints,
+// and Slack MCP sync configuration with atomic writes and corruption protection.
 type Store struct {
-	mu        sync.Mutex
-	path      string
-	readErr   error
-	items     []Item
-	ignored   []ignoredRecord
-	slackSync SlackSyncConfig
+	mu           sync.Mutex
+	path         string
+	readErr      error
+	items        []Item
+	ignoredItems []Item
+	ignored      []ignoredRecord
+	slackSync    SlackSyncConfig
 }
 
 var todoIDSeq atomic.Uint64
@@ -728,6 +911,7 @@ func (s *Store) Reload() error {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" {
 		s.items = nil
+		s.ignoredItems = nil
 		s.ignored = nil
 		s.slackSync = DefaultSlackSyncConfig()
 		s.readErr = nil
@@ -743,6 +927,7 @@ func (s *Store) Reload() error {
 			list[i] = sanitizeItem(list[i])
 		}
 		s.items = list
+		s.ignoredItems = nil
 		s.ignored = nil
 		s.slackSync = DefaultSlackSyncConfig()
 		s.readErr = nil
@@ -753,10 +938,23 @@ func (s *Store) Reload() error {
 		s.readErr = err
 		return err
 	}
+	var activeItems []Item
+	var migratedIgnored []Item
 	for i := range df.Items {
-		df.Items[i] = sanitizeItem(df.Items[i])
+		san := sanitizeItem(df.Items[i])
+		if san.Status == StatusIgnored {
+			migratedIgnored = append(migratedIgnored, san)
+		} else {
+			activeItems = append(activeItems, san)
+		}
 	}
-	s.items = df.Items
+	for i := range df.IgnoredItems {
+		san := sanitizeItem(df.IgnoredItems[i])
+		san.Status = StatusIgnored
+		migratedIgnored = append(migratedIgnored, san)
+	}
+	s.items = activeItems
+	s.ignoredItems = migratedIgnored
 	s.ignored = df.Ignored
 	if !df.SlackSync.IncludeMentions && !df.SlackSync.IncludeSaved && !df.SlackSync.IncludeAppMessages &&
 		df.SlackSync.Channels == "" && df.SlackSync.LookbackHours == 0 &&
@@ -783,7 +981,7 @@ func (s *Store) ReadErr() error {
 	return s.readErr
 }
 
-// List returns a deep copy of all todo items.
+// List returns a deep copy of all non-ignored todo items (Inbox, Todo, Doing, Done).
 func (s *Store) List() []Item {
 	if s == nil {
 		return nil
@@ -797,7 +995,21 @@ func (s *Store) List() []Item {
 	return out
 }
 
-// ByID looks up a single todo item by ID.
+// IgnoredList returns a deep copy of all dismissed/ignored todo items.
+func (s *Store) IgnoredList() []Item {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Item, len(s.ignoredItems))
+	for i := range s.ignoredItems {
+		out[i] = cloneItem(s.ignoredItems[i])
+	}
+	return out
+}
+
+// ByID looks up a single todo item by ID across active, completed, and ignored items.
 func (s *Store) ByID(id string) (Item, bool) {
 	if s == nil || id == "" {
 		return Item{}, false
@@ -809,10 +1021,15 @@ func (s *Store) ByID(id string) (Item, bool) {
 			return cloneItem(s.items[i]), true
 		}
 	}
+	for i := range s.ignoredItems {
+		if s.ignoredItems[i].ID == id {
+			return cloneItem(s.ignoredItems[i]), true
+		}
+	}
 	return Item{}, false
 }
 
-// Counts returns live item counts for Inbox, Today, Active (Todo+Doing), and Done.
+// Counts returns live item counts for Inbox, Today, Active (Todo+Doing), Done, and Ignored.
 func (s *Store) Counts(now time.Time) Counts {
 	if s == nil {
 		return Counts{}
@@ -822,13 +1039,15 @@ func (s *Store) Counts(now time.Time) Counts {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var c Counts
+	c := Counts{Ignored: len(s.ignoredItems)}
 	for _, it := range s.items {
 		switch it.Status {
 		case StatusInbox:
 			c.Inbox++
 		case StatusDone:
 			c.Done++
+		case StatusIgnored:
+			c.Ignored++
 		default:
 			c.Active++
 			if it.IsToday(now) {
@@ -873,6 +1092,32 @@ func (s *Store) Save(it Item) (Item, error) {
 	if s.readErr != nil {
 		return Item{}, ErrCorruptStore
 	}
+
+	if it.Status == StatusIgnored {
+		if idx := s.indexLocked(it.ID); idx >= 0 {
+			if it.CreatedAt.IsZero() && !s.items[idx].CreatedAt.IsZero() {
+				it.CreatedAt = s.items[idx].CreatedAt
+			}
+			s.items = slices.Delete(s.items, idx, idx+1)
+		}
+		it.PinnedToday = false
+		s.upsertIgnoredItemLocked(it)
+		s.rememberIgnoredItemLocked(it, now)
+		if err := s.saveLocked(); err != nil {
+			return Item{}, err
+		}
+		return cloneItem(it), nil
+	}
+
+	// If item was previously in ignoredItems, restore it out of ignoredItems.
+	if igIdx := s.ignoredIndexLocked(it.ID); igIdx >= 0 {
+		if it.CreatedAt.IsZero() && !s.ignoredItems[igIdx].CreatedAt.IsZero() {
+			it.CreatedAt = s.ignoredItems[igIdx].CreatedAt
+		}
+		s.ignoredItems = slices.Delete(s.ignoredItems, igIdx, igIdx+1)
+		s.forgetIgnoredItemLocked(it)
+	}
+
 	replaced := false
 	for i := range s.items {
 		if s.items[i].ID == it.ID {
@@ -916,7 +1161,7 @@ func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped 
 	if s.readErr != nil {
 		return nil, len(drafts)
 	}
-	seenFP := make(map[string]bool, (len(s.items)+len(s.ignored)+len(drafts))*2)
+	anchors := newSourceAnchorIndex((len(s.items) + len(s.ignored) + len(drafts)) * 3)
 	maxThreadTS := make(map[string]string, len(s.items)+len(s.ignored))
 	recordWatermark := func(keys []string, msgTS string) {
 		if _, _, ok := parseSlackTSParts(msgTS); !ok {
@@ -931,21 +1176,29 @@ func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped 
 		}
 	}
 	for _, it := range s.items {
-		if it.Fingerprint != "" {
-			seenFP[it.Fingerprint] = true
-		}
 		normSrc := NormalizeSlackSource(it.Source)
-		if cfp := ComputeFingerprint(normSrc); cfp != "" {
-			seenFP[cfp] = true
-		}
+		anchors.add(normSrc, it.Fingerprint)
 		recordWatermark(slackThreadKeys(normSrc), firstNonEmpty(normSrc.MessageTS, normSrc.ThreadTS))
+		for _, ms := range it.MergedSources {
+			normMS := NormalizeSlackSource(ms)
+			anchors.add(normMS, "")
+			recordWatermark(slackThreadKeys(normMS), firstNonEmpty(normMS.MessageTS, normMS.ThreadTS))
+		}
 	}
 	ignoredIssueAt := make(map[string]time.Time)
 	for _, ig := range s.ignored {
-		if ig.Fingerprint != "" {
-			seenFP[ig.Fingerprint] = true
+		anchors.add(Source{
+			Platform:    ig.Platform,
+			ChannelID:   ig.ChannelID,
+			ChannelName: ig.ChannelName,
+			Permalink:   ig.Permalink,
+			MessageTS:   ig.MessageTS,
+			RawSnippet:  ig.RawSnippet,
+		}, ig.Fingerprint)
+		recordWatermark(ig.ThreadKeys, maxSlackTS(ig.MessageTS, ig.WatermarkTS))
+		if ig.FoldedOnly {
+			continue
 		}
-		recordWatermark(ig.ThreadKeys, ig.MessageTS)
 		for _, k := range ig.IssueKeys {
 			if prev, exists := ignoredIssueAt[k]; !exists || ig.IgnoredAt.After(prev) {
 				ignoredIssueAt[k] = ig.IgnoredAt
@@ -967,6 +1220,30 @@ func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped 
 		}
 		return true
 	}
+	isCoveredByIgnoredSimilarity := func(d Item, dKeys []string, dMsgTime time.Time) bool {
+		for _, ig := range s.ignored {
+			if ig.FoldedOnly || (ig.Title == "" && ig.RawSnippet == "") {
+				continue
+			}
+			if !dMsgTime.IsZero() && !ig.IgnoredAt.IsZero() && dMsgTime.After(ig.IgnoredAt) {
+				continue
+			}
+			igItem := Item{
+				Title: ig.Title,
+				Source: Source{
+					Platform:    ig.Platform,
+					ChannelID:   ig.ChannelID,
+					ChannelName: ig.ChannelName,
+					Permalink:   ig.Permalink,
+					RawSnippet:  ig.RawSnippet,
+				},
+			}
+			if areSimilarTodoItems(d, igItem, dKeys, ig.IssueKeys) {
+				return true
+			}
+		}
+		return false
+	}
 
 	for _, d := range drafts {
 		d.Title = strings.TrimSpace(d.Title)
@@ -982,7 +1259,7 @@ func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped 
 			sum := sha1.Sum([]byte(string(d.Source.Platform) + "\x00" + strings.ToLower(d.Source.ChannelName) + "\x00" + strings.ToLower(d.Title)))
 			d.Fingerprint = hex.EncodeToString(sum[:12])
 		}
-		if seenFP[d.Fingerprint] {
+		if anchors.has(d.Source, d.Fingerprint) {
 			skipped++
 			continue
 		}
@@ -1008,11 +1285,11 @@ func (s *Store) FilterIgnoredOrSeenDrafts(drafts []Item) (fresh []Item, skipped 
 		}
 		dKeys := ExtractIssueKeys(d)
 		dMsgTime := slackMessageTime(d.Source)
-		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) {
+		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) || isCoveredByIgnoredSimilarity(d, dKeys, dMsgTime) {
 			skipped++
 			continue
 		}
-		seenFP[d.Fingerprint] = true
+		anchors.add(d.Source, d.Fingerprint)
 		recordWatermark(tKeys, dMsgTS)
 		fresh = append(fresh, d)
 	}
@@ -1037,7 +1314,7 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 	if s.readErr != nil {
 		return 0, 0, ErrCorruptStore
 	}
-	seenFP := make(map[string]bool, (len(s.items)+len(s.ignored)+len(drafts))*2)
+	anchors := newSourceAnchorIndex((len(s.items) + len(s.ignored) + len(drafts)) * 3)
 	maxThreadTS := make(map[string]string, len(s.items)+len(s.ignored))
 	recordWatermark := func(keys []string, msgTS string) {
 		if _, _, ok := parseSlackTSParts(msgTS); !ok {
@@ -1056,15 +1333,15 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 	existingKeys := make([][]string, len(s.items))
 	existingKeySets := make([]map[string]bool, len(s.items))
 	for i, it := range s.items {
-		if it.Fingerprint != "" {
-			seenFP[it.Fingerprint] = true
-		}
 		normSrc := NormalizeSlackSource(it.Source)
-		if cfp := ComputeFingerprint(normSrc); cfp != "" {
-			seenFP[cfp] = true
-		}
+		anchors.add(normSrc, it.Fingerprint)
 		tKeys := slackThreadKeys(normSrc)
 		recordWatermark(tKeys, firstNonEmpty(normSrc.MessageTS, normSrc.ThreadTS))
+		for _, ms := range it.MergedSources {
+			normMS := NormalizeSlackSource(ms)
+			anchors.add(normMS, "")
+			recordWatermark(slackThreadKeys(normMS), firstNonEmpty(normMS.MessageTS, normMS.ThreadTS))
+		}
 		if it.Status == StatusInbox {
 			for _, k := range tKeys {
 				if _, exists := inboxByThread[k]; !exists {
@@ -1084,10 +1361,18 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 	}
 	ignoredIssueAt := make(map[string]time.Time)
 	for _, ig := range s.ignored {
-		if ig.Fingerprint != "" {
-			seenFP[ig.Fingerprint] = true
+		anchors.add(Source{
+			Platform:    ig.Platform,
+			ChannelID:   ig.ChannelID,
+			ChannelName: ig.ChannelName,
+			Permalink:   ig.Permalink,
+			MessageTS:   ig.MessageTS,
+			RawSnippet:  ig.RawSnippet,
+		}, ig.Fingerprint)
+		recordWatermark(ig.ThreadKeys, maxSlackTS(ig.MessageTS, ig.WatermarkTS))
+		if ig.FoldedOnly {
+			continue
 		}
-		recordWatermark(ig.ThreadKeys, ig.MessageTS)
 		for _, k := range ig.IssueKeys {
 			if prev, exists := ignoredIssueAt[k]; !exists || ig.IgnoredAt.After(prev) {
 				ignoredIssueAt[k] = ig.IgnoredAt
@@ -1211,6 +1496,31 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 		return true
 	}
 
+	isCoveredByIgnoredSimilarity := func(d Item, dKeys []string, dMsgTime time.Time) bool {
+		for _, ig := range s.ignored {
+			if ig.FoldedOnly || (ig.Title == "" && ig.RawSnippet == "") {
+				continue
+			}
+			if !dMsgTime.IsZero() && !ig.IgnoredAt.IsZero() && dMsgTime.After(ig.IgnoredAt) {
+				continue
+			}
+			igItem := Item{
+				Title: ig.Title,
+				Source: Source{
+					Platform:    ig.Platform,
+					ChannelID:   ig.ChannelID,
+					ChannelName: ig.ChannelName,
+					Permalink:   ig.Permalink,
+					RawSnippet:  ig.RawSnippet,
+				},
+			}
+			if areSimilarTodoItems(d, igItem, dKeys, ig.IssueKeys) {
+				return true
+			}
+		}
+		return false
+	}
+
 	for _, d := range drafts {
 		d.Title = strings.TrimSpace(d.Title)
 		if d.Title == "" {
@@ -1227,7 +1537,7 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 			sum := sha1.Sum([]byte(string(d.Source.Platform) + "\x00" + strings.ToLower(d.Source.ChannelName) + "\x00" + strings.ToLower(d.Title)))
 			d.Fingerprint = hex.EncodeToString(sum[:12])
 		}
-		if seenFP[d.Fingerprint] {
+		if anchors.has(d.Source, d.Fingerprint) {
 			skipped++
 			continue
 		}
@@ -1253,7 +1563,7 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 			}
 		}
 
-		seenFP[d.Fingerprint] = true
+		anchors.add(d.Source, d.Fingerprint)
 		recordWatermark(tKeys, dMsgTS)
 		d = sanitizeItem(d)
 		dKeys := ExtractIssueKeys(d)
@@ -1317,8 +1627,8 @@ func (s *Store) IngestDrafts(drafts []Item) (added int, skipped int, err error) 
 			continue
 		}
 
-		// 3) Skip echoes of recently ignored/deleted tickets from the same window.
-		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) {
+		// 3) Skip echoes of recently ignored/deleted tickets or similar topics from the same window.
+		if isCoveredByIgnoredIssueKeys(dKeys, dMsgTime) || isCoveredByIgnoredSimilarity(d, dKeys, dMsgTime) {
 			s.rememberFoldedDraftLocked(d, now)
 			dirty = true
 			skipped++
@@ -1795,12 +2105,17 @@ func (s *Store) MergeItems(ids []string) (Item, error) {
 	}
 	merged.UpdatedAt = now
 
-	// 5. Remember all secondary items' fingerprints & thread watermarks so future
-	// Slack syncs never re-import items that were folded into merged, then remove
-	// secondaries and float merged to the top of s.items.
+	// 5. Carry secondary provenance onto merged.MergedSources and remember all
+	// secondary items' fingerprints & thread watermarks so future Slack syncs
+	// never re-import items that were folded into merged, nor resurrect them if
+	// merged itself is later ignored or deleted.
 	secondarySet := make(map[string]bool, len(targets)-1)
 	for _, sec := range targets[1:] {
 		secondarySet[sec.ID] = true
+		merged.MergedSources = appendUniqueMergedSource(merged.MergedSources, merged.Source, sec.Source)
+		for _, ms := range sec.MergedSources {
+			merged.MergedSources = appendUniqueMergedSource(merged.MergedSources, merged.Source, ms)
+		}
 		s.rememberFoldedDraftLocked(sec, now)
 	}
 	kept := make([]Item, 0, len(s.items)-len(secondarySet))
@@ -1870,34 +2185,283 @@ func mergeTodoPriorityRank(items []Item) Priority {
 	return best
 }
 
-// Ignore dismisses an item and remembers its fingerprint so future chat pulls
-// will not recreate it.
+// Ignore moves an item into the Ignored list and remembers its fingerprints so
+// future chat pulls will not recreate it.
 func (s *Store) Ignore(id string) error {
-	return s.removeAndRemember(id, true)
+	return s.ignoreAndRemember(id, nil)
 }
 
-// Delete removes a todo item (and remembers chat fingerprints so overlapping
-// sync windows do not resurrect deleted chat todos).
-func (s *Store) Delete(id string) error {
-	return s.removeAndRemember(id, true)
+// IgnoreWithExtraSources moves an item into the Ignored list along with any
+// additional clustered sources (e.g. from a TaskDossier) so none of the merged
+// signals recreate it.
+func (s *Store) IgnoreWithExtraSources(id string, extra []Source) error {
+	return s.ignoreAndRemember(id, extra)
 }
 
-func (s *Store) removeAndRemember(id string, rememberFP bool) error {
+func (s *Store) ignoreAndRemember(id string, extra []Source) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.readErr != nil {
 		return ErrCorruptStore
 	}
-	idx := s.indexLocked(id)
+	now := time.Now()
+	if idx := s.indexLocked(id); idx >= 0 {
+		rem := s.items[idx]
+		for _, ex := range extra {
+			rem.MergedSources = appendUniqueMergedSource(rem.MergedSources, rem.Source, ex)
+		}
+		s.items = slices.Delete(s.items, idx, idx+1)
+		rem.Status = StatusIgnored
+		rem.PinnedToday = false
+		rem.UpdatedAt = now
+		s.upsertIgnoredItemLocked(rem)
+		s.rememberIgnoredItemLocked(rem, now)
+		return s.saveLocked()
+	}
+	if igIdx := s.ignoredIndexLocked(id); igIdx >= 0 {
+		rem := s.ignoredItems[igIdx]
+		for _, ex := range extra {
+			rem.MergedSources = appendUniqueMergedSource(rem.MergedSources, rem.Source, ex)
+		}
+		rem.Status = StatusIgnored
+		rem.UpdatedAt = now
+		s.ignoredItems[igIdx] = cloneItem(rem)
+		s.rememberIgnoredItemLocked(rem, now)
+		return s.saveLocked()
+	}
+	return nil
+}
+
+// Restore moves an ignored item back into the active Todo list and clears its
+// ignore-suppression entry so future conversation updates can attach normally.
+func (s *Store) Restore(id string) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	now := time.Now()
+	if igIdx := s.ignoredIndexLocked(id); igIdx >= 0 {
+		it := s.ignoredItems[igIdx]
+		s.ignoredItems = slices.Delete(s.ignoredItems, igIdx, igIdx+1)
+		it.Status = StatusTodo
+		it.UpdatedAt = now
+		s.forgetIgnoredItemLocked(it)
+		s.items = append([]Item{cloneItem(it)}, s.items...)
+		if err := s.saveLocked(); err != nil {
+			return Item{}, err
+		}
+		return cloneItem(it), nil
+	}
+	if idx := s.indexLocked(id); idx >= 0 {
+		if s.items[idx].Status == StatusIgnored {
+			s.items[idx].Status = StatusTodo
+			s.items[idx].UpdatedAt = now
+			s.forgetIgnoredItemLocked(s.items[idx])
+			if err := s.saveLocked(); err != nil {
+				return Item{}, err
+			}
+		}
+		return cloneItem(s.items[idx]), nil
+	}
+	return Item{}, fmt.Errorf("todos: unknown item %q", id)
+}
+
+// ClearIgnored permanently removes all cards from the Ignored list while
+// keeping their fingerprints in ignored history so Slack syncs never re-import them.
+func (s *Store) ClearIgnored() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return 0, ErrCorruptStore
+	}
+	removed := len(s.ignoredItems)
+	if removed == 0 {
+		return 0, nil
+	}
+	now := time.Now()
+	for _, it := range s.ignoredItems {
+		s.rememberIgnoredItemLocked(it, now)
+	}
+	s.ignoredItems = nil
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+// Delete removes a todo item (from active or ignored items) and remembers chat
+// fingerprints so overlapping sync windows do not resurrect deleted chat todos.
+func (s *Store) Delete(id string) error {
+	return s.removeAndRemember(id, nil, true)
+}
+
+// DeleteWithExtraSources removes a todo item and remembers both its primary and
+// extra clustered sources so overlapping sync windows do not resurrect it.
+func (s *Store) DeleteWithExtraSources(id string, extra []Source) error {
+	return s.removeAndRemember(id, extra, true)
+}
+
+func (s *Store) removeAndRemember(id string, extra []Source, rememberFP bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return ErrCorruptStore
+	}
+	if idx := s.indexLocked(id); idx >= 0 {
+		rem := s.items[idx]
+		for _, ex := range extra {
+			rem.MergedSources = appendUniqueMergedSource(rem.MergedSources, rem.Source, ex)
+		}
+		s.items = slices.Delete(s.items, idx, idx+1)
+		if rememberFP {
+			s.rememberIgnoredItemLocked(rem, time.Now())
+		}
+		return s.saveLocked()
+	}
+	if igIdx := s.ignoredIndexLocked(id); igIdx >= 0 {
+		rem := s.ignoredItems[igIdx]
+		for _, ex := range extra {
+			rem.MergedSources = appendUniqueMergedSource(rem.MergedSources, rem.Source, ex)
+		}
+		s.ignoredItems = slices.Delete(s.ignoredItems, igIdx, igIdx+1)
+		if rememberFP {
+			s.rememberIgnoredItemLocked(rem, time.Now())
+		}
+		return s.saveLocked()
+	}
+	return nil
+}
+
+// AppendMergedSource records an absorbed secondary signal source on todoID so
+// subsequent Slack syncs deduplicate against it and future Ignore/Delete calls
+// remember every clustered message of the Case.
+func (s *Store) AppendMergedSource(todoID string, src Source) (Item, error) {
+	if s == nil {
+		return Item{}, errors.New("todos: store is nil")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
+	if idx >= 0 {
+		before := len(s.items[idx].MergedSources)
+		s.items[idx].MergedSources = appendUniqueMergedSource(s.items[idx].MergedSources, s.items[idx].Source, src)
+		if len(s.items[idx].MergedSources) != before {
+			if err := s.saveLocked(); err != nil {
+				return Item{}, err
+			}
+		}
+		return cloneItem(s.items[idx]), nil
+	}
+	if igIdx := s.ignoredIndexLocked(todoID); igIdx >= 0 {
+		before := len(s.ignoredItems[igIdx].MergedSources)
+		s.ignoredItems[igIdx].MergedSources = appendUniqueMergedSource(s.ignoredItems[igIdx].MergedSources, s.ignoredItems[igIdx].Source, src)
+		if len(s.ignoredItems[igIdx].MergedSources) != before {
+			if err := s.saveLocked(); err != nil {
+				return Item{}, err
+			}
+		}
+		return cloneItem(s.ignoredItems[igIdx]), nil
+	}
+	return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+}
+
+// RemoveMergedSource removes a previously clustered secondary source from
+// todoID (used when the user splits or moves a source into another Case).
+func (s *Store) RemoveMergedSource(todoID string, target Source) (Item, error) {
+	if s == nil {
+		return Item{}, errors.New("todos: store is nil")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readErr != nil {
+		return Item{}, ErrCorruptStore
+	}
+	idx := s.indexLocked(todoID)
 	if idx < 0 {
+		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
+	}
+	before := len(s.items[idx].MergedSources)
+	s.items[idx].MergedSources = slices.DeleteFunc(s.items[idx].MergedSources, func(ms Source) bool {
+		return isSameTodoSource(ms, target)
+	})
+	if len(s.items[idx].MergedSources) != before {
+		if err := s.saveLocked(); err != nil {
+			return Item{}, err
+		}
+	}
+	return cloneItem(s.items[idx]), nil
+}
+
+// IgnoredSyncHints formats recently ignored/dismissed items into concise prompt
+// hints (prefixed with "[IGNORED] ") so Slack MCP sync does not re-extract
+// conversations or threads the user already dismissed.
+func (s *Store) IgnoredSyncHints(since time.Time, limit int) []string {
+	if s == nil || limit <= 0 {
 		return nil
 	}
-	rem := s.items[idx]
-	s.items = slices.Delete(s.items, idx, idx+1)
-	if rememberFP {
-		s.rememberIgnoredItemLocked(rem, time.Now())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := make(map[string]bool)
+	var out []string
+	for i := len(s.ignored) - 1; i >= 0 && len(out) < limit; i-- {
+		ig := s.ignored[i]
+		if ig.FoldedOnly {
+			continue
+		}
+		if !since.IsZero() && !ig.IgnoredAt.IsZero() && ig.IgnoredAt.Before(since) {
+			continue
+		}
+		label := strings.TrimSpace(ig.Title)
+		if label == "" {
+			label = strings.TrimSpace(ig.RawSnippet)
+			if r := []rune(label); len(r) > 48 {
+				label = string(r[:48]) + "…"
+			}
+		}
+		var keyLabels []string
+		lowLabel := strings.ToLower(label)
+		for _, k := range ig.IssueKeys {
+			clean := strings.TrimPrefix(strings.TrimPrefix(k, "issue:"), "gh:")
+			if clean != "" && !strings.Contains(lowLabel, strings.ToLower(clean)) {
+				keyLabels = append(keyLabels, clean)
+			}
+		}
+		if label == "" && len(keyLabels) > 0 {
+			label = strings.Join(keyLabels, ", ")
+			keyLabels = nil
+		}
+		if label == "" {
+			continue
+		}
+		head := label
+		if len(keyLabels) > 0 {
+			head += " [" + strings.Join(keyLabels, ", ") + "]"
+		}
+		wm := maxSlackTS(ig.MessageTS, ig.WatermarkTS)
+		ch := firstNonEmpty(strings.TrimSpace(ig.ChannelName), strings.TrimSpace(ig.ChannelID))
+		var hint string
+		switch {
+		case ch != "" && wm != "":
+			hint = "[IGNORED] " + head + " (" + ch + ", ignoredUpToTs=" + wm + ")"
+		case wm != "":
+			hint = "[IGNORED] " + head + " (ignoredUpToTs=" + wm + ")"
+		case ch != "":
+			hint = "[IGNORED] " + head + " (" + ch + ")"
+		default:
+			hint = "[IGNORED] " + head
+		}
+		dedupKey := strings.ToLower(head + "\x00" + ch)
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+		out = append(out, hint)
 	}
-	return s.saveLocked()
+	return out
 }
 
 // ClearCompleted removes all StatusDone items while remembering their source
@@ -1929,7 +2493,8 @@ func (s *Store) ClearCompleted() (int, error) {
 	return removed, nil
 }
 
-// SetStatus updates a todo item's status.
+// SetStatus updates a todo item's status (seamlessly moving between active and
+// ignored lists when transitioning to or from StatusIgnored).
 func (s *Store) SetStatus(id string, st Status) (Item, error) {
 	st = NormalizeStatus(st)
 	s.mu.Lock()
@@ -1937,16 +2502,44 @@ func (s *Store) SetStatus(id string, st Status) (Item, error) {
 	if s.readErr != nil {
 		return Item{}, ErrCorruptStore
 	}
-	idx := s.indexLocked(id)
-	if idx < 0 {
-		return Item{}, fmt.Errorf("todos: unknown item %q", id)
+	now := time.Now()
+	if idx := s.indexLocked(id); idx >= 0 {
+		if st == StatusIgnored {
+			rem := s.items[idx]
+			s.items = slices.Delete(s.items, idx, idx+1)
+			rem.Status = StatusIgnored
+			rem.PinnedToday = false
+			rem.UpdatedAt = now
+			s.upsertIgnoredItemLocked(rem)
+			s.rememberIgnoredItemLocked(rem, now)
+			if err := s.saveLocked(); err != nil {
+				return Item{}, err
+			}
+			return cloneItem(rem), nil
+		}
+		s.items[idx].Status = st
+		s.items[idx].UpdatedAt = now
+		if err := s.saveLocked(); err != nil {
+			return Item{}, err
+		}
+		return cloneItem(s.items[idx]), nil
 	}
-	s.items[idx].Status = st
-	s.items[idx].UpdatedAt = time.Now()
-	if err := s.saveLocked(); err != nil {
-		return Item{}, err
+	if igIdx := s.ignoredIndexLocked(id); igIdx >= 0 {
+		if st == StatusIgnored {
+			return cloneItem(s.ignoredItems[igIdx]), nil
+		}
+		it := s.ignoredItems[igIdx]
+		s.ignoredItems = slices.Delete(s.ignoredItems, igIdx, igIdx+1)
+		it.Status = st
+		it.UpdatedAt = now
+		s.forgetIgnoredItemLocked(it)
+		s.items = append([]Item{cloneItem(it)}, s.items...)
+		if err := s.saveLocked(); err != nil {
+			return Item{}, err
+		}
+		return cloneItem(it), nil
 	}
-	return cloneItem(s.items[idx]), nil
+	return Item{}, fmt.Errorf("todos: unknown item %q", id)
 }
 
 // TogglePinnedToday flips PinnedToday on an item (promoting Inbox items to Todo).
@@ -1971,6 +2564,16 @@ func (s *Store) TogglePinnedToday(id string) (Item, error) {
 	return cloneItem(s.items[idx]), nil
 }
 
+func (s *Store) findMutItemLocked(id string) *Item {
+	if idx := s.indexLocked(id); idx >= 0 {
+		return &s.items[idx]
+	}
+	if igIdx := s.ignoredIndexLocked(id); igIdx >= 0 {
+		return &s.ignoredItems[igIdx]
+	}
+	return nil
+}
+
 // ToggleSubTask flips Done on one checklist step of todoID.
 func (s *Store) ToggleSubTask(todoID, subID string) (Item, error) {
 	s.mu.Lock()
@@ -1978,21 +2581,21 @@ func (s *Store) ToggleSubTask(todoID, subID string) (Item, error) {
 	if s.readErr != nil {
 		return Item{}, ErrCorruptStore
 	}
-	idx := s.indexLocked(todoID)
-	if idx < 0 {
+	target := s.findMutItemLocked(todoID)
+	if target == nil {
 		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
 	}
-	for j := range s.items[idx].Checklist {
-		if s.items[idx].Checklist[j].ID == subID {
-			s.items[idx].Checklist[j].Done = !s.items[idx].Checklist[j].Done
-			s.items[idx].UpdatedAt = time.Now()
+	for j := range target.Checklist {
+		if target.Checklist[j].ID == subID {
+			target.Checklist[j].Done = !target.Checklist[j].Done
+			target.UpdatedAt = time.Now()
 			if err := s.saveLocked(); err != nil {
 				return Item{}, err
 			}
-			return cloneItem(s.items[idx]), nil
+			return cloneItem(*target), nil
 		}
 	}
-	return cloneItem(s.items[idx]), nil
+	return cloneItem(*target), nil
 }
 
 // AddSubTask appends a new checklist item to todoID.
@@ -2006,20 +2609,20 @@ func (s *Store) AddSubTask(todoID, title string) (Item, error) {
 	if s.readErr != nil {
 		return Item{}, ErrCorruptStore
 	}
-	idx := s.indexLocked(todoID)
-	if idx < 0 {
+	target := s.findMutItemLocked(todoID)
+	if target == nil {
 		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
 	}
 	now := time.Now()
-	s.items[idx].Checklist = append(s.items[idx].Checklist, SubTask{
+	target.Checklist = append(target.Checklist, SubTask{
 		ID:    fmt.Sprintf("sub-%d-%d", now.UnixNano(), todoIDSeq.Add(1)),
 		Title: title,
 	})
-	s.items[idx].UpdatedAt = now
+	target.UpdatedAt = now
 	if err := s.saveLocked(); err != nil {
 		return Item{}, err
 	}
-	return cloneItem(s.items[idx]), nil
+	return cloneItem(*target), nil
 }
 
 // DeleteSubTask removes a checklist item from todoID.
@@ -2029,18 +2632,18 @@ func (s *Store) DeleteSubTask(todoID, subID string) (Item, error) {
 	if s.readErr != nil {
 		return Item{}, ErrCorruptStore
 	}
-	idx := s.indexLocked(todoID)
-	if idx < 0 {
+	target := s.findMutItemLocked(todoID)
+	if target == nil {
 		return Item{}, fmt.Errorf("todos: unknown item %q", todoID)
 	}
-	s.items[idx].Checklist = slices.DeleteFunc(s.items[idx].Checklist, func(st SubTask) bool {
+	target.Checklist = slices.DeleteFunc(target.Checklist, func(st SubTask) bool {
 		return st.ID == subID
 	})
-	s.items[idx].UpdatedAt = time.Now()
+	target.UpdatedAt = time.Now()
 	if err := s.saveLocked(); err != nil {
 		return Item{}, err
 	}
-	return cloneItem(s.items[idx]), nil
+	return cloneItem(*target), nil
 }
 
 // LinkSession associates an AI Agent session with todoID and advances Inbox/Todo
@@ -2229,10 +2832,15 @@ func (s *Store) RecordIncomingSignal(todoID string, at time.Time) (Item, error) 
 	s.items[idx].UnreadSignals++
 	s.items[idx].LastSignalAt = at
 	s.items[idx].UpdatedAt = time.Now()
+	updated := cloneItem(s.items[idx])
+	if idx > 0 {
+		copy(s.items[1:idx+1], s.items[0:idx])
+		s.items[0] = cloneItem(updated)
+	}
 	if err := s.saveLocked(); err != nil {
 		return Item{}, err
 	}
-	return cloneItem(s.items[idx]), nil
+	return updated, nil
 }
 
 // ClearUnreadSignals marks newly merged signals on todoID as reviewed by the user.
@@ -2270,14 +2878,48 @@ func (s *Store) BatchSetStatus(ids []string, st Status) (int, error) {
 	}
 	now := time.Now()
 	changed := 0
-	for i := range s.items {
-		if !idSet[s.items[i].ID] {
-			continue
+	if st == StatusIgnored {
+		kept := s.items[:0]
+		for _, it := range s.items {
+			if idSet[it.ID] {
+				it.Status = StatusIgnored
+				it.PinnedToday = false
+				it.UpdatedAt = now
+				s.upsertIgnoredItemLocked(it)
+				s.rememberIgnoredItemLocked(it, now)
+				changed++
+				continue
+			}
+			kept = append(kept, it)
 		}
-		if s.items[i].Status != st {
-			s.items[i].Status = st
-			s.items[i].UpdatedAt = now
-			changed++
+		s.items = kept
+	} else {
+		for i := range s.items {
+			if !idSet[s.items[i].ID] {
+				continue
+			}
+			if s.items[i].Status != st {
+				s.items[i].Status = st
+				s.items[i].UpdatedAt = now
+				changed++
+			}
+		}
+		var restored []Item
+		keptIg := s.ignoredItems[:0]
+		for _, it := range s.ignoredItems {
+			if idSet[it.ID] {
+				it.Status = st
+				it.UpdatedAt = now
+				s.forgetIgnoredItemLocked(it)
+				restored = append(restored, cloneItem(it))
+				changed++
+				continue
+			}
+			keptIg = append(keptIg, it)
+		}
+		s.ignoredItems = keptIg
+		if len(restored) > 0 {
+			s.items = append(restored, s.items...)
 		}
 	}
 	if changed == 0 {
@@ -2315,6 +2957,26 @@ func (s *Store) BatchSetPinnedToday(ids []string, pinned bool) (int, error) {
 			changed++
 		}
 	}
+	if pinned {
+		var restored []Item
+		keptIg := s.ignoredItems[:0]
+		for _, it := range s.ignoredItems {
+			if idSet[it.ID] {
+				it.Status = StatusTodo
+				it.PinnedToday = true
+				it.UpdatedAt = now
+				s.forgetIgnoredItemLocked(it)
+				restored = append(restored, cloneItem(it))
+				changed++
+				continue
+			}
+			keptIg = append(keptIg, it)
+		}
+		s.ignoredItems = keptIg
+		if len(restored) > 0 {
+			s.items = append(restored, s.items...)
+		}
+	}
 	if changed == 0 {
 		return 0, nil
 	}
@@ -2348,6 +3010,16 @@ func (s *Store) BatchSetPriority(ids []string, prio Priority) (int, error) {
 			changed++
 		}
 	}
+	for i := range s.ignoredItems {
+		if !idSet[s.ignoredItems[i].ID] {
+			continue
+		}
+		if s.ignoredItems[i].Priority != prio {
+			s.ignoredItems[i].Priority = prio
+			s.ignoredItems[i].UpdatedAt = now
+			changed++
+		}
+	}
 	if changed == 0 {
 		return 0, nil
 	}
@@ -2357,8 +3029,9 @@ func (s *Store) BatchSetPriority(ids []string, prio Priority) (int, error) {
 	return changed, nil
 }
 
-// BatchDelete removes all matching item IDs while remembering their chat
-// fingerprints so deleted items are not resurrected on future Slack syncs.
+// BatchDelete removes all matching item IDs (across active and ignored lists)
+// while remembering their chat fingerprints so deleted items are not resurrected
+// on future Slack syncs.
 func (s *Store) BatchDelete(ids []string) (int, error) {
 	if s == nil || len(ids) == 0 {
 		return 0, nil
@@ -2381,6 +3054,16 @@ func (s *Store) BatchDelete(ids []string) (int, error) {
 		kept = append(kept, it)
 	}
 	s.items = kept
+	keptIg := s.ignoredItems[:0]
+	for _, it := range s.ignoredItems {
+		if idSet[it.ID] {
+			removed++
+			s.rememberIgnoredItemLocked(it, now)
+			continue
+		}
+		keptIg = append(keptIg, it)
+	}
+	s.ignoredItems = keptIg
 	if removed == 0 {
 		return 0, nil
 	}
@@ -2608,80 +3291,217 @@ func (s *Store) indexLocked(id string) int {
 	return -1
 }
 
+func (s *Store) syncedWatermarkTSLocked(msgTS string) string {
+	if s.slackSync.LastSyncedAt.IsZero() {
+		return ""
+	}
+	syncedTS := fmt.Sprintf("%d.999999", s.slackSync.LastSyncedAt.Unix())
+	if msgTS == "" {
+		return syncedTS
+	}
+	if cmp, ok := compareSlackTS(syncedTS, msgTS); ok && cmp > 0 {
+		return syncedTS
+	}
+	return msgTS
+}
+
 func (s *Store) rememberIgnoredItemLocked(it Item, now time.Time) {
-	norm := NormalizeSlackSource(it.Source)
 	issueKeys := ExtractIssueKeys(it)
-	tKeys := slackThreadKeys(norm)
-	msgTS := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
-	fp := strings.TrimSpace(it.Fingerprint)
-	if cfp := ComputeFingerprint(norm); cfp != "" {
-		if fp == "" {
-			fp = cfp
-		} else if fp != cfp {
-			s.upsertIgnoredRecordLocked(cfp, tKeys, issueKeys, msgTS, now)
+	recordOne := func(src Source, explicitFP string, title string) {
+		norm := NormalizeSlackSource(src)
+		tKeys := slackThreadKeys(norm)
+		msgTS := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
+		wmTS := ""
+		if len(tKeys) > 0 || norm.Platform == PlatformSlack {
+			wmTS = s.syncedWatermarkTSLocked(msgTS)
 		}
+		msgAt := slackMessageTime(norm)
+		recBase := ignoredRecord{
+			Platform:    norm.Platform,
+			ChannelID:   norm.ChannelID,
+			ChannelName: norm.ChannelName,
+			Permalink:   norm.Permalink,
+			Title:       strings.TrimSpace(title),
+			RawSnippet:  strings.TrimSpace(norm.RawSnippet),
+			ThreadKeys:  tKeys,
+			IssueKeys:   issueKeys,
+			MessageTS:   msgTS,
+			WatermarkTS: wmTS,
+			MessageAt:   msgAt,
+			IgnoredAt:   now,
+		}
+		fp := strings.TrimSpace(explicitFP)
+		if cfp := ComputeFingerprint(norm); cfp != "" {
+			if fp == "" {
+				fp = cfp
+			} else if fp != cfp {
+				dup := recBase
+				dup.Fingerprint = cfp
+				s.upsertIgnoredEntryLocked(dup)
+			}
+		}
+		if fp == "" && len(issueKeys) > 0 {
+			sum := sha1.Sum([]byte("issue\x00" + strings.Join(issueKeys, "\x00")))
+			fp = hex.EncodeToString(sum[:12])
+		}
+		if fp == "" && strings.TrimSpace(title) != "" {
+			sum := sha1.Sum([]byte("title\x00" + strings.ToLower(strings.TrimSpace(title))))
+			fp = hex.EncodeToString(sum[:12])
+		}
+		if fp == "" {
+			return
+		}
+		recBase.Fingerprint = fp
+		s.upsertIgnoredEntryLocked(recBase)
 	}
-	if fp == "" && len(issueKeys) > 0 {
-		sum := sha1.Sum([]byte("issue\x00" + strings.Join(issueKeys, "\x00")))
-		fp = hex.EncodeToString(sum[:12])
+
+	recordOne(it.Source, it.Fingerprint, it.Title)
+	for _, ms := range it.MergedSources {
+		recordOne(ms, "", it.Title)
 	}
-	if fp == "" {
-		return
-	}
-	s.upsertIgnoredRecordLocked(fp, tKeys, issueKeys, msgTS, now)
 }
 
 // rememberFoldedDraftLocked records only the message fingerprint and thread
 // watermark of a duplicate draft that was folded into (or skipped for) an
-// existing todo, without marking the shared Jira/issue key itself as ignored.
+// existing todo, without marking the shared Jira/issue key or topic title as
+// user-ignored.
 func (s *Store) rememberFoldedDraftLocked(it Item, now time.Time) {
 	norm := NormalizeSlackSource(it.Source)
 	tKeys := slackThreadKeys(norm)
 	msgTS := firstNonEmpty(norm.MessageTS, norm.ThreadTS)
+	recBase := ignoredRecord{
+		Platform:    norm.Platform,
+		ChannelID:   norm.ChannelID,
+		ChannelName: norm.ChannelName,
+		Permalink:   norm.Permalink,
+		ThreadKeys:  tKeys,
+		MessageTS:   msgTS,
+		MessageAt:   slackMessageTime(norm),
+		IgnoredAt:   now,
+		FoldedOnly:  true,
+	}
 	fp := strings.TrimSpace(it.Fingerprint)
 	if cfp := ComputeFingerprint(norm); cfp != "" {
 		if fp == "" {
 			fp = cfp
 		} else if fp != cfp {
-			s.upsertIgnoredRecordLocked(cfp, tKeys, nil, msgTS, now)
+			dup := recBase
+			dup.Fingerprint = cfp
+			s.upsertIgnoredEntryLocked(dup)
 		}
 	}
 	if fp == "" {
 		return
 	}
-	s.upsertIgnoredRecordLocked(fp, tKeys, nil, msgTS, now)
+	recBase.Fingerprint = fp
+	s.upsertIgnoredEntryLocked(recBase)
 }
 
-func (s *Store) upsertIgnoredRecordLocked(fp string, threadKeys []string, issueKeys []string, msgTS string, now time.Time) {
-	fp = strings.TrimSpace(fp)
-	if fp == "" {
+func (s *Store) upsertIgnoredEntryLocked(rec ignoredRecord) {
+	rec.Fingerprint = strings.TrimSpace(rec.Fingerprint)
+	if rec.Fingerprint == "" {
 		return
 	}
+	rec.ThreadKeys = slices.Clone(rec.ThreadKeys)
+	rec.IssueKeys = slices.Clone(rec.IssueKeys)
 	for i := range s.ignored {
-		if s.ignored[i].Fingerprint == fp {
-			s.ignored[i].IgnoredAt = now
-			if len(threadKeys) > 0 {
-				s.ignored[i].ThreadKeys = slices.Clone(threadKeys)
+		if s.ignored[i].Fingerprint == rec.Fingerprint {
+			cur := &s.ignored[i]
+			cur.IgnoredAt = rec.IgnoredAt
+			if !rec.FoldedOnly {
+				cur.FoldedOnly = false
 			}
-			if len(issueKeys) > 0 {
-				s.ignored[i].IssueKeys = slices.Clone(issueKeys)
+			if rec.Platform != "" {
+				cur.Platform = rec.Platform
 			}
-			if msgTS != "" {
-				s.ignored[i].MessageTS = msgTS
+			if rec.ChannelID != "" {
+				cur.ChannelID = rec.ChannelID
+			}
+			if rec.ChannelName != "" {
+				cur.ChannelName = rec.ChannelName
+			}
+			if rec.Permalink != "" {
+				cur.Permalink = rec.Permalink
+			}
+			if rec.Title != "" {
+				cur.Title = rec.Title
+			}
+			if rec.RawSnippet != "" {
+				cur.RawSnippet = rec.RawSnippet
+			}
+			if len(rec.ThreadKeys) > 0 {
+				cur.ThreadKeys = rec.ThreadKeys
+			}
+			if len(rec.IssueKeys) > 0 {
+				cur.IssueKeys = rec.IssueKeys
+			}
+			if rec.MessageTS != "" {
+				cur.MessageTS = maxSlackTS(cur.MessageTS, rec.MessageTS)
+			}
+			if rec.WatermarkTS != "" {
+				cur.WatermarkTS = maxSlackTS(cur.WatermarkTS, rec.WatermarkTS)
+			}
+			if !rec.MessageAt.IsZero() {
+				cur.MessageAt = rec.MessageAt
 			}
 			return
 		}
 	}
-	s.ignored = append(s.ignored, ignoredRecord{
-		Fingerprint: fp,
-		ThreadKeys:  slices.Clone(threadKeys),
-		IssueKeys:   slices.Clone(issueKeys),
-		MessageTS:   msgTS,
-		IgnoredAt:   now,
-	})
+	s.ignored = append(s.ignored, rec)
 	if len(s.ignored) > maxIgnoredRecords {
 		s.ignored = slices.Clone(s.ignored[len(s.ignored)-maxIgnoredRecords:])
 	}
+}
+
+func (s *Store) ignoredIndexLocked(id string) int {
+	for i := range s.ignoredItems {
+		if s.ignoredItems[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *Store) upsertIgnoredItemLocked(it Item) {
+	it.Status = StatusIgnored
+	if idx := s.ignoredIndexLocked(it.ID); idx >= 0 {
+		s.ignoredItems = slices.Delete(s.ignoredItems, idx, idx+1)
+	}
+	s.ignoredItems = append([]Item{cloneItem(it)}, s.ignoredItems...)
+	if len(s.ignoredItems) > maxIgnoredRecords {
+		s.ignoredItems = slices.Clone(s.ignoredItems[:maxIgnoredRecords])
+	}
+}
+
+func (s *Store) forgetIgnoredItemLocked(it Item) {
+	fps := make(map[string]bool)
+	addSourceFP := func(src Source, explicitFP string) {
+		if fp := strings.TrimSpace(explicitFP); fp != "" {
+			fps[fp] = true
+		}
+		if cfp := ComputeFingerprint(NormalizeSlackSource(src)); cfp != "" {
+			fps[cfp] = true
+		}
+	}
+	addSourceFP(it.Source, it.Fingerprint)
+	for _, ms := range it.MergedSources {
+		addSourceFP(ms, "")
+	}
+	if keys := ExtractIssueKeys(it); len(keys) > 0 {
+		sum := sha1.Sum([]byte("issue\x00" + strings.Join(keys, "\x00")))
+		fps[hex.EncodeToString(sum[:12])] = true
+	}
+	cleanTitle := strings.ToLower(strings.TrimSpace(it.Title))
+	if cleanTitle != "" {
+		sum := sha1.Sum([]byte("title\x00" + cleanTitle))
+		fps[hex.EncodeToString(sum[:12])] = true
+	}
+	s.ignored = slices.DeleteFunc(s.ignored, func(ig ignoredRecord) bool {
+		if fps[ig.Fingerprint] {
+			return true
+		}
+		return !ig.FoldedOnly && cleanTitle != "" && strings.ToLower(strings.TrimSpace(ig.Title)) == cleanTitle
+	})
 }
 
 func (s *Store) saveLocked() error {
@@ -2692,10 +3512,11 @@ func (s *Store) saveLocked() error {
 		return ErrCorruptStore
 	}
 	df := diskFile{
-		Version:   currentFileVersion,
-		Items:     s.items,
-		Ignored:   s.ignored,
-		SlackSync: s.slackSync,
+		Version:      currentFileVersion,
+		Items:        s.items,
+		IgnoredItems: s.ignoredItems,
+		Ignored:      s.ignored,
+		SlackSync:    s.slackSync,
 	}
 	raw, err := json.MarshalIndent(df, "", "  ")
 	if err != nil {
@@ -2736,6 +3557,9 @@ func cloneItem(it Item) Item {
 	out := it
 	if len(it.Checklist) > 0 {
 		out.Checklist = slices.Clone(it.Checklist)
+	}
+	if len(it.MergedSources) > 0 {
+		out.MergedSources = slices.Clone(it.MergedSources)
 	}
 	if len(it.SplitFromCaseIDs) > 0 {
 		out.SplitFromCaseIDs = slices.Clone(it.SplitFromCaseIDs)

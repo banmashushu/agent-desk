@@ -894,7 +894,9 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 				"  * STEP 3 (Thread expansion): Whenever ANY search hit is inside a thread (has `thread_ts` or `?thread_ts=` in `permalink`, even if the parent thread started days/weeks ago!), call `slack_read_thread` on `(channel_id, thread_ts)` to read the parent context + latest replies.")
 	}
 	if cfg.EffectiveDirectMessages() {
-		dmScope := "- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so explicitly query DM conversations (e.g. call `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`, and/or read recent `im,mpim` channels with `slack_read_channel`). Any request, question, bug report, review link, or task sent to me in a human DM is actionable!"
+		dmScope := "- Personal 1-on-1 direct messages (`im`) and small group DMs (`mpim`): in personal DMs people almost NEVER write `@me`, so:\n" +
+			"  * Query DM conversations via `slack_search_public_and_private` with `channel_types: \"im,mpim\"`, `sort: \"timestamp\"`, `sort_dir: \"desc\"`, `after:...`; AND\n" +
+			"  * BYPASS SLACK SEARCH INDEX LAG FOR BRAND-NEW MESSAGES: Slack's search index often lags by several minutes and misses messages sent moments ago! Also list my recent DM / group-DM channels (e.g. `slack_list_user_channels` / channel list for `im,mpim`) and call `slack_read_channel` directly on the most recently active human DM / group-DM channels (real-time history, zero search lag). Any request, question, bug report, review link, or task sent to me in a human DM is actionable!"
 		if !cfg.IncludeAppMessages {
 			dmScope += " IMPORTANT: Skip all Slack App / Bot DM channels (under Slack's Apps section, `USLACKBOT`, `is_bot: true`, `is_app_user: true`, or third-party app DMs like Jira, GitHub, Google Calendar, Sentry, Datadog, PagerDuty, CI/approval bots) — ONLY read DMs with real human colleagues (plus my own Self-DM)!"
 		}
@@ -920,10 +922,30 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		scopes = append(scopes, "- Personal 1-on-1 DMs, direct mentions, thread replies mentioning me, self-memos, and recent work discussions relevant to me")
 	}
 
+	var activeTitles, ignoredTitles []string
+	for _, rawHint := range existingTitles {
+		trimmed := strings.TrimSpace(rawHint)
+		if trimmed == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "[IGNORED] "); ok {
+			if clean := strings.TrimSpace(rest); clean != "" {
+				ignoredTitles = append(ignoredTitles, clean)
+			}
+			continue
+		}
+		activeTitles = append(activeTitles, trimmed)
+	}
+
 	existingHint := "(none)"
-	if len(existingTitles) > 0 {
-		limit := min(len(existingTitles), 40)
-		existingHint = strings.Join(existingTitles[:limit], " | ")
+	if len(activeTitles) > 0 {
+		limit := min(len(activeTitles), 40)
+		existingHint = strings.Join(activeTitles[:limit], " | ")
+	}
+	ignoredHint := "(none)"
+	if len(ignoredTitles) > 0 {
+		limit := min(len(ignoredTitles), 30)
+		ignoredHint = strings.Join(ignoredTitles[:limit], " | ")
 	}
 
 	selfRule := "5. Filter out non-actionable noise: casual greetings, 'ok/+1/收到/thanks', resolved announcements, or items requiring no action from me."
@@ -940,16 +962,17 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		"You are syncing actionable personal work todo items from Slack using the connected read-only Slack MCP tools.\n"+
 			"Current local time: %s\n"+
 			"Sync scan window: messages and thread replies updated since %s%s (Slack search date filter hint: after:%s).\n\n"+
-			"Target Slack scopes & retrieval steps (keep tool calls focused, up to 4-10 read-only calls):\n%s\n\n"+
-			"Already-synced todos & thread watermarks: %s\n\n"+
+			"Target Slack scopes & retrieval steps (keep tool calls focused, up to 6-14 read-only calls):\n%s\n\n"+
+			"Already-synced todos & thread watermarks: %s\n"+
+			"Recently ignored / dismissed by user (DO NOT re-extract): %s\n\n"+
 			"Strict rules:\n"+
 			"1. ONLY call read-only Slack MCP search/read/channel/thread/user tools (`ToolSearch` first if needed). NEVER send messages, react, or access local files.\n"+
 			"2. CRITICAL — NEW `@MENTIONS` OR FOLLOW-UPS IN EXISTING THREADS: An older thread (even one started days ago, or one already listed in `Already-synced todos`) often receives a NEW reply that `@mentions` me or asks me for a follow-up / re-check / additional change. NEVER skip a new actionable reply whose timestamp `ts` is NEWER than the item's `syncedUpToTs`! Only skip a thread when its latest actionable message for me has `ts <= syncedUpToTs`.\n"+
 			"3. CRITICAL — TIMESTAMPS FOR THREAD REPLIES: When the actionable request comes from a reply inside a thread, you MUST set `\"messageTs\"` to that **latest actionable reply's `ts`** (NEVER put the old parent root `thread_ts` into `\"messageTs\"`!), set `\"threadTs\"` to the parent root `thread_ts`, and set `\"permalink\"` to that specific reply's permalink (`.../archives/.../p...?thread_ts=...`). Combine consecutive replies from the same burst into one todo anchored at the newest actionable reply's `messageTs`.\n"+
-			"4. CRITICAL — DEDUPLICATE ACROSS CHANNELS, DMs, AND THREADS (SAME TICKET / SAME BUG): Multiple messages across different channels, DMs, threads, or my own `from:me` replies often discuss the **same Jira / Linear / GitHub ticket** (e.g. `POS-60536`, `ENG-123`, `owner/repo#42`) or the **same bug/request** (e.g. QA filed a bug in a channel AND sent me a DM or I replied '我来看下'). You MUST consolidate all messages referring to the same ticket key or identical bug into **ONE single todo item** (anchored at the newest actionable message's `messageTs` with combined context in `notes`). Always preserve the exact ticket key (e.g. `POS-60536`) in `title` or `notes`. If a ticket key or task is already listed in `Already-synced todos` (open/active), do NOT emit a duplicate todo for it unless it is a genuinely distinct new task or post-completion reopen.\n"+
+			"4. CRITICAL — DEDUPLICATE ACROSS CHANNELS, DMs, AND THREADS (SAME TICKET / SAME BUG) & RESPECT IGNORED ITEMS: Multiple messages across different channels, DMs, threads, or my own `from:me` replies often discuss the **same Jira / Linear / GitHub ticket** (e.g. `POS-60536`, `ENG-123`, `owner/repo#42`) or the **same bug/request** (e.g. QA filed a bug in a channel AND sent me a DM or I replied '我来看下'). You MUST consolidate all messages referring to the same ticket key or identical bug into **ONE single todo item** (anchored at the newest actionable message's `messageTs` with combined context in `notes`). Always preserve the exact ticket key (e.g. `POS-60536`) in `title` or `notes`. If a ticket key or task is already listed in `Already-synced todos` (open/active), skip old/already-covered messages with `ts <= syncedUpToTs`, ONLY emitting it when there is a genuinely NEW actionable follow-up, new context, or post-completion reopen strictly newer than `syncedUpToTs` (`ts > syncedUpToTs`). NEVER re-extract any item, ticket, or thread listed in `Recently ignored / dismissed by user` (including older/adjacent messages in that conversation or routine 'ok/收到/+1' replies) unless a teammate posted a brand-new explicit actionable request or escalation strictly newer than its `ignoredUpToTs`.\n"+
 			"%s\n"+
 			"%s\n"+
-			"7. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`.\n"+
+			"7. For 1-on-1 DMs (`channelId` starting with `D`), set `channelName` to `@<other person's display name>` (or `@me (Self-DM)` for notes to myself) instead of `#`, and always include `channelId` (`C...`/`D...`/`G...`) whenever available from tool output.\n"+
 			"8. Match the language of the Slack conversation (Simplified Chinese for Chinese messages, English for English).\n"+
 			"9. If no Slack MCP tools are available at all, return `{\"error\":\"no_slack_mcp\",\"items\":[]}`.\n"+
 			"10. Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:\n"+
@@ -960,6 +983,7 @@ func buildSlackMCPSyncPrompt(cfg todos.SlackSyncConfig, existingTitles []string,
 		since.In(now.Location()).Add(-24*time.Hour).Format("2006-01-02"),
 		strings.Join(scopes, "\n"),
 		existingHint,
+		ignoredHint,
 		selfRule,
 		appRule,
 	)
