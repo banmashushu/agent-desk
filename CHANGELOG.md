@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.43 (2026-12-25)
+
+- test(blocks): fix busy-spin gate poll and stubBlockAgentRunner data race (d6533f1)
+
+
 ## v0.7.42 (2026-12-25)
 
 - feat(workflow,todos,view): context-first dynamic orchestration, case intake hub, and live stage UX (#13 by @zhuiyiccc)
@@ -23,7 +28,6 @@
 
 ### Commits
 - perf(session,drivers,view): fix multi-agent memory, FD, goroutine, and cache leaks (45b86cb)
-
 
 ## v0.7.40 (2026-12-24)
 
