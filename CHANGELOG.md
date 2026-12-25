@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.44 (2026-12-25)
+
+- feat(todos,view,desktop): add Ignored tab, harden ignore dedup, and improve Slack sync freshness (#14 by @zhuiyiccc)
+- feat(todos,view,desktop): add Ignored tab, harden ignore dedup, and improve Slack sync freshness (768b553)
+
 ## v0.7.43 (2026-12-25)
 
 - test(blocks): fix busy-spin gate poll and stubBlockAgentRunner data race (d6533f1)
